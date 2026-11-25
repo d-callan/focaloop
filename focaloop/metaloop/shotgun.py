@@ -20,6 +20,7 @@ import pandas as pd
 
 from .db_resolver import (
     DATA_DIR,
+    ResolvedReference,
     get_db_cache_dir,
     resolve_amr_vf_db,
     resolve_host_genome_fasta,
@@ -176,6 +177,7 @@ def profile_shotgun_taxonomy(
         long_rows_k: list[dict[str, Any]] = []
         rel_map_k: dict[str, dict[str, float]] = {}
         cnt_map_k: dict[str, dict[str, int]] = {}
+        k2_ok = True
         for idx, s in enumerate(samples):
             rep_p = work_dir / f"k2_{idx}.report"
             cmd = [kraken2_bin, "--db", str(resolved.path), "--threads", str(max(1, threads)), "--report", str(rep_p), "--output", "-"]
@@ -183,7 +185,13 @@ def profile_shotgun_taxonomy(
                 cmd.extend(["--paired", str(s.r1), str(s.r2)])
             else:
                 cmd.append(str(s.r1))
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            try:
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            except subprocess.CalledProcessError:
+                if explicit_db:
+                    raise
+                k2_ok = False
+                break
             if rep_p.is_file():
                 for ln in rep_p.read_text(encoding="utf-8", errors="replace").splitlines():
                     cols = ln.split("\t")
@@ -205,9 +213,16 @@ def profile_shotgun_taxonomy(
                                     "hit_reads": rcnt,
                                 }
                             )
-        abund_df = pd.DataFrame.from_dict(rel_map_k, orient="index").reindex(columns=sids, fill_value=0.0).fillna(0.0) if rel_map_k else pd.DataFrame(0.0, index=["Unclassified"], columns=sids)
-        cnt_df = pd.DataFrame.from_dict(cnt_map_k, orient="index").reindex(columns=sids, fill_value=0).fillna(0).astype(int) if cnt_map_k else pd.DataFrame(0, index=["Unclassified"], columns=sids)
-        return abund_df, cnt_df, pd.DataFrame(long_rows_k), f"{resolved.tier}:{resolved.label}"
+        if k2_ok:
+            abund_df = pd.DataFrame.from_dict(rel_map_k, orient="index").reindex(columns=sids, fill_value=0.0).fillna(0.0) if rel_map_k else pd.DataFrame(0.0, index=["Unclassified"], columns=sids)
+            cnt_df = pd.DataFrame.from_dict(cnt_map_k, orient="index").reindex(columns=sids, fill_value=0).fillna(0).astype(int) if cnt_map_k else pd.DataFrame(0, index=["Unclassified"], columns=sids)
+            return abund_df, cnt_df, pd.DataFrame(long_rows_k), f"{resolved.tier}:{resolved.label}"
+        resolved = ResolvedReference(
+            role="shotgun_taxonomy",
+            tier="bundled_compact",
+            label="bundled:microbial_markers",
+            path=Path(__file__).resolve().parent / "data" / "shotgun_species_markers.fasta.gz",
+        )
 
     # 2. CVMFS / explicit Sylph sketch database (.syldb / .sylsp)
     sylph_bin = shutil.which("sylph")

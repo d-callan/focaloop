@@ -48,8 +48,15 @@ def ensure_asm_native_bins(
     cache = Path(cache_dir) if cache_dir is not None else _default_native_cache()
     prefix_cache = Path(sys.prefix) / "share" / "focaloop" / "native_cache"
     is_prefix_cache = cache.resolve() == prefix_cache.resolve() if cache.exists() and prefix_cache.exists() else False
-    if not is_prefix_cache:
-        cache.mkdir(parents=True, exist_ok=True)
+    cache_writable = False
+    if cache.is_dir():
+        cache_writable = os.access(cache, os.W_OK)
+    elif not is_prefix_cache:
+        try:
+            cache.mkdir(parents=True, exist_ok=True)
+            cache_writable = os.access(cache, os.W_OK)
+        except OSError:
+            cache_writable = False
     out: dict[str, Path] = {}
 
     raw_cc = os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang") or shutil.which("cc")
@@ -66,14 +73,19 @@ def ensure_asm_native_bins(
         cand = cache / name
         src = CSRC_DIR / f"{name}.c"
 
-        # BioContainer / conda-prefix prebuilt mode (built by `make install-native`)
+        # BioContainer / Apptainer SIF / conda-prefix prebuilt mode
         if (
-            is_prefix_cache
-            and not force
+            not force
             and not extra_cflags
             and cand.is_file()
             and os.access(cand, os.X_OK)
-            and (not cc_usable or not os.access(cache, os.W_OK) or not src.is_file() or cand.stat().st_mtime >= src.stat().st_mtime)
+            and (
+                not cache_writable
+                or (
+                    is_prefix_cache
+                    and (not cc_usable or not src.is_file() or cand.stat().st_mtime >= src.stat().st_mtime)
+                )
+            )
         ):
             out[name] = cand
             continue
@@ -88,10 +100,17 @@ def ensure_asm_native_bins(
                 continue
             raise RuntimeError(f"Cannot locate or compile {name}: no usable C compiler found")
 
-        cache.mkdir(parents=True, exist_ok=True)
+        target_cache = cache
+        if not cache_writable:
+            base_tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
+            target_cache = Path(base_tmp) / f"focaloop_asm_native_{os.getuid()}"
+            target_cache.mkdir(parents=True, exist_ok=True)
+            cand = target_cache / name
+        else:
+            target_cache.mkdir(parents=True, exist_ok=True)
 
         digest = _source_digest(src, cflags) if src.is_file() else ""
-        stamp = cache / f".{name}.sha256"
+        stamp = target_cache / f".{name}.sha256"
         up_to_date = (
             not force
             and cand.is_file()
@@ -112,8 +131,8 @@ def ensure_asm_native_bins(
             omp_attempts = [["-Xpreprocessor", "-fopenmp", "-lomp"], ["-fopenmp"], []] if is_darwin else [["-fopenmp"], []]
         libs = ["-lpthread", "-lm"] if name == "asm_hic_core" else ["-lm"]
 
-        tmp_bin = cache / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-        tmp_stamp = cache / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.sha256.tmp"
+        tmp_bin = target_cache / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+        tmp_stamp = target_cache / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.sha256.tmp"
         last_err = ""
         compiled_ok = False
         for omp in omp_attempts:

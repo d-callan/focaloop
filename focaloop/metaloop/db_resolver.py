@@ -167,6 +167,73 @@ def resolve_amr_vf_db(
     )
 
 
+def _available_ram_bytes() -> int:
+    limits: list[int] = []
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        psize = os.sysconf("SC_PAGE_SIZE")
+        if isinstance(pages, int) and isinstance(psize, int) and pages > 0 and psize > 0:
+            limits.append(pages * psize)
+    except (ValueError, OSError, AttributeError):
+        pass
+    for cg_path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        p = Path(cg_path)
+        if p.is_file():
+            try:
+                raw = p.read_text(encoding="ascii", errors="ignore").strip()
+                if raw and raw != "max":
+                    val = int(raw)
+                    if 0 < val < (1 << 60):
+                        limits.append(val)
+            except (ValueError, OSError):
+                pass
+    return min(limits) if limits else 16 * (1024**3)
+
+
+def _find_memory_safe_kraken2_entry(key_hint: str = "") -> ResolvedReference | None:
+    env_loc_dir = os.environ.get("FOCALOOP_LOC_DIR", "").strip()
+    search_dirs = ([Path(env_loc_dir)] if env_loc_dir else []) + list(CVMFS_LOC_DIRS)
+    hint_low = key_hint.strip().lower()
+    avail = _available_ram_bytes()
+    # In automatic mode (no explicit key_hint), cap auto-selected CVMFS Kraken2 DBs at min(55% RAM, 24 GiB)
+    # so 200+ GB core_nt/pluspf tables never trigger Kraken2 exit-71 OOM/mmap failures on 48 GB compute nodes.
+    max_hash_bytes = int(avail * 0.70) if hint_low else min(int(avail * 0.55), 24 * (1024**3))
+
+    candidates: list[tuple[int, ResolvedReference]] = []
+    for base in search_dirs:
+        loc_file = base / "kraken2_databases.loc"
+        for cols in parse_loc_table(loc_file):
+            if len(cols) < 2:
+                continue
+            val_id = cols[0]
+            cand_path = Path(cols[-1])
+            if hint_low and hint_low not in " ".join(cols).lower():
+                continue
+            hfile = cand_path / "hash.k2d"
+            if cand_path.is_dir() and hfile.is_file():
+                try:
+                    hsize = hfile.stat().st_size
+                except OSError:
+                    continue
+                if hsize <= max_hash_bytes:
+                    candidates.append(
+                        (
+                            hsize,
+                            ResolvedReference(
+                                role="kraken2_databases",
+                                tier="cvmfs_loc",
+                                label=val_id,
+                                path=cand_path,
+                            ),
+                        )
+                    )
+    if not candidates:
+        return None
+    # Prefer largest database that safely fits within the memory cap
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
 def resolve_shotgun_sketch_db(
     explicit_db: str | Path | None = None,
     loc_key: str = "",
@@ -180,6 +247,11 @@ def resolve_shotgun_sketch_db(
             return ResolvedReference("shotgun_taxonomy", "history", p.stem, f)
 
     for tbl in ("sylph_databases", "kraken2_databases", "metaphlan_databases"):
+        if tbl == "kraken2_databases":
+            k2_hit = _find_memory_safe_kraken2_entry(loc_key)
+            if k2_hit is not None:
+                return k2_hit
+            continue
         hit = find_cvmfs_loc_entry(tbl, loc_key)
         if hit is not None:
             if hit.path.is_dir() and (hit.path / "hash.k2d").is_file():
