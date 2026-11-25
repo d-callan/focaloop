@@ -72,16 +72,26 @@ def find_cvmfs_loc_entry(table_name: str, key_hint: str = "") -> ResolvedReferen
             if len(cols) < 2:
                 continue
             val_id = cols[0]
-            cand_path = Path(cols[-1])
             if hint_low and hint_low not in " ".join(cols).lower():
                 continue
-            if cand_path.exists():
-                return ResolvedReference(
-                    role=table_name,
-                    tier="cvmfs_loc",
-                    label=val_id,
-                    path=cand_path,
-                )
+            cand_path: Path | None = None
+            for col in reversed(cols[1:]):
+                c_str = col.strip()
+                if (c_str.startswith("/") or "/" in c_str) and "," not in c_str:
+                    p = Path(c_str)
+                    if p.exists():
+                        cand_path = p
+                        break
+            if cand_path is None:
+                continue
+            if table_name == "dada2_taxonomy" and cand_path.name.endswith(".species"):
+                continue
+            return ResolvedReference(
+                role=table_name,
+                tier="cvmfs_loc",
+                label=val_id,
+                path=cand_path,
+            )
     return None
 
 
@@ -90,20 +100,25 @@ def resolve_amplicon_taxonomy_db(
     loc_key: str = "",
     marker_type: str = "ssu",  # "ssu" | "lsu" | "its_unite" | "its_itsonedb"
 ) -> ResolvedReference:
+    amp_suffixes = (".taxonomy", ".tsv.gz", ".tsv", ".fa.gz", ".fasta.gz", ".fna.gz", ".fa", ".fasta", ".fna")
     if explicit_fasta and Path(explicit_fasta).exists():
         p = Path(explicit_fasta)
-        f = _pick_file_in_dir(p, (".tsv.gz", ".tsv", ".fa.gz", ".fasta.gz", ".fna.gz", ".fa", ".fasta", ".fna"))
+        f = _pick_file_in_dir(p, amp_suffixes)
         if f is not None:
             return ResolvedReference("amplicon_taxonomy", "history", p.stem, f)
 
+    default_hints = {
+        "ssu": "silva",
+        "lsu": "lsu",
+        "its_unite": "unite",
+        "its_itsonedb": "its",
+    }
+    hint = loc_key or default_hints.get(marker_type, marker_type)
     for tbl in ("dada2_taxonomy", "qiime_taxonomy", "mapseq_db"):
-        hit = find_cvmfs_loc_entry(tbl, loc_key or marker_type)
+        hit = find_cvmfs_loc_entry(tbl, hint)
         if hit is not None:
-            f = _pick_file_in_dir(
-                hit.path,
-                (".tsv.gz", ".tsv", ".fa.gz", ".fasta.gz", ".fna.gz", ".fa", ".fasta", ".fna"),
-            )
-            if f is not None:
+            f = _pick_file_in_dir(hit.path, amp_suffixes)
+            if f is not None and not f.name.endswith(".species"):
                 return ResolvedReference(hit.role, hit.tier, hit.label, f)
 
     fname_map = {

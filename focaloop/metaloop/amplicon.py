@@ -448,6 +448,24 @@ def load_taxonomy_reference_table(ref: ResolvedReference) -> pd.DataFrame:
                 df[r] = ""
         return df
 
+    def _parse_fasta_tax_header(raw_hdr: str) -> list[str]:
+        h = raw_hdr.strip()
+        if ";" in h:
+            first_semi = h.find(";")
+            prefix = h[:first_semi]
+            if " " in prefix or "\t" in prefix:
+                # Strip leading sequence ID before lineage (e.g. '>AB001.1.1500 Bacteria;Firmicutes;...')
+                cand = prefix.split(None, 1)[1] + h[first_semi:]
+                if cand.split(";", 1)[0].strip().lower() in ("bacteria", "archaea", "eukaryota", "k__bacteria", "d__bacteria", "k__archaea", "d__archaea", "k__fungi", "k__eukaryota", "d__eukaryota"):
+                    h = cand
+            toks = [re.sub(r"^[a-z]+__", "", t.strip()) for t in h.split(";") if t.strip()]
+            return (toks + [""] * 7)[:7]
+        # DADA2 species-only header fallback ('>ID Genus species')
+        parts = h.split()
+        if len(parts) >= 3:
+            return ["Bacteria", "", "", "", "", parts[1], f"{parts[1]}_{parts[2]}"]
+        return [""] * 7
+
     rows: list[dict[str, str]] = []
     with open_text_any(p) as fh:
         hdr: str | None = None
@@ -458,8 +476,7 @@ def load_taxonomy_reference_table(ref: ResolvedReference) -> pd.DataFrame:
                 continue
             if s.startswith(">"):
                 if hdr is not None and chunks:
-                    toks = [re.sub(r"^[a-z]+__", "", t.strip()) for t in hdr.split(";")]
-                    toks = (toks + [""] * 7)[:7]
+                    toks = _parse_fasta_tax_header(hdr)
                     row = {r: toks[i] for i, r in enumerate(RANKS_7)}
                     row["sequence"] = "".join(chunks)
                     rows.append(row)
@@ -468,8 +485,7 @@ def load_taxonomy_reference_table(ref: ResolvedReference) -> pd.DataFrame:
             else:
                 chunks.append(s.upper().replace("U", "T"))
         if hdr is not None and chunks:
-            toks = [re.sub(r"^[a-z]+__", "", t.strip()) for t in hdr.split(";")]
-            toks = (toks + [""] * 7)[:7]
+            toks = _parse_fasta_tax_header(hdr)
             row = {r: toks[i] for i, r in enumerate(RANKS_7)}
             row["sequence"] = "".join(chunks)
             rows.append(row)
