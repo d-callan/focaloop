@@ -1,4 +1,4 @@
-"""`focaloop` command-line entry point: validate | run | expressionloop | variationloop | geneloop | panexpr | malariavar | query | bait | steer."""
+"""`focaloop` command-line entry point across all Focaloop domain engines and warm-state operations."""
 
 from __future__ import annotations
 
@@ -334,6 +334,275 @@ def cmd_geneloop(a: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_assemblyloop(a: argparse.Namespace) -> int:
+    from .runners_assemblyloop import run_assemblyloop_galaxy
+
+    try:
+        meta = run_assemblyloop_galaxy(
+            out_primary=a.out_primary,
+            out_haplotypes_dir=a.out_haplotypes_dir,
+            out_organelle=a.out_organelle,
+            out_pretext_dir=a.out_pretext_dir,
+            out_summary=a.out_summary,
+            out_report=a.out_report,
+            state_dir=a.state_dir,
+            state_archive=a.state_archive,
+            long_reads=a.long_reads,
+            sra_accessions=a.sra_accessions,
+            tech=a.tech,
+            mode=a.mode,
+            genome_size_bp=a.genome_size_bp,
+            hic_r1=a.hic_r1,
+            hic_r2=a.hic_r2,
+            hic_preset=a.hic_preset,
+            paternal_reads=a.paternal_reads,
+            maternal_reads=a.maternal_reads,
+            paternal_sra=a.paternal_sra,
+            maternal_sra=a.maternal_sra,
+            ul_reads=a.ul_reads,
+            resume_state=a.resume_state,
+            compleasm_lineage=a.compleasm_lineage,
+            budget=a.budget,
+            max_long_cov=a.max_long_cov,
+            wave_pairs=a.wave_pairs,
+            aun_stop_tol=a.aun_stop_tol,
+            memory_max_gib=a.memory_max_gib,
+            aligner=a.aligner,
+            sample_name=a.sample_name,
+            threads=a.threads,
+            reuse_work_dir=a.reuse_work_dir,
+            ref_fasta=a.ref_fasta,
+            ref_ncbi_accession=a.ref_ncbi_accession,
+            ref_dbkey=a.ref_dbkey,
+            ref_name=a.ref_name,
+            ref_aligner=a.ref_aligner,
+            out_chrom_align=a.out_chrom_align,
+        )
+    except Exception as exc:
+        _err(str(exc))
+        return EXIT_ERROR
+    ps = meta["primary_stats"]
+    print(
+        f"focaloop assemblyloop: mode={meta['effective_mode']} n50={ps['n50']:,} "
+        f"aun={ps['aun']:,.0f} stop={meta['stop_reason']} wall={meta['wall_seconds']:.1f}s",
+        file=sys.stderr,
+    )
+    return EXIT_OK
+
+
+def cmd_chrom_align(a: argparse.Namespace) -> int:
+    from .assemblyloop.chrom_align import run_chrom_to_chrom_alignability
+
+    try:
+        res = run_chrom_to_chrom_alignability(
+            asm_fasta=a.asm_fasta,
+            ref_fasta=a.ref_fasta,
+            out_tsv=a.out_tsv,
+            out_json=a.out_json,
+            out_svg=a.out_svg,
+            aligner=a.aligner,
+            threads=a.threads,
+            min_ref_chr_bp=a.min_ref_chr_bp,
+            sample_label=a.sample_label,
+            ref_label=a.ref_label,
+        )
+    except Exception as exc:
+        _err(str(exc))
+        return EXIT_ERROR
+    print(
+        f"focaloop chrom-align: aligner={res['aligner_used']} ref_aligned={res['ref_aligned_pct']:.2f}% "
+        f"gc_id={res['gap_compressed_identity_pct']:.3f}% qv={res['empirical_alignment_qv']:.1f} "
+        f"nga50={res['nga50_bp']:,}",
+        file=sys.stderr,
+    )
+    return EXIT_OK
+
+
+def cmd_chromatinloop(a: argparse.Namespace) -> int:
+    from .chromatinloop.runner import run_chromatinloop_galaxy
+
+    try:
+        meta = run_chromatinloop_galaxy(
+            assay=a.assay,
+            ref_fasta=a.ref_fasta,
+            ref_dbkey=a.ref_dbkey,
+            ref_name=a.ref_name,
+            ref_value=a.ref_value,
+            ncbi_accession=a.ncbi_accession,
+            ref_gtf=a.ref_gtf,
+            auto_ref_gtf=a.auto_ref_gtf,
+            spikein_fasta=a.spikein_fasta,
+            spikein_ncbi_accession=a.spikein_ncbi_accession,
+            blacklist_bed=a.blacklist_bed,
+            manifest_path=a.manifest,
+            disallow_local_manifest_paths=a.disallow_local_manifest_paths,
+            reads=a.reads,
+            reads_r1=a.reads_r1,
+            reads_r2=a.reads_r2,
+            read_ids=a.read_ids,
+            single_read_ids=a.single_read_ids,
+            group_a_label=a.group_a_label,
+            group_b_reads=a.group_b_reads,
+            group_b_r1=a.group_b_r1,
+            group_b_r2=a.group_b_r2,
+            group_b_ids=a.group_b_ids,
+            group_b_label=a.group_b_label,
+            control_reads=a.control_reads,
+            control_r1=a.control_r1,
+            control_r2=a.control_r2,
+            control_ids=a.control_ids,
+            bams=a.bams,
+            bam_ids=a.bam_ids,
+            input_peaks=a.input_peaks,
+            bigwigs=a.bigwigs,
+            bigwig_ids=a.bigwig_ids,
+            bigwig_bin_size=a.bigwig_bin_size,
+            pairs_files=a.pairs,
+            contrast=a.contrast,
+            design=a.design,
+            min_mapq=a.min_mapq,
+            qval=a.qval,
+            broad_domains=a.broad,
+            effective_genome_size=a.effective_genome_size,
+            extsize=a.extsize,
+            tn5_window=a.tn5_window,
+            cutandrun_class=a.cutandrun_class,
+            min_rep_overlap=a.min_rep_overlap,
+            normalization=a.normalization,
+            hic_preset=a.hic_preset,
+            hic_bin_size=a.hic_bin_size,
+            hic_cis_only=a.hic_cis_only,
+            capture_bed=a.capture_bed,
+            max_byte_fraction=a.max_byte_fraction,
+            delta_lfc_stop=a.delta_lfc_stop,
+            aligner=a.aligner,
+            threads=a.threads,
+            state_dir=a.state_dir,
+            state_archive=a.state_archive,
+            out_peaks=a.out_peaks,
+            out_counts=a.out_counts,
+            out_de=a.out_de,
+            out_bigwigs_dir=a.out_bigwigs_dir,
+            out_cool=a.out_cool,
+            out_mcool=a.out_mcool,
+            out_pairs=a.out_pairs,
+            out_pretext=a.out_pretext,
+            out_report=a.out_report,
+        )
+    except Exception as exc:
+        _err(str(exc))
+        return EXIT_ERROR
+    sm = meta.get("summary") or {}
+    print(
+        f"focaloop chromatinloop: assay={meta.get('assay')} stop={sm.get('stop_reason')} "
+        f"wall={sm.get('wall_seconds', 0.0):.1f}s",
+        file=sys.stderr,
+    )
+    return EXIT_OK
+
+
+def cmd_metaloop(a: argparse.Namespace) -> int:
+    from .metaloop.runner import run_metaloop_galaxy
+
+    revcomp_val: bool | None = None
+    if a.revcomp_barcodes == "true":
+        revcomp_val = True
+    elif a.revcomp_barcodes == "false":
+        revcomp_val = False
+
+    try:
+        meta = run_metaloop_galaxy(
+            mode=a.mode,
+            reads=a.reads,
+            reads_r1=a.reads_r1,
+            reads_r2=a.reads_r2,
+            read_ids=a.read_ids,
+            single_read_ids=a.single_read_ids,
+            sra_accession_list=a.sra_accession_list,
+            long_reads=a.long_reads,
+            long_read_ids=a.long_read_ids,
+            manifest_path=a.manifest,
+            disallow_local_manifest_paths=a.disallow_local_manifest_paths,
+            feature_table_path=a.feature_table,
+            otu_tables=a.otu_tables,
+            otu_table_ids=a.otu_table_ids,
+            rep_seqs_path=a.rep_seqs,
+            tree_in_path=a.tree_in,
+            demux_qza=a.demux_qza,
+            mux_r1=a.mux_r1,
+            mux_r2=a.mux_r2,
+            barcodes_fq=a.barcodes,
+            barcode_col=a.barcode_col,
+            revcomp_barcodes=revcomp_val,
+            max_barcode_mismatches=a.max_barcode_mismatches,
+            include_empty_demux=a.include_empty_demux,
+            out_demux_qza=a.out_demux_qza,
+            assemblies=a.assemblies,
+            assembly_ids=a.assembly_ids,
+            biobox_path=a.biobox,
+            host_fasta=a.host_fasta,
+            host_dbkey=a.host_dbkey,
+            taxonomy_db=a.taxonomy_db,
+            taxonomy_loc_key=a.taxonomy_loc_key,
+            marker_type=a.marker_type,
+            amr_db=a.amr_db,
+            trim_left_f=a.trim_left_f,
+            trim_left_r=a.trim_left_r,
+            trunc_len_f=a.trunc_len_f,
+            trunc_len_r=a.trunc_len_r,
+            fwd_primer=a.fwd_primer,
+            rev_primer=a.rev_primer,
+            sampling_depth=a.sampling_depth,
+            neg_control_col=a.neg_control_col,
+            pos_control_col=a.pos_control_col,
+            decontam_threshold=a.decontam_threshold,
+            batch_col=a.batch_col,
+            formula=a.formula,
+            reference_levels=a.reference_levels,
+            contrast=a.contrast,
+            agglom_rank=a.agglom_rank,
+            maaslin_normalization=a.maaslin_normalization,
+            maaslin_transform=a.maaslin_transform,
+            max_qval=a.max_qval,
+            run_strain_sharing=not a.no_strain_sharing,
+            min_strain_overlap=a.min_strain_overlap,
+            min_strain_similarity=a.min_strain_similarity,
+            assembler=a.assembler,
+            group_col=a.group_col,
+            binning_strategy=a.binning_strategy,
+            min_contig_len=a.min_contig_len,
+            min_mag_completeness=a.min_mag_completeness,
+            max_mag_contamination=a.max_mag_contamination,
+            contamination_weight=a.contamination_weight,
+            ani_threshold=a.ani_threshold,
+            build_gene_catalog=a.build_gene_catalog,
+            out_abundance=a.out_abundance,
+            out_taxonomy=a.out_taxonomy,
+            out_assoc=a.out_assoc,
+            out_pathways=a.out_pathways,
+            out_amr=a.out_amr,
+            out_mag_summary=a.out_mag_summary,
+            out_gene_catalog=a.out_gene_catalog,
+            out_host_depleted_dir=a.out_host_depleted_dir,
+            out_mags_dir=a.out_mags_dir,
+            out_tree=a.out_tree,
+            out_report=a.out_report,
+            state_dir=a.state_dir,
+            state_archive=a.state_archive,
+            threads=a.threads,
+        )
+    except Exception as exc:
+        _err(str(exc))
+        return EXIT_ERROR
+    sm = meta["summary"]
+    print(
+        f"focaloop metaloop: mode={sm['effective_mode']} samples={sm['n_samples']} "
+        f"features={sm['n_features']} wall={sm['wall_seconds']:.1f}s",
+        file=sys.stderr,
+    )
+    return EXIT_OK
+
+
 def cmd_query(a: argparse.Namespace) -> int:
     import json
     from .ops import run_query
@@ -350,6 +619,8 @@ def cmd_query(a: argparse.Namespace) -> int:
         hypothesis = hypothesis or payload.get("hypothesis") or None
         design = design or payload.get("design") or None
         subset = subset or payload.get("subset") or None
+    if not contrast and a.mode in ("curate", "decon", "gaps"):
+        contrast = {"curate": "agp:summary", "decon": "decon:all", "gaps": "gaps:all"}[a.mode]
     if not contrast:
         _err("--contrast is required (via CLI flags or --args-json)")
         return EXIT_ERROR
@@ -361,7 +632,7 @@ def cmd_query(a: argparse.Namespace) -> int:
     except MemoryError:
         _err(
             "Out of memory while executing Focaloop Query. "
-            "Restrict the query region with --hypothesis (for example, chr1:1-1000000) or filter samples with --subset."
+            "Restrict the query region with --hypothesis (for example chr1:1-1000000) or filter samples with --subset."
         )
         return EXIT_ERROR
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
@@ -444,7 +715,7 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--reads", nargs="+", help="optional local/Galaxy History FASTQ(.gz) files")
     pe.add_argument("--read-ids", nargs="+", help="optional element identifiers matching --reads")
     pe.add_argument("--contrast", required=True, help="factor:treated:control or treated:control")
-    pe.add_argument("--design", default="~condition", help="Wilkinson formula (default: ~condition)")
+    pe.add_argument("--design", default="~condition", help="model formula (default: ~condition)")
     pe.add_argument("--organism-mode", choices=("auto", "eukaryotic", "prokaryotic"), default="auto")
     pe.add_argument("--source-mode", choices=("auto", "http_range", "sra_odp", "local_bytes"), default="auto")
     pe.add_argument("--max-byte-fraction", type=float, default=0.12, help="max archive fraction (0.12 or 12.0)")
@@ -460,9 +731,9 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--out-report", required=True, help="output self-contained HTML report")
     pe.set_defaults(func=cmd_panexpr)
 
-    mv = sub.add_parser("malariavar", help="production Plasmodium variation & WHO drug-resistance loop")
-    mv.add_argument("--manifest", required=True, help="TSV/CSV isolate manifest (sample_id, country_or_group, source_uri_or_srr[, crai_uri])")
-    mv.add_argument("--ref-fasta", help="optional Pf3D7 reference FASTA(.gz) (defaults to container Pf3D7 bundle)")
+    mv = sub.add_parser("malariavar", help="production parasite variation and drug-resistance loop")
+    mv.add_argument("--manifest", required=True, help="TSV/CSV isolate manifest")
+    mv.add_argument("--ref-fasta", help="optional reference FASTA(.gz)")
     mv.add_argument("--mode", choices=("auto", "focused_cram", "wgs_stream"), default="auto")
     mv.add_argument("--target-depth", type=float, default=24.0, help="target median core depth for wgs_stream stop gate")
     mv.add_argument("--mapper", choices=("auto", "strobealign", "minimap2", "bwa-mem2", "bwa"), default="auto")
@@ -471,7 +742,7 @@ def build_parser() -> argparse.ArgumentParser:
     mv.add_argument("--sample-timeout", type=float, default=420.0)
     mv.add_argument("--state-dir", required=True)
     mv.add_argument("--state-archive", help="output .focaloop.tar.zst state bundle")
-    mv.add_argument("--out-drm", required=True, help="output per-isolate WHO DRM/CNV/deletion/F_WS TSV")
+    mv.add_argument("--out-drm", required=True, help="output per-isolate surveillance TSV")
     mv.add_argument("--out-variants", required=True, help="output variant calls TSV")
     mv.add_argument("--out-report", required=True, help="output self-contained HTML report")
     mv.set_defaults(func=cmd_malariavar)
@@ -615,15 +886,222 @@ def build_parser() -> argparse.ArgumentParser:
     gl.add_argument("--out-report", required=True, help="output self-contained HTML report")
     gl.set_defaults(func=cmd_geneloop)
 
-    q = sub.add_parser("query", help="instant follow-up comparison on a saved Focaloop state bundle")
+    al = sub.add_parser("assemblyloop", help="adaptive <=220 GiB closed-loop genome assembly (HiFi/ONT + wave Hi-C/Logan Trio + UL-ONT zoom)")
+    al.add_argument("--long-reads", nargs="*", help="PacBio HiFi or ONT R10.4 FASTQ/FASTA(.gz) files")
+    al.add_argument("--sra-accessions", help="optional public SRA/ENA long-read run accessions")
+    al.add_argument("--tech", choices=("hifi", "ont"), default="hifi", help="long-read technology (hifi or ont)")
+    al.add_argument("--mode", choices=("auto", "haploid", "primary_alt", "hic_diploid", "trio_diploid"), default="auto")
+    al.add_argument("--genome-size-bp", type=int, default=0, help="optional expected haploid genome size in bp (0 = auto)")
+    al.add_argument("--hic-r1", nargs="*", help="optional Hi-C forward R1 FASTQ(.gz) files")
+    al.add_argument("--hic-r2", nargs="*", help="optional Hi-C reverse R2 FASTQ(.gz) files")
+    al.add_argument("--hic-preset", choices=("auto", "arima_v2", "arima_v1", "dpnii_mboi", "hindiii", "mnase_dnase"), default="auto")
+    al.add_argument("--paternal-reads", nargs="*", help="optional paternal short-read FASTQ(.gz) files for Trio phasing")
+    al.add_argument("--maternal-reads", nargs="*", help="optional maternal short-read FASTQ(.gz) files for Trio phasing")
+    al.add_argument("--paternal-sra", help="optional paternal SRA/ENA run accessions (streams Logan unitigs when available)")
+    al.add_argument("--maternal-sra", help="optional maternal SRA/ENA run accessions (streams Logan unitigs when available)")
+    al.add_argument("--ul-reads", nargs="*", help="optional Ultra-Long ONT or reserve long reads for residual-span gap filling")
+    al.add_argument("--resume-state", help="optional saved AssemblyLoop .focaloop.tar.zst state for incremental gap closing")
+    al.add_argument("--compleasm-lineage", default="auto", help="Compleasm BUSCO lineage (for example aves, mammalia, fungi, or auto)")
+    al.add_argument("--budget", choices=("auto", "exhaustive"), default="auto")
+    al.add_argument("--max-long-cov", type=float, default=45.0, help="long-read coverage cap under --budget auto (default: 45x)")
+    al.add_argument("--wave-pairs", type=int, default=25_000_000, help="Hi-C read pairs per convergence wave")
+    al.add_argument("--aun-stop-tol", type=float, default=0.002, help="relative |delta auN|/auN stopping threshold (default: 0.002)")
+    al.add_argument("--memory-max-gib", type=float, default=220.0, help="RAM ceiling in GiB for aligner and index scheduling")
+    al.add_argument("--aligner", choices=("auto", "bwa_mem2_5sp", "strobealign_sp"), default="auto")
+    al.add_argument("--ref-fasta", help="optional reference assembly FASTA(.gz) for chromosome-to-chromosome alignability")
+    al.add_argument("--ref-ncbi-accession", help="optional NCBI assembly accession (GCF_.../GCA_...) for chromosome-to-chromosome alignability")
+    al.add_argument("--ref-dbkey", default="", help="optional Galaxy cached genome dbkey for reference comparison")
+    al.add_argument("--ref-name", default="", help="optional display label for reference assembly")
+    al.add_argument("--ref-aligner", choices=("auto", "fastga", "minimap2"), default="auto", help="whole-genome aligner for reference comparison")
+    al.add_argument("--out-chrom-align", help="optional output per-chromosome alignability TSV")
+    al.add_argument("--sample-name", default="assembly")
+    al.add_argument("--threads", type=int, default=_default_threads())
+    al.add_argument("--reuse-work-dir", default="", help=argparse.SUPPRESS)
+    al.add_argument("--state-dir", required=True)
+    al.add_argument("--state-archive", help="output .focaloop.tar.zst warm state bundle")
+    al.add_argument("--out-primary", required=True, help="output primary or Hap1 nuclear assembly FASTA")
+    al.add_argument("--out-haplotypes-dir", required=True, help="output directory for haplotype FASTA collection")
+    al.add_argument("--out-organelle", required=True, help="output circularized mitochondrial or plastid FASTA")
+    al.add_argument("--out-pretext-dir", required=True, help="output directory for Pretext Hi-C contact maps")
+    al.add_argument("--out-summary", required=True, help="output assembly and QC summary TSV")
+    al.add_argument("--out-report", required=True, help="output self-contained HTML report")
+    al.set_defaults(func=cmd_assemblyloop)
+
+    ca = sub.add_parser("chrom-align", help="chromosome-to-chromosome reference alignability, empirical QV, and synteny dotplot")
+    ca.add_argument("--asm-fasta", required=True, help="query assembly FASTA(.gz)")
+    ca.add_argument("--ref-fasta", required=True, help="reference genome FASTA(.gz)")
+    ca.add_argument("--aligner", choices=("auto", "fastga", "minimap2"), default="auto", help="whole-genome aligner (default: auto)")
+    ca.add_argument("--threads", type=int, default=_default_threads())
+    ca.add_argument("--min-ref-chr-bp", type=int, default=0, help="minimum reference chromosome length in bp (0 = auto)")
+    ca.add_argument("--sample-label", default="assembly", help="display label for query assembly")
+    ca.add_argument("--ref-label", default="reference", help="display label for reference genome")
+    ca.add_argument("--out-tsv", required=True, help="output per-chromosome alignability TSV")
+    ca.add_argument("--out-json", help="optional output summary and per-chromosome metrics JSON")
+    ca.add_argument("--out-svg", help="optional output vector Oxford synteny dotplot SVG")
+    ca.set_defaults(func=cmd_chrom_align)
+
+    cl = sub.add_parser("chromatinloop", help="unified 1D (ATAC/ChIP/CUT&RUN) and 3D (Hi-C) zero-BAM chromatin engine")
+    cl.add_argument("--assay", choices=("auto", "atac", "chip", "cutandrun", "hic"), default="auto")
+    cl.add_argument("--ref-fasta", help="primary reference genome FASTA(.gz)")
+    cl.add_argument("--ref-dbkey", default="", help="optional Galaxy cached genome dbkey")
+    cl.add_argument("--ref-name", default="", help="optional Galaxy cached genome display name")
+    cl.add_argument("--ref-value", default="", help="optional Galaxy cached genome value")
+    cl.add_argument("--ncbi-accession", help="optional NCBI assembly accession (GCF_.../GCA_...) for reference genome")
+    cl.add_argument("--ref-gtf", help="optional GTF/GFF3(.gz) gene annotation for TSS enrichment and peak gene mapping")
+    cl.add_argument("--auto-ref-gtf", action="store_true", help="auto-fetch matching RefSeq annotation for cached genome")
+    cl.add_argument("--spikein-fasta", help="optional heterologous spike-in genome FASTA(.gz) for CUT&RUN scaling")
+    cl.add_argument("--spikein-ncbi-accession", help="optional NCBI accession for heterologous spike-in genome")
+    cl.add_argument("--blacklist-bed", help="optional blacklist intervals BED to exclude")
+    cl.add_argument("--manifest", help="optional multi-factor sample manifest TSV/CSV")
+    cl.add_argument("--disallow-local-manifest-paths", action="store_true", help="reject local filesystem paths in manifest rows")
+    cl.add_argument("--reads", nargs="+", help="Group A single-end FASTQ(.gz) files")
+    cl.add_argument("--reads-r1", nargs="+", help="Group A paired-end forward R1 FASTQ(.gz) files")
+    cl.add_argument("--reads-r2", nargs="+", help="Group A paired-end reverse R2 FASTQ(.gz) files")
+    cl.add_argument("--read-ids", nargs="+", help="sample identifiers matching Group A reads")
+    cl.add_argument("--single-read-ids", nargs="+", help="sample identifiers matching --reads when combined with --reads-r1/--reads-r2")
+    cl.add_argument("--group-a-label", default="treated", help="condition label for Group A collection")
+    cl.add_argument("--group-b-reads", nargs="+", help="optional Group B single-end FASTQ(.gz) files")
+    cl.add_argument("--group-b-r1", nargs="+", help="optional Group B paired-end forward R1 FASTQ(.gz) files")
+    cl.add_argument("--group-b-r2", nargs="+", help="optional Group B paired-end reverse R2 FASTQ(.gz) files")
+    cl.add_argument("--group-b-ids", nargs="+", help="sample identifiers matching Group B reads")
+    cl.add_argument("--group-b-label", default="control", help="condition label for Group B collection")
+    cl.add_argument("--control-reads", nargs="+", help="optional Input/IgG background single-end FASTQ(.gz) files")
+    cl.add_argument("--control-r1", nargs="+", help="optional Input/IgG background R1 FASTQ(.gz) files")
+    cl.add_argument("--control-r2", nargs="+", help="optional Input/IgG background R2 FASTQ(.gz) files")
+    cl.add_argument("--control-ids", nargs="+", help="sample identifiers matching Input/IgG background files")
+    cl.add_argument("--bams", nargs="+", help="optional pre-aligned BAM files for consensus peak and matrix mode")
+    cl.add_argument("--bam-ids", nargs="+", help="sample identifiers matching --bams")
+    cl.add_argument("--input-peaks", nargs="+", help="optional existing peak BED files to merge and quantify across samples")
+    cl.add_argument("--bigwigs", nargs="+", help="optional replicate BigWig files to average by group prefix")
+    cl.add_argument("--bigwig-ids", nargs="+", help="identifiers matching --bigwigs")
+    cl.add_argument("--bigwig-bin-size", type=int, default=50, help="bin size in bp when averaging BigWig replicates")
+    cl.add_argument("--pairs", nargs="+", help="optional precomputed 4DN .pairs or Juicer medium contact files")
+    cl.add_argument("--contrast", default="", help="optional contrast column:groupA:groupB or groupA:groupB")
+    cl.add_argument("--design", default="~condition", help="statistical model formula (default: ~condition)")
+    cl.add_argument("--min-mapq", type=int, default=30, help="minimum alignment MAPQ (default: 30)")
+    cl.add_argument("--qval", type=float, default=0.05, help="Poisson peak FDR q-value threshold (default: 0.05)")
+    cl.add_argument("--broad", action="store_true", help="call broad histone modification domains (broadPeak)")
+    cl.add_argument("--effective-genome-size", type=float, default=0.0, help="effective mappable genome size in bp (0 = auto)")
+    cl.add_argument("--extsize", type=int, default=200, help="fragment extension size for SE ChIP (0 = strand cross-correlation)")
+    cl.add_argument("--tn5-window", type=int, default=200, help="smoothing window around +4/-5 bp Tn5 cutsites")
+    cl.add_argument("--cutandrun-class", choices=("all", "tf_120", "nucleosome"), default="all", help="CUT&RUN paired fragment-size filter class")
+    cl.add_argument("--min-rep-overlap", type=int, default=0, help="minimum replicates supporting a consensus peak (0 = auto)")
+    cl.add_argument("--normalization", choices=("auto", "spmr", "cpm", "spikein", "raw"), default="auto")
+    cl.add_argument("--hic-preset", choices=("auto", "arima_v2", "arima_v1", "dpnii_mboi", "hindiii", "mnase_dnase"), default="auto")
+    cl.add_argument("--hic-bin-size", type=int, default=100_000, help="base contact matrix bin resolution in bp")
+    cl.add_argument("--hic-cis-only", action="store_true", help="restrict ICE matrix balancing to intra-chromosomal (cis) contacts")
+    cl.add_argument("--capture-bed", help="optional Capture Hi-C bait intervals BED")
+    cl.add_argument("--max-byte-fraction", type=float, default=1.0, help="maximum fraction of each input stream to read")
+    cl.add_argument("--delta-lfc-stop", type=float, default=0.05, help="median |delta log2FC| wave stopping threshold")
+    cl.add_argument("--aligner", choices=("auto", "bowtie2", "strobealign", "bwa-mem2", "minimap2"), default="auto")
+    cl.add_argument("--threads", type=int, default=_default_threads())
+    cl.add_argument("--state-dir", required=True, help="working state directory")
+    cl.add_argument("--state-archive", help="output .focaloop.tar.zst warm state bundle")
+    cl.add_argument("--out-peaks", help="output consensus narrowPeak or broadPeak BED")
+    cl.add_argument("--out-counts", help="output sample x consensus-peak count matrix TSV")
+    cl.add_argument("--out-de", help="output PyDESeq2 differential accessibility or binding TSV")
+    cl.add_argument("--out-bigwigs-dir", help="directory for per-sample and group-mean normalized BigWig files")
+    cl.add_argument("--out-cool", help="output ICE-balanced .cool file (3D Hi-C mode)")
+    cl.add_argument("--out-mcool", help="output multi-resolution ICE-balanced .mcool file (3D Hi-C mode)")
+    cl.add_argument("--out-pairs", help="output deduplicated valid pairs .pairs.gz (3D Hi-C mode)")
+    cl.add_argument("--out-pretext", help="optional Pretext contact map output (3D Hi-C mode)")
+    cl.add_argument("--out-report", required=True, help="output self-contained HTML report")
+    cl.set_defaults(func=cmd_chromatinloop)
+
+    ml = sub.add_parser("metaloop", help="unified streaming amplicon, shotgun metagenomics, and MAG engine")
+    ml.add_argument("--mode", choices=("auto", "amplicon", "shotgun", "mag"), default="auto")
+    ml.add_argument("--reads", nargs="+", help="single-end or Casava FASTQ/FASTA files")
+    ml.add_argument("--reads-r1", nargs="+", help="paired forward R1 FASTQ files")
+    ml.add_argument("--reads-r2", nargs="+", help="paired reverse R2 FASTQ files")
+    ml.add_argument("--read-ids", nargs="+", help="sample identifiers matching --reads or --reads-r1")
+    ml.add_argument("--single-read-ids", nargs="+", help="sample identifiers matching --reads when combined with --reads-r1")
+    ml.add_argument("--sra-accession-list", help="optional newline-delimited SRA or ENA run accession list")
+    ml.add_argument("--long-reads", nargs="+", help="optional Nanopore or PacBio long-read FASTQ files")
+    ml.add_argument("--long-read-ids", nargs="+", help="identifiers matching --long-reads")
+    ml.add_argument("--manifest", help="optional TSV/CSV sample metadata or manifest")
+    ml.add_argument("--disallow-local-manifest-paths", action="store_true", help="block local filesystem path resolution inside --manifest")
+    ml.add_argument("--feature-table", help="precomputed .qza, .biom, .phyloseq RDS, or tabular feature matrix")
+    ml.add_argument("--otu-tables", nargs="+", help="collection of per-sample MAPseq or MGnify OTU tables to merge")
+    ml.add_argument("--otu-table-ids", nargs="+", help="sample identifiers matching --otu-tables")
+    ml.add_argument("--rep-seqs", help="optional representative sequences FASTA or .qza")
+    ml.add_argument("--tree-in", help="optional rooted phylogenetic tree Newick or .qza")
+    ml.add_argument("--demux-qza", help="optional QIIME2 demultiplexed sequences .qza")
+    ml.add_argument("--mux-r1", help="multiplexed EMP forward sequences FASTQ(.gz)")
+    ml.add_argument("--mux-r2", help="optional multiplexed EMP reverse sequences FASTQ(.gz)")
+    ml.add_argument("--barcodes", help="multiplexed EMP barcodes FASTQ(.gz)")
+    ml.add_argument("--barcode-col", default="barcode-sequence")
+    ml.add_argument("--revcomp-barcodes", choices=("auto", "true", "false"), default="auto")
+    ml.add_argument("--max-barcode-mismatches", type=int, default=1)
+    ml.add_argument("--include-empty-demux", action="store_true")
+    ml.add_argument("--out-demux-qza", help="optional output QIIME2 demultiplexed .qza archive")
+    ml.add_argument("--assemblies", nargs="+", help="optional custom metagenomic assembly or MAG FASTA files")
+    ml.add_argument("--assembly-ids", nargs="+", help="identifiers matching --assemblies")
+    ml.add_argument("--biobox", help="optional CAMI/AMBER gold-standard Biobox ground-truth file")
+    ml.add_argument("--host-fasta", help="optional host or contaminant reference FASTA")
+    ml.add_argument("--host-dbkey", default="", help="optional cached host genome dbkey")
+    ml.add_argument("--taxonomy-db", help="optional explicit taxonomy reference FASTA/TSV/Sylph DB")
+    ml.add_argument("--taxonomy-loc-key", default="", help="optional CVMFS .loc database key")
+    ml.add_argument("--marker-type", default="ssu", help="amplicon marker family: ssu, lsu, its_unite, its_itsonedb, all, or comma-separated list")
+    ml.add_argument("--amr-db", help="optional explicit AMR reference FASTA")
+    ml.add_argument("--trim-left-f", type=int, default=0)
+    ml.add_argument("--trim-left-r", type=int, default=0)
+    ml.add_argument("--trunc-len-f", type=int, default=0)
+    ml.add_argument("--trunc-len-r", type=int, default=0)
+    ml.add_argument("--fwd-primer", default="")
+    ml.add_argument("--rev-primer", default="")
+    ml.add_argument("--sampling-depth", type=int, default=None)
+    ml.add_argument("--neg-control-col", default="")
+    ml.add_argument("--pos-control-col", default="")
+    ml.add_argument("--decontam-threshold", type=float, default=0.1)
+    ml.add_argument("--batch-col", default="")
+    ml.add_argument("--formula", default="")
+    ml.add_argument("--reference-levels", default="")
+    ml.add_argument("--contrast", default="")
+    ml.add_argument("--agglom-rank", default="")
+    ml.add_argument("--maaslin-normalization", choices=("TSS", "CLR", "NONE"), default="TSS")
+    ml.add_argument("--maaslin-transform", choices=("LOG", "NONE"), default="LOG")
+    ml.add_argument("--max-qval", type=float, default=0.25)
+    ml.add_argument("--no-strain-sharing", action="store_true")
+    ml.add_argument("--min-strain-overlap", type=int, default=200)
+    ml.add_argument("--min-strain-similarity", type=float, default=0.999)
+    ml.add_argument("--assembler", choices=("megahit", "metaspades", "custom"), default="megahit")
+    ml.add_argument("--group-col", default="")
+    ml.add_argument("--binning-strategy", choices=("single", "multi", "both"), default="single")
+    ml.add_argument("--min-contig-len", type=int, default=200)
+    ml.add_argument("--min-mag-completeness", type=float, default=40.0)
+    ml.add_argument("--max-mag-contamination", type=float, default=10.0)
+    ml.add_argument("--contamination-weight", type=float, default=2.0)
+    ml.add_argument("--ani-threshold", type=float, default=0.95)
+    ml.add_argument("--build-gene-catalog", action="store_true")
+    ml.add_argument("--threads", type=int, default=_default_threads())
+    ml.add_argument("--state-dir", required=True)
+    ml.add_argument("--state-archive", help="output .focaloop.tar.zst state bundle")
+    ml.add_argument("--out-abundance", help="output feature/clade/MAG abundance TSV")
+    ml.add_argument("--out-taxonomy", help="output taxonomic lineage TSV")
+    ml.add_argument("--out-assoc", help="output differential association or diversity TSV")
+    ml.add_argument("--out-pathways", help="output metabolic pathway abundance TSV (CPM)")
+    ml.add_argument("--out-amr", help="output AMR/virulence or strain-sharing TSV")
+    ml.add_argument("--out-mag-summary", help="output MAG quality/dereplication or QUAST TSV")
+    ml.add_argument("--out-gene-catalog", help="output 95 percent non-redundant gene catalog FASTA")
+    ml.add_argument("--out-host-depleted-dir", help="optional directory to export host-depleted FASTQ(.gz) files")
+    ml.add_argument("--out-mags-dir", help="optional directory to export refined MAG bin FASTA files")
+    ml.add_argument("--out-tree", help="output rooted phylogeny Newick")
+    ml.add_argument("--out-report", required=True, help="output self-contained HTML report")
+    ml.set_defaults(func=cmd_metaloop)
+
+    q = sub.add_parser("query", help="instant follow-up comparison or curation on a saved Focaloop state bundle")
     q.add_argument("--state", "--state-dir", dest="state_dir", required=True, help="saved Focaloop state directory or .focaloop.tar.zst archive")
     q.add_argument("--args-json", help="optional JSON configfile containing contrast/actor/hypothesis/design")
-    q.add_argument("--contrast", help="groupA:groupB, factor:groupA:groupB, or field=groupA:groupB")
+    q.add_argument("--contrast", help="groupA:groupB, factor:groupA:groupB, field=groupA:groupB, or agp:break:<scaf>:<part>")
     q.add_argument("--actor", default="human", help="audit tag recorded in the statistical test ledger (default: human)")
-    q.add_argument("--hypothesis", help="specific gene ID or chromosome/region to test (default: top hit)")
-    q.add_argument("--design", help="optional statistical model formula override for ExpressionLoop queries")
+    q.add_argument("--hypothesis", help="specific gene ID, peak ID, taxon ID, or chromosome/region to test")
+    q.add_argument("--design", help="optional statistical model formula override")
     q.add_argument("--subset", help="optional space-separated sample filter clauses like 'plate_id=P1 timepoint=60m'")
-    q.add_argument("--mode", choices=("auto", "contrast", "fst"), default="auto")
+    q.add_argument(
+        "--mode",
+        choices=("auto", "contrast", "fst", "meta_assoc", "diversity", "strain_sharing", "curate", "decon", "gaps"),
+        default="auto",
+    )
     q.add_argument("--alpha-budget", type=float, default=0.05)
     q.add_argument("--n-perm", type=int, default=199)
     q.add_argument("--out-table", required=True)
@@ -643,7 +1121,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--min-hit-reads", type=int, default=2)
     b.set_defaults(func=cmd_bait)
 
-    s = sub.add_parser("steer", help="export ONT ReadUntil enrich/deplete BED + halt telemetry")
+    s = sub.add_parser("steer", help="export ONT ReadUntil enrich/deplete BED and halt telemetry")
     s.add_argument("--state-dir", required=True, help="state directory or .tar.zst archive")
     s.add_argument("--coords-bed", required=True)
     s.add_argument("--out-bed", required=True)

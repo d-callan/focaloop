@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pure-stdlib build script for all 16 Focaloop C99/OpenMP binaries and shared libraries.
+"""Pure-stdlib build script for all 22 Focaloop C99/OpenMP binaries and shared libraries.
 
 Designed for upstream ``Makefile``, ``conda-build`` (Bioconda), Docker, and Apptainer builds
 where third-party runtime packages (numpy/pandas/pyarrow) may not be installed in the host
@@ -86,7 +86,11 @@ def _compile(
     inc = []
     for d in include_dirs or []:
         inc.extend(["-I", str(d)])
-    sh_flags = ["-shared", "-fPIC"] if shared else []
+    sh_flags: list[str] = []
+    if shared:
+        sh_flags.extend(["-shared", "-fPIC"])
+        if is_darwin:
+            sh_flags.append(f"-Wl,-install_name,@rpath/{output.name}")
     link_libs = libs if libs is not None else ["-lm"]
 
     omp_attempts: list[list[str]] = [[]]
@@ -120,6 +124,7 @@ def _compile(
                 os.chmod(tmp_out, 0o755)
                 os.replace(tmp_out, output)
                 return
+            tmp_out.unlink(missing_ok=True)
             last_err = res.stderr.strip()
     finally:
         tmp_out.unlink(missing_ok=True)
@@ -134,11 +139,8 @@ def build_all(prefix: Path | None, cache_dir: Path | None, bin_dir: Path | None,
     ldflags = shlex.split(os.environ.get("LDFLAGS", ""))
 
     isa_flags: list[str] = []
-    if portable_isa:
-        if arch in ("x86_64", "amd64") and not is_darwin:
-            isa_flags = ["-msse4.2", "-mpopcnt"]
-        elif arch in ("x86_64", "amd64") and is_darwin:
-            isa_flags = ["-msse4.2", "-mpopcnt"]
+    if portable_isa and arch in ("x86_64", "amd64"):
+        isa_flags = ["-msse4.2", "-mpopcnt"]
 
     if cache_dir is None:
         if prefix is None:
@@ -190,7 +192,7 @@ def build_all(prefix: Path | None, cache_dir: Path | None, bin_dir: Path | None,
     pan_dir = REPO_ROOT / "focaloop" / "panexpr"
     fast_c_src_text = _extract_panexpr_fast_c_source(pan_dir / "_fast_c.py")
     fast_digest = hashlib.sha256(fast_c_src_text.encode("utf-8")).hexdigest()[:16]
-    fast_tmp_c = cache_dir / f".panexpr_fast_{fast_digest}.c"
+    fast_tmp_c = cache_dir / f".panexpr_fast_{fast_digest}.{os.getpid()}.c"
     fast_out = cache_dir / f"panexpr_fast_{fast_digest}{ext}"
     try:
         fast_tmp_c.write_text(fast_c_src_text, encoding="utf-8")
@@ -216,9 +218,65 @@ def build_all(prefix: Path | None, cache_dir: Path | None, bin_dir: Path | None,
         _compile(cc_cmd, cflags, ldflags, isa_flags, [pan_dir / "csrc" / f"{bin_name}.c"], out_bin, shared=False, use_openmp=False, is_darwin=is_darwin, libs=["-lm"])
         built.append(out_bin)
 
-    # Copy all 5 standalone executables to bin_dir when installing into a prefix
+    # 4. Unified `asm_hic_core` (shared by AssemblyLoop and ChromatinLoop) + AssemblyLoop C99/OpenMP binaries
+    asm_csrc = REPO_ROOT / "focaloop" / "assemblyloop" / "csrc"
+    chrom_csrc = REPO_ROOT / "focaloop" / "chromatinloop" / "csrc"
+    hic_src = chrom_csrc / "asm_hic_core.c"
+    hic_out = cache_dir / "asm_hic_core"
+    _compile(cc_cmd, cflags, ldflags, isa_flags, [hic_src], hic_out, shared=False, use_openmp=False, is_darwin=is_darwin, libs=["-lpthread", "-lm"])
+    built.append(hic_out)
+
+    for bin_name, omp in (
+        ("asm_trim_core", False),
+        ("asm_decon_core", True),
+    ):
+        out_bin = cache_dir / bin_name
+        _compile(cc_cmd, cflags, ldflags, isa_flags, [asm_csrc / f"{bin_name}.c"], out_bin, shared=False, use_openmp=omp, is_darwin=is_darwin, libs=["-lm"])
+        built.append(out_bin)
+
+    # 5. ChromatinLoop 1D C99/OpenMP streaming executable (`chrom_core`)
+    chrom_out = cache_dir / "chrom_core"
+    _compile(cc_cmd, cflags, ldflags, isa_flags, [chrom_csrc / "chrom_core.c"], chrom_out, shared=False, use_openmp=True, is_darwin=is_darwin, libs=["-lpthread", "-lm"])
+    built.append(chrom_out)
+
+    # 6. MetaLoop C99/OpenMP shared library + zero-BAM depth streaming executable
+    meta_csrc = REPO_ROOT / "focaloop" / "metaloop" / "csrc"
+    meta_srcs = [
+        meta_csrc / "meta_sensor_core.c",
+        meta_csrc / "meta_asv_core.c",
+        meta_csrc / "meta_host_core.c",
+        meta_csrc / "meta_amr_strain_core.c",
+        meta_csrc / "meta_depth_core.c",
+    ]
+    meta_so = cache_dir / f"libmeta_core_{plat_tag}_{arch}{ext}"
+    _compile(
+        cc_cmd, cflags, ldflags, isa_flags, meta_srcs, meta_so,
+        shared=True, use_openmp=True, is_darwin=is_darwin, include_dirs=[meta_csrc], libs=["-lm"],
+    )
+    built.append(meta_so)
+
+    meta_depth_bin = cache_dir / "meta_depth_stream"
+    _compile(
+        cc_cmd, cflags, ldflags, isa_flags,
+        [meta_csrc / "meta_depth_core.c", meta_csrc / "meta_amr_strain_core.c", meta_csrc / "meta_depth_stream_main.c"],
+        meta_depth_bin, shared=False, use_openmp=False, is_darwin=is_darwin, include_dirs=[meta_csrc], libs=["-lm"],
+    )
+    built.append(meta_depth_bin)
+
+    # Copy all 10 standalone executables to bin_dir when installing into a prefix
     if bin_dir is not None and bin_dir.resolve() != cache_dir.resolve():
-        for bin_name in ("glcore", "prep_unitigs_filt_adapt", "logan_var_pileup", "prep_expr_unitigs", "expr_sam_ec_v2"):
+        for bin_name in (
+            "glcore",
+            "prep_unitigs_filt_adapt",
+            "logan_var_pileup",
+            "prep_expr_unitigs",
+            "expr_sam_ec_v2",
+            "asm_hic_core",
+            "asm_trim_core",
+            "asm_decon_core",
+            "chrom_core",
+            "meta_depth_stream",
+        ):
             dst = bin_dir / bin_name
             shutil.copy2(cache_dir / bin_name, dst)
             os.chmod(dst, 0o755)

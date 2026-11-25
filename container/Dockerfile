@@ -1,15 +1,17 @@
-# ghcr.io/nekrut/focaloop:0.4.1
+# ghcr.io/nekrut/focaloop:0.5.0
 #
 # Standalone multi-stage Docker build (no host-staged files required):
-#   docker build -f container/Dockerfile -t ghcr.io/nekrut/focaloop:0.4.1 .
+#   docker build -f container/Dockerfile -t ghcr.io/nekrut/focaloop:0.5.0 .
 # Convert to Apptainer/Singularity SIF for CVMFS/Galaxy:
-#   apptainer build focaloop_0.4.1.sif docker-daemon://ghcr.io/nekrut/focaloop:0.4.1
+#   apptainer build focaloop_0.5.0.sif docker-daemon://ghcr.io/nekrut/focaloop:0.5.0
 # Or build the SIF directly from container/Apptainer.def:
-#   apptainer build focaloop_0.4.1.sif container/Apptainer.def
+#   apptainer build focaloop_0.5.0.sif container/Apptainer.def
 
 FROM ubuntu:24.04 AS xsra_builder
 
 ARG XSRA_VERSION=0.2.29
+ARG HIFIASM_REPO=https://github.com/nekrut/hifiasm.git
+ARG HIFIASM_BRANCH=feat/single-pass-stream
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git build-essential cmake pkg-config \
@@ -18,13 +20,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable \
     && . "$HOME/.cargo/env" \
     && cargo install --locked xsra --version "${XSRA_VERSION}" --root /usr/local \
-    && /usr/local/bin/xsra --version
+    && /usr/local/bin/xsra --version \
+    && git clone --depth 1 --branch "${HIFIASM_BRANCH}" "${HIFIASM_REPO}" /tmp/hifiasm \
+    && make -C /tmp/hifiasm -j"$(nproc)" CXXFLAGS="-g -O3 -msse4.2 -mpopcnt -fomit-frame-pointer -Wall" \
+    && install -m 0755 /tmp/hifiasm/hifiasm /usr/local/bin/hifiasm \
+    && rm -rf /tmp/hifiasm \
+    && /usr/local/bin/hifiasm --version \
+    && (/usr/local/bin/hifiasm -h 2>&1 | grep -q -- '--stream-ram-gb') \
+    && (/usr/local/bin/hifiasm -h 2>&1 | grep -q -- '--no-write-bin')
 
 FROM mambaorg/micromamba:2.0.5-ubuntu24.04
 
 LABEL org.opencontainers.image.title="focaloop" \
-      org.opencontainers.image.version="0.4.1" \
-      org.opencontainers.image.description="Adaptive streaming genomics tools for ExpressionLoop, VariationLoop, GeneLoop, and Focaloop Query" \
+      org.opencontainers.image.version="0.5.0" \
+      org.opencontainers.image.description="Adaptive streaming genomics tools for ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query" \
       org.opencontainers.image.source="https://github.com/nekrut/focaloop" \
       org.opencontainers.image.licenses="MIT"
 
@@ -33,13 +42,14 @@ ARG TIBERIUS_TAG=v2.0.9
 
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        iproute2 ca-certificates curl git gcc make libc6-dev libgomp1 \
+        iproute2 ca-certificates curl git gcc make libc6-dev libgomp1 libstdc++6 zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /opt/Tiberius /opt/themisto /opt/focaloop/native_cache /opt/focaloop/tiberius_weights /data \
     && chown -R $MAMBA_USER:$MAMBA_USER /opt/Tiberius /opt/themisto /opt/focaloop /data
 
 COPY --from=xsra_builder /usr/local/bin/xsra /usr/local/bin/xsra
-RUN chmod 0755 /usr/local/bin/xsra
+COPY --from=xsra_builder /usr/local/bin/hifiasm /usr/local/bin/hifiasm
+RUN chmod 0755 /usr/local/bin/xsra /usr/local/bin/hifiasm
 
 USER $MAMBA_USER
 
@@ -91,7 +101,7 @@ RUN set -eu; \
     unpack_weights "https://bioinf.uni-greifswald.de/bioinf/tiberius/models/chlorophyta.tar.gz" "chlorophyta_weights"; \
     unpack_weights "https://bioinf.uni-greifswald.de/bioinf/tiberius/models/diatoms_unmasked.tar.gz" "diatoms_weights"
 
-# Install Focaloop 0.4.1 and precompile all portable (-msse4.2 -mpopcnt) C99/OpenMP binaries & libs
+# Install Focaloop 0.5.0 and precompile all portable (-msse4.2 -mpopcnt) C99/OpenMP binaries and libs
 COPY --chown=$MAMBA_USER:$MAMBA_USER pyproject.toml MANIFEST.in README.md Makefile /opt/focaloop/src/
 COPY --chown=$MAMBA_USER:$MAMBA_USER scripts /opt/focaloop/src/scripts
 COPY --chown=$MAMBA_USER:$MAMBA_USER blueprints /opt/focaloop/src/blueprints
@@ -123,7 +133,7 @@ ENV FOCALOOP_BLUEPRINT_PATH=/opt/focaloop/blueprints \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH=/opt/focaloop/native_cache:/opt/Tiberius:/opt/Tiberius/tiberius:/opt/conda/bin:$PATH
 
-# Build-time smoke verification: CLI, blueprints, native C tiling, Tiberius + all 8 weights, aligners & tools
+# Build-time smoke verification across all 6 Focaloop engines, Tiberius + 8 weights, streaming hifiasm, and CLI tools
 RUN focaloop --version \
     && focaloop validate panexpr malariavar geneloop focaloop_query focaloop_bait \
     && xsra --version \
@@ -139,12 +149,20 @@ prep, pile = ensure_var_logan_bins(); \
 r = subprocess.run([str(prep),'1.5','0','-','0','0','3.0'], input='>0 ka:f:12.0'+chr(10)+('ACGT'*8500)+chr(10), capture_output=True, text=True, check=True); \
 tiles = [ln for ln in r.stdout.splitlines() if ln.startswith('>')]; \
 assert len(tiles) >= 16 and 'c' in tiles[0], tiles[:3]; \
-print('FOCALOOP_040_DOCKER_VERIFIED_OK', len(found), prep, len(tiles))" \
+print('FOCALOOP_050_DOCKER_VERIFIED_OK', len(found), prep, len(tiles))" \
     && ((bwa 2>&1 || true) | grep -q '^Version: 0.7') && bwa-mem2 version && strobealign --version \
     && minimap2 --version && bowtie2 --version && hisat2 --version \
     && salmon --version && piscem --version && kallisto version \
     && samtools --version && bcftools --version \
     && miniprot --version && diamond version && stringtie --version && compleasm -h >/dev/null \
+    && hifiasm --version \
+    && (hifiasm -h 2>&1 | grep -q -- '--stream-ram-gb') \
+    && (hifiasm -h 2>&1 | grep -q -- '--no-write-bin') \
+    && megahit --version && spades.py --version && sylph --version && skani --version && mmseqs version \
+    && focaloop assemblyloop --help >/dev/null \
+    && focaloop chrom-align --help >/dev/null \
+    && focaloop chromatinloop --help >/dev/null \
+    && focaloop metaloop --help >/dev/null \
     && test -x /opt/themisto/themisto && test -x /opt/conda/bin/themisto
 
 WORKDIR /data

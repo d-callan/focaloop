@@ -2,9 +2,9 @@ Bootstrap: docker
 From: ubuntu:24.04
 Stage: xsra_builder
 
-# Standalone multi-stage Apptainer definition for Focaloop 0.4.1 (usegalaxy.org / CVMFS ready).
+# Standalone multi-stage Apptainer definition for Focaloop 0.5.0 (usegalaxy.org / CVMFS ready).
 # Build from repository root with zero host-staged dependencies:
-#   APPTAINER_TMPDIR=/tmp apptainer build focaloop_0.4.1.sif container/Apptainer.def
+#   APPTAINER_TMPDIR=/tmp apptainer build focaloop_0.5.0.sif container/Apptainer.def
 
 %post
     set -eux
@@ -17,6 +17,13 @@ Stage: xsra_builder
     export PATH="/root/.cargo/bin:$PATH"
     cargo install --locked xsra --version 0.2.29 --root /usr/local
     /usr/local/bin/xsra --version
+    git clone --depth 1 --branch feat/single-pass-stream https://github.com/nekrut/hifiasm.git /tmp/hifiasm
+    make -C /tmp/hifiasm -j"$(nproc)" CXXFLAGS="-g -O3 -msse4.2 -mpopcnt -fomit-frame-pointer -Wall"
+    install -m 0755 /tmp/hifiasm/hifiasm /usr/local/bin/hifiasm
+    rm -rf /tmp/hifiasm
+    /usr/local/bin/hifiasm --version
+    (/usr/local/bin/hifiasm -h 2>&1 | grep -q -- '--stream-ram-gb')
+    (/usr/local/bin/hifiasm -h 2>&1 | grep -q -- '--no-write-bin')
 
 Bootstrap: docker
 From: mambaorg/micromamba:2.0.5-ubuntu24.04
@@ -24,13 +31,14 @@ Stage: runtime
 
 %labels
     Title focaloop
-    Version 0.4.1
-    Description Adaptive streaming genomics tools for ExpressionLoop, VariationLoop, GeneLoop, and Focaloop Query
+    Version 0.5.0
+    Description Adaptive streaming genomics tools for ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query
     Source https://github.com/nekrut/focaloop
     License MIT
 
 %files from xsra_builder
     /usr/local/bin/xsra /usr/local/bin/xsra
+    /usr/local/bin/hifiasm /usr/local/bin/hifiasm
 
 %files
     container/environment.yml /opt/focaloop/environment.yml
@@ -64,10 +72,10 @@ Stage: runtime
     set -eux
     export DEBIAN_FRONTEND=noninteractive
     apt-get update && apt-get install -y --no-install-recommends \
-        iproute2 ca-certificates curl git gcc make libc6-dev libgomp1
+        iproute2 ca-certificates curl git gcc make libc6-dev libgomp1 libstdc++6 zlib1g
     rm -rf /var/lib/apt/lists/*
 
-    chmod 0755 /usr/local/bin/xsra
+    chmod 0755 /usr/local/bin/xsra /usr/local/bin/hifiasm
     export MAMBA_ROOT_PREFIX=/opt/conda
     micromamba install -y -n base -f /opt/focaloop/environment.yml
     micromamba clean --all --yes
@@ -115,7 +123,7 @@ Stage: runtime
     unpack_weights "https://bioinf.uni-greifswald.de/bioinf/tiberius/models/chlorophyta.tar.gz" "chlorophyta_weights"
     unpack_weights "https://bioinf.uni-greifswald.de/bioinf/tiberius/models/diatoms_unmasked.tar.gz" "diatoms_weights"
 
-    # Install Focaloop 0.4.1 and precompile all portable (-msse4.2 -mpopcnt) C99/OpenMP binaries & libs
+    # Install Focaloop 0.5.0 and precompile all portable (-msse4.2 -mpopcnt) C99/OpenMP binaries and libs
     mkdir -p /opt/focaloop/native_cache
     (cd /opt/focaloop/src && FOCALOOP_PORTABLE_ISA=1 make install-native PREFIX=/opt/conda PYTHON=python)
     python -m pip install --no-deps --no-cache-dir /opt/focaloop/src
@@ -138,7 +146,7 @@ print('Native libs count:', len(libs), sorted(libs))
     rm -rf /tmp/build_numba_cache
     chmod -R a+rX /opt/focaloop /opt/conda /opt/Tiberius /opt/themisto
 
-    # Build-time smoke verification: CLI, blueprints, native C tiling, Tiberius + all 8 weights, aligners & tools
+    # Build-time smoke verification across all 6 Focaloop engines, Tiberius + 8 weights, streaming hifiasm, and CLI tools
     focaloop --version
     focaloop validate panexpr malariavar geneloop focaloop_query focaloop_bait
     xsra --version
@@ -156,7 +164,7 @@ prep, pile = ensure_var_logan_bins()
 r = subprocess.run([str(prep),'1.5','0','-','0','0','3.0'], input='>0 ka:f:12.0'+chr(10)+('ACGT'*8500)+chr(10), capture_output=True, text=True, check=True)
 tiles = [ln for ln in r.stdout.splitlines() if ln.startswith('>')]
 assert len(tiles) >= 16 and 'c' in tiles[0], tiles[:3]
-print('FOCALOOP_040_SIF_VERIFIED_OK', len(found), prep, len(tiles))
+print('FOCALOOP_050_SIF_VERIFIED_OK', len(found), prep, len(tiles))
 "
     ((bwa 2>&1 || true) | grep -q '^Version: 0.7')
     bwa-mem2 version
@@ -173,6 +181,18 @@ print('FOCALOOP_040_SIF_VERIFIED_OK', len(found), prep, len(tiles))
     diamond version
     stringtie --version
     compleasm -h >/dev/null
+    hifiasm --version
+    (hifiasm -h 2>&1 | grep -q -- '--stream-ram-gb')
+    (hifiasm -h 2>&1 | grep -q -- '--no-write-bin')
+    megahit --version
+    spades.py --version
+    sylph --version
+    skani --version
+    mmseqs version
+    focaloop assemblyloop --help >/dev/null
+    focaloop chrom-align --help >/dev/null
+    focaloop chromatinloop --help >/dev/null
+    focaloop metaloop --help >/dev/null
     test -x /opt/themisto/themisto
     test -x /opt/conda/bin/themisto
 

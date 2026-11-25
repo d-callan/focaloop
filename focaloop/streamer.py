@@ -397,7 +397,9 @@ class FastqBlockReader:
 def read_fasta(path: str | Path) -> list[tuple[str, str, dict[str, str]]]:
     """Parse FASTA (plain or gz) into (id, sequence, header key=value attributes)."""
     p = Path(path)
-    opener = gzip.open if p.read_bytes()[:2] == b"\x1f\x8b" else open
+    with open(p, "rb") as _fh:
+        is_gz = _fh.read(2) == b"\x1f\x8b"
+    opener = gzip.open if is_gz else open
     recs: list[tuple[str, str, dict[str, str]]] = []
     name, attrs, buf = None, {}, []
     with opener(p, "rt") as fh:

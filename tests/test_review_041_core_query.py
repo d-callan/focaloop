@@ -1348,10 +1348,20 @@ def test_lesser_l95_l99_l101_wrapper_tests_containers_and_galaxy_setup(tmp_path)
         cond_el = t_el.find("./conditional[@name='query_type']")
         q_params = {p.attrib["name"]: p.attrib["value"] for p in cond_el.findall("./param")}
         mode = q_params["mode"]
+        eff_mode = mode
         if mode == "contrast":
             contrast = f"{q_params['factor_name']}:{q_params['group_a']}:{q_params['group_b']}"
-        else:
+        elif mode == "fst":
             contrast = f"{q_params['group_column']}={q_params['group_a']}:{q_params['group_b']}"
+        elif mode == "meta_assoc":
+            eff_mode = q_params.get("metaloop_submode", "meta_assoc")
+            contrast = f"{q_params['factor_name']}:{q_params['group_a']}:{q_params['group_b']}"
+        elif mode == "curate":
+            contrast = q_params.get("agp_spec", "agp:summary")
+        elif mode == "decon":
+            contrast = q_params.get("decon_spec", "decon:all")
+        else:
+            contrast = "gaps:all"
 
         out_tbl = tmp_path / f"t{idx}_table.tsv"
         out_ver = tmp_path / f"t{idx}_verdict.json"
@@ -1362,7 +1372,7 @@ def test_lesser_l95_l99_l101_wrapper_tests_containers_and_galaxy_setup(tmp_path)
             "--state",
             str(TEST_DATA / state_val),
             "--mode",
-            mode,
+            eff_mode,
             "--contrast",
             contrast,
             "--out-table",

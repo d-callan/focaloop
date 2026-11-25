@@ -1236,7 +1236,7 @@ def run_expressionloop_galaxy(
                         _init_empty_ledger(store, alpha_budget=0.05)
                         state_meta = {
                             "engine": "panexpr",
-                            "version": "0.4.1",
+                            "version": "0.5.0",
                             "blueprint_id": "panexpr",
                             "primary_contrast": contrast_list,
                             "design": design,
@@ -1604,7 +1604,7 @@ def run_expressionloop_galaxy(
         _init_empty_ledger(store, alpha_budget=0.05)
         state_meta = {
             "engine": "panexpr",
-            "version": "0.4.1",
+            "version": "0.5.0",
             "blueprint_id": "panexpr",
             "primary_contrast": contrast_list,
             "design": design,

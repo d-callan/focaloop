@@ -1,4 +1,4 @@
-# Pinned conda environment for Focaloop 0.4.1 (ghcr.io/nekrut/focaloop:0.4.1 / focaloop_0.4.1.sif)
+# Pinned conda environment for Focaloop 0.5.0 (ghcr.io/nekrut/focaloop:0.5.0 / focaloop_0.5.0.sif)
 name: focaloop
 channels:
   - conda-forge
@@ -19,6 +19,13 @@ dependencies:
   - mappy>=2.28
   - pysam>=0.22
   - biopython>=1.83
+  - pyrodigal>=3.6.3
+  - pyhmmer>=0.10.15
+  - biom-format>=2.1.16
+  - rdata>=0.11.2
+  - h5py>=3.11
+  - cooler>=0.10.3
+  - pybigwig>=0.3.23
   - zstandard
   - bwa=0.7.19
   - bwa-mem2=2.2.1
@@ -32,6 +39,20 @@ dependencies:
   - samtools>=1.21
   - bcftools>=1.21
   - htslib>=1.21
+  - yahs>=1.2.2
+  - yak
+  - pretextmap
+  - pretextsnapshot
+  - ucsc-bedgraphtobigwig
+  - ucsc-bigwigtowig
+  - megahit>=1.2.9
+  - spades>=4.0.0
+  - metabat2>=2.17
+  - sylph>=0.8.0
+  - skani>=0.2.2
+  - mmseqs2>=15.6f452
+  - mafft>=7.525
+  - fasttree>=2.1.11
   - miniprot
   - diamond
   - tantan
@@ -43,8 +64,11 @@ dependencies:
   - infernal
   - trnascan-se
   - barrnap
+  - bzip2
   - curl
   - zstd
   - pip
-# xsra (0.2.29, built from crates.io in builder stage) and themisto (v3.2.2 release binary)
-# are installed alongside this environment in container/Dockerfile and container/Apptainer.def.
+# xsra (0.2.29, built from crates.io in builder stage), single-pass streaming hifiasm
+# (built from https://github.com/nekrut/hifiasm.git branch feat/single-pass-stream), and
+# themisto (v3.2.2 release binary) are installed alongside this environment in
+# container/Dockerfile and container/Apptainer.def.

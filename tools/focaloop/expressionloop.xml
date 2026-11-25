@@ -14,6 +14,7 @@
     <expand macro="requirements"/>
     <version_command>focaloop --version</version_command>
     <command detect_errors="aggressive"><![CDATA[
+mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 focaloop expressionloop
     #if str($ref_source.source) == "cached"
         --ref-fasta '$ref_source.cached_fasta.fields.path'

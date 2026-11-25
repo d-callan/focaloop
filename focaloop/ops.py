@@ -33,13 +33,13 @@ def parse_contrast(text: str) -> tuple[str, tuple[str, str]]:
             a, b = text.split(sep, 1)
             if a and b:
                 return field.strip(), (a.strip(), b.strip())
-    raise ValueError(f"cannot parse contrast {text!r}; use A:B, factor:A:B, or field=A:B")
+    raise ValueError(f"cannot parse contrast {text!r}, use A:B, factor:A:B, or field=A:B")
 
 
 def _meta(state_dir: Path) -> dict[str, Any]:
     p = state_dir / STATE_META
     if not p.exists():
-        raise FileNotFoundError(f"{state_dir}: missing {STATE_META}; not a focaloop state")
+        raise FileNotFoundError(f"{state_dir}: missing {STATE_META}, not a focaloop state")
     return json.loads(p.read_text(encoding="utf-8"))
 
 
@@ -56,9 +56,25 @@ def run_query(state_ref: str | Path, contrast: str, actor: str, out_table: str |
             raise ValueError(
                 "Saved GeneLoop state bundles store genome annotation telemetry and cannot be queried for "
                 "differential expression contrasts or population allele-frequency comparisons. "
-                "Provide a state bundle from Focaloop ExpressionLoop or Focaloop VariationLoop."
+                "Provide a state bundle from Focaloop ExpressionLoop, VariationLoop, ChromatinLoop, MetaLoop, or AssemblyLoop."
             )
-        if eng in ("panexpr", "expressionloop", "malariavar", "variationloop"):
+        if eng == "assemblyloop":
+            from .assemblyloop.state_ops import run_assemblyloop_warm_query
+
+            return run_assemblyloop_warm_query(
+                state_dir=state_dir,
+                meta=meta,
+                contrast=contrast,
+                actor=actor,
+                out_table=out_table,
+                out_verdict=out_verdict,
+                mode=mode,
+                hypothesis=hypothesis,
+                alpha_budget=alpha_budget,
+                out_report=out_report,
+                out_state_archive=out_state_archive,
+            )
+        if eng in ("panexpr", "expressionloop", "malariavar", "variationloop", "chromatinloop", "metaloop"):
             from .galaxy_runners import run_warm_engine_query
 
             return run_warm_engine_query(
@@ -141,6 +157,9 @@ def run_query(state_ref: str | Path, contrast: str, actor: str, out_table: str |
                 "expressionloop": "ExpressionLoop",
                 "malariavar": "VariationLoop",
                 "variationloop": "VariationLoop",
+                "chromatinloop": "ChromatinLoop",
+                "metaloop": "MetaLoop",
+                "assemblyloop": "AssemblyLoop",
             }.get(raw_eng, raw_eng)
             vdict = {
                 **verdict.__dict__,
@@ -209,7 +228,6 @@ def run_steer(state_ref: str | Path, coords_bed: str | Path, out_bed: str | Path
         acc_all = store.read("target_accumulators").to_pandas()
         disc = acc_all[acc_all["partition"] == "discovery"]
         holdout_fraction = float(meta.get("stop_gate", {}).get("holdout_fraction", 0.0))
-        # Steering is an adaptive decision: never let holdout counts influence it.
         use_disc = holdout_fraction > 0 and not disc.empty and disc["effective_count"].sum() > 0
         acc = disc if use_disc else acc_all
         thr = float(min_precision if min_precision is not None else meta["stop_gate"]["min_posterior_precision"])

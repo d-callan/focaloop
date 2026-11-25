@@ -1,0 +1,585 @@
+<tool id="focaloop_chromatinloop" name="Focaloop ChromatinLoop" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
+    <description>stream ATAC-seq, ChIP-seq, CUT and RUN, or Hi-C reads for zero-BAM peaks, BigWigs, differential accessibility, and balanced Cooler maps</description>
+    <macros>
+        <import>macros.xml</import>
+    </macros>
+    <expand macro="edam_topics">
+        <edam_topic>topic_3173</edam_topic>
+        <edam_topic>topic_3940</edam_topic>
+    </expand>
+    <edam_operations>
+        <edam_operation>operation_3222</edam_operation>
+        <edam_operation>operation_3223</edam_operation>
+    </edam_operations>
+    <expand macro="creator"/>
+    <expand macro="chromatinloop_requirements"/>
+    <version_command>focaloop --version</version_command>
+    <command detect_errors="aggressive"><![CDATA[
+mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
+mkdir -p bigwigs_out &&
+focaloop chromatinloop
+    --assay '$assay'
+    #if str($ref_source.source) == "cached"
+        --ref-fasta '$ref_source.cached_fasta.fields.path'
+        --ref-dbkey '${str($ref_source.cached_fasta.fields.dbkey).replace("'", "_")}'
+        --ref-name '${str($ref_source.cached_fasta.fields.name).replace("'", "_")}'
+        --ref-value '${str($ref_source.cached_fasta.fields.value).replace("'", "_")}'
+        #if str($ref_source.cached_gtf_source.gtf_source) == "auto"
+            --auto-ref-gtf
+        #elif str($ref_source.cached_gtf_source.gtf_source) == "history"
+            --ref-gtf '$ref_source.cached_gtf_source.ref_gtf'
+        #end if
+    #elif str($ref_source.source) == "history"
+        --ref-fasta '$ref_source.ref_fasta'
+        #if $ref_source.ref_gtf
+            --ref-gtf '$ref_source.ref_gtf'
+        #end if
+    #elif str($ref_source.source) == "ncbi"
+        --ncbi-accession '${str($ref_source.ncbi_accession).strip()}'
+        #if $ref_source.custom_gtf
+            --ref-gtf '$ref_source.custom_gtf'
+        #end if
+    #end if
+
+    #if str($spikein_options.spikein_source.source) == "history"
+        --spikein-fasta '$spikein_options.spikein_source.spikein_fasta'
+    #elif str($spikein_options.spikein_source.source) == "ncbi"
+        --spikein-ncbi-accession '${str($spikein_options.spikein_source.spikein_ncbi_accession).strip()}'
+    #end if
+
+    #if str($input_source.source_type) == "collections_pe"
+        --group-a-label '${str($input_source.group_a_label).strip() or "treated"}'
+        --reads-r1
+        #for $pair in $input_source.group_a_paired
+            '$pair.forward'
+        #end for
+        --reads-r2
+        #for $pair in $input_source.group_a_paired
+            '$pair.reverse'
+        #end for
+        --read-ids
+        #for $pair in $input_source.group_a_paired
+            '${str($pair.element_identifier).replace("'", "_")}'
+        #end for
+        #if $input_source.group_b_paired
+            --group-b-label '${str($input_source.group_b_label).strip() or "control"}'
+            --group-b-r1
+            #for $pair in $input_source.group_b_paired
+                '$pair.forward'
+            #end for
+            --group-b-r2
+            #for $pair in $input_source.group_b_paired
+                '$pair.reverse'
+            #end for
+            --group-b-ids
+            #for $pair in $input_source.group_b_paired
+                '${str($pair.element_identifier).replace("'", "_")}'
+            #end for
+        #end if
+        #if $input_source.control_paired
+            --control-r1
+            #for $pair in $input_source.control_paired
+                '$pair.forward'
+            #end for
+            --control-r2
+            #for $pair in $input_source.control_paired
+                '$pair.reverse'
+            #end for
+            --control-ids
+            #for $pair in $input_source.control_paired
+                '${str($pair.element_identifier).replace("'", "_")}'
+            #end for
+        #end if
+    #elif str($input_source.source_type) == "collections_se"
+        --group-a-label '${str($input_source.group_a_label).strip() or "treated"}'
+        --reads
+        #for $r in $input_source.group_a_single
+            '$r'
+        #end for
+        --read-ids
+        #for $r in $input_source.group_a_single
+            '${str($r.element_identifier).replace("'", "_")}'
+        #end for
+        #if $input_source.group_b_single
+            --group-b-label '${str($input_source.group_b_label).strip() or "control"}'
+            --group-b-reads
+            #for $r in $input_source.group_b_single
+                '$r'
+            #end for
+            --group-b-ids
+            #for $r in $input_source.group_b_single
+                '${str($r.element_identifier).replace("'", "_")}'
+            #end for
+        #end if
+        #if $input_source.control_single
+            --control-reads
+            #for $r in $input_source.control_single
+                '$r'
+            #end for
+            --control-ids
+            #for $r in $input_source.control_single
+                '${str($r.element_identifier).replace("'", "_")}'
+            #end for
+        #end if
+    #elif str($input_source.source_type) == "manifest_cohort"
+        --manifest '$input_source.manifest'
+        --disallow-local-manifest-paths
+        #if $input_source.cohort_paired
+            --reads-r1
+            #for $pair in $input_source.cohort_paired
+                '$pair.forward'
+            #end for
+            --reads-r2
+            #for $pair in $input_source.cohort_paired
+                '$pair.reverse'
+            #end for
+            --read-ids
+            #for $pair in $input_source.cohort_paired
+                '${str($pair.element_identifier).replace("'", "_")}'
+            #end for
+        #end if
+        #if $input_source.cohort_single
+            --reads
+            #for $r in $input_source.cohort_single
+                '$r'
+            #end for
+            --single-read-ids
+            #for $r in $input_source.cohort_single
+                '${str($r.element_identifier).replace("'", "_")}'
+            #end for
+        #end if
+    #elif str($input_source.source_type) == "prealigned_bams"
+        --group-a-label '${str($input_source.group_a_label).strip() or "treated"}'
+        --bams
+        #for $b in $input_source.bams
+            '$b'
+        #end for
+        --bam-ids
+        #for $b in $input_source.bams
+            '${str($b.element_identifier).replace("'", "_")}'
+        #end for
+        #if $input_source.input_peaks
+            --input-peaks
+            #for $pk in $input_source.input_peaks
+                '$pk'
+            #end for
+        #end if
+    #elif str($input_source.source_type) == "replicate_bigwigs"
+        --bigwigs
+        #for $bw in $input_source.bigwigs
+            '$bw'
+        #end for
+        --bigwig-ids
+        #for $bw in $input_source.bigwigs
+            '${str($bw.element_identifier).replace("'", "_")}'
+        #end for
+        --bigwig-bin-size $input_source.bigwig_bin_size
+    #else
+        --pairs
+        #for $p in $input_source.pairs
+            '$p'
+        #end for
+    #end if
+
+    #if str($statistical_options.contrast).strip()
+        --contrast '${str($statistical_options.contrast).strip()}'
+    #end if
+    --design '$statistical_options.design'
+    --qval $peak_options.qval
+    #if str($peak_options.broad) == "true"
+        --broad
+    #end if
+    --min-rep-overlap $peak_options.min_rep_overlap
+    --normalization '$peak_options.normalization'
+    --effective-genome-size $peak_options.effective_genome_size
+    --extsize $peak_options.extsize
+    --tn5-window $peak_options.tn5_window
+    --cutandrun-class '$peak_options.cutandrun_class'
+    #if $peak_options.blacklist_bed
+        --blacklist-bed '$peak_options.blacklist_bed'
+    #end if
+
+    --hic-preset '$hic_options.hic_preset'
+    --hic-bin-size $hic_options.hic_bin_size
+    #if str($hic_options.hic_cis_only) == "true"
+        --hic-cis-only
+    #end if
+    #if $hic_options.capture_bed
+        --capture-bed '$hic_options.capture_bed'
+    #end if
+
+    --max-byte-fraction $stopping_options.max_byte_fraction
+    --delta-lfc-stop $stopping_options.delta_lfc_stop
+    --min-mapq $stopping_options.min_mapq
+    --aligner '$stopping_options.aligner'
+    @THREADS@
+    --state-dir chromatinloop_state_dir
+    --state-archive '$chromatin_state'
+    --out-peaks '$consensus_peaks'
+    --out-counts '$peak_counts'
+    --out-de '$diff_peaks'
+    --out-bigwigs-dir bigwigs_out
+    #if str($assay) in ("auto", "hic") or str($input_source.source_type) == "precomputed_pairs"
+        --out-cool '$hic_cool'
+        --out-mcool '$hic_mcool'
+        --out-pairs '$hic_pairs'
+    #end if
+    --out-report '$chromatin_report'
+    ]]></command>
+    <inputs>
+        <param argument="--assay" type="select" label="Chromatin assay modality" help="Automatic detects 3D Hi-C ligation junctions vs. 1D nucleosome-free ATAC-seq, CUT and RUN, or ChIP-seq fragment distributions from initial pilot reads.">
+            <option value="auto" selected="true">Automatic (detect assay physics from initial read stream)</option>
+            <option value="atac">1D ATAC-seq (+4 / -5 bp Tn5 cutsite centering, NFR, and TSS enrichment)</option>
+            <option value="chip">1D ChIP-seq (paired fragment or single-end strand cross-correlation shift)</option>
+            <option value="cutandrun">1D CUT and RUN / CUT and Tag (fragment sizing and optional spike-in scaling)</option>
+            <option value="hic">3D Hi-C or Capture Hi-C (zero-BAM 5-prime walk to ICE-balanced .cool and .mcool)</option>
+        </param>
+
+        <conditional name="ref_source">
+            <param name="source" type="select" label="Reference genome source" help="Select a genome pre-cached on this Galaxy server, upload a FASTA from your History, fetch any NCBI RefSeq or GenBank assembly accession automatically, or infer contig lengths directly from pre-aligned BAMs or BigWigs.">
+                <option value="cached" selected="true">Built-in Galaxy genome (CVMFS cache)</option>
+                <option value="history">Reference genome FASTA from Galaxy History</option>
+                <option value="ncbi">Fetch automatically by NCBI assembly accession</option>
+                <option value="from_inputs">Infer contig lengths from pre-aligned BAMs or BigWig tracks</option>
+            </param>
+            <when value="cached">
+                <param name="cached_fasta" type="select" label="Built-in reference genome" help="Select a reference genome pre-cached on this Galaxy server.">
+                    <options from_data_table="all_fasta">
+                        <filter type="sort_by" column="2"/>
+                        <validator type="no_options" message="No built-in genomes are cached on this Galaxy server. Switch Reference genome source to History or NCBI accession."/>
+                    </options>
+                </param>
+                <conditional name="cached_gtf_source">
+                    <param name="gtf_source" type="select" label="Gene annotation for TSS enrichment and peak-to-gene mapping" help="Optional gene annotation used to calculate ATAC-seq TSS enrichment scores and annotate each consensus peak with its nearest gene promoter.">
+                        <option value="none" selected="true">None (call peaks and BigWigs without gene annotation)</option>
+                        <option value="auto">Auto-fetch matching RefSeq annotation (UCSC / NCBI)</option>
+                        <option value="history">Gene annotation from Galaxy History (GTF or GFF3)</option>
+                    </param>
+                    <when value="none"/>
+                    <when value="auto"/>
+                    <when value="history">
+                        <param argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" label="Gene annotation (GTF or GFF3)"/>
+                    </when>
+                </conditional>
+            </when>
+            <when value="history">
+                <param argument="--ref-fasta" type="data" format="fasta,fasta.gz" label="Reference genome (FASTA)" help="Reference genome sequences in uncompressed or gzip-compressed FASTA format."/>
+                <param argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" optional="true" label="Gene annotation (GTF or GFF3, optional)" help="Optional gene annotation for TSS enrichment and nearest-gene peak annotation."/>
+            </when>
+            <when value="ncbi">
+                <param argument="--ncbi-accession" type="text" value="" label="NCBI assembly accession" help="RefSeq (GCF_ prefix) or GenBank (GCA_ prefix) assembly accession downloaded automatically.">
+                    <validator type="empty_field" message="Enter an NCBI assembly accession starting with GCF_ or GCA_."/>
+                    <validator type="regex" message="Enter a valid NCBI RefSeq (GCF_) or GenBank (GCA_) accession.">^ *GC[AF]_[0-9]{9}(\.[0-9]+)? *$</validator>
+                </param>
+                <param name="custom_gtf" argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" optional="true" label="Custom gene annotation override (optional)"/>
+            </when>
+            <when value="from_inputs"/>
+        </conditional>
+
+        <conditional name="input_source">
+            <param name="source_type" type="select" label="Input read or contact source" help="Run directly on one or two Galaxy FASTQ collections without writing a sample sheet, supply a multi-factor sample sheet (with History FASTQs or public SRA/ENA accessions), or analyze pre-aligned BAMs, replicate BigWigs, or Hi-C pairs.">
+                <option value="collections_pe" selected="true">Paired-end FASTQ collection(s) (list:paired, zero sample sheet required)</option>
+                <option value="collections_se">Single-end FASTQ datasets (zero sample sheet required)</option>
+                <option value="manifest_cohort">Multi-factor sample manifest (TSV or CSV with History files or SRA/ENA runs)</option>
+                <option value="prealigned_bams">Pre-aligned BAM datasets (consensus peak calling and count matrix)</option>
+                <option value="replicate_bigwigs">Replicate BigWig tracks (group-wise BigWig averaging)</option>
+                <option value="precomputed_pairs">Precomputed 3D Hi-C valid pairs or Juicer medium files</option>
+            </param>
+            <when value="collections_pe">
+                <param name="group_a_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Treatment or Group A paired-end reads (list:paired)" help="Primary paired-end replicate collection for ATAC-seq, ChIP-seq, CUT and RUN, or 3D Hi-C."/>
+                <param argument="--group-a-label" type="text" value="treated" label="Group A condition label" help="Short group label used in outputs and differential contrasts.">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                </param>
+                <param name="group_b_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Comparison Group B paired-end reads (optional, list:paired)" help="Provide a second biological group (for example WT or vehicle replicates) to run automatic two-group PyDESeq2 differential accessibility or binding without creating a manifest TSV."/>
+                <param argument="--group-b-label" type="text" value="control" label="Group B condition label">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                </param>
+                <param name="control_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Input or IgG background control collection (optional, list:paired)" help="Optional ChIP-seq Input chromatin or CUT and RUN IgG negative control collection used to estimate local Poisson background."/>
+            </when>
+            <when value="collections_se">
+                <param name="group_a_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" label="Treatment or Group A single-end FASTQ datasets" help="One or more single-end FASTQ replicates."/>
+                <param argument="--group-a-label" type="text" value="treated" label="Group A condition label">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                </param>
+                <param name="group_b_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" optional="true" label="Comparison Group B single-end FASTQ datasets (optional)" help="Provide a second biological condition to run automatic PyDESeq2 differential testing."/>
+                <param argument="--group-b-label" type="text" value="control" label="Group B condition label">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                </param>
+                <param name="control_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" optional="true" label="Input or IgG background single-end FASTQ datasets (optional)"/>
+            </when>
+            <when value="manifest_cohort">
+                <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Sample manifest (TSV or CSV)" help="Table with sample_id and condition columns, plus optional run_or_url (for public SRA/ENA runs or remote HTTPS FASTQs), optional role=input for background controls, optional input_control for matched per-donor Input/IgG pairing, and batch or donor covariates."/>
+                <param name="cohort_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Optional Galaxy History paired-end collection matching sample_id"/>
+                <param name="cohort_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" optional="true" label="Optional Galaxy History single-end FASTQs matching sample_id"/>
+            </when>
+            <when value="prealigned_bams">
+                <param argument="--bams" type="data" format="bam" multiple="true" label="Pre-aligned BAM replicates" help="Streams coordinate-sorted or unsorted BAMs directly into replicate consensus peak calling, averaged BigWig generation, and peak count matrix construction."/>
+                <param argument="--group-a-label" type="text" value="treated" label="Condition label">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                </param>
+                <param argument="--input-peaks" type="data" format="bed" multiple="true" optional="true" label="Pre-called peak BED files (optional)" help="Optional pre-called BED or narrowPeak intervals to quantify and correlate across BAM replicates instead of calling peaks de novo."/>
+            </when>
+            <when value="replicate_bigwigs">
+                <param argument="--bigwigs" type="data" format="bigwig" multiple="true" label="Replicate BigWig tracks" help="Averages replicate BigWig tracks by sample-identifier group prefix into replicate-mean BigWig outputs."/>
+                <param argument="--bigwig-bin-size" type="integer" min="1" max="100000" value="50" label="BigWig averaging bin size in bp" help="Genomic bin size in bp used when averaging replicate BigWig tracks."/>
+            </when>
+            <when value="precomputed_pairs">
+                <param argument="--pairs" type="data" format="tabular,txt,gz" multiple="true" label="Precomputed 4DN .pairs or Juicer medium contact files" help="Loads valid Hi-C interaction pairs directly into multi-resolution ICE-balanced .cool and .mcool contact matrices."/>
+            </when>
+        </conditional>
+
+        <section name="spikein_options" title="Heterologous spike-in genome for CUT and RUN scaling (optional)" expanded="false">
+            <conditional name="spikein_source">
+                <param name="source" type="select" label="Heterologous spike-in reference" help="Optional carry-over or added spike-in genome (such as Escherichia coli K-12 or Drosophila dm6 in CUT and RUN) aligned simultaneously in a single pass to compute spike-in BigWig and differential scale factors.">
+                    <option value="none" selected="true">No heterologous spike-in genome</option>
+                    <option value="history">Spike-in FASTA from Galaxy History</option>
+                    <option value="ncbi">Fetch spike-in genome by NCBI assembly accession</option>
+                </param>
+                <when value="none"/>
+                <when value="history">
+                    <param argument="--spikein-fasta" type="data" format="fasta,fasta.gz" label="Spike-in reference FASTA"/>
+                </when>
+                <when value="ncbi">
+                    <param argument="--spikein-ncbi-accession" type="text" value="" label="Spike-in NCBI assembly accession" help="RefSeq (GCF_ prefix) or GenBank (GCA_ prefix) assembly accession for the heterologous spike-in genome.">
+                        <validator type="empty_field" message="Enter a valid NCBI accession."/>
+                        <validator type="regex" message="Enter a valid NCBI RefSeq or GenBank accession.">^ *GC[AF]_[0-9]{9}(\.[0-9]+)? *$</validator>
+                    </param>
+                </when>
+            </conditional>
+        </section>
+
+        <section name="statistical_options" title="Differential chromatin contrast and multi-factor design" expanded="false">
+            <param argument="--contrast" type="text" value="" label="Primary differential contrast (optional)" help="Leave blank to compare Group A vs. Group B automatically when two groups are present, or specify column:test_group:reference_group (for example condition:treated:control).">
+                <validator type="regex" message="Leave blank or use column:test_group:reference_group">^($|([A-Za-z0-9_]+[:=])?[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+)$</validator>
+            </param>
+            <param argument="--design" type="text" value="~condition" label="Statistical model formula" help="DESeq2 model formula starting with ~ followed by sample sheet columns joined by + (for example ~condition or ~batch + condition).">
+                <sanitizer>
+                    <valid initial="default">
+                        <add value="~"/>
+                    </valid>
+                </sanitizer>
+                <validator type="regex" message="Formula must start with ~ followed by valid column names">^~\s*[A-Za-z0-9_]+(\s*[+*:]\s*[A-Za-z0-9_]+)*$</validator>
+            </param>
+        </section>
+
+        <section name="peak_options" title="1D peak calling, consensus reproducibility, and BigWig normalization" expanded="false">
+            <param argument="--qval" type="float" min="0.000001" max="0.5" value="0.05" label="Peak FDR q-value cutoff" help="Benjamini-Hochberg base-pair FDR threshold for local-lambda Poisson peak calling."/>
+            <param argument="--broad" type="boolean" checked="false" label="Call broad histone modification domains (broadPeak)" help="Enable two-level domain linking for broad marks such as H3K27me3 or H3K36me3."/>
+            <param argument="--min-rep-overlap" type="integer" min="0" max="50" value="0" label="Minimum replicates supporting a consensus peak (0 = automatic)" help="Leave at 0 to require at least 2 replicates whenever a group has 2 or more replicates."/>
+            <param argument="--normalization" type="select" label="BigWig and differential signal normalization" help="Automatic uses heterologous spike-in scaling when a spike-in genome is supplied and signal per million deduplicated fragments (SPMR / CPM) otherwise.">
+                <option value="auto" selected="true">Automatic (spike-in scaled if provided, else SPMR / CPM)</option>
+                <option value="spmr">Signal per million fragments or cutsites (SPMR / CPM)</option>
+                <option value="spikein">Heterologous spike-in scaled (10,000 / deduplicated spike-in fragments)</option>
+                <option value="raw">Raw unnormalized fragment depth</option>
+            </param>
+            <param argument="--effective-genome-size" type="float" min="0.0" value="0.0" label="Effective mappable genome size in bp (0 = automatic)" help="Leave at 0 to compute automatically from reference contig lengths (or set explicitly, for example 2700000000 for human or 1870000000 for mouse)."/>
+            <param argument="--extsize" type="integer" min="0" max="1000" value="200" label="Single-end ChIP fragment extension size in bp (0 = auto cross-correlation)" help="Used for single-end ChIP-seq tags. Set to 0 to estimate fragment length automatically from +/- strand cross-correlation."/>
+            <param argument="--tn5-window" type="integer" min="50" max="500" value="200" label="ATAC-seq Tn5 cutsite smoothing window in bp" help="Window centered around each +4 / -5 bp shifted Tn5 nick site (default 200 bp matches +/-100 bp ENCODE and IWC ATAC-seq conventions)."/>
+            <param argument="--cutandrun-class" type="select" label="CUT and RUN fragment size class" help="Filter paired-end CUT and RUN fragments to sub-nucleosomal transcription factor footprints (at most 120 bp), nucleosomal fragments (at least 150 bp), or retain all fragment lengths.">
+                <option value="all" selected="true">All fragment lengths</option>
+                <option value="tf_120">Sub-nucleosomal TF footprints (at most 120 bp)</option>
+                <option value="nucleosome">Nucleosomal fragments (at least 150 bp)</option>
+            </param>
+            <param argument="--blacklist-bed" type="data" format="bed" optional="true" label="Blacklist regions to exclude (BED, optional)" help="Optional ENCODE or custom artifactual genomic intervals filtered during streaming."/>
+        </section>
+
+        <section name="hic_options" title="3D Hi-C and Capture Hi-C contact matrix options" expanded="false">
+            <param argument="--hic-preset" type="select" label="Hi-C restriction junction chemistry" help="Automatic detects filled-in restriction ligation junctions directly from pilot read sequences.">
+                <option value="auto" selected="true">Automatic (detect enzyme motif from read sequences)</option>
+                <option value="arima_v2">Arima v2 4-enzyme</option>
+                <option value="arima_v1">Arima v1 2-enzyme</option>
+                <option value="dpnii_mboi">DpnII / MboI / Sau3AI (GATCGATC)</option>
+                <option value="hindiii">HindIII (AAGCTAGCTT)</option>
+                <option value="mnase_dnase">MNase / DNase / Omni-C (junction-free)</option>
+            </param>
+            <param argument="--hic-bin-size" type="integer" min="1000" max="5000000" value="100000" label="Base Cooler matrix resolution in bp" help="Base resolution written to the .cool output (multi-resolution .mcool coarsens automatically)."/>
+            <param argument="--hic-cis-only" type="boolean" checked="false" label="Compute ICE balancing weights from cis contacts only" help="Restrict Iterative Correction matrix balancing to intra-chromosomal contacts (recommended for sparse or Capture Hi-C datasets)."/>
+            <param argument="--capture-bed" type="data" format="bed" optional="true" label="Capture Hi-C bait regions (BED, optional)" help="Retains only valid pairs with at least one end overlapping a capture bait interval."/>
+        </section>
+
+        <section name="stopping_options" title="Adaptive read-wave budget and alignment filters" expanded="false">
+            <param argument="--max-byte-fraction" type="float" min="0.02" max="1.0" value="1.0" label="Maximum fraction of each read stream to process" help="Cap on input stream consumption (1.0 allows up to 100% of local History files, stopping earlier once FRiP, peak Jaccard, and differential fold changes converge)."/>
+            <param argument="--delta-lfc-stop" type="float" min="0.005" max="0.50" value="0.05" label="Differential fold-change convergence tolerance" help="Maximum median shift in consensus-peak log2 fold change between consecutive waves before stopping."/>
+            <param argument="--min-mapq" type="integer" min="0" max="60" value="30" label="Minimum alignment mapping quality (MAPQ)" help="Default 30 matches standard IWC ATAC-seq, ChIP-seq, CUT and RUN, and Hi-C filtering."/>
+            <param argument="--aligner" type="select" label="Short-read alignment kernel">
+                <option value="auto" selected="true">Automatic (Bowtie 2, strobealign, or BWA-MEM2)</option>
+                <option value="bowtie2">Bowtie 2</option>
+                <option value="strobealign">strobealign</option>
+                <option value="bwa-mem2">BWA-MEM2</option>
+            </param>
+        </section>
+    </inputs>
+    <outputs>
+        <data name="consensus_peaks" format="bed" label="${tool.name} on ${on_string}: Consensus peaks (narrowPeak / broadPeak)"/>
+        <data name="peak_counts" format="tabular" label="${tool.name} on ${on_string}: Sample by consensus-peak count matrix (TSV)"/>
+        <data name="diff_peaks" format="tabular" label="${tool.name} on ${on_string}: Differential chromatin table (TSV)"/>
+        <collection name="normalized_bigwigs" type="list" label="${tool.name} on ${on_string}: Normalized BigWig tracks">
+            <discover_datasets pattern="__designation__" ext="bigwig" directory="bigwigs_out"/>
+        </collection>
+        <data name="hic_cool" format="cool" label="${tool.name} on ${on_string}: ICE-balanced contact matrix (.cool)">
+            <filter>str(assay) in ("auto", "hic") or str(input_source['source_type']) == "precomputed_pairs"</filter>
+        </data>
+        <data name="hic_mcool" format="mcool" label="${tool.name} on ${on_string}: Multi-resolution ICE-balanced matrix (.mcool)">
+            <filter>str(assay) in ("auto", "hic") or str(input_source['source_type']) == "precomputed_pairs"</filter>
+        </data>
+        <data name="hic_pairs" format="gz" label="${tool.name} on ${on_string}: Deduplicated valid pairs (.pairs.gz)">
+            <filter>str(assay) in ("auto", "hic") or str(input_source['source_type']) == "precomputed_pairs"</filter>
+        </data>
+        <data name="chromatin_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
+        <data name="chromatin_state" format="data" label="${tool.name} on ${on_string}: State bundle (.focaloop.tar.zst)"/>
+    </outputs>
+    <tests>
+        <!-- Test 1: Zero-manifest two-group ATAC-seq paired collections -> BigWigs + consensus peaks + PyDESeq2 DARs -->
+        <test expect_num_outputs="6">
+            <param name="assay" value="atac"/>
+            <conditional name="ref_source">
+                <param name="source" value="history"/>
+                <param name="ref_fasta" value="chromatinloop/mini_genome.fa" ftype="fasta"/>
+                <param name="ref_gtf" value="chromatinloop/mini_genes.gtf" ftype="gtf"/>
+            </conditional>
+            <conditional name="input_source">
+                <param name="source_type" value="collections_pe"/>
+                <param name="group_a_paired">
+                    <collection type="list:paired">
+                        <element name="trt1">
+                            <collection type="paired">
+                                <element name="forward" value="chromatinloop/atac_trt1_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="chromatinloop/atac_trt1_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                        <element name="trt2">
+                            <collection type="paired">
+                                <element name="forward" value="chromatinloop/atac_trt2_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="chromatinloop/atac_trt2_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                    </collection>
+                </param>
+                <param name="group_a_label" value="treated"/>
+                <param name="group_b_paired">
+                    <collection type="list:paired">
+                        <element name="ctrl1">
+                            <collection type="paired">
+                                <element name="forward" value="chromatinloop/atac_ctrl1_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="chromatinloop/atac_ctrl1_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                        <element name="ctrl2">
+                            <collection type="paired">
+                                <element name="forward" value="chromatinloop/atac_ctrl2_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="chromatinloop/atac_ctrl2_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                    </collection>
+                </param>
+                <param name="group_b_label" value="control"/>
+            </conditional>
+            <section name="stopping_options">
+                <param name="min_mapq" value="10"/>
+            </section>
+            <output name="consensus_peaks">
+                <assert_contents>
+                    <has_text text="chr1"/>
+                    <has_text text="consensus_peak_"/>
+                </assert_contents>
+            </output>
+            <output name="peak_counts">
+                <assert_contents>
+                    <has_text text="trt1"/>
+                    <has_text text="ctrl1"/>
+                </assert_contents>
+            </output>
+            <output name="diff_peaks">
+                <assert_contents>
+                    <has_text text="log2FoldChange"/>
+                    <has_text text="nearest_gene"/>
+                </assert_contents>
+            </output>
+            <output name="chromatin_report">
+                <assert_contents>
+                    <has_text text="Focaloop ChromatinLoop"/>
+                    <has_text text="0 B"/>
+                </assert_contents>
+            </output>
+            <output name="chromatin_state">
+                <assert_contents>
+                    <has_size min="300"/>
+                </assert_contents>
+            </output>
+        </test>
+
+        <!-- Test 2: 3D Hi-C paired-end FASTQ streaming -> ICE-balanced .cool and .mcool -->
+        <test expect_num_outputs="9">
+            <param name="assay" value="hic"/>
+            <conditional name="ref_source">
+                <param name="source" value="history"/>
+                <param name="ref_fasta" value="chromatinloop/mini_genome.fa" ftype="fasta"/>
+            </conditional>
+            <conditional name="input_source">
+                <param name="source_type" value="collections_pe"/>
+                <param name="group_a_paired">
+                    <collection type="list:paired">
+                        <element name="hic_sample">
+                            <collection type="paired">
+                                <element name="forward" value="chromatinloop/hic_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="chromatinloop/hic_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                    </collection>
+                </param>
+            </conditional>
+            <section name="hic_options">
+                <param name="hic_bin_size" value="5000"/>
+            </section>
+            <section name="stopping_options">
+                <param name="min_mapq" value="10"/>
+            </section>
+            <output name="hic_cool">
+                <assert_contents>
+                    <has_size min="1000"/>
+                </assert_contents>
+            </output>
+            <output name="hic_mcool">
+                <assert_contents>
+                    <has_size min="1000"/>
+                </assert_contents>
+            </output>
+            <output name="chromatin_report">
+                <assert_contents>
+                    <has_text text="Zero-BAM 3D Contact Architecture Report"/>
+                </assert_contents>
+            </output>
+        </test>
+    </tests>
+    <help format="markdown"><![CDATA[
+**What this tool does**
+
+**Focaloop ChromatinLoop** unifies 1D regulatory chromatin profiling (**ATAC-seq**, **ChIP-seq**, and **CUT and RUN / CUT and Tag**) and 3D chromosome conformation capture (**Hi-C** and **Capture Hi-C**) into a single zero-BAM streaming engine. Instead of writing, sorting, indexing, and re-reading multi-gigabyte intermediate BAM files across dozens of separate workflow steps, ChromatinLoop pipes aligner streams directly into portable C99/OpenMP accumulators (`chrom_core` and `asm_hic_core`) and halts read waves once peak reproducibility and differential chromatin ranks converge.
+
+-----
+
+**How it works**
+
+1. **Initial assay physics sensor (`--assay auto`):** Inspects pilot reads to distinguish 3D Hi-C restriction ligation junctions and long-range/trans contact pairs from 1D nucleosome-free ATAC-seq, sub-nucleosomal CUT and RUN, or sonicated ChIP-seq libraries (including automatic +/- strand cross-correlation fragment length estimation for single-end ChIP-seq).
+2. **Zero-BAM 1D fragment, cutsite, and local-lambda Poisson peak engine (`chrom_core`):** Filters organelle reads and optional blacklist regions on the fly, removes PCR duplicates via an exact `O(1)` SplitMix64 open-addressed hash table, applies `+4 / -5 bp` Tn5 cutsite centering (ATAC-seq) or fragment-span projection (ChIP-seq and CUT and RUN, with optional sub-nucleosomal TF vs. nucleosomal fragment-size filtering), builds exact base-pair run-length encoded coverage tracks without dense genome-length arrays, emits normalized per-sample and replicate-averaged **BigWig** tracks (SPMR/CPM or heterologous spike-in scaled), calls local-lambda Poisson **narrowPeak** or **broadPeak** intervals exclusively on the 90% discovery molecule split, merges replicate-reproducible **consensus peaks**, accumulates the sample-by-consensus-peak count matrix (preserving an independent 10% molecule holdout split), and fits **PyDESeq2** differential accessibility or binding models using library or heterologous spike-in size factors.
+3. **Zero-BAM 3D Hi-C contact engine (`asm_hic_core`):** Trims filled-in restriction ligation junctions (`Arima`, `DpnII/MboI`, `HindIII`, or `Omni-C`), pairs independent 5-prime walks across incremental read waves, deduplicates valid contacts in `O(1)` per pair, applies optional Capture Hi-C bait filtering, and writes Iterative-Correction (**ICE**) balanced single-resolution `.cool` and multi-resolution `.mcool` contact matrices (full genome or cis-only).
+4. **Instant follow-up contrasts in Focaloop Query:** Saves the discovery consensus-peak count matrix, independent 10% held-out molecule partition, and sample covariates into a compact `.focaloop.tar.zst` state bundle so **Focaloop Query** can test new subgroup contrasts or covariates in seconds with `0 B` of new sequencing I/O.
+
+-----
+
+**Dual Galaxy input modes**
+
+- **Zero-manifest collection mode (1-group or 2-group runs):** Select your primary `Treatment / Group A` collection (`list:paired` or single-end), optionally select a second `Comparison Group B` collection for automatic two-group PyDESeq2 differential chromatin testing, optionally attach an `Input / IgG` background control collection, and optionally attach a heterologous `Spike-in` genome (for example *Escherichia coli* or *Drosophila* for CUT and RUN scaling). Pre-aligned BAMs (with optional pre-called BED intervals), replicate BigWigs, and precomputed 4DN/Juicer Hi-C contact pairs are also supported directly.
+- **Multi-factor sample manifest mode (`~batch + condition`):** Supply a TSV or CSV sample sheet (`sample_id`, `condition`, optional `run_or_url` for public SRA/ENA streaming, optional `input_control` for matched per-donor Input/IgG pairing, and batch or donor covariates).
+
+-----
+
+**Assay scope note**
+
+Base-conversion DNA methylation sequencing (**WGBS**, **RRBS**, and **EM-seq** 3-letter `C->T` / `G->A` alignment and per-CpG methylation calling) requires specialized 3-letter bisulfite aligners and is intentionally outside **Focaloop ChromatinLoop**'s 1D fragment-occupancy and 3D proximity-ligation architecture.
+    ]]></help>
+    <expand macro="citations">
+        <citation type="doi">10.1186/gb-2008-9-9-r137</citation>
+        <citation type="doi">10.1093/bioinformatics/btz540</citation>
+    </expand>
+</tool>

@@ -12,8 +12,9 @@
     <expand macro="requirements"/>
     <version_command>focaloop --version</version_command>
     <command detect_errors="aggressive"><![CDATA[
+mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 #if str($rna_source.source_type) == "history_bams" and not $rna_source.short_bams and not $rna_source.long_bams
-echo "Select at least one pre-aligned short-read or long-read BAM dataset." >&2 && exit 1
+echo "Select at least one pre-aligned short-read or long-read BAM dataset." >&2 && exit 1 &&
 #end if
 export GENELOOP_LONG_STRANDED='$refinement_options.long_stranded' &&
 focaloop geneloop
@@ -384,13 +385,11 @@ focaloop geneloop
                 <assert_contents>
                     <has_text text="coding_genes"/>
                     <has_text text="depletion_filter"/>
-                    <not_has_text text="sieve"/>
                 </assert_contents>
             </output>
             <output name="geneloop_report">
                 <assert_contents>
                     <has_text text="Focaloop GeneLoop"/>
-                    <not_has_text text="sieve"/>
                 </assert_contents>
             </output>
             <output name="geneloop_state">

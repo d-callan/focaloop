@@ -233,8 +233,14 @@ def lint_tool_xml(path: str | Path) -> list[str]:
         if not re.search(r"\$\{?" + re.escape(p) + r"\b", cmd_text):
             errors.append(f"param {p!r} not used in <command>")
     for o in out_names:
-        if not re.search(r"\$\{?" + re.escape(o) + r"\b", cmd_text) and \
-                not (outputs.find(f"data[@name='{o}']") is not None and outputs.find(f"data[@name='{o}']").get("from_work_dir")):
+        data_el = outputs.find(f"data[@name='{o}']") if outputs is not None else None
+        coll_el = outputs.find(f"collection[@name='{o}']") if outputs is not None else None
+        disc_el = coll_el.find("discover_datasets") if coll_el is not None else None
+        disc_dir = disc_el.get("directory") if disc_el is not None else None
+        claimed_by_cmd = bool(re.search(r"\$\{?" + re.escape(o) + r"\b", cmd_text))
+        claimed_by_fwd = bool(data_el is not None and data_el.get("from_work_dir"))
+        claimed_by_disc = bool(disc_dir and disc_dir in cmd_text)
+        if not (claimed_by_cmd or claimed_by_fwd or claimed_by_disc):
             errors.append(f"output {o!r} not written by <command>")
     tests = root.find("tests")
     if tests is None or not list(tests):

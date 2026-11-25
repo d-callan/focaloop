@@ -2718,6 +2718,277 @@ def run_warm_engine_query(
                     verdict=out_doc,
                     table_df=table_df,
                 )
+        elif engine == "chromatinloop":
+            if mode == "fst":
+                raise ValueError("Mode 'fst' is for VariationLoop states, use 'contrast' or 'auto' for ChromatinLoop states.")
+            from .chromatinloop.diff_peaks import run_chromatinloop_warm_query
+
+            out_doc = run_chromatinloop_warm_query(
+                state_dir=state_dir,
+                meta=meta,
+                contrast=contrast,
+                actor=actor,
+                out_table=out_table,
+                out_verdict=out_verdict,
+                hypothesis=hypothesis,
+                design_override=design_override,
+                subset=subset,
+                alpha_budget=alpha_budget,
+                out_report=out_report,
+                t0=t0,
+            )
+        elif engine == "metaloop":
+            from scipy import stats as _sp_stats
+            from .metaloop.amplicon import compute_diversity_suite, permanova_test, run_maaslin3_models
+
+            fc_disc_p = state_dir / "feature_counts_discovery.parquet"
+            fc_hold_p = state_dir / "feature_counts_holdout.parquet"
+            fc_full_p = state_dir / "feature_counts.parquet"
+            sm_p = state_dir / "sample_metadata.parquet"
+            if not sm_p.is_file():
+                raise ValueError("Saved MetaLoop state contains no sample_metadata.parquet for group comparisons.")
+            s_df = pd.read_parquet(sm_p)
+            if "sample_id" in s_df.columns:
+                s_df["sample"] = s_df["sample_id"].astype(str)
+            elif "sample" not in s_df.columns and len(s_df.columns) > 0:
+                s_df["sample"] = s_df.iloc[:, 0].astype(str)
+            if subset_clauses:
+                s_df = _apply_subset_df(s_df, subset_clauses)
+            s_df = s_df.set_index("sample", drop=False)
+
+            raw_c = contrast.strip()
+            if "=" in raw_c and ":" in raw_c:
+                col_hint, rest = raw_c.split("=", 1)
+                grp_a_s, grp_b_s = rest.split(":", 1)
+            elif raw_c.count(":") >= 2:
+                col_hint, grp_a_s, grp_b_s = raw_c.split(":", 2)
+            elif ":" in raw_c:
+                col_hint = "auto"
+                grp_a_s, grp_b_s = raw_c.split(":", 1)
+            elif "_vs_" in raw_c:
+                col_hint = "auto"
+                grp_a_s, grp_b_s = raw_c.split("_vs_", 1)
+            else:
+                raise ValueError(f"Invalid MetaLoop contrast {contrast!r}: expected factor:GroupA:GroupB or GroupA:GroupB")
+
+            vals_a = [x.strip() for x in grp_a_s.split(",") if x.strip()]
+            vals_b = [x.strip() for x in grp_b_s.split(",") if x.strip()]
+            cand_cols = [c for c in s_df.columns if c not in ("sample", "sample_id")]
+            chosen_col = None
+            if col_hint != "auto":
+                chosen_col = next((c for c in cand_cols if c.lower() == col_hint.strip().lower()), None)
+            if chosen_col is None:
+                chosen_col = next(
+                    (c for c in cand_cols if any(x in set(s_df[c].astype(str)) for x in vals_a) and any(x in set(s_df[c].astype(str)) for x in vals_b)),
+                    None,
+                )
+            if chosen_col is None:
+                raise ValueError(f"Groups {vals_a} vs {vals_b} not found in MetaLoop sample metadata columns {cand_cols}")
+
+            a_samps = [s for s in s_df.index if str(s_df.loc[s, chosen_col]) in set(vals_a)]
+            b_samps = [s for s in s_df.index if str(s_df.loc[s, chosen_col]) in set(vals_b)]
+            if not a_samps or not b_samps:
+                seen_lvls = sorted(set(s_df[chosen_col].astype(str)))
+                raise ValueError(
+                    f"MetaLoop contrast {vals_a} vs {vals_b} matched {len(a_samps)} vs {len(b_samps)} samples in column {chosen_col!r} (available levels: {seen_lvls})"
+                )
+            keep_samps = [s for s in s_df.index if str(s_df.loc[s, chosen_col]) in set(vals_a + vals_b)]
+            if len(keep_samps) < 2:
+                raise ValueError("MetaLoop query requires at least two samples across the selected groups")
+            meta_sub = s_df.loc[keep_samps].copy()
+            meta_sub["_binary_grp"] = np.where(meta_sub[chosen_col].astype(str).isin(vals_a), vals_a[0], vals_b[0])
+
+            eff_qmode = "meta_assoc" if mode in ("auto", "contrast", "meta_assoc") else mode
+
+            if eff_qmode == "strain_sharing":
+                st_disc_p = state_dir / "strain_events_discovery.parquet"
+                st_legacy_p = state_dir / "strain_events.parquet"
+                st_hold_p = state_dir / "strain_events_holdout.parquet"
+                st_p = st_disc_p if st_disc_p.is_file() else st_legacy_p
+                if not st_p.is_file():
+                    raise ValueError("Saved MetaLoop state contains no strain_events.parquet for strain_sharing queries")
+
+                def _eval_strain_sub(df_in: pd.DataFrame, sa_set: set[str], sb_set: set[str]) -> tuple[pd.DataFrame, float, float, int, int, int, int, float]:
+                    sub = df_in[df_in["sample_a"].isin(sa_set | sb_set) & df_in["sample_b"].isin(sa_set | sb_set)].copy()
+                    cmask = (sub["sample_a"].isin(sa_set) & sub["sample_b"].isin(sb_set)) | (sub["sample_a"].isin(sb_set) & sub["sample_b"].isin(sa_set))
+                    c_sh = int(sub.loc[cmask, "shared"].sum())
+                    c_tot = int(cmask.sum())
+                    w_sh = int(sub.loc[~cmask, "shared"].sum())
+                    w_tot = int((~cmask).sum())
+                    if c_tot == 0 and w_tot == 0:
+                        return sub, 0.0, 1.0, 0, 0, 0, 0, 0.0
+                    r_cross = c_sh / float(max(1, c_tot))
+                    r_within = w_sh / float(max(1, w_tot))
+                    _, pv = _sp_stats.fisher_exact([[c_sh, max(0, c_tot - c_sh)], [w_sh, max(0, w_tot - w_sh)]])
+                    return sub, float(r_cross - r_within), float(pv), c_sh, c_tot, w_sh, w_tot, r_cross
+
+                set_a = set(meta_sub.index[meta_sub["_binary_grp"] == vals_a[0]])
+                set_b = set(meta_sub.index[meta_sub["_binary_grp"] == vals_b[0]])
+                st_df = pd.read_parquet(st_p)
+                st_sub, d_est, pval_s, cross_sh, cross_tot, within_sh, within_tot, rate_cross = _eval_strain_sub(st_df, set_a, set_b)
+
+                if st_hold_p.is_file():
+                    _, h_est, h_pval, hc_tot, _, hw_tot, _, _ = _eval_strain_sub(pd.read_parquet(st_hold_p), set_a, set_b)
+                    if hc_tot == 0 and hw_tot == 0:
+                        h_est, h_pval = 0.0, 1.0
+                else:
+                    h_est, h_pval = 0.0, 1.0
+
+                qid = f"q{(ledger._query_index + 1):04d}"
+                spec = f"strain_sharing({chosen_col}:{vals_a[0]}_vs_{vals_b[0]})"
+                qv = ledger.evaluate_query(qid, actor, spec, d_est, float(pval_s), h_est, float(h_pval), store=store)
+                table_df = st_sub.reset_index(drop=True)
+                headline_m = f"Shared rate = {rate_cross:.2%}"
+                headline_d = f"{cross_sh}/{cross_tot} cross-group vs {within_sh}/{within_tot} within-group pairs (p = {pval_s:.3g})"
+            elif eff_qmode == "diversity":
+                if not (fc_disc_p.is_file() or fc_full_p.is_file()):
+                    raise ValueError("Saved MetaLoop state is missing feature_counts.parquet")
+                disc_df = pd.read_parquet(fc_disc_p if fc_disc_p.is_file() else fc_full_p).set_index("feature_id")
+                hold_df = pd.read_parquet(fc_hold_p).set_index("feature_id") if fc_hold_p.is_file() else None
+                nwk_p = state_dir / "phylo_tree.nwk"
+                nwk_str = nwk_p.read_text(encoding="utf-8").strip() if nwk_p.is_file() else None
+                cols_use = [c for c in keep_samps if c in disc_df.columns]
+                div_d = compute_diversity_suite(disc_df[cols_use], nwk_str)
+                div_h = (
+                    compute_diversity_suite(hold_df.reindex(columns=cols_use, fill_value=0), nwk_str)
+                    if (hold_df is not None and hold_df.reindex(columns=cols_use, fill_value=0).to_numpy(dtype=float).sum() > 0)
+                    else None
+                )
+                rows_div = []
+                for metric_name, b_df in div_d["beta"].items():
+                    pm_d = permanova_test(b_df, meta_sub.loc[cols_use, "_binary_grp"], n_perm=int(n_perm))
+                    if div_h is not None and metric_name in div_h["beta"]:
+                        pm_h = permanova_test(div_h["beta"][metric_name], meta_sub.loc[cols_use, "_binary_grp"], n_perm=max(49, int(n_perm) // 2))
+                    else:
+                        pm_h = {"r2": 0.0, "pvalue": 1.0}
+                    rows_div.append(
+                        {
+                            "metric": metric_name,
+                            "pseudo_f": pm_d["pseudo_f"],
+                            "r2": pm_d["r2"],
+                            "pvalue": pm_d["pvalue"],
+                            "holdout_r2": pm_h["r2"],
+                            "holdout_pvalue": pm_h["pvalue"],
+                            "n_samples": pm_d["n_samples"],
+                        }
+                    )
+                table_df = pd.DataFrame(rows_div)
+                r0 = table_df.iloc[0]
+                qid = f"q{(ledger._query_index + 1):04d}"
+                spec = f"PERMANOVA({chosen_col}:{vals_a[0]}_vs_{vals_b[0]})"
+                qv = ledger.evaluate_query(
+                    qid, actor, spec, float(r0["r2"]), float(r0["pvalue"]), float(r0["holdout_r2"]), float(r0["holdout_pvalue"]), store=store
+                )
+                headline_m = f"R2 = {float(r0['r2']):.3f}"
+                headline_d = f"Bray-Curtis PERMANOVA F = {float(r0['pseudo_f']):.2f} (p = {float(r0['pvalue']):.3g})"
+            else:
+                if not (fc_disc_p.is_file() or fc_full_p.is_file()):
+                    raise ValueError("Saved MetaLoop state is missing feature_counts.parquet")
+                disc_df = pd.read_parquet(fc_disc_p if fc_disc_p.is_file() else fc_full_p).set_index("feature_id")
+                hold_df = pd.read_parquet(fc_hold_p).set_index("feature_id") if fc_hold_p.is_file() else pd.DataFrame()
+                cols_use = [c for c in keep_samps if c in disc_df.columns]
+                form_use = design_override if (design_override and design_override.strip()) else "_binary_grp"
+                ref_lvl = f"_binary_grp,{vals_b[0]}" if form_use == "_binary_grp" else f"{chosen_col},{vals_b[0]}"
+                d_all, _ = run_maaslin3_models(disc_df[cols_use], meta_sub.loc[cols_use], formula=form_use, reference_levels=ref_lvl, max_qval=1.0)
+                hold_cols_mat = hold_df.reindex(index=disc_df.index, columns=cols_use, fill_value=0) if not hold_df.empty else pd.DataFrame()
+                has_hold_signal = (not hold_cols_mat.empty) and (hold_cols_mat.to_numpy(dtype=float).sum() > 0)
+                h_all, _ = (
+                    run_maaslin3_models(hold_cols_mat, meta_sub.loc[cols_use], formula=form_use, reference_levels=ref_lvl, max_qval=1.0)
+                    if has_hold_signal
+                    else (pd.DataFrame(), pd.DataFrame())
+                )
+                if d_all.empty:
+                    a_cols = [c for c in cols_use if meta_sub.loc[c, "_binary_grp"] == vals_a[0]]
+                    b_cols = [c for c in cols_use if meta_sub.loc[c, "_binary_grp"] == vals_b[0]]
+
+                    def _mannwhitney_table(mat_in: pd.DataFrame) -> pd.DataFrame:
+                        rows_mw = []
+                        for fid in mat_in.index:
+                            va = mat_in.loc[fid, a_cols].to_numpy(dtype=float)
+                            vb = mat_in.loc[fid, b_cols].to_numpy(dtype=float)
+                            if float(va.sum() + vb.sum()) <= 0.0:
+                                continue
+                            ma = float(va.mean()) if len(va) >= 1 else 0.0
+                            mb = float(vb.mean()) if len(vb) >= 1 else 0.0
+                            lfc = float(np.log2((ma + 0.5) / (mb + 0.5)))
+                            _, pv = _sp_stats.mannwhitneyu(va, vb, alternative="two-sided") if (len(va) >= 1 and len(vb) >= 1) else (0.0, 1.0)
+                            rows_mw.append(
+                                {
+                                    "feature": str(fid),
+                                    "metadata": chosen_col,
+                                    "value": vals_a[0],
+                                    "model": "abundance",
+                                    "coef": round(lfc, 5),
+                                    "pval_individual": float(pv),
+                                    "qval_individual": float(pv),
+                                }
+                            )
+                        if not rows_mw:
+                            return pd.DataFrame()
+                        return pd.DataFrame(rows_mw).sort_values("pval_individual").reset_index(drop=True)
+
+                    d_all = _mannwhitney_table(disc_df[cols_use])
+                    h_all = _mannwhitney_table(hold_cols_mat) if has_hold_signal else pd.DataFrame()
+
+                if d_all.empty:
+                    table_df = pd.DataFrame(columns=["feature", "metadata", "value", "model", "coef", "pval_individual", "qval_individual"])
+                    f_name, m_kind, d_est, d_p, h_est, h_p = "none", "abundance", 0.0, 1.0, 0.0, 1.0
+                else:
+                    table_df = d_all
+                    if hypothesis:
+                        hit_r = table_df[table_df["feature"].astype(str) == hypothesis.strip()]
+                        top_r = hit_r.iloc[0] if not hit_r.empty else table_df.iloc[0]
+                    else:
+                        top_r = table_df.iloc[0]
+                    f_name = str(top_r["feature"])
+                    m_kind = str(top_r.get("model", "abundance"))
+                    h_match = (
+                        h_all[(h_all["feature"].astype(str) == f_name) & (h_all.get("model", "abundance") == m_kind)]
+                        if not h_all.empty
+                        else pd.DataFrame()
+                    )
+                    d_est = float(top_r["coef"])
+                    d_p = float(top_r["pval_individual"])
+                    if not h_match.empty and np.isfinite(float(h_match.iloc[0]["pval_individual"])):
+                        h_est = float(h_match.iloc[0]["coef"])
+                        h_p = float(h_match.iloc[0]["pval_individual"])
+                    else:
+                        h_est = 0.0
+                        h_p = 1.0
+
+                qid = f"q{(ledger._query_index + 1):04d}"
+                spec = f"meta_assoc({chosen_col}:{vals_a[0]}_vs_{vals_b[0]}:{f_name})"
+                qv = ledger.evaluate_query(qid, actor, spec, d_est, d_p, h_est, h_p, store=store)
+                headline_m = f"coef = {d_est:+.3f}"
+                headline_d = f"Top feature {f_name[:28]} ({m_kind}, p = {d_p:.3g})"
+
+            Path(out_table).parent.mkdir(parents=True, exist_ok=True)
+            table_df.to_csv(out_table, sep="\t", index=False, float_format="%.6g")
+            wall_s = round(time.time() - t0, 3)
+            out_doc = {
+                "tool": "focaloop",
+                "command": "query",
+                "engine": "metaloop",
+                "mode": eff_qmode,
+                "contrast": {"field": chosen_col, "a": vals_a, "b": vals_b},
+                "new_bytes": 0,
+                "network_sockets_blocked": True,
+                "wall_seconds": wall_s,
+                "verdict": qv.__dict__,
+                "wealth_after": qv.alpha_wealth_after,
+                "alpha_spent": qv.alpha_allocated,
+                "headline_metric": headline_m,
+                "headline_detail": headline_d,
+            }
+            write_json(out_verdict, out_doc)
+            if out_report:
+                render_query_report(
+                    out_report,
+                    engine="MetaLoop",
+                    contrast_str=f"{chosen_col}: {','.join(vals_a)} vs {','.join(vals_b)}",
+                    verdict=out_doc,
+                    table_df=table_df,
+                )
         else:
             raise ValueError(f"Unsupported engine {engine!r} in warm query")
     finally:
@@ -2729,10 +3000,13 @@ def run_warm_engine_query(
 
 
 def prebuild_all_native_libs() -> dict[str, str]:
-    """Compile and verify all C99/OpenMP binaries and shared libraries across all Focaloop engines."""
+    """Compile and verify all 22 C99/OpenMP binaries and shared libraries across all 6 Focaloop engines."""
     from ._native_cache import verify_safe_artifact
+    from .assemblyloop.native import ensure_asm_native_bins
+    from .chromatinloop.native import ensure_chromatinloop_bins
     from .malariavar.logan_var import ensure_var_logan_bins
     from .malariavar.native._loader import ensure_shared_lib
+    from .metaloop.native import compile_meta_core_lib, compile_meta_depth_stream_bin
     from .runners_expression import prebuild_expressionloop_native_libs
     from .runners_geneloop import prebuild_geneloop_native_libs
 
@@ -2755,4 +3029,20 @@ def prebuild_all_native_libs() -> dict[str, str]:
     built["malariavar_prep_unitigs_filt_adapt"] = str(v_prep)
     built["malariavar_logan_var_pileup"] = str(v_pile)
     built.update(prebuild_geneloop_native_libs())
+
+    for k, p in ensure_asm_native_bins().items():
+        verify_safe_artifact(p, require_exec=True)
+        built[f"assemblyloop_{k}"] = str(p)
+
+    chrom_bin, hic_bin = ensure_chromatinloop_bins()
+    verify_safe_artifact(chrom_bin, require_exec=True)
+    verify_safe_artifact(hic_bin, require_exec=True)
+    built["chromatinloop_chrom_core"] = str(chrom_bin)
+
+    meta_lib = compile_meta_core_lib()
+    meta_bin = compile_meta_depth_stream_bin()
+    verify_safe_artifact(meta_lib)
+    verify_safe_artifact(meta_bin, require_exec=True)
+    built["metaloop_libmeta_core"] = str(meta_lib)
+    built["metaloop_meta_depth_stream"] = str(meta_bin)
     return built

@@ -1,0 +1,1667 @@
+"""Unified 1D (ATAC/ChIP/CUT&RUN) + 3D (Hi-C) ChromatinLoop runner for CLI and Galaxy."""
+
+from __future__ import annotations
+
+from contextlib import ExitStack
+import csv
+import gzip
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from typing import Any, Sequence
+import zlib
+
+import numpy as np
+import pandas as pd
+
+from ..archive import pack_state
+from ..cvmfs_annot import read_fasta_contig_lengths, resolve_cvmfs_annotation
+from ..engine import STATE_META, write_json
+from ..hooks import HypothesisLedger
+from ..ncbi_ref import fetch_ncbi_assembly
+from ..state import FocaloopStateStore
+from .diff_peaks import fit_differential_peaks, parse_chrom_contrast
+from .hic3d import _IncrementalFastqCursor, detect_hic_junction_chemistry, run_hic_3d_pipeline
+from .io_formats import (
+    annotate_peaks_nearest_tss,
+    average_bigwig_replicates,
+    extract_tss_bed_from_annotation,
+    iter_fastq_records,
+    load_tss_lookup,
+    open_text_auto,
+    sniff_compression_and_kind,
+    write_balanced_cool_and_mcool,
+    write_bigwig,
+)
+from .native import ensure_chromatinloop_bins
+from .report_html import render_chromatinloop_report
+
+_INSDC_RE = re.compile(r"^[SED]RR\d+$", re.IGNORECASE)
+
+
+def prebuild_chromatinloop_native_bins() -> dict[str, str]:
+    c_bin, h_bin = ensure_chromatinloop_bins()
+    return {"chromatinloop_chrom_core": str(c_bin), "chromatinloop_asm_hic_core": str(h_bin)}
+
+
+def _sanitize_id(raw: str, default: str = "sample") -> str:
+    """Sanitize sample or dataset identifier so it never contains path traversal (`..`, `/`) or leading `-` flags."""
+    base = Path(str(raw).strip().replace("\\", "/")).name
+    clean = re.sub(r"(_R?[12]|_[12]|_forward|_reverse)(\.(fastqsanger|fastq|fq|bam)(\.gz|\.bz2|\.zst)?)*$", "", base)
+    clean = re.sub(r"\.(fastqsanger|fastq|fq|bam|pairs|bigwig|bw|gz|bz2|zst)$", "", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"[^A-Za-z0-9_.-]+", "_", clean)
+    clean = re.sub(r"\.{2,}", "_", clean)
+    clean = clean.lstrip(".-_").rstrip("._")
+    return clean or default
+
+
+def _sanitize_label(raw: str, default: str = "group") -> str:
+    """Sanitize condition/group label so it is safe for paths, CLI arguments, and statistical formulas."""
+    clean = str(raw or "").strip().replace("\\", "_").replace("/", "_")
+    clean = re.sub(r"[^A-Za-z0-9_.-]+", "_", clean)
+    clean = re.sub(r"\.{2,}", "_", clean)
+    clean = clean.lstrip(".-_").rstrip("._")
+    return clean or default
+
+
+def _stage_uncompressed_fasta(src_fa: Path, dst_fa: Path, prefix: str = "") -> list[tuple[str, int]]:
+    """Decompress FASTA if gzipped, optionally prefix contig names (`spike__`), and return `[(name, length)]`."""
+    dst_fa.parent.mkdir(parents=True, exist_ok=True)
+    comp, _ = sniff_compression_and_kind(src_fa)
+    if comp == "none" and not prefix:
+        if not dst_fa.exists():
+            os.symlink(src_fa.resolve(), dst_fa)
+        lengths = read_fasta_contig_lengths(dst_fa)
+        return list(lengths.items())
+
+    chroms: list[tuple[str, int]] = []
+    cur_name: str | None = None
+    cur_len = 0
+    with open_text_auto(src_fa) as fi, open(dst_fa, "w", encoding="utf-8") as fo:
+        for ln in fi:
+            if not ln:
+                continue
+            if ln.startswith(">"):
+                if cur_name is not None:
+                    chroms.append((cur_name, cur_len))
+                raw_id = ln[1:].strip().split()[0]
+                cur_name = f"{prefix}{raw_id}"
+                cur_len = 0
+                fo.write(f">{cur_name}\n")
+            else:
+                seq = ln.strip()
+                cur_len += len(seq)
+                fo.write(seq + "\n")
+    if cur_name is not None:
+        chroms.append((cur_name, cur_len))
+    return chroms
+
+
+def _select_1d_aligner(requested: str = "auto") -> str:
+    if requested and requested != "auto":
+        if shutil.which(requested):
+            return requested
+        raise RuntimeError(f"Requested short-read aligner {requested!r} was not found in PATH")
+    for cand in ("bowtie2", "bwa-mem2", "strobealign", "minimap2"):
+        if shutil.which(cand):
+            return cand
+    raise RuntimeError("No short-read aligner (bowtie2/bwa-mem2/strobealign/minimap2) found in PATH")
+
+
+def _fetch_remote_or_sra_sample(
+    src_token: str,
+    mate2_token: str,
+    sample_id: str,
+    cache_dir: Path,
+    max_byte_fraction: float,
+    threads: int,
+) -> tuple[list[Path], str]:
+    """Stream partial HTTP Range gzip prefix (or SRA spot prefix) with strict HTML/gzip/FASTQ validation."""
+    from ..galaxy_runners import _head_content_length, _ipv4_session
+    from ..panexpr.manifest import fetch_ena_filereport
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    safe_sid = _sanitize_id(sample_id)
+    urls: list[str] = []
+    sizes: list[int] = []
+
+    tok = src_token.strip()
+    if _INSDC_RE.match(tok):
+        acc = tok.upper()
+        try:
+            tsv = fetch_ena_filereport(acc, timeout=35.0)
+            rows = list(csv.DictReader(io.StringIO(tsv), delimiter="\t"))
+            if rows and rows[0].get("fastq_ftp"):
+                raw_u = [u for u in rows[0]["fastq_ftp"].split("\x3b") if u]
+                raw_b = [int(x) for x in (rows[0].get("fastq_bytes") or "").split("\x3b") if x.isdigit()]
+                paired_i = [i for i, u in enumerate(raw_u) if u.endswith("_1.fastq.gz") or u.endswith("_2.fastq.gz")]
+                pick = paired_i if len(paired_i) == 2 else ([0, 1] if len(raw_u) == 2 else [0])
+                for i in pick:
+                    u = raw_u[i]
+                    if not u.startswith("http"):
+                        u = "https://" + u.lstrip("/")
+                    urls.append(u)
+                    sizes.append(raw_b[i] if i < len(raw_b) else 0)
+        except Exception:
+            urls = []
+
+        if not urls:
+            fqd = shutil.which("fastq-dump")
+            if fqd:
+                max_spots = int(max(50_000, round(2_500_000 * min(1.0, max_byte_fraction))))
+                out_d = cache_dir / f"sra_{safe_sid}"
+                out_d.mkdir(parents=True, exist_ok=True)
+                subprocess.run(
+                    [fqd, "--split-3", "-X", str(max_spots), "-O", str(out_d), acc],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                r1p = out_d / f"{acc}_1.fastq"
+                r2p = out_d / f"{acc}_2.fastq"
+                sep = out_d / f"{acc}.fastq"
+                if r1p.is_file() and r2p.is_file():
+                    return [r1p, r2p], "PE"
+                if sep.is_file():
+                    return [sep], "SE"
+            raise RuntimeError(f"Could not resolve ENA FASTQ URLs or fastq-dump stream for {acc}")
+    elif tok.startswith(("http://", "https://", "ftp://")):
+        for u in [tok] + ([mate2_token.strip()] if mate2_token.strip() else []):
+            if u.startswith("ftp://"):
+                u = "https://" + u[6:]
+            urls.append(u)
+            sizes.append(0)
+    else:
+        raise ValueError(f"Sample {sample_id!r}: unrecognized remote source {src_token!r}")
+
+    sess = _ipv4_session()
+    staged_fq: list[Path] = []
+    for mate_i, u in enumerate(urls[:2], 1):
+        tot_sz = sizes[mate_i - 1] if (mate_i - 1 < len(sizes) and sizes[mate_i - 1] > 0) else _head_content_length(u, timeout=30.0)
+        want_bytes = int(max(524_288, min(tot_sz, round(tot_sz * min(1.0, max_byte_fraction)))))
+        headers = {"Range": f"bytes=0-{want_bytes - 1}"} if want_bytes < tot_sz else {}
+        gz_part = cache_dir / f"{safe_sid}_R{mate_i}.part.gz"
+        content_type = ""
+        with sess.get(u, headers=headers, stream=True, timeout=60.0) as resp:
+            resp.raise_for_status()
+            content_type = (resp.headers.get("Content-Type") or "").lower()
+            with open(gz_part, "wb") as fo:
+                for chunk in resp.iter_content(chunk_size=1 << 18):
+                    if chunk:
+                        fo.write(chunk)
+
+        if not gz_part.is_file() or gz_part.stat().st_size == 0:
+            gz_part.unlink(missing_ok=True)
+            raise RuntimeError(f"Remote stream {u} returned an empty 0-byte response")
+
+        with open(gz_part, "rb") as fh_head:
+            head_bytes = fh_head.read(256)
+        head_trim = head_bytes.lstrip()
+        if "text/html" in content_type or head_trim.lower().startswith((b"<!doctype", b"<html", b"<?xml")):
+            gz_part.unlink(missing_ok=True)
+            raise RuntimeError(f"Remote stream {u} returned HTML/XML error or redirect page instead of FASTQ")
+
+        clean_fq = cache_dir / f"{safe_sid}_R{mate_i}.fastq"
+        raw_buf = bytearray()
+        if head_bytes.startswith(b"\x1f\x8b"):
+            dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            with open(gz_part, "rb") as fi:
+                while True:
+                    blk = fi.read(1 << 18)
+                    if not blk:
+                        break
+                    try:
+                        raw_buf.extend(dobj.decompress(blk))
+                        while dobj.unused_data:
+                            rem = dobj.unused_data
+                            dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                            raw_buf.extend(dobj.decompress(rem))
+                    except zlib.error as exc:
+                        if len(raw_buf) == 0:
+                            gz_part.unlink(missing_ok=True)
+                            raise RuntimeError(f"Corrupt gzip stream from {u}: {exc}") from exc
+                        break
+        elif head_trim.startswith(b"@"):
+            raw_buf.extend(gz_part.read_bytes())
+        else:
+            gz_part.unlink(missing_ok=True)
+            raise RuntimeError(f"Remote stream {u} is neither gzip-compressed nor valid FASTQ")
+
+        gz_part.unlink(missing_ok=True)
+        lines = raw_buf.decode("ascii", errors="replace").splitlines()
+        n_quads = len(lines) // 4
+        n_valid_recs = 0
+        with open(clean_fq, "w", encoding="utf-8") as fo:
+            for q_i in range(n_quads):
+                h, s, pl, qv = lines[4 * q_i : 4 * q_i + 4]
+                if h.startswith("@") and pl.startswith("+") and len(s) == len(qv) and len(s) > 0:
+                    fo.write(f"{h}\n{s}\n+\n{qv}\n")
+                    n_valid_recs += 1
+        if n_valid_recs == 0:
+            clean_fq.unlink(missing_ok=True)
+            raise RuntimeError(f"Decoded zero complete FASTQ records from {u}")
+        staged_fq.append(clean_fq)
+
+    if len(staged_fq) == 2:
+        n1 = sum(1 for _ in open(staged_fq[0], "rb")) // 4
+        n2 = sum(1 for _ in open(staged_fq[1], "rb")) // 4
+        n_common = min(n1, n2)
+        if n_common == 0:
+            raise RuntimeError(f"Zero paired FASTQ records synchronized for {sample_id}")
+        for p, ni in ((staged_fq[0], n1), (staged_fq[1], n2)):
+            if ni > n_common:
+                tmp_p = p.with_suffix(".sync.fq")
+                with open(p, "r", encoding="utf-8") as fi, open(tmp_p, "w", encoding="utf-8") as fo:
+                    for _ in range(n_common * 4):
+                        fo.write(fi.readline())
+                os.replace(tmp_p, p)
+        return staged_fq, "PE"
+    return staged_fq, "SE"
+
+
+def _emit_1d_placeholder_3d_outputs(
+    chroms: list[tuple[str, int]],
+    out_cool: str | Path | None,
+    out_mcool: str | Path | None,
+    out_pairs: str | Path | None,
+    bin_size: int,
+    assembly_label: str,
+) -> None:
+    """Emit spec-valid empty 3D files when `--assay auto` resolves to a 1D assay under unified Galaxy outputs."""
+    if out_cool or out_mcool:
+        eff_cool = Path(out_cool) if out_cool else Path(tempfile.mktemp(suffix=".cool"))
+        try:
+            write_balanced_cool_and_mcool(
+                None,
+                chroms or [("chr1", 1000)],
+                eff_cool,
+                out_mcool,
+                base_bin_size=max(1000, int(bin_size)),
+                assembly=assembly_label or "genome",
+            )
+        finally:
+            if not out_cool and eff_cool.is_file():
+                eff_cool.unlink(missing_ok=True)
+    if out_pairs:
+        p_out = Path(out_pairs)
+        p_out.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(p_out, "wt", encoding="utf-8") as fo:
+            fo.write("## pairs format v1.0.0\n#sorted: none\n#columns: readID chrom1 pos1 chrom2 pos2 strand1 strand2 pair_type mapq1 mapq2\n")
+
+
+def _detect_assay_wave0(
+    first_sample: dict[str, Any],
+    idx_prefix: Path,
+    bwa_idx_fa: Path,
+    ref_fa: Path,
+    aligner: str,
+    chrom_core_bin: Path,
+    work_dir: Path,
+    has_spikein: bool,
+) -> str:
+    """Auto-detect `hic | atac | cutandrun | chip` from pilot read physics."""
+    if first_sample["kind"] == "pairs":
+        return "hic"
+    if first_sample["kind"] == "bam":
+        return "atac"
+
+    files: list[Path] = first_sample["files"]
+    r1_seqs = [s for _, (_, s, _) in zip(range(5000), iter_fastq_records(files[0]))]
+    chem, _ = detect_hic_junction_chemistry(r1_seqs, "auto")
+    if len(files) == 2 and chem in ("hindiii", "arima_v2", "dpnii_mboi"):
+        p1 = work_dir / "w0_r1.fq"
+        p2 = work_dir / "w0_r2.fq"
+        with open(p1, "w", encoding="utf-8") as f1, open(p2, "w", encoding="utf-8") as f2:
+            for _, ((n1, s1, q1), (n2, s2, q2)) in zip(range(3000), zip(iter_fastq_records(files[0]), iter_fastq_records(files[1]))):
+                f1.write(f"@{n1}\n{s1}\n+\n{q1}\n")
+                f2.write(f"@{n2}\n{s2}\n+\n{q2}\n")
+        if aligner == "bowtie2":
+            cmd1 = ["bowtie2", "--very-sensitive", "-p", "2", "-x", str(idx_prefix), "-U", str(p1)]
+            cmd2 = ["bowtie2", "--very-sensitive", "-p", "2", "-x", str(idx_prefix), "-U", str(p2)]
+        elif aligner == "bwa-mem2":
+            cmd1 = ["bwa-mem2", "mem", "-t", "2", str(bwa_idx_fa), str(p1)]
+            cmd2 = ["bwa-mem2", "mem", "-t", "2", str(bwa_idx_fa), str(p2)]
+        elif aligner == "strobealign":
+            cmd1 = ["strobealign", "-t", "2", str(ref_fa), str(p1)]
+            cmd2 = ["strobealign", "-t", "2", str(ref_fa), str(p2)]
+        else:
+            cmd1 = ["minimap2", "-ax", "sr", "-t", "2", str(ref_fa), str(p1)]
+            cmd2 = ["minimap2", "-ax", "sr", "-t", "2", str(ref_fa), str(p2)]
+        with tempfile.TemporaryFile(dir=work_dir) as e1, tempfile.TemporaryFile(dir=work_dir) as e2:
+            s1_out = subprocess.run(cmd1, stdout=subprocess.PIPE, stderr=e1, text=True).stdout.splitlines()
+            s2_out = subprocess.run(cmd2, stdout=subprocess.PIPE, stderr=e2, text=True).stdout.splitlines()
+        p1.unlink(missing_ok=True)
+        p2.unlink(missing_ok=True)
+        m1: dict[str, tuple[str, int]] = {}
+        for ln in s1_out:
+            if not ln.startswith("@"):
+                f = ln.split("\t")
+                if len(f) >= 5 and not (int(f[1]) & 4) and int(f[4]) >= 10:
+                    m1[f[0].split("/")[0]] = (f[2], int(f[3]))
+        n_both = 0
+        n_long_or_trans = 0
+        for ln in s2_out:
+            if not ln.startswith("@"):
+                f = ln.split("\t")
+                if len(f) >= 5 and not (int(f[1]) & 4) and int(f[4]) >= 10:
+                    q = f[0].split("/")[0]
+                    if q in m1:
+                        n_both += 1
+                        c1, x1 = m1[q]
+                        if c1 != f[2] or abs(x1 - int(f[3])) > 10_000:
+                            n_long_or_trans += 1
+        if n_both >= 50 and (n_long_or_trans / n_both) >= 0.25:
+            return "hic"
+
+    if len(files) == 1:
+        return "chip"
+
+    if has_spikein:
+        return "cutandrun"
+
+    p1 = work_dir / "w0_pe1.fq"
+    p2 = work_dir / "w0_pe2.fq"
+    with open(p1, "w", encoding="utf-8") as f1, open(p2, "w", encoding="utf-8") as f2:
+        for _, ((n1, s1, q1), (n2, s2, q2)) in zip(range(8000), zip(iter_fastq_records(files[0]), iter_fastq_records(files[1]))):
+            f1.write(f"@{n1}\n{s1}\n+\n{q1}\n")
+            f2.write(f"@{n2}\n{s2}\n+\n{q2}\n")
+    st_json = work_dir / "w0_stats.json"
+    if aligner == "bowtie2":
+        aln_cmd = ["bowtie2", "--very-sensitive", "--dovetail", "-X", "1000", "-p", "2", "-x", str(idx_prefix), "-1", str(p1), "-2", str(p2)]
+    elif aligner == "bwa-mem2":
+        aln_cmd = ["bwa-mem2", "mem", "-t", "2", str(bwa_idx_fa), str(p1), str(p2)]
+    elif aligner == "strobealign":
+        aln_cmd = ["strobealign", "-t", "2", str(ref_fa), str(p1), str(p2)]
+    else:
+        aln_cmd = ["minimap2", "-ax", "sr", "-t", "2", str(ref_fa), str(p1), str(p2)]
+    with tempfile.TemporaryFile(dir=work_dir) as aln_err_fh:
+        p_a = subprocess.Popen(aln_cmd, stdout=subprocess.PIPE, stderr=aln_err_fh)
+        assert p_a.stdout is not None
+        subprocess.run([str(chrom_core_bin), "stream", "--assay", "atac", "--skip-peaks", "--out-stats", str(st_json)], stdin=p_a.stdout, check=True)
+        p_a.stdout.close()
+        p_a.wait()
+    p1.unlink(missing_ok=True)
+    p2.unlink(missing_ok=True)
+    st = json.loads(st_json.read_text(encoding="utf-8"))
+    nfr = float(st.get("nfr_fraction", 0.0))
+    mono = float(st.get("mononucleosome_fraction", 0.0))
+    if nfr >= 0.20 and mono >= 0.08:
+        return "atac"
+    if nfr >= 0.45 and mono < 0.08:
+        return "cutandrun"
+    return "chip"
+
+
+def _jaccard_peaks(bed_a: Path, bed_b: Path) -> float:
+    def _load(bp: Path) -> dict[str, list[tuple[int, int]]]:
+        d: dict[str, list[tuple[int, int]]] = {}
+        if not bp.is_file():
+            return d
+        with open(bp, "r", encoding="utf-8") as fh:
+            for ln in fh:
+                if ln.strip() and not ln.startswith("#"):
+                    p = ln.split("\t")
+                    if len(p) >= 3:
+                        d.setdefault(p[0], []).append((int(p[1]), int(p[2])))
+        return d
+
+    da, db = _load(bed_a), _load(bed_b)
+    na = sum(len(v) for v in da.values())
+    nb = sum(len(v) for v in db.values())
+    if na == 0 and nb == 0:
+        return 1.0
+    if na == 0 or nb == 0:
+        return 0.0
+    inter = 0
+    for ch, iva in da.items():
+        ivb = db.get(ch)
+        if not ivb:
+            continue
+        ivb_sorted = sorted(ivb, key=lambda x: (x[0], x[1]))
+        sb = np.array([x[0] for x in ivb_sorted], dtype=np.int64)
+        max_eb = np.maximum.accumulate(np.array([x[1] for x in ivb_sorted], dtype=np.int64))
+        eb = np.array([x[1] for x in ivb_sorted], dtype=np.int64)
+        for s0, e0 in iva:
+            idx = int(np.searchsorted(max_eb, s0, side="right"))
+            while idx < sb.size and int(sb[idx]) < e0:
+                if int(eb[idx]) > s0:
+                    inter += 1
+                    break
+                idx += 1
+    denom = max(1, na + nb - inter)
+    return min(1.0, float(inter) / float(denom))
+
+
+def run_chromatinloop_galaxy(
+    *,
+    assay: str = "auto",
+    ref_fasta: str | Path | None = None,
+    ref_dbkey: str = "",
+    ref_name: str = "",
+    ref_value: str = "",
+    ncbi_accession: str | None = None,
+    ref_gtf: str | Path | None = None,
+    auto_ref_gtf: bool = False,
+    spikein_fasta: str | Path | None = None,
+    spikein_ncbi_accession: str | None = None,
+    blacklist_bed: str | Path | None = None,
+    manifest_path: str | Path | None = None,
+    disallow_local_manifest_paths: bool = False,
+    # Group A (Treatment / Primary collection)
+    reads: Sequence[str] | None = None,
+    reads_r1: Sequence[str] | None = None,
+    reads_r2: Sequence[str] | None = None,
+    read_ids: Sequence[str] | None = None,
+    single_read_ids: Sequence[str] | None = None,
+    group_a_label: str = "treated",
+    # Optional Group B (Zero-manifest 2-condition comparison collection)
+    group_b_reads: Sequence[str] | None = None,
+    group_b_r1: Sequence[str] | None = None,
+    group_b_r2: Sequence[str] | None = None,
+    group_b_ids: Sequence[str] | None = None,
+    group_b_label: str = "control",
+    # Optional Input / IgG background control collection (for ChIP / CUT&RUN Poisson lambda)
+    control_reads: Sequence[str] | None = None,
+    control_r1: Sequence[str] | None = None,
+    control_r2: Sequence[str] | None = None,
+    control_ids: Sequence[str] | None = None,
+    # Pre-aligned BAMs, precomputed Hi-C pairs, input BED intervals, or replicate BigWigs
+    bams: Sequence[str] | None = None,
+    bam_ids: Sequence[str] | None = None,
+    input_peaks: Sequence[str] | None = None,
+    bigwigs: Sequence[str] | None = None,
+    bigwig_ids: Sequence[str] | None = None,
+    bigwig_bin_size: int = 50,
+    pairs_files: Sequence[str] | None = None,
+    # Statistical & peak calling options
+    contrast: str = "",
+    design: str = "~condition",
+    min_mapq: int = 30,
+    qval: float = 0.05,
+    broad_domains: bool = False,
+    effective_genome_size: float = 0.0,
+    extsize: int = 200,
+    tn5_window: int = 200,
+    cutandrun_class: str = "all",
+    min_rep_overlap: int = 0,
+    normalization: str = "auto",
+    # 3D Hi-C options
+    hic_preset: str = "auto",
+    hic_bin_size: int = 100_000,
+    hic_cis_only: bool = False,
+    capture_bed: str | Path | None = None,
+    # Adaptive budget & execution
+    max_byte_fraction: float = 1.0,
+    delta_lfc_stop: float = 0.05,
+    aligner: str = "auto",
+    threads: int = 4,
+    # Outputs
+    state_dir: str | Path = "chromatinloop_state",
+    state_archive: str | Path | None = None,
+    out_peaks: str | Path | None = None,
+    out_counts: str | Path | None = None,
+    out_de: str | Path | None = None,
+    out_bigwigs_dir: str | Path | None = None,
+    out_cool: str | Path | None = None,
+    out_mcool: str | Path | None = None,
+    out_pairs: str | Path | None = None,
+    out_pretext: str | Path | None = None,
+    out_report: str | Path = "chromatinloop_report.html",
+) -> dict[str, Any]:
+    """Execute unified 1D (`atac | chip | cutandrun`) or 3D (`hic`) ChromatinLoop pipeline."""
+    t_start = time.time()
+    chrom_core_bin, _ = ensure_chromatinloop_bins()
+    state_root = Path(state_dir).resolve()
+    state_root.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix="focaloop_chrom_"))
+
+    def _log(msg: str) -> None:
+        print(f"[focaloop-chromatinloop] {msg}", flush=True)
+
+    try:
+        refs_dir = work_dir / "refs"
+        refs_dir.mkdir(parents=True, exist_ok=True)
+        resolved_gtf: Path | None = Path(ref_gtf).resolve() if (ref_gtf and Path(ref_gtf).is_file()) else None
+
+        # 0. Replicate BigWig averaging fast-path (checked before ref_fasta so Galaxy cached genome defaults never shadow it)
+        if bigwigs:
+            bw_paths = [Path(b).resolve() for b in bigwigs]
+            raw_bw_names = list(bigwig_ids) if (bigwig_ids and len(bigwig_ids) == len(bw_paths)) else [p.stem for p in bw_paths]
+            bw_names = [_sanitize_id(nm, default=f"bw_{i}") for i, nm in enumerate(raw_bw_names, 1)]
+            bw_dir = Path(out_bigwigs_dir) if out_bigwigs_dir else (state_root / "bigwigs")
+            emitted_bws, bw_chroms = average_bigwig_replicates(bw_paths, bw_names, bw_dir, bin_size=bigwig_bin_size, work_dir=work_dir)
+            for opt_p, hdr_txt in (
+                (out_peaks, ""),
+                (out_counts, "group\toutput_bigwig\n" + "".join(f"{g}\t{p.name}\n" for g, p in emitted_bws.items())),
+                (out_de, "group\toutput_bigwig\n" + "".join(f"{g}\t{p.name}\n" for g, p in emitted_bws.items())),
+            ):
+                if opt_p:
+                    Path(opt_p).parent.mkdir(parents=True, exist_ok=True)
+                    Path(opt_p).write_text(hdr_txt, encoding="utf-8")
+            _emit_1d_placeholder_3d_outputs(bw_chroms, out_cool, out_mcool, out_pairs, hic_bin_size, "bigwig_average")
+            sum_bw = {
+                "assay": "atac",
+                "aligner": "bigwig_average",
+                "normalization": "replicate_mean",
+                "diff_method": "None",
+                "broad_domains": False,
+                "qval": qval,
+                "waves": 1,
+                "stop_reason": "all_streams_exhausted",
+                "wall_seconds": round(time.time() - t_start, 2),
+                "n_samples": len(bw_paths),
+                "n_groups_averaged": len(emitted_bws),
+                "averaged_groups": sorted(emitted_bws.keys()),
+                "n_consensus_peaks": 0,
+                "n_dar_fdr05": 0,
+                "mean_frip": 0.0,
+                "mean_tss_enrichment": 0.0,
+                "telemetry": [],
+            }
+            first_grp = next(iter(emitted_bws), "averaged")
+            render_chromatinloop_report(
+                out_report,
+                assay="atac",
+                summary=sum_bw,
+                sample_rows=[{"sample_id": nm, "condition": first_grp} for nm in bw_names],
+            )
+            state_meta = {"engine": "chromatinloop", "version": "0.5.0", "blueprint_id": "chromatinloop", "assay": "atac", "summary": sum_bw, "samples": []}
+            write_json(state_root / STATE_META, state_meta)
+            if state_archive:
+                pack_state(state_root, state_archive)
+            return state_meta
+
+        # 1. Resolve Primary Reference FASTA + Optional Annotation + Optional Spike-in FASTA
+        if ncbi_accession and str(ncbi_accession).strip():
+            fetched = fetch_ncbi_assembly(str(ncbi_accession).strip(), refs_dir / "ncbi_primary", need_annotation=(resolved_gtf is None))
+            raw_ref_fa = Path(fetched["fasta"])
+            if resolved_gtf is None and fetched.get("gff"):
+                resolved_gtf = Path(fetched["gff"])
+            asm_label = str(ncbi_accession).strip()
+            primary_fa = refs_dir / "primary.fa"
+            primary_chroms = _stage_uncompressed_fasta(raw_ref_fa, primary_fa)
+        elif ref_fasta and Path(ref_fasta).is_file():
+            raw_ref_fa = Path(ref_fasta).resolve()
+            asm_label = ref_dbkey or ref_value or raw_ref_fa.stem
+            if auto_ref_gtf and resolved_gtf is None:
+                try:
+                    cvmfs_res = resolve_cvmfs_annotation(
+                        raw_ref_fa, refs_dir / "cvmfs_gtf", dbkey=ref_dbkey, display_name=ref_name, value=ref_value, log=_log
+                    )
+                    resolved_gtf = Path(cvmfs_res["gtf_path"])
+                except Exception as exc:
+                    _log(f"Optional RefSeq annotation auto-fetch skipped ({exc})")
+            primary_fa = refs_dir / "primary.fa"
+            primary_chroms = _stage_uncompressed_fasta(raw_ref_fa, primary_fa)
+        elif bams:
+            hdr_txt = subprocess.run(["samtools", "view", "-H", str(bams[0])], check=True, capture_output=True, text=True).stdout
+            primary_chroms = []
+            for ln in hdr_txt.splitlines():
+                if ln.startswith("@SQ\t"):
+                    sn, slen = "", 0
+                    for fld in ln.split("\t")[1:]:
+                        if fld.startswith("SN:"):
+                            sn = fld[3:]
+                        elif fld.startswith("LN:") and fld[3:].isdigit():
+                            slen = int(fld[3:])
+                    if sn and slen > 0:
+                        primary_chroms.append((sn, slen))
+            primary_fa = refs_dir / "primary.fa"
+            primary_fa.write_text("", encoding="utf-8")
+            asm_label = ref_dbkey or "bam_header"
+        else:
+            raise ValueError("Provide --ref-fasta or --ncbi-accession for ChromatinLoop")
+
+        if not primary_chroms:
+            raise ValueError("Reference genome contains zero sequences")
+
+        has_spike = False
+        combined_fa = primary_fa
+        if (spikein_ncbi_accession and str(spikein_ncbi_accession).strip()) or (spikein_fasta and Path(spikein_fasta).is_file()):
+            has_spike = True
+            if spikein_ncbi_accession and str(spikein_ncbi_accession).strip():
+                sp_fetch = fetch_ncbi_assembly(str(spikein_ncbi_accession).strip(), refs_dir / "ncbi_spike", need_annotation=False)
+                raw_sp_fa = Path(sp_fetch["fasta"])
+            else:
+                assert spikein_fasta is not None
+                raw_sp_fa = Path(spikein_fasta).resolve()
+            spike_staged = refs_dir / "spikein_prefixed.fa"
+            _stage_uncompressed_fasta(raw_sp_fa, spike_staged, prefix="spike__")
+            combined_fa = refs_dir / "combined_primary_and_spike.fa"
+            with open(combined_fa, "wb") as fo:
+                for src_p in (primary_fa, spike_staged):
+                    with open(src_p, "rb") as fi:
+                        shutil.copyfileobj(fi, fo)
+
+        # 2. Resolve Samples (Dual UX: Zero-Manifest Collections OR Multi-Factor Manifest TSV / SRA)
+        treat_samples: list[dict[str, Any]] = []
+        bg_controls: dict[str, dict[str, Any]] = {}
+        safe_grp_a = _sanitize_label(group_a_label, default="treated")
+        safe_grp_b = _sanitize_label(group_b_label, default="control")
+
+        def _append_collection_group(
+            se_list: Sequence[str] | None,
+            r1_list: Sequence[str] | None,
+            r2_list: Sequence[str] | None,
+            ids_list: Sequence[str] | None,
+            cond_label: str,
+            is_bg: bool = False,
+        ) -> None:
+            safe_cond = _sanitize_label(cond_label, default="group")
+            if r1_list and r2_list:
+                if len(r1_list) != len(r2_list):
+                    raise ValueError(f"Mismatched R1 ({len(r1_list)}) and R2 ({len(r2_list)}) counts for {safe_cond}")
+                raw_ids = list(ids_list) if (ids_list and len(ids_list) == len(r1_list)) else [Path(p).name for p in r1_list]
+                for idx_s, (p1, p2, rid) in enumerate(zip(r1_list, r2_list, raw_ids), 1):
+                    sid = _sanitize_id(rid, default=f"{safe_cond}_{idx_s}")
+                    _, k1 = sniff_compression_and_kind(p1)
+                    rec = {
+                        "sample_id": sid,
+                        "condition": safe_cond,
+                        "files": [Path(p1).resolve(), Path(p2).resolve()],
+                        "layout": "PE",
+                        "kind": "pairs" if k1 == "pairs" else "fastq",
+                        "input_control": "",
+                        "extra_covs": {},
+                    }
+                    if is_bg:
+                        bg_controls[sid] = rec
+                    else:
+                        treat_samples.append(rec)
+            elif se_list:
+                raw_ids = list(ids_list) if (ids_list and len(ids_list) == len(se_list)) else [Path(p).name for p in se_list]
+                for idx_s, (p1, rid) in enumerate(zip(se_list, raw_ids), 1):
+                    sid = _sanitize_id(rid, default=f"{safe_cond}_{idx_s}")
+                    _, k1 = sniff_compression_and_kind(p1)
+                    rec = {
+                        "sample_id": sid,
+                        "condition": safe_cond,
+                        "files": [Path(p1).resolve()],
+                        "layout": "SE",
+                        "kind": k1 if k1 in ("bam", "pairs") else "fastq",
+                        "input_control": "",
+                        "extra_covs": {},
+                    }
+                    if is_bg:
+                        bg_controls[sid] = rec
+                    else:
+                        treat_samples.append(rec)
+
+        if manifest_path and Path(manifest_path).is_file():
+            from ..galaxy_runners import _pick_col, _read_manifest_table
+
+            rows = _read_manifest_table(manifest_path)
+            hist_map: dict[str, list[Path]] = {}
+            if reads_r1 and reads_r2:
+                rids = list(read_ids) if (read_ids and len(read_ids) == len(reads_r1)) else [Path(p).stem for p in reads_r1]
+                for rid, p1, p2 in zip(rids, reads_r1, reads_r2):
+                    pair = [Path(p1).resolve(), Path(p2).resolve()]
+                    hist_map[rid] = pair
+                    hist_map[_sanitize_id(rid)] = pair
+            if reads:
+                se_ids_eff = single_read_ids if (single_read_ids and len(single_read_ids) == len(reads)) else read_ids
+                rids = list(se_ids_eff) if (se_ids_eff and len(se_ids_eff) == len(reads)) else [Path(p).name for p in reads]
+                for rid, p1 in zip(rids, reads):
+                    hist_map.setdefault(rid, []).append(Path(p1).resolve())
+                    hist_map.setdefault(_sanitize_id(rid), []).append(Path(p1).resolve())
+
+            for idx_r, row in enumerate(rows, 1):
+                raw_sid = _pick_col(row, ("sample_id", "sample", "Sample"), f"sample_{idx_r}")
+                sid = _sanitize_id(raw_sid, default=f"sample_{idx_r}")
+                raw_cond = _pick_col(row, ("condition", "group", "Condition"), safe_grp_a)
+                cond = _sanitize_label(raw_cond, default=safe_grp_a)
+                role = _pick_col(row, ("role", "sample_role"), "treatment").lower()
+                src = _pick_col(row, ("run_or_url", "run_accession", "accession", "fastq_1", "source", "bam"))
+                m2 = _pick_col(row, ("mate2_url", "fastq_2", "mate2"))
+                raw_in_ctrl = _pick_col(row, ("input_control", "control_id", "igg_control"), "")
+                in_ctrl = _sanitize_id(raw_in_ctrl, default="") if raw_in_ctrl.strip() else ""
+
+                local_hit = hist_map.get(raw_sid) or hist_map.get(sid) or (hist_map.get(src) if src else None)
+                if local_hit:
+                    f_list = local_hit[:2]
+                    _, fk = sniff_compression_and_kind(f_list[0])
+                    lay = "PE" if len(f_list) == 2 else "SE"
+                    kind = fk if fk in ("bam", "pairs") else "fastq"
+                elif disallow_local_manifest_paths:
+                    # Multi-tenant Galaxy security: never probe local filesystem paths (Path.exists) from manifest text
+                    if src and (_INSDC_RE.match(src) or src.startswith(("http://", "https://", "ftp://"))):
+                        if m2 and not m2.startswith(("http://", "https://", "ftp://")):
+                            raise ValueError(f"Manifest row {sid!r}: local mate2 paths are disallowed in Galaxy manifest mode")
+                        f_list, lay = _fetch_remote_or_sra_sample(src, m2, sid, work_dir / "remote_stream", max_byte_fraction, threads)
+                        kind = "fastq"
+                    else:
+                        raise ValueError(
+                            f"Manifest row {sid!r}: arbitrary local filesystem paths are disallowed in Galaxy manifest mode "
+                            f"(supply History collections or public SRA/ENA/HTTPS sources, got {src!r})"
+                        )
+                elif src and Path(src).exists():
+                    f_list = [Path(src).resolve()] + ([Path(m2).resolve()] if m2 and Path(m2).exists() else [])
+                    _, fk = sniff_compression_and_kind(f_list[0])
+                    lay = "PE" if len(f_list) == 2 else "SE"
+                    kind = fk if fk in ("bam", "pairs") else "fastq"
+                elif src:
+                    f_list, lay = _fetch_remote_or_sra_sample(src, m2, sid, work_dir / "remote_stream", max_byte_fraction, threads)
+                    kind = "fastq"
+                else:
+                    raise ValueError(f"Manifest row {sid!r}: could not resolve FASTQ/BAM/SRA source")
+
+                extra = {
+                    _sanitize_label(k, default="cov"): _sanitize_label(v, default="val")
+                    for k, v in row.items()
+                    if k not in ("sample_id", "sample", "condition", "run_or_url", "fastq_1", "fastq_2", "mate2_url", "input_control", "role") and v
+                }
+                rec = {
+                    "sample_id": sid,
+                    "condition": cond,
+                    "files": f_list,
+                    "layout": lay,
+                    "kind": kind,
+                    "input_control": in_ctrl,
+                    "extra_covs": extra,
+                }
+                if role in ("input", "igg", "background", "control_bg"):
+                    bg_controls[sid] = rec
+                else:
+                    treat_samples.append(rec)
+        else:
+            _append_collection_group(reads, reads_r1, reads_r2, read_ids, safe_grp_a, is_bg=False)
+            _append_collection_group(group_b_reads, group_b_r1, group_b_r2, group_b_ids, safe_grp_b, is_bg=False)
+            _append_collection_group(control_reads, control_r1, control_r2, control_ids, "input_bg", is_bg=True)
+            if bams:
+                bids = list(bam_ids) if (bam_ids and len(bam_ids) == len(bams)) else [Path(b).name for b in bams]
+                for idx_b, (bp, bid) in enumerate(zip(bams, bids), 1):
+                    treat_samples.append(
+                        {
+                            "sample_id": _sanitize_id(bid, default=f"bam_{idx_b}"),
+                            "condition": safe_grp_a,
+                            "files": [Path(bp).resolve()],
+                            "layout": "BAM",
+                            "kind": "bam",
+                            "input_control": "",
+                            "extra_covs": {},
+                        }
+                    )
+            if pairs_files:
+                for idx_p, pf in enumerate(pairs_files, 1):
+                    treat_samples.append(
+                        {
+                            "sample_id": _sanitize_id(Path(pf).name, default=f"hic_{idx_p}"),
+                            "condition": "hic",
+                            "files": [Path(pf).resolve()],
+                            "layout": "PAIRS",
+                            "kind": "pairs",
+                            "input_control": "",
+                            "extra_covs": {},
+                        }
+                    )
+
+        seen_sids: dict[str, int] = {}
+        for s in treat_samples:
+            base = s["sample_id"]
+            if base in seen_sids:
+                seen_sids[base] += 1
+                s["sample_id"] = f"{base}_{seen_sids[base]}"
+            else:
+                seen_sids[base] = 1
+
+        if not treat_samples:
+            raise ValueError("No input FASTQ, BAM, or Hi-C pairs datasets were supplied to ChromatinLoop")
+
+        # 3. Aligner Index & Wave-0 Assay Auto-Detection
+        eff_assay = str(assay or "auto").strip().lower()
+        chosen_aln = "samtools" if all(s["kind"] in ("bam", "pairs") for s in treat_samples) else _select_1d_aligner(aligner)
+        cache_env = os.environ.get("FOCALOOP_ALIGNER_INDEX_CACHE", "").strip()
+        if cache_env and chosen_aln == "bowtie2" and not has_spike and eff_assay != "hic":
+            import hashlib
+
+            st_fa = combined_fa.resolve().stat()
+            fa_key = hashlib.sha256(f"{combined_fa.resolve()}:{st_fa.st_size}".encode("utf-8")).hexdigest()[:12]
+            c_dir = Path(cache_env) / f"bt2_{combined_fa.resolve().stem}_{fa_key}"
+            c_dir.mkdir(parents=True, exist_ok=True)
+            idx_prefix = c_dir / "ref"
+        else:
+            idx_prefix = work_dir / "bt2_idx" / "ref"
+
+        bwa_idx_fa = work_dir / "bwa_idx" / "ref.fa"
+
+        def _ensure_1d_aligner_index() -> None:
+            if chosen_aln == "bowtie2":
+                if not (idx_prefix.parent / "ref.1.bt2").exists() and not (idx_prefix.parent / "ref.1.bt2l").exists():
+                    idx_prefix.parent.mkdir(parents=True, exist_ok=True)
+                    subprocess.run(
+                        ["bowtie2-build", "--threads", str(max(1, threads)), "-q", str(combined_fa), str(idx_prefix)],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+            elif chosen_aln == "bwa-mem2":
+                if not (bwa_idx_fa.parent / "ref.fa.bwt.2bit.64").exists():
+                    bwa_idx_fa.parent.mkdir(parents=True, exist_ok=True)
+                    if not bwa_idx_fa.exists():
+                        os.symlink(combined_fa.resolve(), bwa_idx_fa)
+                    subprocess.run(["bwa-mem2", "index", str(bwa_idx_fa)], check=True, capture_output=True, text=True)
+
+        if eff_assay != "hic":
+            _ensure_1d_aligner_index()
+
+        if eff_assay == "auto":
+            if any(s["kind"] == "pairs" for s in treat_samples):
+                eff_assay = "hic"
+            else:
+                _ensure_1d_aligner_index()
+                eff_assay = _detect_assay_wave0(
+                    treat_samples[0], idx_prefix, bwa_idx_fa, combined_fa, chosen_aln, chrom_core_bin, work_dir, has_spike
+                )
+            _log(f"Wave-0 auto-detected assay: {eff_assay}")
+
+        # 4. Branch to 3D Hi-C Engine when eff_assay == "hic"
+        if eff_assay == "hic":
+            r1_hic = [s["files"][0] for s in treat_samples if s["kind"] == "fastq" and len(s["files"]) == 2]
+            r2_hic = [s["files"][1] for s in treat_samples if s["kind"] == "fastq" and len(s["files"]) == 2]
+            p_hic = [s["files"][0] for s in treat_samples if s["kind"] == "pairs"]
+            cool_out = Path(out_cool) if out_cool else (state_root / "contacts.cool")
+            mcool_out = Path(out_mcool) if out_mcool else (state_root / "contacts.mcool")
+            pairs_out = Path(out_pairs) if out_pairs else (state_root / "valid_pairs.pairs.gz")
+            pairs_mq0_out = state_root / "unfiltered_mq0.pairs.gz"
+            pretext_out = Path(out_pretext) if out_pretext else None
+            cap_p = Path(capture_bed) if (capture_bed and Path(capture_bed).is_file()) else None
+
+            hic_res = run_hic_3d_pipeline(
+                ref_fasta=primary_fa,
+                chroms=primary_chroms,
+                r1_files=r1_hic,
+                r2_files=r2_hic,
+                pairs_inputs=p_hic,
+                work_dir=work_dir,
+                out_cool=cool_out,
+                out_mcool=mcool_out,
+                out_pairs_gz=pairs_out,
+                out_pairs_mq0_gz=pairs_mq0_out,
+                out_pretext=pretext_out,
+                hic_preset=hic_preset,
+                hic_cis_only=hic_cis_only,
+                min_mapq=min_mapq,
+                bin_size=hic_bin_size,
+                capture_bed=cap_p,
+                max_byte_fraction=max_byte_fraction,
+                threads=threads,
+                aligner=aligner,
+                assembly_label=asm_label,
+                log=_log,
+            )
+            hic_res["wall_seconds"] = round(time.time() - t_start, 2)
+
+            for opt_tsv, hdr in (
+                (out_peaks, "#3D_HiC_mode_see_cool_and_mcool_outputs\n"),
+                (
+                    out_counts,
+                    "feature\tvalid_pairs\tcis_pairs\ttrans_pairs\n"
+                    f"hic_contacts\t{hic_res['dedup_valid_pairs']}\t{hic_res['cis_pairs']}\t{hic_res['trans_pairs']}\n",
+                ),
+                (
+                    out_de,
+                    "metric\tvalue\n"
+                    f"valid_pairs\t{hic_res['dedup_valid_pairs']}\n"
+                    f"cis_pairs\t{hic_res['cis_pairs']}\n"
+                    f"trans_pairs\t{hic_res['trans_pairs']}\n",
+                ),
+            ):
+                if opt_tsv:
+                    Path(opt_tsv).parent.mkdir(parents=True, exist_ok=True)
+                    Path(opt_tsv).write_text(hdr, encoding="utf-8")
+            if out_bigwigs_dir:
+                Path(out_bigwigs_dir).mkdir(parents=True, exist_ok=True)
+
+            render_chromatinloop_report(out_report, assay="hic", summary=hic_res, sample_rows=[])
+            state_meta = {
+                "engine": "chromatinloop",
+                "version": "0.5.0",
+                "blueprint_id": "chromatinloop",
+                "assay": "hic",
+                "summary": hic_res,
+                "samples": [{"sample_id": s["sample_id"], "condition": s["condition"]} for s in treat_samples],
+            }
+            write_json(state_root / STATE_META, state_meta)
+            if state_archive:
+                pack_state(state_root, state_archive)
+            return state_meta
+
+        _ensure_1d_aligner_index()
+
+        # 5. Prepare TSS BED, Chrom Sizes, Normalization, and Input/IgG Background Controls
+        chrom_sizes_file = work_dir / "primary.chrom.sizes"
+        with open(chrom_sizes_file, "w", encoding="utf-8") as fcs:
+            for c, ln in sorted(primary_chroms, key=lambda x: x[0]):
+                if not c.lower().startswith("spike__") and c.lower() not in ("chrm", "mt", "chrmt", "m"):
+                    fcs.write(f"{c}\t{ln}\n")
+
+        tss_bed_path = ""
+        if resolved_gtf and resolved_gtf.is_file():
+            cand_tss = work_dir / "ref_tss.bed"
+            if extract_tss_bed_from_annotation(resolved_gtf, cand_tss) > 0:
+                tss_bed_path = str(cand_tss)
+
+        eff_norm = normalization
+        if eff_norm == "auto":
+            eff_norm = "spikein" if has_spike else "spmr"
+
+        eff_gsize = float(effective_genome_size)
+        if eff_gsize <= 0:
+            eff_gsize = 0.88 * float(sum(ln for c, ln in primary_chroms if c.lower() not in ("chrm", "mt", "chrmt", "m")))
+
+        eff_cnr_class = str(cutandrun_class or "all").strip().lower()
+        if eff_cnr_class not in ("all", "tf_120", "nucleosome"):
+            eff_cnr_class = "all"
+
+        def _align_and_stream_sample(
+            samp: dict[str, Any],
+            out_cfrag: Path,
+            *,
+            in_cfrag: Path | None = None,
+            ctrl_cfrag: Path | None = None,
+            byte_frac: float = 1.0,
+            cursors: list[_IncrementalFastqCursor] | None = None,
+            out_bg: Path | None = None,
+            out_pk: Path | None = None,
+            out_hist: Path | None = None,
+            out_st: Path | None = None,
+            skip_pk: bool = False,
+            holdout_mod: int = 10,
+        ) -> dict[str, Any]:
+            cc_cmd = [
+                str(chrom_core_bin),
+                "stream",
+                "--assay",
+                eff_assay,
+                "--cutandrun-class",
+                eff_cnr_class,
+                "--min-mapq",
+                str(min_mapq),
+                "--extsize",
+                str(max(0, int(extsize))),
+                "--tn5-window",
+                str(tn5_window),
+                "--max-frag",
+                str(700 if eff_assay == "cutandrun" else (1000 if eff_assay == "atac" else 2000)),
+                "--holdout-mod",
+                str(holdout_mod),
+                "--gsize",
+                str(eff_gsize),
+                "--qval",
+                str(qval),
+                "--norm",
+                eff_norm,
+                "--out-cfrag",
+                str(out_cfrag),
+            ]
+            if has_spike:
+                cc_cmd.extend(["--spike-prefix", "spike__"])
+            if blacklist_bed and Path(blacklist_bed).is_file():
+                cc_cmd.extend(["--blacklist", str(blacklist_bed)])
+            if tss_bed_path:
+                cc_cmd.extend(["--tss-bed", tss_bed_path])
+            if broad_domains:
+                cc_cmd.append("--broad")
+            if skip_pk:
+                cc_cmd.append("--skip-peaks")
+            if in_cfrag and in_cfrag.is_file():
+                cc_cmd.extend(["--in-cfrag", str(in_cfrag)])
+            if ctrl_cfrag and ctrl_cfrag.is_file():
+                cc_cmd.extend(["--control-cfrag", str(ctrl_cfrag)])
+            if out_bg:
+                cc_cmd.extend(["--out-bedgraph", str(out_bg)])
+            if out_pk:
+                cc_cmd.extend(["--out-peaks", str(out_pk)])
+            if out_hist:
+                cc_cmd.extend(["--out-frag-hist", str(out_hist)])
+            if out_st:
+                cc_cmd.extend(["--out-stats", str(out_st)])
+
+            with tempfile.TemporaryFile(dir=work_dir) as src_err_fh:
+                if samp["kind"] == "bam":
+                    cc_cmd.append("--coord-bam")
+                    p_src = subprocess.Popen(
+                        ["samtools", "view", "-h", str(samp["files"][0])],
+                        stdout=subprocess.PIPE,
+                        stderr=src_err_fh,
+                    )
+                else:
+                    sl_files: list[Path] = []
+                    trim_pe = eff_assay in ("atac", "cutandrun") and len(samp["files"]) == 2
+
+                    def _trim_3p_adapter(seq: str, qual: str) -> tuple[str, str]:
+                        if not trim_pe or len(seq) <= 18:
+                            return seq, qual
+                        su = seq.upper()
+                        best = len(seq)
+                        for ad in ("CTGTCTCTTATA", "AGATCGGAAGAG", "GATCGGAAGAGC"):
+                            pos_a = su.find(ad[:8])
+                            if 15 <= pos_a < best:
+                                best = pos_a
+                            else:
+                                for ov in range(7, 2, -1):
+                                    if su.endswith(ad[:ov]) and len(seq) - ov >= 15:
+                                        best = min(best, len(seq) - ov)
+                                        break
+                        return (seq[:best], qual[:best]) if best < len(seq) else (seq, qual)
+
+                    if cursors is not None:
+                        # Incremental multi-wave streaming: write ONLY newly read delta FASTQ records in strict 1:1 lockstep
+                        n_delta = 0
+                        if len(cursors) == 2:
+                            sl_p1 = work_dir / f"slice_{samp['sample_id']}_1.fq"
+                            sl_p2 = work_dir / f"slice_{samp['sample_id']}_2.fq"
+                            with open(sl_p1, "w", encoding="utf-8") as fo1, open(sl_p2, "w", encoding="utf-8") as fo2:
+                                for (qn1, sq1, ql1), (qn2, sq2, ql2) in _IncrementalFastqCursor.iter_paired_until_fraction(
+                                    cursors[0], cursors[1], byte_frac
+                                ):
+                                    sq1, ql1 = _trim_3p_adapter(sq1, ql1)
+                                    sq2, ql2 = _trim_3p_adapter(sq2, ql2)
+                                    fo1.write(f"@{qn1}\n{sq1}\n+\n{ql1}\n")
+                                    fo2.write(f"@{qn2}\n{sq2}\n+\n{ql2}\n")
+                                    n_delta += 1
+                            sl_files = [sl_p1, sl_p2]
+                        else:
+                            sl_p1 = work_dir / f"slice_{samp['sample_id']}_1.fq"
+                            with open(sl_p1, "w", encoding="utf-8") as fo1:
+                                for qn, sq, ql in cursors[0].iter_until_fraction(byte_frac):
+                                    fo1.write(f"@{qn}\n{sq}\n+\n{ql}\n")
+                                    n_delta += 1
+                            sl_files = [sl_p1]
+
+                        if n_delta == 0 and in_cfrag and in_cfrag.is_file():
+                            for f_rm in sl_files:
+                                f_rm.unlink(missing_ok=True)
+                            subprocess.run(cc_cmd, input="", text=True, check=True, capture_output=True)
+                            return json.loads(out_st.read_text(encoding="utf-8")) if (out_st and out_st.is_file()) else {}
+                    elif byte_frac < 0.999 or trim_pe:
+                        if len(samp["files"]) == 2:
+                            fp1, fp2 = samp["files"][0], samp["files"][1]
+                            sl_p1 = work_dir / f"slice_{samp['sample_id']}_1.fq"
+                            sl_p2 = work_dir / f"slice_{samp['sample_id']}_2.fq"
+                            max_b1 = max(65536, int(fp1.stat().st_size * byte_frac)) if byte_frac < 0.999 else None
+                            with open(sl_p1, "w", encoding="utf-8") as fo1, open(sl_p2, "w", encoding="utf-8") as fo2:
+                                for (qn1, sq1, ql1), (qn2, sq2, ql2) in zip(
+                                    iter_fastq_records(fp1, max_b1), iter_fastq_records(fp2)
+                                ):
+                                    sq1, ql1 = _trim_3p_adapter(sq1, ql1)
+                                    sq2, ql2 = _trim_3p_adapter(sq2, ql2)
+                                    fo1.write(f"@{qn1}\n{sq1}\n+\n{ql1}\n")
+                                    fo2.write(f"@{qn2}\n{sq2}\n+\n{ql2}\n")
+                            sl_files = [sl_p1, sl_p2]
+                        else:
+                            fp1 = samp["files"][0]
+                            sl_p1 = work_dir / f"slice_{samp['sample_id']}_1.fq"
+                            max_b1 = max(65536, int(fp1.stat().st_size * byte_frac)) if byte_frac < 0.999 else None
+                            with open(sl_p1, "w", encoding="utf-8") as fo1:
+                                for qn, sq, ql in iter_fastq_records(fp1, max_b1):
+                                    fo1.write(f"@{qn}\n{sq}\n+\n{ql}\n")
+                            sl_files = [sl_p1]
+                    else:
+                        for mi, fp in enumerate(samp["files"], 1):
+                            comp_k, _ = sniff_compression_and_kind(fp)
+                            if comp_k in ("bzip2", "zstd"):
+                                sl_p = work_dir / f"full_{samp['sample_id']}_{mi}.fq"
+                                with open(sl_p, "w", encoding="utf-8") as fo:
+                                    for qn, sq, ql in iter_fastq_records(fp):
+                                        fo.write(f"@{qn}\n{sq}\n+\n{ql}\n")
+                                sl_files.append(sl_p)
+                            else:
+                                suf = ".fq.gz" if comp_k == "gzip" else ".fq"
+                                sl_p = work_dir / f"link_{samp['sample_id']}_{mi}{suf}"
+                                if not sl_p.exists():
+                                    os.symlink(fp.resolve(), sl_p)
+                                sl_files.append(sl_p)
+
+                    if chosen_aln == "bowtie2":
+                        bt_extra = (
+                            ["--very-sensitive", "--dovetail", "-I", "0", "-X", "1000"]
+                            if eff_assay in ("atac", "cutandrun")
+                            else []
+                        )
+                        if len(sl_files) == 2:
+                            aln_cmd = ["bowtie2", *bt_extra, "-p", str(max(1, threads)), "-x", str(idx_prefix), "-1", str(sl_files[0]), "-2", str(sl_files[1])]
+                        else:
+                            aln_cmd = ["bowtie2", *bt_extra, "-p", str(max(1, threads)), "-x", str(idx_prefix), "-U", str(sl_files[0])]
+                    elif chosen_aln == "bwa-mem2":
+                        aln_cmd = ["bwa-mem2", "mem", "-t", str(max(1, threads)), str(bwa_idx_fa), *[str(x) for x in sl_files]]
+                    elif chosen_aln == "strobealign":
+                        aln_cmd = ["strobealign", "-t", str(max(1, threads)), str(combined_fa), *[str(x) for x in sl_files]]
+                    else:
+                        aln_cmd = ["minimap2", "-ax", "sr", "-t", str(max(1, threads)), str(combined_fa), *[str(x) for x in sl_files]]
+                    p_src = subprocess.Popen(aln_cmd, stdout=subprocess.PIPE, stderr=src_err_fh)
+
+                assert p_src.stdout is not None
+                p_cc = subprocess.Popen(cc_cmd, stdin=p_src.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                p_src.stdout.close()
+                _, cc_err = p_cc.communicate()
+                rc_src = p_src.wait()
+                if rc_src != 0:
+                    src_err_fh.seek(0)
+                    src_err = src_err_fh.read(1024).decode('utf-8', errors='replace')
+                    raise RuntimeError(f"Aligner failed on {samp['sample_id']}: {src_err[:400]}")
+                if p_cc.returncode != 0:
+                    raise RuntimeError(f"chrom_core failed on {samp['sample_id']}: {cc_err.decode('utf-8', errors='replace')[:400]}")
+
+            for tmp_f in work_dir.glob(f"slice_{samp['sample_id']}_*.fq"):
+                tmp_f.unlink(missing_ok=True)
+
+            return json.loads(out_st.read_text(encoding="utf-8")) if (out_st and out_st.is_file()) else {}
+
+        # Pool ALL Input / IgG background control replicates via chrom_core merge-cfrags (never drop bg_list[1:]!)
+        bg_cfrags: dict[str, Path] = {}
+        pooled_bg_cfrag: Path | None = None
+        if bg_controls:
+            bg_list: list[Path] = []
+            for bg_id, bg_s in bg_controls.items():
+                cf_p = work_dir / f"bg_{bg_id}.cfrag"
+                _align_and_stream_sample(bg_s, cf_p, byte_frac=min(1.0, max_byte_fraction), skip_pk=True, holdout_mod=0)
+                bg_cfrags[bg_id] = cf_p
+                bg_list.append(cf_p)
+            if len(bg_list) == 1:
+                pooled_bg_cfrag = bg_list[0]
+            elif len(bg_list) > 1:
+                pooled_bg_cfrag = work_dir / "bg_pooled_all.cfrag"
+                subprocess.run(
+                    [
+                        str(chrom_core_bin),
+                        "merge-cfrags",
+                        "--in-cfrags",
+                        *[str(p) for p in bg_list],
+                        "--out-cfrag",
+                        str(pooled_bg_cfrag),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
+        # 6. Determine Wave Schedule & Run Incremental 1D Chromatin Loop (90% discovery / 10% holdout isolated)
+        tot_input_bytes = sum(f.stat().st_size for s in treat_samples for f in s["files"])
+        all_bam = all(s["kind"] == "bam" for s in treat_samples)
+        cap_f = min(1.0, max(0.02, float(max_byte_fraction)))
+        if all_bam or tot_input_bytes < 12_000_000:
+            wave_schedule = [cap_f]
+        elif cap_f < 0.99:
+            wave_schedule = sorted({round(min(cap_f, x), 4) for x in (cap_f * 0.45, cap_f)})
+        else:
+            wave_schedule = [0.45, 1.0]
+
+        distinct_groups = list(dict.fromkeys(s["condition"] for s in treat_samples))
+        eff_contrast = contrast.strip()
+        if not eff_contrast and len(distinct_groups) >= 2:
+            eff_contrast = f"condition:{distinct_groups[0]}:{distinct_groups[1]}"
+        elif eff_contrast and len(distinct_groups) < 2:
+            eff_contrast = ""
+
+        tss_lookup = load_tss_lookup(resolved_gtf)
+        prev_consensus_bed: Path | None = None
+        prev_cfrags: dict[str, Path] = {}
+        prev_lfc_map: dict[str, float] = {}
+        telemetry: list[dict[str, Any]] = []
+        stop_reason = "all_streams_exhausted"
+
+        final_sample_stats: dict[str, dict[str, Any]] = {}
+        final_sample_meta_df = pd.DataFrame()
+        final_consensus_bed = work_dir / "consensus_final.bed"
+        final_counts_df = pd.DataFrame()
+        final_holdout_df = pd.DataFrame()
+        final_de_df = pd.DataFrame()
+        agg_frag_hist: dict[int, int] = {}
+
+        bw_dir = Path(out_bigwigs_dir) if out_bigwigs_dir else (state_root / "bigwigs")
+        bw_dir.mkdir(parents=True, exist_ok=True)
+        use_incremental_cursors = len(wave_schedule) > 1 and not all_bam
+
+        with ExitStack() as wave_stack:
+            sample_cursors: dict[str, list[_IncrementalFastqCursor]] = {}
+            if use_incremental_cursors:
+                for s in treat_samples:
+                    if s["kind"] == "fastq":
+                        cs_list = [_IncrementalFastqCursor(fp) for fp in s["files"]]
+                        for cur in cs_list:
+                            wave_stack.callback(cur.close)
+                        sample_cursors[s["sample_id"]] = cs_list
+
+            for w_idx, w_frac in enumerate(wave_schedule, 1):
+                is_last_sched = w_idx == len(wave_schedule)
+                w_peaks: list[Path] = []
+                w_cfrags: dict[str, Path] = {}
+                w_stats: dict[str, dict[str, Any]] = {}
+                agg_frag_hist.clear()
+
+                for s in treat_samples:
+                    sid = s["sample_id"]
+                    cf_out = work_dir / f"w{w_idx}_{sid}.cfrag"
+                    pk_out = work_dir / f"w{w_idx}_{sid}.narrowPeak"
+                    bg_out = work_dir / f"w{w_idx}_{sid}.bdg"
+                    hist_out = work_dir / f"w{w_idx}_{sid}.hist.tsv"
+                    st_out = work_dir / f"w{w_idx}_{sid}.stats.json"
+                    ctrl_cf = bg_cfrags.get(s.get("input_control", "")) or pooled_bg_cfrag
+
+                    st_s = _align_and_stream_sample(
+                        s,
+                        cf_out,
+                        in_cfrag=prev_cfrags.get(sid),
+                        ctrl_cfrag=ctrl_cf,
+                        byte_frac=w_frac,
+                        cursors=sample_cursors.get(sid),
+                        out_bg=bg_out,
+                        out_pk=None if input_peaks else pk_out,
+                        out_hist=hist_out,
+                        out_st=st_out,
+                        skip_pk=False,
+                        holdout_mod=10,
+                    )
+                    if sid in prev_cfrags and prev_cfrags[sid] != cf_out:
+                        prev_cfrags[sid].unlink(missing_ok=True)
+                    w_cfrags[sid] = cf_out
+                    w_peaks.append(pk_out)
+                    w_stats[sid] = st_s
+
+                    if hist_out.is_file():
+                        with open(hist_out, "r", encoding="utf-8") as fh:
+                            next(fh, None)
+                            for ln in fh:
+                                p = ln.strip().split("\t")
+                                if len(p) == 2:
+                                    agg_frag_hist[int(p[0])] = agg_frag_hist.get(int(p[0]), 0) + int(p[1])
+
+                prev_cfrags = dict(w_cfrags)
+
+                # Build replicate consensus peak set strictly on 90% discovery peaks (or merge --input-peaks)
+                w_cons_bed = work_dir / f"w{w_idx}_consensus.bed"
+                if input_peaks:
+                    subprocess.run(
+                        [
+                            str(chrom_core_bin),
+                            "consensus",
+                            "--peaks",
+                            *[str(Path(p).resolve()) for p in input_peaks],
+                            "--min-reps",
+                            "1",
+                            "--out-bed",
+                            str(w_cons_bed),
+                        ],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+                elif len(treat_samples) == 1:
+                    shutil.copyfile(w_peaks[0], w_cons_bed)
+                else:
+                    cond_cons_beds: list[Path] = []
+                    for grp_name in distinct_groups:
+                        grp_sids = [s["sample_id"] for s in treat_samples if s["condition"] == grp_name]
+                        grp_cfs = [str(w_cfrags[sid]) for sid in grp_sids]
+                        grp_pks = [str(work_dir / f"w{w_idx}_{sid}.narrowPeak") for sid in grp_sids]
+                        eff_min_rep = min_rep_overlap if min_rep_overlap > 0 else (2 if len(grp_sids) >= 2 else 1)
+                        eff_min_rep = min(eff_min_rep, len(grp_sids))
+
+                        pooled_pk = work_dir / f"w{w_idx}_pooled_{grp_name}.narrowPeak"
+                        pooled_bg = work_dir / f"w{w_idx}_pooled_{grp_name}.bdg"
+                        cp_cmd = [
+                            str(chrom_core_bin),
+                            "callpeaks",
+                            "--assay",
+                            eff_assay,
+                            "--treat-cfrags",
+                            *grp_cfs,
+                            "--gsize",
+                            str(eff_gsize),
+                            "--extsize",
+                            str(max(0, int(extsize))),
+                            "--qval",
+                            str(qval),
+                            "--holdout-mod",
+                            "10",
+                            "--out-peaks",
+                            str(pooled_pk),
+                            "--out-bedgraph",
+                            str(pooled_bg),
+                        ]
+                        if bg_cfrags:
+                            cp_cmd.extend(["--control-cfrags", *[str(p) for p in bg_cfrags.values()]])
+                        if broad_domains:
+                            cp_cmd.append("--broad")
+                        subprocess.run(cp_cmd, check=True, capture_output=True, text=True)
+
+                        grp_cons = work_dir / f"w{w_idx}_cons_{grp_name}.bed"
+                        subprocess.run(
+                            [
+                                str(chrom_core_bin),
+                                "consensus",
+                                "--peaks",
+                                *grp_pks,
+                                "--pooled-peaks",
+                                str(pooled_pk),
+                                "--min-reps",
+                                str(eff_min_rep),
+                                "--out-bed",
+                                str(grp_cons),
+                            ],
+                            check=True,
+                            capture_output=True,
+                            text=True,
+                        )
+                        cond_cons_beds.append(grp_cons)
+
+                    if len(cond_cons_beds) == 1:
+                        shutil.copyfile(cond_cons_beds[0], w_cons_bed)
+                    else:
+                        subprocess.run(
+                            [
+                                str(chrom_core_bin),
+                                "consensus",
+                                "--peaks",
+                                *[str(p) for p in cond_cons_beds],
+                                "--min-reps",
+                                "1",
+                                "--merge-gap",
+                                "50",
+                                "--out-bed",
+                                str(w_cons_bed),
+                            ],
+                            check=True,
+                            capture_output=True,
+                            text=True,
+                        )
+
+                # Build Consensus-Peak x Sample count matrix (90% discovery in w_cnt_tsv, 90%+10% split in w_hold_tsv)
+                w_cnt_tsv = work_dir / f"w{w_idx}_counts.tsv"
+                w_hold_tsv = work_dir / f"w{w_idx}_holdout.tsv"
+                w_frip_tsv = work_dir / f"w{w_idx}_frip.tsv"
+                ordered_sids = [s["sample_id"] for s in treat_samples]
+                ordered_cfs = [str(w_cfrags[sid]) for sid in ordered_sids]
+                subprocess.run(
+                    [
+                        str(chrom_core_bin),
+                        "matrix",
+                        "--peaks",
+                        str(w_cons_bed),
+                        "--cfrags",
+                        *ordered_cfs,
+                        "--sample-ids",
+                        *ordered_sids,
+                        "--holdout-mod",
+                        "10",
+                        "--out-counts",
+                        str(w_cnt_tsv),
+                        "--out-holdout",
+                        str(w_hold_tsv),
+                        "--out-frip",
+                        str(w_frip_tsv),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
+                if w_frip_tsv.is_file():
+                    frip_df = pd.read_csv(w_frip_tsv, sep="\t")
+                    for _, frow in frip_df.iterrows():
+                        fsid = str(frow["sample_id"])
+                        if fsid in w_stats:
+                            cfrip = float(frow["consensus_frip"])
+                            w_stats[fsid]["consensus_frip"] = cfrip
+                            if input_peaks or float(w_stats[fsid].get("frip", 0.0)) <= 0.0:
+                                w_stats[fsid]["frip"] = cfrip
+                                w_stats[fsid]["spans_in_peaks"] = int(frow["spans_in_consensus_peaks"])
+                            if input_peaks:
+                                w_stats[fsid]["called_peaks"] = int(_jaccard_peaks(w_cons_bed, w_cons_bed) >= 0 and sum(1 for ln in open(w_cons_bed, encoding="utf-8") if ln.strip() and not ln.startswith("#")))
+
+                # Build per-wave sample metadata including library & spike-in fragment totals for size-factor scaling
+                sample_meta_records = []
+                for s in treat_samples:
+                    sid = s["sample_id"]
+                    st_d = w_stats.get(sid, {})
+                    row_m: dict[str, Any] = {
+                        "sample_id": sid,
+                        "sample": sid,
+                        "condition": s["condition"],
+                        "dedup_fragments": int(st_d.get("dedup_fragments", 0)),
+                        "discovery_fragments": int(st_d.get("discovery_fragments", 0)),
+                        "holdout_fragments": int(st_d.get("holdout_fragments", 0)),
+                        "spike_dedup_fragments": int(st_d.get("spike_dedup_fragments", 0)),
+                    }
+                    row_m.update(s.get("extra_covs") or {})
+                    sample_meta_records.append(row_m)
+                w_meta_df = pd.DataFrame(sample_meta_records)
+
+                cnt_df = pd.read_csv(w_cnt_tsv, sep="\t")
+                hold_df = pd.read_csv(w_hold_tsv, sep="\t")
+                genes_ann, dists_ann = annotate_peaks_nearest_tss(cnt_df, tss_lookup) if not cnt_df.empty else ([], [])
+                cnt_df["nearest_gene"] = genes_ann
+                cnt_df["distance_to_tss"] = dists_ann
+
+                de_w = fit_differential_peaks(
+                    cnt_df,
+                    w_meta_df,
+                    contrast=eff_contrast or None,
+                    design=design,
+                    normalization=eff_norm,
+                    partition="discovery",
+                    nearest_genes=genes_ann,
+                    tss_distances=dists_ann,
+                    n_cpus=max(1, min(4, threads)),
+                )
+
+                mean_frip = float(np.mean([float(v.get("frip", 0.0)) for v in w_stats.values()])) if w_stats else 0.0
+                jacc = _jaccard_peaks(prev_consensus_bed, w_cons_bed) if prev_consensus_bed is not None else np.nan
+                med_dlfc = np.nan
+                cur_lfc_map = {
+                    f"{r['chrom']}:{int(r['start']) // 500}": float(r["log2FoldChange"])
+                    for _, r in de_w.iterrows()
+                    if pd.notna(r["log2FoldChange"])
+                }
+                if prev_lfc_map and cur_lfc_map:
+                    shared_k = sorted(set(prev_lfc_map) & set(cur_lfc_map))
+                    if shared_k:
+                        med_dlfc = float(np.median([abs(cur_lfc_map[k] - prev_lfc_map[k]) for k in shared_k]))
+
+                telemetry.append(
+                    {
+                        "wave": w_idx,
+                        "pct_streamed": round(100.0 * w_frac, 2),
+                        "n_consensus_peaks": len(cnt_df),
+                        "mean_frip": round(mean_frip, 5),
+                        "jaccard": None if np.isnan(jacc) else round(jacc, 4),
+                        "median_abs_delta_lfc": None if np.isnan(med_dlfc) else round(med_dlfc, 4),
+                    }
+                )
+
+                final_sample_stats = w_stats
+                final_sample_meta_df = w_meta_df
+                shutil.copyfile(w_cons_bed, final_consensus_bed)
+                final_counts_df = cnt_df
+                final_holdout_df = hold_df
+                final_de_df = de_w
+
+                prev_frip = telemetry[-2]["mean_frip"] if len(telemetry) >= 2 else None
+                frip_ok = prev_frip is not None and abs(mean_frip - float(prev_frip)) <= 0.015
+                jacc_ok = not np.isnan(jacc) and jacc >= 0.90
+                lfc_ok = (not eff_contrast) or (not np.isnan(med_dlfc) and med_dlfc <= delta_lfc_stop)
+
+                prev_consensus_bed = w_cons_bed
+                prev_lfc_map = cur_lfc_map
+
+                if not is_last_sched and frip_ok and jacc_ok and lfc_ok and len(cnt_df) >= 5:
+                    stop_reason = "converged_frip_and_peaks"
+                    break
+                if is_last_sched and cap_f < 0.999:
+                    stop_reason = "max_bytes_pct_cap"
+
+        # 7. Write Normalized Sample BigWigs + Replicate-Averaged Group BigWigs (+ Persist Sample/Pooled Peaks)
+        last_w = len(telemetry)
+        sample_peaks_dir = state_root / "sample_peaks"
+        pooled_peaks_dir = state_root / "pooled_peaks"
+        sample_peaks_dir.mkdir(parents=True, exist_ok=True)
+        pooled_peaks_dir.mkdir(parents=True, exist_ok=True)
+
+        for s in treat_samples:
+            sid = s["sample_id"]
+            bg_s = work_dir / f"w{last_w}_{sid}.bdg"
+            if bg_s.is_file():
+                write_bigwig(bg_s, chrom_sizes_file, bw_dir / f"{sid}.bw")
+            pk_s = work_dir / f"w{last_w}_{sid}.narrowPeak"
+            if pk_s.is_file():
+                shutil.copyfile(pk_s, sample_peaks_dir / f"{sid}.narrowPeak")
+        if len(treat_samples) > 1:
+            for grp_name in distinct_groups:
+                bg_g = work_dir / f"w{last_w}_pooled_{grp_name}.bdg"
+                if bg_g.is_file():
+                    write_bigwig(bg_g, chrom_sizes_file, bw_dir / f"mean_{_sanitize_id(grp_name)}.bw")
+                pk_g = work_dir / f"w{last_w}_pooled_{grp_name}.narrowPeak"
+                if pk_g.is_file():
+                    shutil.copyfile(pk_g, pooled_peaks_dir / f"{_sanitize_id(grp_name)}.narrowPeak")
+
+        # Emit empty 3D placeholders if Galaxy passed --out-cool / --out-mcool / --out-pairs under --assay auto
+        _emit_1d_placeholder_3d_outputs(primary_chroms, out_cool, out_mcool, out_pairs, hic_bin_size, asm_label)
+
+        # 8. Write Primary Tabular Outputs (Peaks, Discovery Count Matrix, Differential Table, Correlation, Report)
+        if out_peaks:
+            Path(out_peaks).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(final_consensus_bed, out_peaks)
+        if out_counts:
+            Path(out_counts).parent.mkdir(parents=True, exist_ok=True)
+            out_cnt_cols = ["peak_id", "chrom", "start", "end", "nearest_gene", "distance_to_tss"] + [
+                s["sample_id"] for s in treat_samples if s["sample_id"] in final_counts_df.columns
+            ]
+            use_cols = [c for c in out_cnt_cols if c in final_counts_df.columns]
+            final_counts_df[use_cols].to_csv(out_counts, sep="\t", index=False, float_format="%.6g")
+        if out_de:
+            Path(out_de).parent.mkdir(parents=True, exist_ok=True)
+            final_de_df.to_csv(out_de, sep="\t", index=False, float_format="%.6g")
+
+        corr_df: pd.DataFrame | None = None
+        s_cols = [s["sample_id"] for s in treat_samples if s["sample_id"] in final_counts_df.columns]
+        if len(s_cols) >= 2 and len(final_counts_df) >= 3:
+            corr_df = final_counts_df[s_cols].corr(method="spearman")
+            corr_df.to_csv(state_root / "sample_peak_correlation.tsv", sep="\t", float_format="%.5f")
+
+        sample_rows_out = []
+        for s in treat_samples:
+            sid = s["sample_id"]
+            st_d = final_sample_stats.get(sid, {})
+            sample_rows_out.append(
+                {
+                    "sample_id": sid,
+                    "condition": s["condition"],
+                    **st_d,
+                }
+            )
+
+        contrast_pretty = ""
+        if eff_contrast:
+            fac_c, ga_c, gb_c = parse_chrom_contrast(eff_contrast)
+            contrast_pretty = f"{fac_c}: {ga_c} vs {gb_c}"
+
+        diff_method_used = str(final_de_df.attrs.get("diff_method") or ("PyDESeq2" if eff_contrast else "None"))
+        n_dar_sig = int((final_de_df["padj"].fillna(1.0) < 0.05).sum()) if (eff_contrast and not final_de_df.empty) else 0
+        tsse_vals = [float(r.get("tss_enrichment", 0.0)) for r in sample_rows_out if float(r.get("tss_enrichment", 0.0)) > 0]
+        summary_dict = {
+            "assay": eff_assay,
+            "cutandrun_class": eff_cnr_class,
+            "aligner": chosen_aln,
+            "normalization": eff_norm,
+            "diff_method": diff_method_used,
+            "broad_domains": bool(broad_domains),
+            "qval": qval,
+            "waves": len(telemetry),
+            "stop_reason": stop_reason,
+            "wall_seconds": round(time.time() - t_start, 2),
+            "n_samples": len(treat_samples),
+            "n_consensus_peaks": len(final_counts_df),
+            "n_dar_fdr05": n_dar_sig,
+            "mean_frip": float(np.mean([float(r.get("frip", 0.0)) for r in sample_rows_out])) if sample_rows_out else 0.0,
+            "mean_tss_enrichment": float(np.mean(tsse_vals)) if tsse_vals else 0.0,
+            "contrast": eff_contrast,
+            "contrast_pretty": contrast_pretty,
+            "design": design,
+            "telemetry": telemetry,
+        }
+
+        render_chromatinloop_report(
+            out_report,
+            assay=eff_assay,
+            summary=summary_dict,
+            sample_rows=sample_rows_out,
+            de_df=final_de_df,
+            frag_hist=agg_frag_hist,
+            corr_df=corr_df,
+        )
+
+        # 9. Persist Warm State Bundle (`.focaloop.tar.zst`) with Genuine 90%/10% Holdout Evaluation on q0001
+        shutil.copyfile(final_consensus_bed, state_root / "consensus_peaks.bed")
+        final_counts_df.to_parquet(state_root / "peak_counts.parquet", index=False)
+        if not final_holdout_df.empty:
+            final_holdout_df.to_parquet(state_root / "peak_counts_holdout.parquet", index=False)
+        final_sample_meta_df.to_parquet(state_root / "sample_metadata.parquet", index=False)
+
+        store = FocaloopStateStore(state_root)
+        ledger = HypothesisLedger.from_store(store, alpha_budget=0.05)
+        if eff_contrast and not final_de_df.empty:
+            top0 = final_de_df.iloc[0]
+            top_pid = str(top0["peak_id"])
+            tlfc = float(top0["log2FoldChange"]) if pd.notna(top0["log2FoldChange"]) else 0.0
+            tpv = float(top0["pvalue"]) if pd.notna(top0["pvalue"]) else 1.0
+
+            hlfc = 0.0
+            hpv = 1.0
+            if not final_holdout_df.empty and "partition" in final_holdout_df.columns:
+                hold_only = final_counts_df[["peak_id", "chrom", "start", "end"]].merge(
+                    final_holdout_df[final_holdout_df["partition"] == "holdout"].drop(columns=["partition"]),
+                    on="peak_id",
+                    how="inner",
+                )
+                if not hold_only.empty:
+                    de_hold = fit_differential_peaks(
+                        hold_only,
+                        final_sample_meta_df,
+                        contrast=eff_contrast,
+                        design=design,
+                        normalization=eff_norm,
+                        partition="holdout",
+                        n_cpus=1,
+                    )
+                    h_row = de_hold[de_hold["peak_id"] == top_pid]
+                    if not h_row.empty:
+                        raw_hlfc = h_row["log2FoldChange"].iloc[0]
+                        raw_hpv = h_row["pvalue"].iloc[0]
+                        hlfc = float(raw_hlfc) if pd.notna(raw_hlfc) else 0.0
+                        hpv = float(raw_hpv) if pd.notna(raw_hpv) else 1.0
+
+            ledger.evaluate_query(
+                "q0001",
+                "focaloop-chromatinloop",
+                f"{eff_contrast}:primary_discovery:{top_pid}",
+                tlfc,
+                tpv,
+                hlfc,
+                hpv,
+                store=store,
+            )
+
+        state_meta = {
+            "engine": "chromatinloop",
+            "version": "0.5.0",
+            "blueprint_id": "chromatinloop",
+            "assay": eff_assay,
+            "normalization": eff_norm,
+            "primary_contrast": list(parse_chrom_contrast(eff_contrast)) if eff_contrast else [],
+            "design": design,
+            "summary": summary_dict,
+            "samples": final_sample_meta_df.to_dict(orient="records"),
+        }
+        write_json(state_root / STATE_META, state_meta)
+        if state_archive:
+            pack_state(state_root, state_archive)
+        return state_meta
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)

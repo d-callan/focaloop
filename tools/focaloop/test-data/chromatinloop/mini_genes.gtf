@@ -1,0 +1,4 @@
+chr1	RefSeq	gene	3000	4500	.	+	.	gene_id "G1"; gene_name "PROM_OPEN";
+chr1	RefSeq	transcript	3000	4500	.	+	.	gene_id "G1"; transcript_id "T1"; gene_name "PROM_OPEN";
+chr1	RefSeq	gene	14000	15500	.	+	.	gene_id "G2"; gene_name "HOUSEKEEP";
+chr2	RefSeq	gene	8000	9500	.	-	.	gene_id "G3"; gene_name "REPRESSED";

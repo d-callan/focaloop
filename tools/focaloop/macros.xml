@@ -1,5 +1,5 @@
 <macros>
-    <token name="@TOOL_VERSION@">0.4.1</token>
+    <token name="@TOOL_VERSION@">0.5.0</token>
     <token name="@VERSION_SUFFIX@">0</token>
     <token name="@PROFILE@">25.0</token>
     <token name="@THREADS@">--threads \${GALAXY_SLOTS:-1}</token>
@@ -20,6 +20,60 @@
         </requirements>
     </xml>
 
+    <xml name="assemblyloop_requirements">
+        <expand macro="requirements">
+            <requirement type="package" version="0.25.0">hifiasm</requirement>
+            <requirement type="package" version="1.2.2">yahs</requirement>
+            <requirement type="package" version="0.2.6">compleasm</requirement>
+            <requirement type="package" version="0.13">miniprot</requirement>
+            <requirement type="package" version="3.4">hmmer</requirement>
+            <requirement type="package" version="2.2.1">bwa-mem2</requirement>
+            <requirement type="package" version="0.15.0">strobealign</requirement>
+            <requirement type="package" version="2.28">minimap2</requirement>
+            <requirement type="package" version="0.1.9">pretextmap</requirement>
+            <requirement type="package" version="1.21">samtools</requirement>
+        </expand>
+    </xml>
+
+    <xml name="chromatinloop_requirements">
+        <expand macro="requirements">
+            <requirement type="package" version="2.5.4">bowtie2</requirement>
+            <requirement type="package" version="0.15.0">strobealign</requirement>
+            <requirement type="package" version="2.2.1">bwa-mem2</requirement>
+            <requirement type="package" version="2.28">minimap2</requirement>
+            <requirement type="package" version="1.21">samtools</requirement>
+            <requirement type="package" version="0.4.12">pydeseq2</requirement>
+            <requirement type="package" version="0.10.3">cooler</requirement>
+            <requirement type="package" version="3.12.1">h5py</requirement>
+            <requirement type="package" version="0.1.9">pretextmap</requirement>
+            <requirement type="package" version="472">ucsc-bedgraphtobigwig</requirement>
+            <requirement type="package" version="472">ucsc-bigwigtowig</requirement>
+            <requirement type="package" version="0.3.23">pybigwig</requirement>
+        </expand>
+    </xml>
+
+    <xml name="metaloop_requirements">
+        <expand macro="requirements">
+            <requirement type="package" version="2.28">minimap2</requirement>
+            <requirement type="package" version="1.2.9">megahit</requirement>
+            <requirement type="package" version="4.0.0">spades</requirement>
+            <requirement type="package" version="2.17">metabat2</requirement>
+            <requirement type="package" version="0.8.0">sylph</requirement>
+            <requirement type="package" version="0.2.2">skani</requirement>
+            <requirement type="package" version="15.6f452">mmseqs2</requirement>
+            <requirement type="package" version="7.525">mafft</requirement>
+            <requirement type="package" version="2.1.11">fasttree</requirement>
+            <requirement type="package" version="3.6.3">pyrodigal</requirement>
+            <requirement type="package" version="0.10.15">pyhmmer</requirement>
+            <requirement type="package" version="2.1.16">biom-format</requirement>
+            <requirement type="package" version="1.5.2">scikit-learn</requirement>
+            <requirement type="package" version="0.14.4">statsmodels</requirement>
+            <requirement type="package" version="0.11.2">rdata</requirement>
+            <requirement type="package" version="3.11.0">h5py</requirement>
+            <requirement type="package" version="1.0.8">bzip2</requirement>
+        </expand>
+    </xml>
+
     <xml name="edam_topics">
         <edam_topics>
             <edam_topic>topic_0091</edam_topic>
@@ -32,7 +86,7 @@
         <citations>
             <citation type="bibtex">@misc{focaloop2026,
   author = {Nekrutenko, Anton and Galaxy Project},
-  title = {Focaloop: Adaptive Streaming Genomics Tools for Expression, Variation, and Genome Annotation},
+  title = {Focaloop: Adaptive Streaming Genomics Tools for Expression, Variation, Assembly, Epigenomics, Genome Annotation, and Microbiomes},
   year = {2026},
   url = {https://github.com/nekrut/focaloop}
 }</citation>

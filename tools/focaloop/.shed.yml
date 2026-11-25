@@ -3,14 +3,15 @@ categories:
 - RNA
 - Variant Analysis
 - Genome annotation
-description: Adaptive streaming genomics tools for RNA-seq differential expression, genomic variant calling, eukaryotic genome annotation, and follow-up result queries.
+- Assembly
+- Epigenetics
+- Metagenomics
+description: Adaptive streaming genomics tools for RNA-seq, variant calling, genome annotation, genome assembly, chromatin analysis, metagenomics, and follow-up queries.
 long_description: |
-  Focaloop provides adaptive genomics tools that analyze only the sequencing data
-  needed to reach stable biological conclusions across RNA-seq differential
-  expression (Focaloop ExpressionLoop), genomic variant calling (Focaloop
-  VariationLoop), eukaryotic structural genome annotation (Focaloop GeneLoop),
-  and instant follow-up comparisons on saved results without re-downloading reads
-  (Focaloop Query).
+  Focaloop 0.5.0 unifies six adaptive streaming genomics engines — ExpressionLoop,
+  VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, and MetaLoop — together
+  with Focaloop Query for instant zero-network-byte follow-up contrasts, diversity
+  models, and scaffold curation on saved .focaloop.tar.zst state bundles.
 name: focaloop
 owner: iuc
 homepage_url: https://github.com/nekrut/focaloop
@@ -21,5 +22,5 @@ auto_tool_repositories:
   description_template: "Wrapper for {{ tool_name }}."
 suite:
   name: "suite_focaloop"
-  description: "Focaloop suite for adaptive RNA-seq differential expression, genomic variant calling, eukaryotic genome annotation, and follow-up queries."
+  description: "Focaloop 0.5.0 suite across ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query."
   type: repository_suite_definition

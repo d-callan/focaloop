@@ -1797,7 +1797,7 @@ def _run_pf3d7_surveillance(
     tel_by_sample = tel_df.drop_duplicates("sample", keep="last").set_index("sample").to_dict(orient="index") if not tel_df.empty else {}
     state_meta = {
         "engine": "malariavar",
-        "version": "0.4.1",
+        "version": "0.5.0",
         "blueprint_id": "malariavar",
         "mode": eff_mode,
         "summary": summary_stats,
@@ -2769,7 +2769,7 @@ def run_variationloop_galaxy(
             )
         state_meta = {
             "engine": "variationloop",
-            "version": "0.4.1",
+            "version": "0.5.0",
             "blueprint_id": "variationloop",
             "mode": eff_mode,
             "ploidy": eff_ploidy,

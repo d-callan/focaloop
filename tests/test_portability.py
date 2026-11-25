@@ -80,6 +80,9 @@ def test_galaxy_wrappers_biologist_hygiene_and_iuc_standards():
         "expressionloop.xml": "Focaloop ExpressionLoop",
         "variationloop.xml": "Focaloop VariationLoop",
         "geneloop.xml": "Focaloop GeneLoop",
+        "assemblyloop.xml": "Focaloop AssemblyLoop",
+        "chromatinloop.xml": "Focaloop ChromatinLoop",
+        "metaloop.xml": "Focaloop MetaLoop",
         "focaloop_query.xml": "Focaloop Query",
     }
     banned_patterns = [
@@ -335,7 +338,7 @@ def test_variationloop_logan_unitigs_end_to_end_and_warm_query(tmp_path):
         out_vcf=vcf_out,
         out_report=rep_out,
     )
-    assert meta["version"] == "0.4.1"
+    assert meta["version"] == "0.5.0"
     assert meta["mode"] == "logan_unitigs"
     tsv = var_out.read_text(encoding="utf-8")
     assert "SNV" in tsv
@@ -534,7 +537,7 @@ def test_makefile_build_native_and_trimmed_geneloop_query_ui(tmp_path, monkeypat
     import sys
     import xml.etree.ElementTree as ET
 
-    # 1. Verify Makefile install-native builds all 16 C/OpenMP artifacts and 5 CLI helpers
+    # 1. Verify Makefile install-native builds all 22 C/OpenMP artifacts and 10 CLI helpers
     prefix = tmp_path / "conda_prefix"
     subprocess.run(
         ["make", "install-native", f"PREFIX={prefix}", f"PYTHON={sys.executable}"],
@@ -545,8 +548,19 @@ def test_makefile_build_native_and_trimmed_geneloop_query_ui(tmp_path, monkeypat
     )
     cache_dir = prefix / "share" / "focaloop" / "native_cache"
     bin_dir = prefix / "bin"
-    assert len(list(cache_dir.iterdir())) == 16
-    for exe_name in ("glcore", "prep_unitigs_filt_adapt", "logan_var_pileup", "prep_expr_unitigs", "expr_sam_ec_v2"):
+    assert len(list(cache_dir.iterdir())) == 22
+    for exe_name in (
+        "glcore",
+        "prep_unitigs_filt_adapt",
+        "logan_var_pileup",
+        "prep_expr_unitigs",
+        "expr_sam_ec_v2",
+        "asm_hic_core",
+        "asm_trim_core",
+        "asm_decon_core",
+        "chrom_core",
+        "meta_depth_stream",
+    ):
         p = bin_dir / exe_name
         assert p.is_file() and os.access(p, os.X_OK)
 
@@ -565,7 +579,7 @@ def test_makefile_build_native_and_trimmed_geneloop_query_ui(tmp_path, monkeypat
     monkeypatch.setattr(fc, "_LIB", None)
     monkeypatch.setattr(mc, "_LOADED", {})
     built = prebuild_all_native_libs()
-    assert len(built) == 16
+    assert len(built) == 22
 
     # 3. Verify trimmed orthogonal UI choices in GeneLoop and Focaloop Query XMLs
     gl_root = ET.parse(REPO_ROOT / "tools" / "focaloop" / "geneloop.xml").getroot()
@@ -581,7 +595,7 @@ def test_makefile_build_native_and_trimmed_geneloop_query_ui(tmp_path, monkeypat
         o.attrib["value"]
         for o in q_root.findall(".//conditional[@name='query_type']/param[@argument='--mode']/option")
     ]
-    assert q_opts == ["contrast", "fst"]
+    assert q_opts == ["contrast", "fst", "meta_assoc", "curate", "decon", "gaps"]
 
 
 def test_geneloop_ncbi_and_orthodb_homology_auto_fetch(tmp_path, monkeypatch):

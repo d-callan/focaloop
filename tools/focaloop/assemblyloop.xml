@@ -1,0 +1,349 @@
+<tool id="focaloop_assemblyloop" name="Focaloop AssemblyLoop" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
+    <description>assemble chromosome-scale haploid or phased diploid genomes from HiFi or ONT R10.4, wave Hi-C, Logan Trio, and UL-ONT gap closing</description>
+    <macros>
+        <import>macros.xml</import>
+    </macros>
+    <expand macro="edam_topics"/>
+    <edam_operations>
+        <edam_operation>operation_0525</edam_operation>
+        <edam_operation>operation_3216</edam_operation>
+    </edam_operations>
+    <expand macro="creator"/>
+    <expand macro="assemblyloop_requirements"/>
+    <version_command>focaloop --version</version_command>
+    <command detect_errors="aggressive"><![CDATA[
+mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
+mkdir -p haplotypes_out pretext_out &&
+focaloop assemblyloop
+    --sample-name '${str($sample_name).strip() or "assembly"}'
+    #if str($run_mode.run_type) == "resume"
+        --resume-state '$run_mode.resume_state'
+        --tech '$run_mode.tech'
+        --ul-reads
+        #for $u in $run_mode.ul_reads
+            '$u'
+        #end for
+    #else
+        --tech '$run_mode.tech'
+        --mode '$run_mode.phasing.mode'
+        --long-reads
+        #for $lr in $run_mode.long_reads
+            '$lr'
+        #end for
+        #if str($run_mode.phasing.mode) == "hic_diploid"
+            --hic-r1
+            #for $pair in $run_mode.phasing.hic_reads
+                '$pair.forward'
+            #end for
+            --hic-r2
+            #for $pair in $run_mode.phasing.hic_reads
+                '$pair.reverse'
+            #end for
+            --hic-preset '$run_mode.phasing.hic_preset'
+        #elif str($run_mode.phasing.mode) == "trio_diploid"
+            #if str($run_mode.phasing.parental_source.src) == "logan_sra"
+                --paternal-sra '${str($run_mode.phasing.parental_source.paternal_sra).strip()}'
+                --maternal-sra '${str($run_mode.phasing.parental_source.maternal_sra).strip()}'
+            #else
+                --paternal-reads
+                #for $pr in $run_mode.phasing.parental_source.paternal_reads
+                    '$pr'
+                #end for
+                --maternal-reads
+                #for $mr in $run_mode.phasing.parental_source.maternal_reads
+                    '$mr'
+                #end for
+            #end if
+            #if $run_mode.phasing.hic_reads_opt
+                --hic-r1
+                #for $pair in $run_mode.phasing.hic_reads_opt
+                    '$pair.forward'
+                #end for
+                --hic-r2
+                #for $pair in $run_mode.phasing.hic_reads_opt
+                    '$pair.reverse'
+                #end for
+            #end if
+        #end if
+        #if $run_mode.ul_reads_opt
+            --ul-reads
+            #for $u in $run_mode.ul_reads_opt
+                '$u'
+            #end for
+        #end if
+    #end if
+    #if str($ref_comparison.ref_source.source) == "cached"
+        --ref-fasta '$ref_comparison.ref_source.cached_fasta.fields.path'
+        --ref-dbkey '${str($ref_comparison.ref_source.cached_fasta.fields.dbkey).replace("'", "_")}'
+        --ref-name '${str($ref_comparison.ref_source.cached_fasta.fields.name).replace("'", "_")}'
+        --ref-aligner '$ref_comparison.ref_aligner'
+        --out-chrom-align '$chrom_alignability'
+    #elif str($ref_comparison.ref_source.source) == "history"
+        --ref-fasta '$ref_comparison.ref_source.ref_fasta'
+        --ref-name '${str($ref_comparison.ref_source.ref_fasta.element_identifier).replace("'", "_")}'
+        --ref-aligner '$ref_comparison.ref_aligner'
+        --out-chrom-align '$chrom_alignability'
+    #elif str($ref_comparison.ref_source.source) == "ncbi"
+        --ref-ncbi-accession '${str($ref_comparison.ref_source.ref_ncbi_accession).strip()}'
+        --ref-aligner '$ref_comparison.ref_aligner'
+        --out-chrom-align '$chrom_alignability'
+    #end if
+    --budget '$budget_options.budget'
+    --max-long-cov $budget_options.max_long_cov
+    --wave-pairs $budget_options.wave_pairs
+    --aun-stop-tol $budget_options.aun_stop_tol
+    --genome-size-bp $advanced_options.genome_size_bp
+    --compleasm-lineage '$advanced_options.compleasm_lineage'
+    --aligner '$advanced_options.aligner'
+    @THREADS@
+    --state-dir assemblyloop_state_dir
+    --state-archive '$assembly_state'
+    --out-primary '$primary_fasta'
+    --out-haplotypes-dir haplotypes_out
+    --out-organelle '$organelle_fasta'
+    --out-pretext-dir pretext_out
+    --out-summary '$summary_tsv'
+    --out-report '$assembly_report'
+    ]]></command>
+    <inputs>
+        <param argument="--sample-name" type="text" value="assembly" label="Assembly or specimen identifier" help="Short identifier used in scaffold prefixes, Pretext maps, and reports (for example bTaeGut2).">
+            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+        </param>
+
+        <conditional name="run_mode">
+            <param name="run_type" type="select" label="Assembly operation" help="Run a fresh de novo genome assembly from PacBio HiFi or Oxford Nanopore R10.4 reads, or resume from a saved AssemblyLoop .focaloop.tar.zst state bundle to close residual scaffold gaps with new long reads.">
+                <option value="assemble" selected="true">De novo assembly (HiFi or ONT R10.4)</option>
+                <option value="resume">Incremental gap-closing upgrade (--resume-state)</option>
+            </param>
+            <when value="assemble">
+                <param argument="--tech" type="select" label="Long-read sequencing platform" help="Selects SMRTbell internal-adapter filtering and string-graph error model for PacBio HiFi vs. Oxford Nanopore R10.4 simplex or duplex (--ont).">
+                    <option value="hifi" selected="true">PacBio HiFi (CCS Q20+)</option>
+                    <option value="ont">Oxford Nanopore R10.4 (--ont)</option>
+                </param>
+                <param argument="--long-reads" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz,fasta,fasta.gz" multiple="true" label="Long-read datasets (HiFi or ONT R10.4)" help="One or more long-read FASTQ or FASTA datasets."/>
+
+                <conditional name="phasing">
+                    <param argument="--mode" type="select" label="Ploidy and haplotype phasing strategy" help="Choose Hi-C Diploid or Trio Diploid for chromosome-scale Hap1 + Hap2 assemblies, Primary/Alt for unphased diploid long reads, or Haploid for fungi, microbial eukaryotes, and inbred lines.">
+                        <option value="hic_diploid">Diploid Hi-C phased + YaHS scaffolded (Hap1 + Hap2)</option>
+                        <option value="trio_diploid">Diploid Trio phased (Logan parental SRA unitigs or parental FASTQs)</option>
+                        <option value="primary_alt" selected="true">Diploid Primary / Alt contigs (long reads only)</option>
+                        <option value="haploid">Haploid / Collapsed (-l0: fungi, microbial eukaryotes, inbred lines)</option>
+                    </param>
+                    <when value="hic_diploid">
+                        <param name="hic_reads" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Paired-end Hi-C collection (list:paired)" help="Paired-end proximity-ligation Hi-C reads used for both hifiasm haplotype phasing and zero-BAM wave-stopped YaHS scaffolding."/>
+                        <param argument="--hic-preset" type="select" label="Hi-C restriction chemistry" help="Auto detects filled-in ligation junctions directly from initial read sequences.">
+                            <option value="auto" selected="true">Automatic (detect enzyme chemistry from read sequences)</option>
+                            <option value="arima_v2">Arima v2 4-enzyme (GATC,GANTC,CTNAG,TTAA)</option>
+                            <option value="arima_v1">Arima v1 2-enzyme (GATC,GANTC)</option>
+                            <option value="dpnii_mboi">DpnII / MboI / Sau3AI (GATC)</option>
+                            <option value="hindiii">HindIII (AAGCTT)</option>
+                            <option value="mnase_dnase">MNase / DNase / Omni-C (enzyme-free)</option>
+                        </param>
+                    </when>
+                    <when value="trio_diploid">
+                        <conditional name="parental_source">
+                            <param name="src" type="select" label="Parental k-mer source" help="Stream compact pre-assembled Logan unitigs directly from public SRA or ENA accessions (skipping large raw parental FASTQ downloads), or supply parental FASTQs from your History.">
+                                <option value="logan_sra" selected="true">Public SRA/ENA parental accessions (Logan fast-path)</option>
+                                <option value="history">Parental FASTQ datasets from Galaxy History</option>
+                            </param>
+                            <when value="logan_sra">
+                                <param argument="--paternal-sra" type="text" value="" label="Paternal SRA/ENA run accession(s)">
+                                    <validator type="empty_field" message="Enter at least one paternal SRA or ENA run accession."/>
+                                </param>
+                                <param argument="--maternal-sra" type="text" value="" label="Maternal SRA/ENA run accession(s)">
+                                    <validator type="empty_field" message="Enter at least one maternal SRA or ENA run accession."/>
+                                </param>
+                            </when>
+                            <when value="history">
+                                <param argument="--paternal-reads" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" label="Paternal short reads"/>
+                                <param argument="--maternal-reads" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" label="Maternal short reads"/>
+                            </when>
+                        </conditional>
+                        <param name="hic_reads_opt" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Optional paired-end Hi-C collection for chromosome scaffolding"/>
+                    </when>
+                    <when value="primary_alt"/>
+                    <when value="haploid"/>
+                </conditional>
+
+                <param name="ul_reads_opt" argument="--ul-reads" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz,fasta,fasta.gz" multiple="true" optional="true" label="Optional Ultra-Long ONT reads for residual-span gap closing" help="Streamed through 31-mer flank baits around unresolved scaffold gaps (under 1 percent of the genome) to bridge remaining gaps in under 10 GiB RAM."/>
+            </when>
+
+            <when value="resume">
+                <param argument="--resume-state" type="data" format="data" label="Saved AssemblyLoop state bundle (.focaloop.tar.zst)" help="Loads precomputed scaffold AGPs and 31-mer gap-flank baits without re-running hifiasm."/>
+                <param argument="--tech" type="select" label="Supplemental long-read platform">
+                    <option value="ont" selected="true">Ultra-Long Oxford Nanopore</option>
+                    <option value="hifi">PacBio HiFi</option>
+                </param>
+                <param argument="--ul-reads" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz,fasta,fasta.gz" multiple="true" label="Supplemental long reads for gap closing"/>
+            </when>
+        </conditional>
+
+        <section name="ref_comparison" title="Reference assembly for chromosome-to-chromosome alignability (optional)" expanded="false">
+            <conditional name="ref_source">
+                <param name="source" type="select" label="Reference genome for chromosome-to-chromosome evaluation" help="Optionally align the assembled primary scaffolds against a reference genome using FastGA or minimap2 to report per-chromosome coverage, gap-compressed identity, empirical alignment QV, NGA50, Spearman collinearity, inversions, chimera count, and an Oxford synteny dotplot.">
+                    <option value="none" selected="true">No reference comparison (de novo metrics only)</option>
+                    <option value="cached">Built-in Galaxy reference genome (all_fasta)</option>
+                    <option value="history">Reference FASTA from Galaxy History</option>
+                    <option value="ncbi">Automatic NCBI RefSeq or GenBank assembly accession</option>
+                </param>
+                <when value="none"/>
+                <when value="cached">
+                    <param name="cached_fasta" type="select" label="Built-in reference genome" help="Select an indexed reference genome available on this Galaxy server.">
+                        <options from_data_table="all_fasta">
+                            <filter type="sort_by" column="2"/>
+                            <validator type="no_options" message="No built-in reference genomes are configured on this Galaxy server"/>
+                        </options>
+                    </param>
+                </when>
+                <when value="history">
+                    <param argument="--ref-fasta" type="data" format="fasta,fasta.gz" label="Reference genome FASTA" help="Chromosome-scale or draft reference genome FASTA from your Galaxy History."/>
+                </when>
+                <when value="ncbi">
+                    <param argument="--ref-ncbi-accession" type="text" value="" label="NCBI assembly accession (GCF_ or GCA_)" help="Enter a RefSeq or GenBank assembly accession (for example GCF_000146045.2) to download and evaluate chromosome-to-chromosome alignability automatically.">
+                        <validator type="regex" message="Enter a valid NCBI GCF_ or GCA_ assembly accession">^GC[AF]_[0-9]{9}(\.[0-9]+)?$</validator>
+                    </param>
+                </when>
+            </conditional>
+            <param argument="--ref-aligner" type="select" label="Whole-genome synteny aligner" help="Automatic uses FastGA when available and falls back cleanly to minimap2 on tiny or high-divergence sequences.">
+                <option value="auto" selected="true">Automatic (FastGA with minimap2 fallback)</option>
+                <option value="fastga">FastGA (-pafx)</option>
+                <option value="minimap2">minimap2 (-cx asm5 / asm20 --eqx)</option>
+            </param>
+        </section>
+
+        <section name="budget_options" title="Adaptive byte-budget and wave stopping gates" expanded="false">
+            <param argument="--budget" type="select" label="Byte-budget policy" help="Automatic caps ultra-deep (over 50x) long reads at 45x via length-unbiased uniform hashing (reserving excess reads for gap closing) and halts Hi-C scaffolding waves once relative auN change stays below 0.2 percent across 2 consecutive waves.">
+                <option value="auto" selected="true">Automatic adaptive (45x long-read cap + wave-stopped Hi-C)</option>
+                <option value="exhaustive">Exhaustive (consume 100% of supplied long reads and Hi-C waves)</option>
+            </param>
+            <param argument="--max-long-cov" type="float" min="20.0" max="200.0" value="45.0" label="Maximum long-read coverage passed to contig graph (x)"/>
+            <param argument="--wave-pairs" type="integer" min="100000" max="100000000" value="25000000" label="Hi-C read pairs per convergence wave"/>
+            <param argument="--aun-stop-tol" type="float" min="0.0001" max="0.05" value="0.002" label="Relative scaffold auN convergence tolerance"/>
+        </section>
+
+        <section name="advanced_options" title="Advanced genome size, lineage, and aligner options" expanded="false">
+            <param argument="--genome-size-bp" type="integer" min="0" value="0" label="Expected haploid genome size in bp (0 = auto-estimate)"/>
+            <param argument="--compleasm-lineage" type="text" value="auto" label="Compleasm BUSCO lineage (auto, aves, mammalia, fungi, insecta, none)"/>
+            <param argument="--aligner" type="select" label="Hi-C short-read alignment kernel">
+                <option value="auto" selected="true">Automatic (selects dual or sequential kernel within 220 GiB RAM budget)</option>
+                <option value="bwa_mem2_5sp">bwa-mem2 -5SP</option>
+                <option value="strobealign_sp">strobealign independent-mate (-SP junction-split, low RAM)</option>
+            </param>
+        </section>
+    </inputs>
+    <outputs>
+        <data name="primary_fasta" format="fasta" label="${tool.name} on ${on_string}: Primary / Hap1 assembly (FASTA)"/>
+        <collection name="haplotypes" type="list" label="${tool.name} on ${on_string}: Haplotype assemblies">
+            <discover_datasets pattern="(?P&lt;designation&gt;.+)\.fasta$" format="fasta" directory="haplotypes_out"/>
+        </collection>
+        <data name="organelle_fasta" format="fasta" label="${tool.name} on ${on_string}: Organelle assembly (FASTA)"/>
+        <collection name="pretext_maps" type="list" label="${tool.name} on ${on_string}: Pretext Hi-C maps">
+            <discover_datasets pattern="(?P&lt;designation&gt;.+)\.pretext$" format="data" directory="pretext_out"/>
+        </collection>
+        <data name="summary_tsv" format="tabular" label="${tool.name} on ${on_string}: Assembly summary (TSV)"/>
+        <data name="assembly_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
+        <data name="assembly_state" format="data" label="${tool.name} on ${on_string}: State bundle (.focaloop.tar.zst)"/>
+        <data name="chrom_alignability" format="tabular" label="${tool.name} on ${on_string}: Chromosome alignability (TSV)">
+            <filter>str(ref_comparison['ref_source']['source']) != "none"</filter>
+        </data>
+    </outputs>
+    <tests>
+        <test expect_num_outputs="7">
+            <param name="sample_name" value="toy_fungus"/>
+            <conditional name="run_mode">
+                <param name="run_type" value="assemble"/>
+                <param name="tech" value="ont"/>
+                <param name="long_reads" value="assemblyloop/reads.fastq" ftype="fastqsanger"/>
+                <conditional name="phasing">
+                    <param name="mode" value="haploid"/>
+                </conditional>
+            </conditional>
+            <output name="primary_fasta">
+                <assert_contents>
+                    <has_text text=">scaffold_1"/>
+                </assert_contents>
+            </output>
+            <output name="summary_tsv">
+                <assert_contents>
+                    <has_text text="effective_mode"/>
+                    <has_text text="haploid"/>
+                </assert_contents>
+            </output>
+            <output name="assembly_report">
+                <assert_contents>
+                    <has_text text="Focaloop AssemblyLoop Report"/>
+                </assert_contents>
+            </output>
+            <output name="assembly_state">
+                <assert_contents>
+                    <has_size min="200"/>
+                </assert_contents>
+            </output>
+        </test>
+        <test expect_num_outputs="8">
+            <param name="sample_name" value="toy_fungus_ref"/>
+            <conditional name="run_mode">
+                <param name="run_type" value="assemble"/>
+                <param name="tech" value="ont"/>
+                <param name="long_reads" value="assemblyloop/reads.fastq" ftype="fastqsanger"/>
+                <conditional name="phasing">
+                    <param name="mode" value="haploid"/>
+                </conditional>
+            </conditional>
+            <section name="ref_comparison">
+                <conditional name="ref_source">
+                    <param name="source" value="history"/>
+                    <param name="ref_fasta" value="assemblyloop/ref.fasta" ftype="fasta"/>
+                </conditional>
+                <param name="ref_aligner" value="auto"/>
+            </section>
+            <output name="primary_fasta">
+                <assert_contents>
+                    <has_text text=">scaffold_1"/>
+                </assert_contents>
+            </output>
+            <output name="summary_tsv">
+                <assert_contents>
+                    <has_text text="empirical_alignment_qv"/>
+                    <has_text text="gap_compressed_identity_pct"/>
+                </assert_contents>
+            </output>
+            <output name="assembly_report">
+                <assert_contents>
+                    <has_text text="Chromosome-to-Chromosome Reference Alignability"/>
+                    <has_text text="Oxford synteny dotplot"/>
+                </assert_contents>
+            </output>
+            <output name="assembly_state">
+                <assert_contents>
+                    <has_size min="200"/>
+                </assert_contents>
+            </output>
+            <output name="chrom_alignability">
+                <assert_contents>
+                    <has_text text="ref_chrom&#9;ref_length_bp&#9;primary_asm_scaffold"/>
+                    <has_text text="reliability_tier"/>
+                </assert_contents>
+            </output>
+        </test>
+    </tests>
+    <help format="markdown"><![CDATA[
+**What this tool does**
+
+**Focaloop AssemblyLoop** consolidates multi-stage chromosome-scale genome assembly (read QC, contig graph assembly, haplotig purging, cobiont and organelle separation, Hi-C scaffolding, gap closing, Pretext contact-map generation, and optional chromosome-to-chromosome reference alignability) into a single adaptive closed-loop engine bounded within 220 GiB RAM. It supports **PacBio HiFi** and **Oxford Nanopore R10.4 (`--ont`)** across haploid, primary/alt, Hi-C phased diploid, and Logan or raw Trio diploid modes, and emits both a ready-to-use Primary/Hap1 FASTA and a `haplotypes` collection that chains directly into **Focaloop GeneLoop** for chromosome-scale gene annotation.
+
+-----
+
+**Key capabilities**
+
+1. **Initial sequence sensor and Logan Trio fast-path:** Automatically filters SMRTbell internal-adapter chimeras, infers Hi-C restriction chemistry (`Arima v1/v2`, `DpnII/MboI`, `HindIII`, `Omni-C`), caps ultra-deep (`>50x`) long-read runs at `45x` via length-unbiased read-name hashing (preserving GC-rich microchromosomes), and builds Trio `yak` parental k-mer databases directly from public Logan `.unitigs.fa.zst` archives without downloading raw parental FASTQ files.
+2. **Zero-BAM progressive Hi-C scaffolding:** Streams `25M`-pair Hi-C waves into separate `Hap1` and `Hap2` indexes (avoiding homozygous `MAPQ=0` collapse) via a C99 `O(1)` SplitMix64 deduplicator (`asm_hic_core`), halting once `|delta auN|/auN < 0.2%` across two consecutive waves and projecting scaffold-level pairs directly into `PretextMap`.
+3. **Microchromosome-safe four-signal decontamination:** Protects GC-rich vertebrate microchromosomes using nuclear *trans*-Hi-C contacts, spliced transcript introns, Compleasm BUSCO loci, and telomeric repeats before routing confirmed microbial cobionts and circularized mitogenomes or plastids to dedicated FASTA outputs.
+4. **Chromosome-to-chromosome reference alignability (optional):** When a cached, History, or NCBI reference assembly is supplied, aligns primary scaffolds with `FastGA` (or `minimap2` fallback) to quantify per-chromosome coverage, gap-compressed sequence identity, empirical alignment QV, NGA50/LGA50, Spearman syntenic collinearity, intra-scaffold inversions, scaffold chromosomal purity, and inter-chromosomal chimeras alongside an embedded Oxford synteny dotplot.
+5. **Actionable `.focaloop.tar.zst` warm state:** Supports zero-network-byte scaffold AGP curation (`agp:break`, `agp:invert`, `agp:join`) and cobiont rescue (`decon:rescue_host`, `decon:promote_cobiont`) in **Focaloop Query**, plus incremental Ultra-Long ONT gap closing on both haplotypes via `--resume-state` without re-running `hifiasm`.
+    ]]></help>
+    <expand macro="citations">
+        <citation type="doi">10.1038/s41592-020-01056-5</citation>
+        <citation type="doi">10.1093/bioinformatics/btac808</citation>
+    </expand>
+</tool>

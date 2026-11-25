@@ -14,8 +14,8 @@
     <expand macro="requirements"/>
     <version_command>focaloop --version</version_command>
     <command detect_errors="aggressive"><![CDATA[
-FOCALOOP_DEDUP_MODE='$calling_options.dedup'
-focaloop variationloop
+mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
+FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
     --analysis-mode 'auto'
     #if str($ref_source.source) == "cached"
         --ref-fasta '$ref_source.cached_fasta.fields.path'

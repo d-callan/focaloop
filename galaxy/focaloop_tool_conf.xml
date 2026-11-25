@@ -4,6 +4,9 @@
         <tool file="focaloop/expressionloop.xml"/>
         <tool file="focaloop/variationloop.xml"/>
         <tool file="focaloop/geneloop.xml"/>
+        <tool file="focaloop/assemblyloop.xml"/>
+        <tool file="focaloop/chromatinloop.xml"/>
+        <tool file="focaloop/metaloop.xml"/>
         <tool file="focaloop/focaloop_query.xml"/>
     </section>
 </toolbox>
