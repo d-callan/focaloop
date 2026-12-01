@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import html
 import io
 import json
@@ -10,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from typing import Any, Sequence
@@ -53,6 +55,8 @@ _LONG_READ_TOKENS = frozenset({
     "smrt",
 })
 _LONG_READ_PHRASES = ("iso-seq", "oxford nanopore", "oxford_nanopore", "pacbio_smrt", "long_read", "long-read")
+_ONT_LONG_TOKENS = frozenset({"ont", "nanopore", "minion", "gridion", "promethion", "flongle", "drna", "rna002", "rna004"})
+_ONT_LONG_PHRASES = ("oxford nanopore", "oxford_nanopore", "direct_rna", "direct-rna", "direct rna")
 _STRANDED_LONG_TOKENS = frozenset({"drna", "rna002", "rna004", "stranded", "forward", "sense", "uf"})
 _STRANDED_LONG_PHRASES = ("direct_rna", "direct-rna", "direct rna")
 _ACC_COLS = ("run_accession", "accession", "run_id", "run_or_url", "srr", "err", "drr", "run")
@@ -153,10 +157,70 @@ def _is_stranded_long_descriptor(type_text: str, strand_text: str = "") -> bool:
     return bool(toks & _STRANDED_LONG_TOKENS)
 
 
-def _resolve_rna_manifest_detailed(
+def _detect_long_read_platform(text: str, *, stranded: bool = False) -> str:
+    low = (text or "").strip().lower()
+    if any(p in low for p in _ONT_LONG_PHRASES):
+        return "ont"
+    toks = {t for t in re.split(r"[^a-z0-9]+", low) if t}
+    if toks & _ONT_LONG_TOKENS:
+        return "ont"
+    if stranded and not (toks & {"pacbio", "hifi", "isoseq", "ccs", "sequel", "revio", "smrt"}):
+        return "ont"
+    return "pacbio"
+
+
+_TOOL_VERSION_CACHE: dict[str, str] | None = None
+
+
+def _detect_tool_versions() -> dict[str, str]:
+    """Collect versions of external annotation binaries available on PATH."""
+    global _TOOL_VERSION_CACHE
+    if _TOOL_VERSION_CACHE is not None:
+        return dict(_TOOL_VERSION_CACHE)
+    specs = (
+        ("miniprot", ["--version"]),
+        ("hisat2", ["--version"]),
+        ("stringtie", ["--version"]),
+        ("samtools", ["--version"]),
+        ("minimap2", ["--version"]),
+        ("diamond", ["version"]),
+        ("tRNAscan-SE", ["-h"]),
+        ("barrnap", ["--version"]),
+        ("cmsearch", ["-h"]),
+    )
+    out: dict[str, str] = {}
+    for name, flags in specs:
+        exe = shutil.which(name)
+        if not exe:
+            continue
+        try:
+            r = subprocess.run([exe, *flags], capture_output=True, text=True, timeout=5, check=False)
+            txt = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
+            for ln in txt.splitlines():
+                s = ln.strip()
+                if s and not s.startswith("Usage"):
+                    m = re.search(r"v?\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9._]+)?", s)
+                    out[name] = m.group(0) if m else s[:64]
+                    break
+        except OSError:
+            continue
+    _TOOL_VERSION_CACHE = dict(out)
+    return out
+
+
+def _count_fasta_sequences(path: Path) -> int:
+    opener = gzip.open if path.name.endswith(".gz") else open
+    cnt = 0
+    with opener(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            cnt += chunk.count(b">")
+    return cnt
+
+
+def _resolve_rna_manifest_with_platforms(
     manifest_path: str | Path,
-) -> tuple[list[str], list[str], dict[str, str], list[str]]:
-    """Parse an INSDC SRA/ENA RNA-seq manifest TSV/CSV or headerless accession file with strict validation."""
+) -> tuple[list[str], list[str], dict[str, str], list[str], dict[str, str]]:
+    """Parse an INSDC SRA/ENA RNA-seq manifest TSV/CSV or headerless accession file with platform metadata."""
     text = Path(manifest_path).read_text(encoding="utf-8-sig")
     lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
     if not lines:
@@ -167,6 +231,7 @@ def _resolve_rna_manifest_detailed(
     short_runs: list[str] = []
     long_runs: list[str] = []
     stranded_long: list[str] = []
+    long_platforms: dict[str, str] = {}
     run_orgs: dict[str, str] = {}
 
     if not has_delim:
@@ -184,8 +249,10 @@ def _resolve_rna_manifest_detailed(
             rest = " ".join(parts[1:])
             if _is_long_read_descriptor(rest):
                 long_runs.append(acc)
-                if _is_stranded_long_descriptor(rest):
+                is_str = _is_stranded_long_descriptor(rest)
+                if is_str:
                     stranded_long.append(acc)
+                long_platforms[acc] = _detect_long_read_platform(rest, stranded=is_str)
             else:
                 short_runs.append(acc)
         return (
@@ -193,6 +260,7 @@ def _resolve_rna_manifest_detailed(
             list(dict.fromkeys(long_runs)),
             run_orgs,
             list(dict.fromkeys(stranded_long)),
+            long_platforms,
         )
 
     delim = "\t" if "\t" in first else ","
@@ -213,8 +281,10 @@ def _resolve_rna_manifest_detailed(
             strand_col = row[3].strip() if len(row) > 3 else ""
             if _is_long_read_descriptor(rtype):
                 long_runs.append(acc)
-                if _is_stranded_long_descriptor(rtype, strand_col):
+                is_str = _is_stranded_long_descriptor(rtype, strand_col)
+                if is_str:
                     stranded_long.append(acc)
+                long_platforms[acc] = _detect_long_read_platform(f"{rtype} {strand_col}", stranded=is_str)
             else:
                 short_runs.append(acc)
             if org:
@@ -251,8 +321,10 @@ def _resolve_rna_manifest_detailed(
             strand_val = " ".join(norm.get(c, "") for c in _STRAND_COLS)
             if _is_long_read_descriptor(rtype):
                 long_runs.append(acc)
-                if _is_stranded_long_descriptor(rtype, strand_val):
+                is_str = _is_stranded_long_descriptor(rtype, strand_val)
+                if is_str:
                     stranded_long.append(acc)
+                long_platforms[acc] = _detect_long_read_platform(f"{rtype} {strand_val}", stranded=is_str)
             else:
                 short_runs.append(acc)
             org = norm.get("organism") or norm.get("species") or norm.get("scientific_name") or ""
@@ -263,7 +335,15 @@ def _resolve_rna_manifest_detailed(
     long_dedup = list(dict.fromkeys(long_runs))
     if not short_dedup and not long_dedup:
         raise ValueError(f"RNA manifest {manifest_path} resolved to 0 valid INSDC run accessions.")
-    return short_dedup, long_dedup, run_orgs, list(dict.fromkeys(stranded_long))
+    return short_dedup, long_dedup, run_orgs, list(dict.fromkeys(stranded_long)), long_platforms
+
+
+def _resolve_rna_manifest_detailed(
+    manifest_path: str | Path,
+) -> tuple[list[str], list[str], dict[str, str], list[str]]:
+    """Parse an INSDC SRA/ENA RNA-seq manifest TSV/CSV or headerless accession file with strict validation."""
+    short_r, long_r, orgs, stranded_l, _plats = _resolve_rna_manifest_with_platforms(manifest_path)
+    return short_r, long_r, orgs, stranded_l
 
 
 def _resolve_rna_manifest(manifest_path: str | Path) -> tuple[list[str], list[str], dict[str, str]]:
@@ -281,7 +361,7 @@ def resolve_execution_mode(
 ) -> dict[str, Any]:
     """Resolve requested execution mode against available GPU, RAM, Tiberius runtime, and weights."""
     if requested_mode not in ("auto", "fast_evidence", "cpu_tiberius", "gpu_tiberius"):
-        raise ValueError(f"Unsupported mode {requested_mode!r}; expected auto, fast_evidence, cpu_tiberius, or gpu_tiberius")
+        raise ValueError(f"Unsupported mode {requested_mode!r}, expected auto, fast_evidence, cpu_tiberius, or gpu_tiberius")
 
     cfg = CLADE_CONFIGS.get(clade, CLADE_CONFIGS["vertebrates"])["tiberius_model_cfg"]
     if requested_mode == "fast_evidence":
@@ -428,6 +508,9 @@ def _write_summary_tsv(
     arm_summary: dict[str, Any],
     biotypes: dict[str, Any],
     wall_s: float,
+    homology_meta: dict[str, Any] | None = None,
+    tool_versions: dict[str, str] | None = None,
+    orphan_orf_scout: bool = False,
 ) -> None:
     out_summary.parent.mkdir(parents=True, exist_ok=True)
     synth_stats = arm_summary.get("synth_stats") or {}
@@ -436,6 +519,9 @@ def _write_summary_tsv(
     logan_info = arm_summary.get("logan") or {}
     ncrna_info = arm_summary.get("structural_ncrna") or seed_summary.get("structural_ncrna") or {}
     skipped_logan = list(logan_info.get("skipped_short_runs") or [])
+    h_meta = homology_meta or {}
+    t_vers = tool_versions or {}
+    tool_ver_str = ", ".join(f"{k}={v}" for k, v in sorted(t_vers.items())) if t_vers else "none"
     rows = [
         ("engine", "focaloop_geneloop"),
         ("version", GENELOOP_VERSION),
@@ -443,6 +529,11 @@ def _write_summary_tsv(
         ("effective_mode", mode_info["effective_mode"]),
         ("mode_reason", mode_info["reason"]),
         ("tiberius_backend", mode_info.get("tiberius_backend", "none")),
+        ("orphan_orf_scout", str(bool(orphan_orf_scout)).lower()),
+        ("homology_source", str(h_meta.get("source", "none"))),
+        ("homology_proteins_count", str(int(h_meta.get("n_sequences", 0)))),
+        ("homology_species_count", str(int(h_meta.get("n_species", 0)))),
+        ("tool_versions", tool_ver_str),
         ("wall_seconds", f"{wall_s:.2f}"),
         ("n_contigs", str(genome_meta.get("n_contigs", 0))),
         ("genome_bp", str(genome_meta.get("genome_bp", 0))),
@@ -693,6 +784,7 @@ def run_geneloop_galaxy(
     structural_ncrna: str = "auto",
     rfam_dir: str | Path | None = None,
     enable_zoom: bool = True,
+    orphan_orf_scout: bool = False,
     long_stranded: bool | None = None,
     threads: int = 8,
 ) -> dict[str, Any]:
@@ -700,7 +792,7 @@ def run_geneloop_galaxy(
     t_start = time.time()
     clade_meta = CLADE_CONFIGS.get(clade)
     if clade_meta is None:
-        raise ValueError(f"Unsupported clade {clade!r}; expected one of {sorted(CLADE_CONFIGS)}")
+        raise ValueError(f"Unsupported clade {clade!r}, expected one of {sorted(CLADE_CONFIGS)}")
 
     state_root = Path(state_dir).resolve()
     state_root.mkdir(parents=True, exist_ok=True)
@@ -771,18 +863,27 @@ def run_geneloop_galaxy(
             prot_p = Path(proteins_fasta).resolve()
             if not prot_p.is_file():
                 raise FileNotFoundError(f"Homology protein FASTA not found: {proteins_fasta}")
-            homology_meta = {"source": "history", "proteins_fasta": str(prot_p)}
+            n_hist_seqs = _count_fasta_sequences(prot_p)
+            homology_meta = {
+                "source": "history",
+                "proteins_fasta": str(prot_p),
+                "n_sequences": n_hist_seqs,
+                "n_species": 1 if n_hist_seqs > 0 else 0,
+            }
 
         sra_short: list[str] = []
         sra_long: list[str] = []
         sra_long_stranded: list[str] = []
+        sra_long_platforms: dict[str, str] = {}
         run_orgs: dict[str, str] = {}
         if rna_manifest is not None and str(rna_manifest).strip():
-            sra_short, sra_long, run_orgs, sra_long_stranded = _resolve_rna_manifest_detailed(rna_manifest)
+            sra_short, sra_long, run_orgs, sra_long_stranded, sra_long_platforms = _resolve_rna_manifest_with_platforms(
+                rna_manifest
+            )
         if sra_accessions is not None:
             raw_sra = str(sra_accessions).strip()
             parsed_accs: list[str] = []
-            for tok in re.split(r"[\s,;]+", raw_sra):
+            for tok in re.split(r"[\s,\x3b]+", raw_sra):
                 c = tok.strip()
                 if not c:
                     continue
@@ -853,6 +954,7 @@ def run_geneloop_galaxy(
             "sra_short_runs": sra_short,
             "sra_long_runs": sra_long,
             "sra_long_stranded_runs": sra_long_stranded,
+            "sra_long_platforms": sra_long_platforms,
             "sra_run_organisms": run_orgs,
         }
 
@@ -866,6 +968,7 @@ def run_geneloop_galaxy(
             hisat_threads=eff_threads,
             cpu_only_tiberius=bool(mode_info["cpu_only_tiberius"]),
             cpu_focaloop_tiberius=bool(mode_info["cpu_focaloop_tiberius"]),
+            orphan_orf_scout=bool(orphan_orf_scout),
             enable_structural_ncrna=structural_ncrna,
             logan_mode=logan_mode,
             long_stranded=eff_long_stranded,
@@ -901,11 +1004,13 @@ def run_geneloop_galaxy(
             while rid in gr._local_streams:
                 rid = f"{rid}_{idx_l + 1}"
             st = LocalFastqStream(rid, lrp, None)
+            lr_plat = _detect_long_read_platform(f"{raw_id} {lrp.name}", stranded=eff_long_stranded)
             gr._local_streams[rid] = {
                 "stream": st,
                 "long_read": True,
                 "paired": False,
                 "stranded": eff_long_stranded,
+                "platform": lr_plat,
             }
 
         # Register local pre-aligned History BAMs (with unique sanitized run IDs)
@@ -987,6 +1092,11 @@ def run_geneloop_galaxy(
         n_proteins_out = _write_proteins_fasta(models, gr.genome, out_prot_p)
 
         wall_s = round(time.time() - t_start, 2)
+        tool_versions = _detect_tool_versions()
+        clean_homology_meta = {
+            k: (str(v) if isinstance(v, Path) else v)
+            for k, v in homology_meta.items()
+        }
         _write_summary_tsv(
             Path(out_summary),
             clade=clade,
@@ -996,6 +1106,9 @@ def run_geneloop_galaxy(
             arm_summary=arm_summary,
             biotypes=biotypes,
             wall_s=wall_s,
+            homology_meta=clean_homology_meta,
+            tool_versions=tool_versions,
+            orphan_orf_scout=bool(orphan_orf_scout),
         )
         render_geneloop_report(
             Path(out_report),
@@ -1020,7 +1133,12 @@ def run_geneloop_galaxy(
             "blueprint_id": "geneloop",
             "clade": clade,
             "effective_mode": mode_info["effective_mode"],
-            "homology_source": str(homology_meta.get("source", "none")),
+            "orphan_orf_scout": bool(orphan_orf_scout),
+            "homology_source": str(clean_homology_meta.get("source", "none")),
+            "homology_proteins_count": int(clean_homology_meta.get("n_sequences", 0)),
+            "homology_species_count": int(clean_homology_meta.get("n_species", 0)),
+            "homology_meta": clean_homology_meta,
+            "tool_versions": tool_versions,
             "genome_meta": gr.meta,
             "seed_summary": seed_summary,
             "biotypes": biotypes,

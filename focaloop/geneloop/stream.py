@@ -576,6 +576,102 @@ def validate_bam_header_against_genome(
     return sq_records
 
 
+def minimap2_long_splice_preset(long_platform: str = "pacbio") -> str:
+    """Return ``'splice'`` for ONT cDNA/direct-RNA long reads vs ``'splice:hq'`` for PacBio HiFi/Iso-Seq."""
+    low = (long_platform or "").strip().lower()
+    if any(tok in low for tok in ("ont", "nanopore", "minion", "gridion", "promethion", "flongle", "drna", "rna002", "rna004")):
+        return "splice"
+    return "splice:hq"
+
+
+def detect_short_read_strandedness(
+    bam_paths: list[str | Path] | tuple[str | Path, ...],
+    genome,
+    *,
+    paired: bool = True,
+    min_obs: int = 20,
+    min_bias: float = 0.85,
+    max_spliced_reads: int = 20_000,
+) -> tuple[str, dict]:
+    """Infer short-read library strandedness (``'RF'``/``'FR'`` or ``'R'``/``'F'`` or ``''``) from canonical splice motifs."""
+    from .evidence import junction_motif
+    import pysam
+
+    n_fr = 0
+    n_rf = 0
+    seen_spliced = 0
+    motif_cache: dict[tuple[str, int, int], tuple[str, str]] = {}
+    for bp in bam_paths:
+        p = Path(bp)
+        if not p.is_file() or p.stat().st_size == 0:
+            continue
+        with pysam.AlignmentFile(str(p), "rb") as fh:
+            for r in fh.fetch(until_eof=True):
+                if r.is_unmapped or r.is_secondary or r.is_supplementary or r.mapping_quality < 10:
+                    continue
+                ct = r.cigartuples
+                if not ct or not any(op == 3 for op, _ln in ct):
+                    continue
+                ctg = r.reference_name
+                if not ctg or ctg not in genome.lengths:
+                    continue
+                rp = int(r.reference_start)
+                read_is_rev = bool(r.is_reverse)
+                is_mate2 = bool(r.is_paired and r.is_read2)
+                pred_fr = "+" if (read_is_rev == is_mate2) else "-"
+                counted_read = False
+                for op, ln_op in ct:
+                    if op in (0, 2, 7, 8):
+                        rp += ln_op
+                    elif op == 3:
+                        jk = (ctg, rp, rp + ln_op)
+                        mc = motif_cache.get(jk)
+                        if mc is None:
+                            mc = junction_motif(genome, ctg, rp, rp + ln_op)
+                            motif_cache[jk] = mc
+                        if mc[1] in ("+", "-"):
+                            if pred_fr == mc[1]:
+                                n_fr += 1
+                            else:
+                                n_rf += 1
+                            counted_read = True
+                        rp += ln_op
+                if counted_read:
+                    seen_spliced += 1
+                    if seen_spliced >= max_spliced_reads:
+                        break
+        if seen_spliced >= max_spliced_reads:
+            break
+    tot = n_fr + n_rf
+    rf_frac = (n_rf / float(tot)) if tot > 0 else 0.0
+    fr_frac = (n_fr / float(tot)) if tot > 0 else 0.0
+    strandness = ""
+    if tot >= max(1, int(min_obs)):
+        if rf_frac >= min_bias:
+            strandness = "RF" if paired else "R"
+        elif fr_frac >= min_bias:
+            strandness = "FR" if paired else "F"
+    return strandness, {
+        "n_fr": n_fr,
+        "n_rf": n_rf,
+        "total": tot,
+        "rf_frac": round(rf_frac, 4),
+        "fr_frac": round(fr_frac, 4),
+        "strandness": strandness,
+    }
+
+
+def _hisat_strand_args(rna_strandness: str, *, paired: bool) -> list[str]:
+    s = (rna_strandness or "").strip().upper()
+    if not s:
+        return []
+    if paired:
+        mapped = {"RF": "RF", "FR": "FR", "R": "RF", "F": "FR"}.get(s, "")
+    else:
+        mapped = {"R": "R", "F": "F", "RF": "R", "FR": "F"}.get(s, "")
+    return ["--rna-strandness", mapped] if mapped else []
+
+
 def _junc_args(glcore: Path, prefix: Path, cap_state: Path | None, caps: tuple[int, int, int] | None) -> list[str]:
     a = [str(glcore), "junc", "--junc", f"{prefix}.junc.tsv", "--bins", f"{prefix}.bins.tsv", "--stats", f"{prefix}.junc.json"]
     if cap_state is not None and caps is not None:
@@ -598,6 +694,7 @@ def align_slice_short(
     nic: NicCounter | None = None,
     min_hits: int = 2,
     max_miss: int = 1,
+    rna_strandness: str = "",
 ) -> SliceResult:
     glc = build_glcore()
     work.mkdir(parents=True, exist_ok=True)
@@ -620,9 +717,12 @@ def align_slice_short(
         sieve_cmd += ["-a", str(active_bin)]
     sieve = subprocess.Popen(sieve_cmd, stdin=subprocess.PIPE, env=env)
     hlog = open(f"{prefix}.hisat2.log", "w")
+    reorder_args = ["--reorder"] if int(threads) > 1 else []
+    strand_args = _hisat_strand_args(rna_strandness, paired=True)
     hisat = subprocess.Popen(
-        [hisat_binary(hisat_idx), "-p", str(threads), "--dta", "--no-unal", "--mm", "--max-intronlen", str(max_intron),
-         "--new-summary", "--summary-file", f"{prefix}.hisat2.summary", "-x", str(hisat_idx), "-1", str(f1), "-2", str(f2)],
+        [hisat_binary(hisat_idx), "-p", str(threads), *reorder_args, *strand_args, "--dta", "--no-unal", "--mm",
+         "--max-intronlen", str(max_intron), "--new-summary", "--summary-file", f"{prefix}.hisat2.summary",
+         "-x", str(hisat_idx), "-1", str(f1), "-2", str(f2)],
         stdout=subprocess.PIPE, stderr=hlog, env=env,
     )
     junc = subprocess.Popen(_junc_args(glc, prefix, cap_state, caps), stdin=hisat.stdout, stdout=subprocess.PIPE, env=env)
@@ -682,6 +782,7 @@ def align_slice_short_se(
     threads: int = 8,
     max_intron: int = 500000,
     nic: NicCounter | None = None,
+    rna_strandness: str = "",
 ) -> SliceResult:
     """Single-end short-read slice -> HISAT2 --dta -> glcore junc -> capped BAM slice."""
     glc = build_glcore()
@@ -691,9 +792,11 @@ def align_slice_short_se(
     rx0 = nic.rx() if nic else 0
     t0 = time.time()
     hlog = open(f"{prefix}.hisat2.log", "w")
+    reorder_args = ["--reorder"] if int(threads) > 1 else []
+    strand_args = _hisat_strand_args(rna_strandness, paired=False)
     hisat = subprocess.Popen(
         [
-            hisat_binary(hisat_idx), "-p", str(threads), "--dta", "--no-unal", "--mm",
+            hisat_binary(hisat_idx), "-p", str(threads), *reorder_args, *strand_args, "--dta", "--no-unal", "--mm",
             "--max-intronlen", str(max_intron), "--new-summary",
             "--summary-file", f"{prefix}.hisat2.summary", "-x", str(hisat_idx), "-U", "-",
         ],
@@ -789,6 +892,7 @@ def align_slice_long(
     nic: NicCounter | None = None,
     stranded: bool = False,
     genome_bp: int | None = None,
+    long_platform: str = "pacbio",
 ) -> SliceResult:
     glc = build_glcore()
     work.mkdir(parents=True, exist_ok=True)
@@ -798,10 +902,11 @@ def align_slice_long(
     t0 = time.time()
     mlog = open(f"{prefix}.minimap2.log", "w")
     strand_flag = "-uf" if stranded else "-ub"
+    mm_preset = minimap2_long_splice_preset(long_platform)
     mm_cmd = [
         "minimap2",
         "-ax",
-        "splice:hq",
+        mm_preset,
         strand_flag,
         *minimap2_index_size_args(genome_bp),
         "-t",
@@ -866,6 +971,8 @@ def align_run_full(
     long_stranded: bool = False,
     stranded: bool | None = None,
     genome_bp: int | None = None,
+    long_platform: str = "pacbio",
+    rna_strandness: str = "",
 ) -> SliceResult:
     if stranded is not None:
         long_stranded = bool(stranded)
@@ -887,8 +994,11 @@ def align_run_full(
                                  stdin=xs.stdout, env=env)
         xs.stdout.close()
         alog = open(f"{prefix}.hisat2.log", "w")
+        reorder_args = ["--reorder"] if int(threads) > 1 else []
+        strand_args = _hisat_strand_args(rna_strandness, paired=True)
         al = subprocess.Popen(
-            [hisat_binary(hisat_idx), "-p", str(threads), "--dta", "--no-unal", "--max-intronlen", str(max_intron), "--new-summary",
+            [hisat_binary(hisat_idx), "-p", str(threads), *reorder_args, *strand_args, "--dta", "--no-unal",
+             "--max-intronlen", str(max_intron), "--new-summary",
              "--summary-file", f"{prefix}.hisat2.summary", "-x", str(hisat_idx), "-1", str(f1), "-2", str(f2)],
             stdout=subprocess.PIPE, stderr=alog, env=env,
         )
@@ -896,10 +1006,11 @@ def align_run_full(
     else:
         alog = open(f"{prefix}.minimap2.log", "w")
         strand_flag = "-uf" if long_stranded else "-ub"
+        mm_preset = minimap2_long_splice_preset(long_platform)
         mm_cmd = [
             "minimap2",
             "-ax",
-            "splice:hq",
+            mm_preset,
             strand_flag,
             *minimap2_index_size_args(genome_bp),
             "-t",
@@ -1626,7 +1737,13 @@ def align_logan_contigs(
     return meta
 
 
-def ingest_per_run_junc_tsv(js, path: Path, genome) -> list[tuple[tuple[str, int, int], int, int]]:
+def ingest_per_run_junc_tsv(
+    js,
+    path: Path,
+    genome,
+    *,
+    unw_path: Path | None = None,
+) -> list[tuple[tuple[str, int, int], int, int]]:
     """Ingest 7-column ``glcore logan`` per-run TSV: ``run_id, contig, start, end, n_total, n_ua, max_anchor``."""
     from .evidence import junction_motif
 
@@ -1634,6 +1751,8 @@ def ingest_per_run_junc_tsv(js, path: Path, genome) -> list[tuple[tuple[str, int
     if not path.exists() or path.stat().st_size == 0:
         return added
     seen_runs = set(js.run_ids)
+    has_ka_attr = hasattr(js, "logan_ka_ua")
+    has_unw_attr = hasattr(js, "logan_unw_ua")
     with open(path, "r") as fh:
         for lineno, line in enumerate(fh, 1):
             if not line.endswith("\n"):
@@ -1658,10 +1777,30 @@ def ingest_per_run_junc_tsv(js, path: Path, genome) -> list[tuple[tuple[str, int
                     js.motif[k] = junction_motif(genome, *k)
             if nua > 0:
                 d[rid] = d.get(rid, 0) + nua
+                if has_ka_attr:
+                    kd = js.logan_ka_ua.setdefault(k, {})
+                    kd[rid] = kd.get(rid, 0) + nua
+                if has_unw_attr and (unw_path is None or not unw_path.exists()):
+                    ud = js.logan_unw_ua.setdefault(k, {})
+                    ud[rid] = max(ud.get(rid, 0), 1)
             js.total[k] = js.total.get(k, 0) + nt
             if ma > js.max_anchor.get(k, 0):
                 js.max_anchor[k] = ma
             added.append((k, nua, nt))
+    if has_unw_attr and unw_path is not None and unw_path.exists() and unw_path.stat().st_size > 0:
+        with open(unw_path, "r") as ufh:
+            for line in ufh:
+                stripped = line.rstrip("\r\n")
+                if not stripped:
+                    continue
+                f = stripped.split("\t")
+                if len(f) == 7:
+                    rid_u = f[0]
+                    nua_u = int(f[5])
+                    if nua_u > 0:
+                        k_u = (f[1], int(f[2]), int(f[3]))
+                        ud = js.logan_unw_ua.setdefault(k_u, {})
+                        ud[rid_u] = ud.get(rid_u, 0) + nua_u
     return added
 
 

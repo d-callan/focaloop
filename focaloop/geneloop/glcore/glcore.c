@@ -631,6 +631,197 @@ static jrec *jt_get(jtab *j, u32 t, u32 a, u32 b) {
 
 typedef struct { char *name; u64 len, off; } ctg_t;
 
+static inline u64 qname_stem_hash(const char *s, size_t *out_len, int *out_slash_mate) {
+    size_t len = strlen(s);
+    int slash_mate = 0;
+    if (len >= 2 && s[len - 2] == '/' && (s[len - 1] == '1' || s[len - 1] == '2')) {
+        len -= 2;
+        slash_mate = 1;
+    }
+    if (out_len) *out_len = len;
+    if (out_slash_mate) *out_slash_mate = slash_mate;
+    u64 h = 1469598103934665603ULL;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (u8)s[i];
+        h *= 1099511628211ULL;
+    }
+    h = mix64(h);
+    return h ? h : 1ULL;
+}
+
+// Open-addressed (qname_stem_hash, tid, a, b) table deduplicating paired-mate junction counts.
+// Low 2 bits: bit 0 = counted_total, bit 1 = counted_ua; upper 62 bits = non-zero fingerprint.
+typedef struct { u64 *v; u64 cap, mask, n; } fjtab;
+static void fjt_init(fjtab *t, u64 c0) {
+    u64 c = 65536;
+    while (c < c0) c <<= 1;
+    t->cap = c; t->mask = c - 1; t->n = 0;
+    t->v = calloc(c, sizeof(u64));
+    if (!t->v) die("junc: fjt oom");
+}
+static void fjt_grow_or_reset(fjtab *t) {
+    if (t->cap >= (1ULL << 23)) {
+        memset(t->v, 0, t->cap * sizeof(u64));
+        t->n = 0;
+        return;
+    }
+    fjtab n; fjt_init(&n, t->cap * 2);
+    for (u64 i = 0; i < t->cap; i++) {
+        u64 w = t->v[i];
+        if (!w) continue;
+        u64 k = w & ~3ULL;
+        u64 s = mix64(k) & n.mask;
+        while (n.v[s]) s = (s + 1) & n.mask;
+        n.v[s] = w;
+        n.n++;
+    }
+    free(t->v);
+    *t = n;
+}
+static inline void fjt_touch(fjtab *t, u64 qh, u32 tid, u32 a, u32 b, int qual_ua, int *add_tot, int *add_ua) {
+    if ((t->n + 1) * 4 > t->cap * 3) fjt_grow_or_reset(t);
+    u64 k = mix64(qh ^ jhash(tid, a, b)) & ~3ULL;
+    if (!k) k = 4ULL;
+    u64 s = mix64(k) & t->mask;
+    while (1) {
+        u64 w = t->v[s];
+        if (!w) {
+            *add_tot = 1;
+            *add_ua = qual_ua ? 1 : 0;
+            t->v[s] = k | 1ULL | (qual_ua ? 2ULL : 0ULL);
+            t->n++;
+            return;
+        }
+        if ((w & ~3ULL) == k) {
+            *add_tot = (w & 1ULL) ? 0 : 1;
+            *add_ua = (qual_ua && !(w & 2ULL)) ? 1 : 0;
+            t->v[s] = w | 1ULL | (qual_ua ? 2ULL : 0ULL);
+            return;
+        }
+        s = (s + 1) & t->mask;
+    }
+}
+
+// Open-addressed qname_stem_hash -> {1=KEEP, 2=DROP} table synchronizing non-adjacent paired mates during capping.
+typedef struct { u64 *v; u64 cap, mask, n; } fdtab;
+static void fdt_init(fdtab *t, u64 c0) {
+    u64 c = 32768;
+    while (c < c0) c <<= 1;
+    t->cap = c; t->mask = c - 1; t->n = 0;
+    t->v = calloc(c, sizeof(u64));
+    if (!t->v) die("junc: fdt oom");
+}
+static void fdt_grow_or_reset(fdtab *t) {
+    if (t->cap >= (1ULL << 22)) {
+        memset(t->v, 0, t->cap * sizeof(u64));
+        t->n = 0;
+        return;
+    }
+    fdtab n; fdt_init(&n, t->cap * 2);
+    for (u64 i = 0; i < t->cap; i++) {
+        u64 w = t->v[i];
+        if (!w) continue;
+        u64 k = w & ~3ULL;
+        u64 s = mix64(k) & n.mask;
+        while (n.v[s]) s = (s + 1) & n.mask;
+        n.v[s] = w;
+        n.n++;
+    }
+    free(t->v);
+    *t = n;
+}
+static inline int fdt_lookup(const fdtab *t, u64 qh) {
+    if (!t->v) return 0;
+    u64 k = qh & ~3ULL;
+    if (!k) k = 4ULL;
+    u64 s = mix64(k) & t->mask;
+    while (1) {
+        u64 w = t->v[s];
+        if (!w) return 0;
+        if ((w & ~3ULL) == k) return (int)(w & 3ULL);
+        s = (s + 1) & t->mask;
+    }
+}
+static inline void fdt_put(fdtab *t, u64 qh, int dec) {
+    if ((t->n + 1) * 4 > t->cap * 3) fdt_grow_or_reset(t);
+    u64 k = qh & ~3ULL;
+    if (!k) k = 4ULL;
+    u64 s = mix64(k) & t->mask;
+    while (1) {
+        u64 w = t->v[s];
+        if (!w) {
+            t->v[s] = k | ((u64)dec & 3ULL);
+            t->n++;
+            return;
+        }
+        if ((w & ~3ULL) == k) {
+            t->v[s] = k | ((u64)dec & 3ULL);
+            return;
+        }
+        s = (s + 1) & t->mask;
+    }
+}
+
+static inline int cls_better(int c1, int c2) {
+    if (c1 == 1 || c2 == 1) return 1;
+    if (c1 == 2 || c2 == 2) return 2;
+    return 0;
+}
+
+typedef struct {
+    int active;
+    char *buf;
+    size_t cap, len, qlen;
+    u64 qhash, bin;
+    long tid, pos;
+    int cls;
+} pend_rec_t;
+
+static void pend_store(pend_rec_t *pr, const char *line, size_t ln, size_t qlen, u64 qh, long tid, long pos, u64 bin, int cls) {
+    if (ln + 1 > pr->cap) {
+        size_t nc = pr->cap ? pr->cap : 1024;
+        while (nc < ln + 1) nc *= 2;
+        pr->buf = realloc(pr->buf, nc);
+        if (!pr->buf) die("junc: pend oom");
+        pr->cap = nc;
+    }
+    memcpy(pr->buf, line, ln);
+    pr->buf[ln] = 0;
+    pr->len = ln;
+    pr->qlen = qlen;
+    pr->qhash = qh;
+    pr->tid = tid;
+    pr->pos = pos;
+    pr->bin = bin;
+    pr->cls = cls;
+    pr->active = 1;
+}
+
+static void pend_flush(pend_rec_t *pr, fdtab *fdt, u16 *capv, int cap_u, int cap_s, int cap_c, int no_out, long *nout, long *ncapped) {
+    if (!pr->active) return;
+    int dec = fdt_lookup(fdt, pr->qhash);
+    int emit = 1;
+    if (dec != 0) {
+        emit = (dec == 1);
+    } else {
+        int lim = pr->cls == 1 ? cap_s : (pr->cls == 2 ? cap_c : cap_u);
+        u16 *cv = &capv[3 * pr->bin + pr->cls];
+        if (lim >= 0 && *cv >= lim) {
+            emit = 0;
+        } else {
+            emit = 1;
+            if (*cv < 65535) (*cv)++;
+        }
+        fdt_put(fdt, pr->qhash, emit ? 1 : 2);
+    }
+    if (emit) {
+        if (!no_out) { fwrite(pr->buf, 1, pr->len, stdout); (*nout)++; }
+    } else {
+        (*ncapped)++;
+    }
+    pr->active = 0;
+}
+
 static int cmd_junc(int argc, char **argv) {
     const char *jo = NULL, *bo = NULL, *st = NULL, *capf = NULL;
     int binsz = 1000, mapq_u = 10, min_anchor = 8, cap_u = -1, cap_s = -1, cap_c = -1, no_out = 0;
@@ -655,6 +846,10 @@ static int cmd_junc(int argc, char **argv) {
     ctg_t *ctg = NULL; long nctg = 0, cctg = 0; u64 nbins = 0;
     u32 *bins = NULL; u16 *capv = NULL;
     jtab jt; jt_init(&jt, 1 << 16);
+    fjtab fjt; fjt_init(&fjt, 1 << 16);
+    fdtab fdt = {0};
+    if (capping) fdt_init(&fdt, 1 << 15);
+    pend_rec_t pend = {0};
     int jcap = 256;
     long *jA = malloc((size_t)jcap * sizeof(long));
     long *jB = malloc((size_t)jcap * sizeof(long));
@@ -725,6 +920,9 @@ static int cmd_junc(int argc, char **argv) {
         if (pos < 0) pos = 0;
         int mapq = atoi(f[4]);
         int primary = !(flag & 0x100) && !(flag & 0x800);
+        size_t qstem_len = 0;
+        int slash_mate = 0;
+        u64 qhash = primary ? qname_stem_hash(f[0], &qstem_len, &slash_mate) : 0ULL;
         // CIGAR walk: aligned block lengths between N operations, junction coordinates, soft clips
         const char *c = f[5]; long rp = pos; int clip5 = 0, clip3 = 0, spliced = 0, seen_m = 0;
         int nb = 0; long blk = 0; int nj = 0;
@@ -761,26 +959,64 @@ static int cmd_junc(int argc, char **argv) {
             for (int q = 0; q < nj; q++) {
                 jrec *r = jt_get(&jt, (u32)tid, (u32)jA[q], (u32)jB[q]);
                 int an = (int)(blks[q] < blks[q + 1] ? blks[q] : blks[q + 1]);
-                r->n_total++;
-                if (mapq >= mapq_u && an >= min_anchor) r->n_ua++;
+                int qual_ua = (mapq >= mapq_u && an >= min_anchor) ? 1 : 0;
+                int add_tot = 1, add_ua = qual_ua;
+                fjt_touch(&fjt, qhash, (u32)tid, (u32)jA[q], (u32)jB[q], qual_ua, &add_tot, &add_ua);
+                if (add_tot) r->n_total++;
+                if (add_ua) r->n_ua++;
                 if ((u32)an > r->max_anchor) r->max_anchor = (u32)an;
             }
         }
-        int emit = 1;
-        if (capping) {
-            if (!primary) emit = 0;
-            else {
-                int cls = spliced ? 1 : ((clip5 >= 3 || clip3 >= 3) ? 2 : 0);
-                int lim = cls == 1 ? cap_s : (cls == 2 ? cap_c : cap_u);
-                u16 *cv = &capv[3 * bin + cls];
-                if (lim >= 0 && *cv >= lim) { emit = 0; ncapped++; }
-                else if (*cv < 65535) (*cv)++;
+        for (int q = 0; q < nf - 1; q++) f[q + 1][-1] = '\t';
+        if (!capping) {
+            if (!no_out) { fwrite(line, 1, (size_t)ln, stdout); nout++; }
+            continue;
+        }
+        if (!primary) continue;
+        int cls = spliced ? 1 : ((clip5 >= 3 || clip3 >= 3) ? 2 : 0);
+        int expect_mate = (((flag & 0x1) && !(flag & 0x8)) || slash_mate) ? 1 : 0;
+        if (!expect_mate) {
+            pend_flush(&pend, &fdt, capv, cap_u, cap_s, cap_c, no_out, &nout, &ncapped);
+            int lim = cls == 1 ? cap_s : (cls == 2 ? cap_c : cap_u);
+            u16 *cv = &capv[3 * bin + cls];
+            if (lim >= 0 && *cv >= lim) {
+                ncapped++;
+            } else {
+                if (*cv < 65535) (*cv)++;
+                if (!no_out) { fwrite(line, 1, (size_t)ln, stdout); nout++; }
+            }
+        } else if (pend.active && pend.qhash == qhash && pend.qlen == qstem_len && !memcmp(pend.buf, line, qstem_len)) {
+            int f_cls = cls_better(pend.cls, cls);
+            u64 f_bin = (pend.tid < tid || (pend.tid == tid && pend.pos <= pos)) ? pend.bin : bin;
+            int lim = f_cls == 1 ? cap_s : (f_cls == 2 ? cap_c : cap_u);
+            u16 *cv = &capv[3 * f_bin + f_cls];
+            if (lim >= 0 && *cv >= lim) {
+                ncapped += 2;
+            } else {
+                if (*cv < 65535) (*cv)++;
+                if (!no_out) {
+                    fwrite(pend.buf, 1, pend.len, stdout);
+                    fwrite(line, 1, (size_t)ln, stdout);
+                    nout += 2;
+                }
+            }
+            pend.active = 0;
+        } else {
+            pend_flush(&pend, &fdt, capv, cap_u, cap_s, cap_c, no_out, &nout, &ncapped);
+            int dec = fdt_lookup(&fdt, qhash);
+            if (dec != 0) {
+                if (dec == 1) {
+                    if (!no_out) { fwrite(line, 1, (size_t)ln, stdout); nout++; }
+                } else {
+                    ncapped++;
+                }
+            } else {
+                pend_store(&pend, line, (size_t)ln, qstem_len, qhash, tid, pos, bin, cls);
             }
         }
-        if (emit && !no_out) {
-            for (int q = 0; q < nf - 1; q++) f[q + 1][-1] = '\t';
-            fwrite(line, 1, (size_t)ln, stdout); nout++;
-        }
+    }
+    if (capping && pend.active) {
+        pend_flush(&pend, &fdt, capv, cap_u, cap_s, cap_c, no_out, &nout, &ncapped);
     }
     if (!no_out) close_checked(stdout, "stdout", "junc");
     if (jo) {
@@ -820,6 +1056,9 @@ static int cmd_junc(int argc, char **argv) {
     free(bins);
     free(capv);
     free(jt.v);
+    free(fjt.v);
+    free(fdt.v);
+    free(pend.buf);
     for (long i = 0; i < nctg; i++) free(ctg[i].name);
     free(ctg);
     return 0;
@@ -1190,6 +1429,7 @@ static int cmd_logan(int argc, char **argv) {
                 if (kp) ka = strtod(kp + 6, NULL);
             }
             if (!isfinite(ka) || !(ka > 0.0)) ka = 1.0;
+            else if (ka > 250.0) ka = 250.0;
         }
 
         if (primary) {

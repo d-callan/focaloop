@@ -416,6 +416,46 @@ def leakage_audit(gate: dict, gate_dir: Path, log: StageLog) -> dict:
     return res
 
 
+def _parse_training_species_yaml(txt: str) -> list[str]:
+    """Parse ``training_species`` entries from Tiberius YAML configs (both ``[ ... ]`` and ``- ...`` forms)."""
+    idx = txt.find("training_species:")
+    if idx < 0:
+        return []
+    tail = txt[idx + len("training_species:") :]
+    lines = tail.splitlines()
+    names: list[str] = []
+    in_brackets = False
+    started_block = False
+    for li, raw_line in enumerate(lines):
+        no_comment = raw_line.split("#", 1)[0]
+        if li > 0 and not in_brackets:
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*:", no_comment):
+                break
+        if "[" in no_comment:
+            in_brackets = True
+            no_comment = no_comment.split("[", 1)[1]
+        end_here = False
+        if in_brackets and "]" in no_comment:
+            no_comment = no_comment.split("]", 1)[0]
+            end_here = True
+        cleaned = no_comment.strip()
+        if cleaned.startswith("-"):
+            cleaned = cleaned[1:].strip()
+            started_block = True
+        if cleaned:
+            started_block = True
+            for tok in re.split(r"[\s,]+", cleaned):
+                t = tok.strip("\"'[]")
+                if t:
+                    names.append(t)
+        elif started_block and not in_brackets and li > 0 and not raw_line.strip():
+            # Allow blank lines before EOF, stop only if another top-level YAML key follows (handled above)
+            pass
+        if end_here:
+            break
+    return names
+
+
 def tiberius_training_audit(gate: dict) -> dict:
     cfg = BUILD_ROOT / "Tiberius" / "model_cfg" / f"{gate.get('tiberius_model_cfg', '')}.yaml"
     if not cfg.is_file():
@@ -427,15 +467,28 @@ def tiberius_training_audit(gate: dict) -> dict:
             "cfg_available": False,
         }
     txt = cfg.read_text()
-    block = txt[txt.find("training_species:"):]
-    names = re.findall(r"\b([A-Z][a-z]+_[a-z_]+)\b", block)
-    species = gate.get("species", "").split(" (")[0].replace(" ", "_")
-    genus = gate.get("exclude_genus", "")
+    names = _parse_training_species_yaml(txt)
+    raw_sp = gate.get("species", "").split(" (")[0].replace("_", " ").strip()
+    sp_parts = raw_sp.split()
+    species = "_".join(sp_parts)
+    phyto_pref = (sp_parts[0][0] + sp_parts[1]).lower() if len(sp_parts) >= 2 and sp_parts[0] else ""
+    genus = (gate.get("exclude_genus", "") or (sp_parts[0] if sp_parts else "")).strip()
+    in_training = any(
+        n == species
+        or (species and n.startswith(species + "_"))
+        or (len(phyto_pref) >= 4 and n.lower().startswith(phyto_pref))
+        for n in names
+    )
+    same_genus = [
+        n
+        for n in names
+        if genus and (n.split("_")[0] == genus or n.startswith(genus + " "))
+    ]
     return {
         "model_cfg": gate.get("tiberius_model_cfg", ""),
         "n_training_species": len(names),
-        "target_species_in_training": species in names,
-        "same_genus_training_species": [n for n in names if genus and n.split("_")[0] == genus],
+        "target_species_in_training": in_training,
+        "same_genus_training_species": same_genus,
         "cfg_available": True,
     }
 
@@ -1734,6 +1787,8 @@ class ProteinHit:
     n_disabled_query_ids: int = 0
     n_intact_query_ids: int = 0
     max_positive: float = 0.0
+    unaligned_5p_aa: int = 0
+    unaligned_3p_aa: int = 0
 
     @property
     def start(self) -> int:
@@ -1803,6 +1858,8 @@ def _iter_miniprot_records(
         ts, te = int(tgt[1]), int(tgt[2])
         plen = prot_len.get(tid, 0)
         cov = (te - ts + 1) / plen if plen else 0.0
+        u5 = max(0, ts - 1)
+        u3 = max(0, plen - te) if plen else 0
         pos = float(attrs.get("Positive", 0))
         ident = float(attrs.get("Identity", 0))
         if pos < min_positive or cov < min_cov:
@@ -1811,7 +1868,7 @@ def _iter_miniprot_records(
         rank = int(attrs.get("Rank", 1))
         fs = int(attrs.get("Frameshift", 0))
         sc = int(attrs.get("StopCodon", 0))
-        return ctg, strand, chain, score, ident, pos, cov, tid, rank, fs, sc
+        return ctg, strand, chain, score, ident, pos, cov, tid, rank, fs, sc, u5, u3
 
     with open(gff) as fh:
         for line in fh:
@@ -1840,14 +1897,15 @@ def read_miniprot(gff: Path, prot_len: dict[str, int], min_positive: float = 0.4
     q_all: dict[tuple, set[str]] = {}
     q_dis: dict[tuple, set[str]] = {}
     q_int: dict[tuple, set[str]] = {}
-    for ctg, strand, chain, score, ident, pos, cov, tid, rank, fs, sc in _iter_miniprot_records(
+    for ctg, strand, chain, score, ident, pos, cov, tid, rank, fs, sc, u5, u3 in _iter_miniprot_records(
         gff, prot_len, min_positive=min_positive, min_cov=min_cov
     ):
         key = (ctg, strand, chain)
         h = hits.get(key)
         if h is None:
             hits[key] = ProteinHit(
-                ctg, strand, chain, score, ident, pos, cov, tid, fs, sc, 1, int(rank == 1), [tid], max_positive=pos
+                ctg, strand, chain, score, ident, pos, cov, tid, fs, sc, 1, int(rank == 1), [tid],
+                max_positive=pos, unaligned_5p_aa=u5, unaligned_3p_aa=u3,
             )
             q_all[key] = set()
             q_dis[key] = set()
@@ -1862,6 +1920,7 @@ def read_miniprot(gff: Path, prot_len: dict[str, int], min_positive: float = 0.4
             if pos * min(1.0, cov) > h.positive * min(1.0, h.coverage):
                 h.score, h.identity, h.positive, h.coverage, h.target = score, ident, pos, cov, tid
                 h.frameshift, h.stop_codon = fs, sc
+                h.unaligned_5p_aa, h.unaligned_3p_aa = u5, u3
         q_all[key].add(tid)
         if fs > 0 or sc > 0:
             q_dis[key].add(tid)
@@ -1883,7 +1942,7 @@ def read_miniprot_raw_alignments(
     """Read uncollapsed qualifying miniprot alignments in memory without altering seed partition files."""
     return [
         RawMiniprotAlignment(ctg, strand, chain, tid, score, ident, pos, cov, fs, sc)
-        for ctg, strand, chain, score, ident, pos, cov, tid, _rank, fs, sc in _iter_miniprot_records(
+        for ctg, strand, chain, score, ident, pos, cov, tid, _rank, fs, sc, _u5, _u3 in _iter_miniprot_records(
             gff, prot_len, min_positive=min_positive, min_cov=min_cov
         )
     ]
