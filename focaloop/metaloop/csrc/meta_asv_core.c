@@ -133,6 +133,7 @@ static int filter_single_read(
 
     int n_cnt = 0;
     double ee = 0.0;
+    double q_sum = 0.0;
     for (size_t i = 0; i < flen; ++i) {
         char c = (char)toupper((unsigned char)seq[start + i]);
         if (meta_base2bit((unsigned char)c) < 0) {
@@ -142,12 +143,19 @@ static int filter_single_read(
         int q = (int)((unsigned char)qual[start + i]) - 33;
         if (q < 0) q = 0;
         if (q > 60) q = 60;
+        q_sum += (double)q;
         ee += pow(10.0, -0.1 * (double)q);
         out_seq[i] = c;
         out_qual[i] = qual[start + i];
     }
+    double mean_q = (flen > 0) ? (q_sum / (double)flen) : 40.0;
     double eff_max_ee = max_ee;
-    if (flen > 300 && eff_max_ee > 0.0 && eff_max_ee < 0.015 * (double)flen) {
+    if (eff_max_ee < 0.0) {
+        eff_max_ee = (-eff_max_ee) * (double)flen;
+    } else if (flen >= 600 && mean_q < 22.0 && eff_max_ee > 0.0 && eff_max_ee < 0.12 * (double)flen) {
+        /* ONT long-read amplicon relaxation (0.12 * len supports Q10-Q21 full-length 16S/ITS) */
+        eff_max_ee = 0.12 * (double)flen;
+    } else if (flen > 300 && eff_max_ee > 0.0 && eff_max_ee < 0.015 * (double)flen) {
         eff_max_ee = 0.015 * (double)flen;
     }
     if (eff_max_ee > 0.0 && ee > eff_max_ee) return 0;
@@ -155,6 +163,61 @@ static int filter_single_read(
     out_qual[flen] = '\0';
     *out_len = flen;
     return 1;
+}
+
+static inline void merge_overlap_base(
+    char b1,
+    int q1,
+    char b2,
+    int q2,
+    int prefer_r2_tie,
+    char *out_b,
+    char *out_q
+) {
+    if (q1 < 2) q1 = 2;
+    if (q1 > 42) q1 = 42;
+    if (q2 < 2) q2 = 2;
+    if (q2 > 42) q2 = 42;
+    double e1 = pow(10.0, -0.1 * (double)q1);
+    double e2 = pow(10.0, -0.1 * (double)q2);
+
+    if (b1 == b2) {
+        double p_match = (1.0 - e1) * (1.0 - e2);
+        double p_err = (e1 * e2) / 3.0;
+        double post_e = p_err / (p_match + p_err);
+        int qc = (post_e <= 1e-6) ? 60 : (int)floor(-10.0 * log10(post_e) + 0.5);
+        if (qc < 2) qc = 2;
+        if (qc > 60) qc = 60;
+        *out_b = b1;
+        *out_q = (char)(qc + 33);
+        return;
+    }
+
+    char win_b = b1;
+    double ew = e1, el = e2;
+    if (q1 > q2) {
+        win_b = b1;
+        ew = e1;
+        el = e2;
+    } else if (q2 > q1) {
+        win_b = b2;
+        ew = e2;
+        el = e1;
+    } else if (prefer_r2_tie) {
+        win_b = b2;
+        ew = e2;
+        el = e1;
+    }
+    double p_win_true = (1.0 - ew) * (el / 3.0);
+    double p_lose_true = (1.0 - el) * (ew / 3.0);
+    double p_other_true = 2.0 * (ew / 3.0) * (el / 3.0);
+    double denom = p_win_true + p_lose_true + p_other_true;
+    double post_e = (denom > 0.0) ? ((p_lose_true + p_other_true) / denom) : 0.5;
+    int qc = (post_e >= 0.63) ? 2 : (int)floor(-10.0 * log10(post_e) + 0.5);
+    if (qc < 2) qc = 2;
+    if (qc > 42) qc = 42;
+    *out_b = win_b;
+    *out_q = (char)(qc + 33);
 }
 
 int meta_filter_se(
@@ -282,7 +345,18 @@ int meta_filter_and_merge_pe(
     double max_mm_frac = (cfg->max_mismatch_frac >= 0.0) ? cfg->max_mismatch_frac : 0.0;
     int err = 0;
 
-    while (meta_fastx_next(&r1) && meta_fastx_next(&r2)) {
+    while (1) {
+        int got1 = meta_fastx_next(&r1);
+        int got2 = meta_fastx_next(&r2);
+        if (got1 != got2) {
+            err = 1;
+            break;
+        }
+        if (!got1) break;
+        if (!meta_qnames_match(r1.name, r2.name)) {
+            err = 1;
+            break;
+        }
         st.input_reads++;
         size_t max_in = (r1.seq_len > r2.seq_len) ? r1.seq_len : r2.seq_len;
         if (max_in + 16 > cap) {
@@ -332,15 +406,14 @@ int meta_filter_and_merge_pe(
         rc_q2[l2] = '\0';
 
         /* Search both standard (offset >= 0) AND dovetail adapter-read-through (offset < 0) alignments
-         * where offset is the 0-based position of rc_s2[0] relative to s1[0].
-         * When offset < 0, rc_s2 overhangs 5' of s1 (R2 read past forward primer into adapter),
-         * and if l1 > l2 + offset, s1 overhangs 3' of rc_s2 (R1 read past reverse primer into adapter). */
+         * where offset is the 0-based position of rc_s2[0] relative to s1[0]. */
         ssize_t min_off = -((ssize_t)l2 - (ssize_t)min_ov);
         ssize_t max_off = (ssize_t)l1 - (ssize_t)min_ov;
         int found_best = 0;
         ssize_t best_off = 0;
         size_t best_ov = 0;
         int best_mm = 999999;
+        ssize_t best_sc = -999999999;
 
         for (ssize_t off = min_off; off <= max_off; ++off) {
             size_t i1_start = (off >= 0) ? (size_t)off : 0;
@@ -351,6 +424,7 @@ int meta_filter_and_merge_pe(
             if ((int32_t)ov < min_ov) continue;
 
             int max_allow = (int)floor(max_mm_frac * (double)ov);
+            if (max_mm_frac >= 0.05 && ov >= 15 && max_allow < 1) max_allow = 1;
             int mm = 0;
             for (size_t k = 0; k < ov; ++k) {
                 if (s1[i1_start + k] != rc_s2[i2_start + k]) {
@@ -358,13 +432,16 @@ int meta_filter_and_merge_pe(
                 }
             }
             if (mm <= max_allow) {
+                ssize_t sc = (ssize_t)ov - 4 * (ssize_t)mm;
                 if (!found_best ||
-                    (mm * (ssize_t)best_ov < best_mm * (ssize_t)ov) ||
-                    (mm * (ssize_t)best_ov == best_mm * (ssize_t)ov && ov > best_ov)) {
+                    sc > best_sc ||
+                    (sc == best_sc && mm < best_mm) ||
+                    (sc == best_sc && mm == best_mm && ov > best_ov)) {
                     found_best = 1;
                     best_off = off;
                     best_ov = ov;
                     best_mm = mm;
+                    best_sc = sc;
                 }
             }
         }
@@ -381,22 +458,7 @@ int meta_filter_and_merge_pe(
                 char b2c = rc_s2[k];
                 int qv1 = (int)((unsigned char)q1[pre1 + k]) - 33;
                 int qv2 = (int)((unsigned char)rc_q2[k]) - 33;
-                if (b1c == b2c) {
-                    int qc = qv1 + qv2;
-                    if (qc > 60) qc = 60;
-                    ms[mlen] = b1c;
-                    mq[mlen] = (char)(qc + 33);
-                } else if (qv1 >= qv2) {
-                    int qc = qv1 - qv2;
-                    if (qc < 2) qc = 2;
-                    ms[mlen] = b1c;
-                    mq[mlen] = (char)(qc + 33);
-                } else {
-                    int qc = qv2 - qv1;
-                    if (qc < 2) qc = 2;
-                    ms[mlen] = b2c;
-                    mq[mlen] = (char)(qc + 33);
-                }
+                merge_overlap_base(b1c, qv1, b2c, qv2, (k >= best_ov / 2) ? 1 : 0, &ms[mlen], &mq[mlen]);
                 mlen++;
             }
             /* Only append 3' of rc_s2 if s1 ended before rc_s2 (non-dovetail normal insert) */
@@ -407,29 +469,14 @@ int meta_filter_and_merge_pe(
                 mlen += tail2;
             }
         } else {
-            /* Dovetail insert: true amplicon is strictly the overlap [s1[0..best_ov) == rc_s2[i2_start..i2_start+best_ov)], trimming 3' adapter overhangs on both mates! */
+            /* Dovetail insert: true amplicon is strictly the overlap, trimming 3' adapter overhangs on both mates! */
             size_t i2_start = (size_t)(-best_off);
             for (size_t k = 0; k < best_ov; ++k) {
                 char b1c = s1[k];
                 char b2c = rc_s2[i2_start + k];
                 int qv1 = (int)((unsigned char)q1[k]) - 33;
                 int qv2 = (int)((unsigned char)rc_q2[i2_start + k]) - 33;
-                if (b1c == b2c) {
-                    int qc = qv1 + qv2;
-                    if (qc > 60) qc = 60;
-                    ms[mlen] = b1c;
-                    mq[mlen] = (char)(qc + 33);
-                } else if (qv1 >= qv2) {
-                    int qc = qv1 - qv2;
-                    if (qc < 2) qc = 2;
-                    ms[mlen] = b1c;
-                    mq[mlen] = (char)(qc + 33);
-                } else {
-                    int qc = qv2 - qv1;
-                    if (qc < 2) qc = 2;
-                    ms[mlen] = b2c;
-                    mq[mlen] = (char)(qc + 33);
-                }
+                merge_overlap_base(b1c, qv1, b2c, qv2, (k >= best_ov / 2) ? 1 : 0, &ms[mlen], &mq[mlen]);
                 mlen++;
             }
         }
@@ -508,7 +555,8 @@ static int banded_align_lambda(
             if (bc != bq) mm++;
             log_lam += log(p);
         }
-        if (mm <= 8) {
+        int fast_mm_cap = (n / 35 > 8) ? (n / 35) : 8;
+        if (mm <= fast_mm_cap) {
             *out_lambda = exp(log_lam);
             *out_subs = mm;
             *out_indels = 0;
@@ -613,7 +661,7 @@ static int banded_align_lambda(
 static double abundance_pvalue(uint64_t n_center, double lambda_ij, uint64_t n_query) {
     double mu = (double)n_center * lambda_ij;
     if (mu <= 0.0) return 0.0;
-    if ((double)n_query <= mu) return 1.0;
+    if (n_query <= 1ULL || (double)n_query <= mu) return 1.0;
 
     double p_upper = 0.0;
     if (mu > 1e6 && ((double)n_query - mu) < 12.0 * sqrt(mu)) {
@@ -743,11 +791,9 @@ int meta_denoise_fastq(
         return -1;
     }
     size_t n_uniq = 0;
-    uint64_t total_in = 0;
 
     while (meta_fastx_next(&r)) {
         if (r.seq_len == 0) continue;
-        total_in++;
         if ((n_uniq + 1) * 2 >= ht_cap) {
             size_t ncap = ht_cap * 2;
             DerepEntry *nht = (DerepEntry *)calloc(ncap, sizeof(DerepEntry));
@@ -806,7 +852,12 @@ int meta_denoise_fastq(
         n_uniq++;
 next_read:;
     }
+    int r_err = r.io_err;
     meta_fastx_close(&r);
+    if (r_err) {
+        free_derep_ht(ht, ht_cap);
+        return -1;
+    }
 
     if (n_uniq == 0) {
         free(ht);
@@ -919,11 +970,13 @@ next_read:;
             double best_lik = 0.0;
             for (size_t c = 0; c < n_centers && c < 256; ++c) {
                 size_t ci = centers[c];
+                int max_err_ed = (int)(0.025 * (double)uniq[ci].len);
+                if (max_err_ed < 6) max_err_ed = 6;
                 double lam = 0.0;
                 int subs = 0, ind = 0;
                 if (banded_align_lambda(&uniq[ci], &uniq[j], err_prob, band, &lam, &subs, &ind) >= 0) {
                     double expected = (double)uniq[ci].count * lam;
-                    if (expected > best_lik && subs + ind <= 4) {
+                    if (expected > best_lik && subs + ind <= max_err_ed) {
                         best_lik = expected;
                         best_c = (int)c;
                     }
@@ -938,16 +991,20 @@ next_read:;
 
         int absorbed_by = -1;
         double best_pa = 0.0;
+        double best_lam = -1.0;
         for (size_t c = 0; c < n_centers; ++c) {
             size_t ci = centers[c];
+            int max_err_ed = (int)(0.025 * (double)uniq[ci].len);
+            if (max_err_ed < 6) max_err_ed = 6;
             double lam = 0.0;
             int subs = 0, ind = 0;
             int ed = banded_align_lambda(&uniq[ci], &uniq[j], err_prob, band, &lam, &subs, &ind);
-            if (ed < 0) continue;
+            if (ed < 0 || ed > max_err_ed) continue;
             double pa = abundance_pvalue(uniq[ci].assigned_reads, lam, uniq[j].count);
-            if (pa >= omega_a || (uniq[j].count < min_abund && ed <= 3)) {
-                if (pa >= best_pa) {
+            if (pa >= omega_a || uniq[j].count < min_abund) {
+                if (pa > best_pa || (pa == best_pa && lam > best_lam)) {
                     best_pa = pa;
+                    best_lam = lam;
                     absorbed_by = (int)c;
                 }
             }
@@ -1008,7 +1065,7 @@ next_read:;
     int ferr = ferror(fo);
     if (fclose(fo) != 0) ferr = 1;
 
-    if (out_denoised_reads) *out_denoised_reads = (denoised_sum > 0) ? denoised_sum : total_in;
+    if (out_denoised_reads) *out_denoised_reads = denoised_sum;
     if (out_nonchim_reads) *out_nonchim_reads = nonchim_sum;
     if (out_n_asvs) *out_n_asvs = nonchim_asvs;
 

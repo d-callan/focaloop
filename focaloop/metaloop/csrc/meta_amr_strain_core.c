@@ -9,12 +9,24 @@ typedef struct {
     uint64_t hit_reads;
     uint64_t matched_kmers;
     uint64_t denom_kmers;
+    uint64_t aligned_bp_sum;
+    uint64_t ov_bp_sum;
     char *best_contig;
     uint32_t best_contig_hits;
     uint32_t best_qstart0;
     uint32_t best_qend0;
     char best_strand;
 } AmrGene;
+
+typedef struct {
+    uint32_t gi;
+    uint32_t count;
+    uint32_t qmin;
+    uint32_t qmax;
+    uint32_t first_rpos0;
+    uint32_t first_qpos0;
+    int32_t strand_vote;
+} ReadGeneHit;
 
 typedef struct {
     uint64_t kmer;
@@ -39,6 +51,175 @@ static void free_amr_genes(AmrGene *genes, size_t n_genes) {
         free(genes[i].best_contig);
     }
     free(genes);
+}
+
+static uint32_t compute_read_gene_ov_bp(
+    const AmrGene *g,
+    const ReadGeneHit *h,
+    size_t seq_len,
+    int32_t kmer_size
+) {
+    int64_t g_start = (h->strand_vote >= 0)
+        ? ((int64_t)h->first_rpos0 - (int64_t)h->first_qpos0)
+        : ((int64_t)h->first_rpos0 + (int64_t)kmer_size + (int64_t)h->first_qpos0 - (int64_t)seq_len);
+    int64_t g_end = g_start + (int64_t)seq_len;
+    int64_t ov_s = (g_start > 0) ? g_start : 0;
+    int64_t ov_e = (g_end < (int64_t)g->len) ? g_end : (int64_t)g->len;
+    uint32_t ov_bp = (ov_e > ov_s) ? (uint32_t)(ov_e - ov_s) : (uint32_t)kmer_size;
+    if (ov_bp < (uint32_t)kmer_size) ov_bp = (uint32_t)kmer_size;
+    return ov_bp;
+}
+
+static int scan_seq_against_kmer_table(
+    const char *seq,
+    size_t seq_len,
+    int32_t kmer_size,
+    uint64_t kmask,
+    int kshift,
+    const KmerHitSlot *kt,
+    size_t kt_cap,
+    ReadGeneHit **hg_ptr,
+    size_t *hg_cap_ptr,
+    size_t *out_n_hg,
+    uint32_t **hp_gene_ptr,
+    uint32_t **hp_pos_ptr,
+    size_t *hp_cap_ptr,
+    size_t *out_n_hp
+) {
+    size_t n_hg = 0;
+    size_t n_hp = 0;
+    *out_n_hg = 0;
+    *out_n_hp = 0;
+    if ((int32_t)seq_len < kmer_size) return 0;
+
+    uint64_t fk = 0, rk = 0;
+    int vrun = 0;
+    ReadGeneHit *hg = *hg_ptr;
+    size_t hg_cap = *hg_cap_ptr;
+    uint32_t *hp_gene = *hp_gene_ptr;
+    uint32_t *hp_pos = *hp_pos_ptr;
+    size_t hp_cap = *hp_cap_ptr;
+
+    for (size_t i = 0; i < seq_len; ++i) {
+        int b = meta_base2bit((unsigned char)seq[i]);
+        if (b < 0) { vrun = 0; fk = rk = 0; continue; }
+        fk = ((fk << 2) | (uint64_t)b) & kmask;
+        rk = (rk >> 2) | ((uint64_t)(3 - b) << kshift);
+        if (++vrun >= kmer_size) {
+            uint64_t ck = (fk < rk) ? fk : rk;
+            uint8_t q_rc = (rk < fk) ? 1 : 0;
+            uint32_t qpos0 = (uint32_t)(i + 1 - (size_t)kmer_size);
+            size_t sl = (size_t)(meta_splitmix64(ck) & (kt_cap - 1));
+            while (kt[sl].kmer != ~0ULL) {
+                if (kt[sl].kmer == ck) {
+                    uint32_t gi = kt[sl].gene_idx;
+                    int same_sense = (kt[sl].is_rc == q_rc) ? 1 : -1;
+                    ssize_t found = -1;
+                    for (size_t x = 0; x < n_hg; ++x) {
+                        if (hg[x].gi == gi) { found = (ssize_t)x; break; }
+                    }
+                    if (found >= 0) {
+                        hg[found].count++;
+                        if (qpos0 < hg[found].qmin) hg[found].qmin = qpos0;
+                        if (qpos0 + (uint32_t)kmer_size > hg[found].qmax) {
+                            hg[found].qmax = qpos0 + (uint32_t)kmer_size;
+                        }
+                        hg[found].strand_vote += same_sense;
+                    } else {
+                        if (n_hg == hg_cap) {
+                            size_t nhg = hg_cap * 2;
+                            ReadGeneHit *nh = (ReadGeneHit *)realloc(hg, nhg * sizeof(ReadGeneHit));
+                            if (!nh) return -1;
+                            hg = nh;
+                            hg_cap = nhg;
+                            *hg_ptr = hg;
+                            *hg_cap_ptr = hg_cap;
+                        }
+                        hg[n_hg].gi = gi;
+                        hg[n_hg].count = 1;
+                        hg[n_hg].qmin = qpos0;
+                        hg[n_hg].qmax = qpos0 + (uint32_t)kmer_size;
+                        hg[n_hg].first_rpos0 = kt[sl].pos;
+                        hg[n_hg].first_qpos0 = qpos0;
+                        hg[n_hg].strand_vote = same_sense;
+                        n_hg++;
+                    }
+                    if (hp_gene && hp_pos) {
+                        if (n_hp == hp_cap) {
+                            size_t nhp = hp_cap * 2;
+                            uint32_t *ngp = (uint32_t *)realloc(hp_gene, nhp * sizeof(uint32_t));
+                            uint32_t *nlp = (uint32_t *)realloc(hp_pos, nhp * sizeof(uint32_t));
+                            if (!ngp || !nlp) {
+                                if (ngp) { hp_gene = ngp; *hp_gene_ptr = ngp; }
+                                if (nlp) { hp_pos = nlp; *hp_pos_ptr = nlp; }
+                                return -1;
+                            }
+                            hp_gene = ngp;
+                            hp_pos = nlp;
+                            hp_cap = nhp;
+                            *hp_gene_ptr = hp_gene;
+                            *hp_pos_ptr = hp_pos;
+                            *hp_cap_ptr = hp_cap;
+                        }
+                        hp_gene[n_hp] = gi;
+                        hp_pos[n_hp] = kt[sl].pos;
+                        n_hp++;
+                    }
+                }
+                sl = (sl + 1) & (kt_cap - 1);
+            }
+        }
+    }
+    *out_n_hg = n_hg;
+    *out_n_hp = n_hp;
+    return 0;
+}
+
+static void credit_gene_hit(
+    AmrGene *genes,
+    const ReadGeneHit *h,
+    const char *read_name,
+    size_t seq_len,
+    int32_t kmer_size,
+    const uint32_t *hp_gene,
+    const uint32_t *hp_pos,
+    size_t n_hp
+) {
+    uint32_t gi = h->gi;
+    uint32_t ov_bp = compute_read_gene_ov_bp(&genes[gi], h, seq_len, kmer_size);
+    uint32_t denom = (ov_bp >= (uint32_t)kmer_size) ? (ov_bp - (uint32_t)kmer_size + 1U) : 1U;
+    uint32_t matched = (h->count <= denom) ? h->count : denom;
+    uint32_t aligned_span = (h->qmax > h->qmin) ? (h->qmax - h->qmin) : (uint32_t)kmer_size;
+    if (aligned_span > ov_bp) aligned_span = ov_bp;
+    int64_t excess = (int64_t)ov_bp - (int64_t)aligned_span - 2 * ((int64_t)kmer_size - 1);
+    if (excess < 0) excess = 0;
+
+    genes[gi].hit_reads++;
+    genes[gi].matched_kmers += matched;
+    genes[gi].denom_kmers += denom;
+    genes[gi].aligned_bp_sum += (ov_bp - (uint32_t)excess);
+    genes[gi].ov_bp_sum += ov_bp;
+
+    if (h->count > genes[gi].best_contig_hits) {
+        char *dup_c = amr_strdup(read_name);
+        if (dup_c) {
+            free(genes[gi].best_contig);
+            genes[gi].best_contig = dup_c;
+            genes[gi].best_contig_hits = h->count;
+            genes[gi].best_qstart0 = h->qmin;
+            genes[gi].best_qend0 = h->qmax;
+            genes[gi].best_strand = (h->strand_vote >= 0) ? '+' : '-';
+        }
+    }
+
+    for (size_t p = 0; p < n_hp; ++p) {
+        if (hp_gene[p] == gi) {
+            uint32_t st = hp_pos[p];
+            uint32_t en = st + (uint32_t)kmer_size;
+            if (en > genes[gi].len) en = genes[gi].len;
+            for (uint32_t u = st; u < en; ++u) genes[gi].cov_depth[u]++;
+        }
+    }
 }
 
 int meta_scan_amr_baits(
@@ -149,127 +330,221 @@ int meta_scan_amr_baits(
             }
         }
     }
+    int ref_err = ref.io_err;
     meta_fastx_close(&ref);
-
-    const char *inputs[2] = { r1_fq, (r2_fq && r2_fq[0]) ? r2_fq : NULL };
-    uint32_t hit_genes[512], hit_counts[512], hit_qmin[512], hit_qmax[512];
-    int32_t hit_strand_vote[512];
-    size_t hp_cap = 8192;
-    uint32_t *hit_pos_gene = (uint32_t *)malloc(hp_cap * sizeof(uint32_t));
-    uint32_t *hit_pos_list = (uint32_t *)malloc(hp_cap * sizeof(uint32_t));
-    if (!hit_pos_gene || !hit_pos_list) {
-        free(hit_pos_gene);
-        free(hit_pos_list);
+    if (ref_err) {
         free(kt);
         free_amr_genes(genes, n_genes);
         return -1;
     }
 
-    for (int f = 0; f < 2; ++f) {
-        if (!inputs[f]) continue;
-        MetaFastxReader rd;
-        if (meta_fastx_open(&rd, inputs[f]) != 0) continue;
-        while (meta_fastx_next(&rd)) {
-            if ((int32_t)rd.seq_len < kmer_size) continue;
-            int n_hg = 0;
-            size_t n_hp = 0;
-            uint32_t n_rkmers = 0;
-            uint64_t fk = 0, rk = 0;
-            int vrun = 0;
-
-            for (size_t i = 0; i < rd.seq_len; ++i) {
-                int b = meta_base2bit((unsigned char)rd.seq[i]);
-                if (b < 0) { vrun = 0; fk = rk = 0; continue; }
-                fk = ((fk << 2) | (uint64_t)b) & kmask;
-                rk = (rk >> 2) | ((uint64_t)(3 - b) << kshift);
-                if (++vrun >= kmer_size) {
-                    n_rkmers++;
-                    uint64_t ck = (fk < rk) ? fk : rk;
-                    uint8_t q_rc = (rk < fk) ? 1 : 0;
-                    uint32_t qpos0 = (uint32_t)(i + 1 - (size_t)kmer_size);
-                    size_t sl = (size_t)(meta_splitmix64(ck) & (kt_cap - 1));
-                    while (kt[sl].kmer != ~0ULL) {
-                        if (kt[sl].kmer == ck) {
-                            uint32_t gi = kt[sl].gene_idx;
-                            int same_sense = (kt[sl].is_rc == q_rc) ? 1 : -1;
-                            int found = -1;
-                            for (int x = 0; x < n_hg; ++x) {
-                                if (hit_genes[x] == gi) { found = x; break; }
-                            }
-                            if (found >= 0) {
-                                hit_counts[found]++;
-                                if (qpos0 < hit_qmin[found]) hit_qmin[found] = qpos0;
-                                if (qpos0 + (uint32_t)kmer_size > hit_qmax[found]) hit_qmax[found] = qpos0 + (uint32_t)kmer_size;
-                                hit_strand_vote[found] += same_sense;
-                            } else if (n_hg < 512) {
-                                hit_genes[n_hg] = gi;
-                                hit_counts[n_hg] = 1;
-                                hit_qmin[n_hg] = qpos0;
-                                hit_qmax[n_hg] = qpos0 + (uint32_t)kmer_size;
-                                hit_strand_vote[n_hg] = same_sense;
-                                n_hg++;
-                            }
-                            if (n_hp == hp_cap) {
-                                size_t nhp = hp_cap * 2;
-                                uint32_t *ngp = (uint32_t *)realloc(hit_pos_gene, nhp * sizeof(uint32_t));
-                                uint32_t *nlp = (uint32_t *)realloc(hit_pos_list, nhp * sizeof(uint32_t));
-                                if (ngp && nlp) {
-                                    hit_pos_gene = ngp;
-                                    hit_pos_list = nlp;
-                                    hp_cap = nhp;
-                                }
-                            }
-                            if (n_hp < hp_cap) {
-                                hit_pos_gene[n_hp] = gi;
-                                hit_pos_list[n_hp] = kt[sl].pos;
-                                n_hp++;
-                            }
-                        }
-                        sl = (sl + 1) & (kt_cap - 1);
-                    }
-                }
-            }
-
-            for (int x = 0; x < n_hg; ++x) {
-                if ((int32_t)hit_counts[x] >= min_read_kmer_hits) {
-                    uint32_t gi = hit_genes[x];
-                    uint32_t g_kmers = (genes[gi].len >= (uint32_t)kmer_size)
-                        ? (genes[gi].len - (uint32_t)kmer_size + 1U)
-                        : 1U;
-                    uint32_t denom = (n_rkmers < g_kmers) ? n_rkmers : g_kmers;
-                    uint32_t matched = (hit_counts[x] <= denom) ? hit_counts[x] : denom;
-                    genes[gi].hit_reads++;
-                    genes[gi].matched_kmers += matched;
-                    genes[gi].denom_kmers += denom;
-
-                    if (hit_counts[x] > genes[gi].best_contig_hits) {
-                        char *dup_c = amr_strdup(rd.name);
-                        if (dup_c) {
-                            free(genes[gi].best_contig);
-                            genes[gi].best_contig = dup_c;
-                            genes[gi].best_contig_hits = hit_counts[x];
-                            genes[gi].best_qstart0 = hit_qmin[x];
-                            genes[gi].best_qend0 = hit_qmax[x];
-                            genes[gi].best_strand = (hit_strand_vote[x] >= 0) ? '+' : '-';
-                        }
-                    }
-
-                    for (size_t p = 0; p < n_hp; ++p) {
-                        if (hit_pos_gene[p] == gi) {
-                            uint32_t st = hit_pos_list[p];
-                            uint32_t en = st + (uint32_t)kmer_size;
-                            if (en > genes[gi].len) en = genes[gi].len;
-                            for (uint32_t u = st; u < en; ++u) genes[gi].cov_depth[u]++;
-                        }
-                    }
-                }
-            }
-        }
-        meta_fastx_close(&rd);
+    int has_r2 = (r2_fq && r2_fq[0] != '\0') ? 1 : 0;
+    size_t hg_cap = 512;
+    ReadGeneHit *hg = (ReadGeneHit *)malloc(hg_cap * sizeof(ReadGeneHit));
+    size_t hp_cap = 8192;
+    uint32_t *hit_pos_gene = (uint32_t *)malloc(hp_cap * sizeof(uint32_t));
+    uint32_t *hit_pos_list = (uint32_t *)malloc(hp_cap * sizeof(uint32_t));
+    double *gene_prior = (double *)calloc(n_genes > 0 ? n_genes : 1, sizeof(double));
+    if (!hg || !hit_pos_gene || !hit_pos_list || !gene_prior) {
+        free(hg);
+        free(hit_pos_gene);
+        free(hit_pos_list);
+        free(gene_prior);
+        free(kt);
+        free_amr_genes(genes, n_genes);
+        return -1;
     }
 
+    /* Require >= 50% overlapping k-mer support when profiling species markers (k=21, min_hits>=3) */
+    int require_half_kmers = (kmer_size == 21 && min_read_kmer_hits >= 3) ? 1 : 0;
+    int scan_err = 0;
+
+    /* Pass 1: validate paired FASTQ lockstep/QNAME stems and accumulate unique-winner allele priors */
+    {
+        MetaFastxReader rd1, rd2;
+        if (meta_fastx_open(&rd1, r1_fq) != 0) {
+            scan_err = 1;
+        } else if (has_r2 && meta_fastx_open(&rd2, r2_fq) != 0) {
+            meta_fastx_close(&rd1);
+            scan_err = 1;
+        } else {
+            while (!scan_err) {
+                int ok1 = meta_fastx_next(&rd1);
+                int ok2 = has_r2 ? meta_fastx_next(&rd2) : ok1;
+                if (has_r2 && ok1 != ok2) { scan_err = 1; break; }
+                if (!ok1) break;
+                if (has_r2 && !meta_qnames_match(rd1.name, rd2.name)) { scan_err = 1; break; }
+
+                const MetaFastxReader *rds[2] = { &rd1, has_r2 ? &rd2 : NULL };
+                for (int m = 0; m < 2; ++m) {
+                    if (!rds[m] || (int32_t)rds[m]->seq_len < kmer_size || rds[m]->seq_len > 4096) continue;
+                    size_t n_hg = 0, n_hp = 0;
+                    uint32_t *null_p1 = NULL, *null_p2 = NULL;
+                    size_t zero_cap = 0;
+                    if (scan_seq_against_kmer_table(
+                            rds[m]->seq, rds[m]->seq_len, kmer_size, kmask, kshift,
+                            kt, kt_cap, &hg, &hg_cap, &n_hg,
+                            &null_p1, &null_p2, &zero_cap, &n_hp) != 0) {
+                        scan_err = 1;
+                        break;
+                    }
+                    uint32_t max_hc = 0;
+                    for (size_t x = 0; x < n_hg; ++x) {
+                        if ((int32_t)hg[x].count < min_read_kmer_hits) continue;
+                        if (require_half_kmers) {
+                            uint32_t ov_bp = compute_read_gene_ov_bp(&genes[hg[x].gi], &hg[x], rds[m]->seq_len, kmer_size);
+                            uint32_t ov_km = ov_bp - (uint32_t)kmer_size + 1U;
+                            if (hg[x].count * 2U < ov_km) continue;
+                        }
+                        if (hg[x].count > max_hc) max_hc = hg[x].count;
+                    }
+                    if (max_hc > 0) {
+                        uint32_t n_tied = 0;
+                        for (size_t x = 0; x < n_hg; ++x) {
+                            if (hg[x].count == max_hc) {
+                                if (require_half_kmers) {
+                                    uint32_t ov_bp = compute_read_gene_ov_bp(&genes[hg[x].gi], &hg[x], rds[m]->seq_len, kmer_size);
+                                    uint32_t ov_km = ov_bp - (uint32_t)kmer_size + 1U;
+                                    if (hg[x].count * 2U < ov_km) continue;
+                                }
+                                n_tied++;
+                            }
+                        }
+                        if (n_tied > 0) {
+                            double w = (double)max_hc / (double)n_tied;
+                            for (size_t x = 0; x < n_hg; ++x) {
+                                if (hg[x].count == max_hc) {
+                                    if (require_half_kmers) {
+                                        uint32_t ov_bp = compute_read_gene_ov_bp(&genes[hg[x].gi], &hg[x], rds[m]->seq_len, kmer_size);
+                                        uint32_t ov_km = ov_bp - (uint32_t)kmer_size + 1U;
+                                        if (hg[x].count * 2U < ov_km) continue;
+                                    }
+                                    gene_prior[hg[x].gi] += w;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (rd1.io_err || (has_r2 && rd2.io_err)) scan_err = 1;
+            meta_fastx_close(&rd1);
+            if (has_r2) meta_fastx_close(&rd2);
+        }
+    }
+
+    /* Pass 2: assign each short read to its single best-scoring gene/allele, or non-overlapping loci on contigs */
+    if (!scan_err && n_genes > 0) {
+        MetaFastxReader rd1, rd2;
+        if (meta_fastx_open(&rd1, r1_fq) != 0) {
+            scan_err = 1;
+        } else if (has_r2 && meta_fastx_open(&rd2, r2_fq) != 0) {
+            meta_fastx_close(&rd1);
+            scan_err = 1;
+        } else {
+            while (!scan_err) {
+                int ok1 = meta_fastx_next(&rd1);
+                int ok2 = has_r2 ? meta_fastx_next(&rd2) : ok1;
+                if (has_r2 && ok1 != ok2) { scan_err = 1; break; }
+                if (!ok1) break;
+
+                const MetaFastxReader *rds[2] = { &rd1, has_r2 ? &rd2 : NULL };
+                for (int m = 0; m < 2; ++m) {
+                    if (!rds[m] || (int32_t)rds[m]->seq_len < kmer_size) continue;
+                    size_t n_hg = 0, n_hp = 0;
+                    if (scan_seq_against_kmer_table(
+                            rds[m]->seq, rds[m]->seq_len, kmer_size, kmask, kshift,
+                            kt, kt_cap, &hg, &hg_cap, &n_hg,
+                            &hit_pos_gene, &hit_pos_list, &hp_cap, &n_hp) != 0) {
+                        scan_err = 1;
+                        break;
+                    }
+                    if (n_hg == 0) continue;
+
+                    if (rds[m]->seq_len <= 4096) {
+                        ssize_t best_x = -1;
+                        uint32_t best_hc = 0;
+                        double best_pr = -1.0;
+                        for (size_t x = 0; x < n_hg; ++x) {
+                            if ((int32_t)hg[x].count < min_read_kmer_hits) continue;
+                            if (require_half_kmers) {
+                                uint32_t ov_bp = compute_read_gene_ov_bp(&genes[hg[x].gi], &hg[x], rds[m]->seq_len, kmer_size);
+                                uint32_t ov_km = ov_bp - (uint32_t)kmer_size + 1U;
+                                if (hg[x].count * 2U < ov_km) continue;
+                            }
+                            double pr = gene_prior[hg[x].gi];
+                            if (best_x < 0 ||
+                                hg[x].count > best_hc ||
+                                (hg[x].count == best_hc && pr > best_pr + 1e-12) ||
+                                (hg[x].count == best_hc && fabs(pr - best_pr) <= 1e-12 && hg[x].gi < hg[best_x].gi)) {
+                                best_x = (ssize_t)x;
+                                best_hc = hg[x].count;
+                                best_pr = pr;
+                            }
+                        }
+                        if (best_x >= 0) {
+                            credit_gene_hit(
+                                genes, &hg[best_x], rds[m]->name, rds[m]->seq_len, kmer_size,
+                                hit_pos_gene, hit_pos_list, n_hp
+                            );
+                        }
+                    } else {
+                        /* Assembled contig (>4 kb): greedily select best non-overlapping loci */
+                        uint8_t *used = (uint8_t *)calloc(n_hg, 1);
+                        uint32_t kept_s[256], kept_e[256];
+                        size_t n_kept = 0;
+                        if (!used) { scan_err = 1; break; }
+                        while (n_kept < 256) {
+                            ssize_t best_x = -1;
+                            for (size_t x = 0; x < n_hg; ++x) {
+                                if (used[x] || (int32_t)hg[x].count < min_read_kmer_hits) continue;
+                                if (best_x < 0 || hg[x].count > hg[best_x].count ||
+                                    (hg[x].count == hg[best_x].count && hg[x].gi < hg[best_x].gi)) {
+                                    best_x = (ssize_t)x;
+                                }
+                            }
+                            if (best_x < 0) break;
+                            used[best_x] = 1;
+                            uint32_t qs = hg[best_x].qmin, qe = hg[best_x].qmax;
+                            uint32_t span = (qe > qs) ? (qe - qs) : 1U;
+                            int overlaps = 0;
+                            for (size_t k = 0; k < n_kept; ++k) {
+                                uint32_t os = (qs > kept_s[k]) ? qs : kept_s[k];
+                                uint32_t oe = (qe < kept_e[k]) ? qe : kept_e[k];
+                                if (oe > os && (oe - os) * 2U >= span) {
+                                    overlaps = 1;
+                                    break;
+                                }
+                            }
+                            if (!overlaps) {
+                                kept_s[n_kept] = qs;
+                                kept_e[n_kept] = qe;
+                                n_kept++;
+                                credit_gene_hit(
+                                    genes, &hg[best_x], rds[m]->name, rds[m]->seq_len, kmer_size,
+                                    hit_pos_gene, hit_pos_list, n_hp
+                                );
+                            }
+                        }
+                        free(used);
+                    }
+                }
+            }
+            if (rd1.io_err || (has_r2 && rd2.io_err)) scan_err = 1;
+            meta_fastx_close(&rd1);
+            if (has_r2) meta_fastx_close(&rd2);
+        }
+    }
+
+    free(hg);
     free(hit_pos_gene);
     free(hit_pos_list);
+    free(gene_prior);
+
+    if (scan_err) {
+        free(kt);
+        free_amr_genes(genes, n_genes);
+        return -1;
+    }
 
     FILE *fo = fopen(out_tsv_path, "w");
     if (!fo) {
@@ -277,7 +552,7 @@ int meta_scan_amr_baits(
         free_amr_genes(genes, n_genes);
         return -1;
     }
-    fprintf(fo, "gene_id\tgene_len\thit_reads\tcovered_bases\tcoverage_frac\tmean_depth\test_identity\tbest_contig\tcontig_start1\tcontig_end1\tstrand\n");
+    fprintf(fo, "gene_id\tgene_len\thit_reads\tcovered_bases\tcoverage_frac\tmean_depth\test_identity\tbest_contig\tcontig_start1\tcontig_end1\tstrand\tkmer_hit_frac\n");
     for (size_t i = 0; i < n_genes; ++i) {
         if (genes[i].hit_reads == 0) continue;
         uint32_t cov_b = 0;
@@ -292,18 +567,23 @@ int meta_scan_amr_baits(
         double mdepth = (double)depth_sum / (double)genes[i].len;
         double kr = (genes[i].denom_kmers > 0)
             ? ((double)genes[i].matched_kmers / (double)genes[i].denom_kmers)
-            : 1.0;
+            : 0.0;
         if (kr > 1.0) kr = 1.0;
-        double est_id = pow(kr > 0.005 ? kr : 0.005, 1.0 / (double)kmer_size);
+        double span_fac = (genes[i].ov_bp_sum > 0)
+            ? ((double)genes[i].aligned_bp_sum / (double)genes[i].ov_bp_sum)
+            : 1.0;
+        if (span_fac > 1.0) span_fac = 1.0;
+        double est_id = (kr > 0.0) ? (span_fac * pow(kr, 1.0 / (double)kmer_size)) : 0.0;
         if (est_id > 1.0) est_id = 1.0;
-        fprintf(fo, "%s\t%u\t%llu\t%u\t%.6f\t%.4f\t%.6f\t%s\t%u\t%u\t%c\n",
+        fprintf(fo, "%s\t%u\t%llu\t%u\t%.6f\t%.4f\t%.6f\t%s\t%u\t%u\t%c\t%.6f\n",
                 genes[i].name, genes[i].len,
                 (unsigned long long)genes[i].hit_reads,
                 cov_b, cov_f, mdepth, est_id,
                 genes[i].best_contig ? genes[i].best_contig : "reads",
                 genes[i].best_qstart0 + 1U,
                 genes[i].best_qend0 > 0 ? genes[i].best_qend0 : genes[i].len,
-                genes[i].best_strand);
+                genes[i].best_strand,
+                kr);
     }
     int ferr = ferror(fo);
     if (fclose(fo) != 0) ferr = 1;

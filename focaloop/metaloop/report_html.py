@@ -87,6 +87,7 @@ def render_metaloop_report(
     strain_df: pd.DataFrame | None = None,
     mag_df: pd.DataFrame | None = None,
     quast_df: pd.DataFrame | None = None,
+    wave_df: pd.DataFrame | None = None,
 ) -> Path:
     out_p = Path(out_html)
     out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -96,6 +97,10 @@ def render_metaloop_report(
     n_f = int(summary.get("n_features", 0))
     wall_s = float(summary.get("wall_seconds", 0.0))
     db_tier = str(summary.get("db_tier", "bundled_compact"))
+    stop_reason = str(summary.get("stop_reason", "full_stream"))
+    waves_exec = int(summary.get("waves_executed", 1))
+    pct_streamed = float(summary.get("pct_streamed", 100.0))
+    holdout_kind = str(summary.get("holdout_kind", "technical_split"))
 
     cards = [
         ("Active Engine Mode", mode),
@@ -103,12 +108,24 @@ def render_metaloop_report(
         ("Features / Taxa / MAGs", f"{n_f:,}"),
         ("Intermediate BAMs", "0 B (Zero-BAM)"),
         ("Reference Tier", db_tier),
+        ("Holdout Partition", holdout_kind),
+        ("Waves Executed", f"{waves_exec}"),
+        ("Streamed (%)", f"{pct_streamed:.1f}%"),
+        ("Stop Reason", stop_reason),
         ("Wall Time", f"{wall_s:.2f} s"),
     ]
     card_html = "".join(
         f"<div class='card'><div class='k'>{_esc(k)}</div><div class='v'>{_esc(v)}</div></div>"
         for k, v in cards
     )
+
+    compact_notice = ""
+    if "bundled_compact" in db_tier or "compact_" in db_tier:
+        compact_notice = (
+            "<section><h2>Compact Reference Catalog Notice</h2>"
+            f"<p class='muted'>This analysis used a compact bundled reference catalog ({_esc(db_tier)}). "
+            "Supply an explicit database or mount CVMFS for comprehensive production taxonomy and resistome breadth.</p></section>"
+        )
 
     sensor_block = ""
     if sensor_info:
@@ -118,24 +135,48 @@ def render_metaloop_report(
     svg_taxa = _render_top_taxa_svg(abund_df, tax_df)
 
     sections: list[str] = []
+    if wave_df is not None and not wave_df.empty:
+        sections.append(
+            f"<section><h2>Adaptive Wave Saturation Telemetry</h2>{_df_to_html_table(wave_df)}</section>"
+        )
     if svg_taxa:
         sections.append(f"<section><h2>Community Taxonomic Profile</h2>{svg_taxa}</section>")
     if alpha_df is not None and not alpha_df.empty:
         sections.append(f"<section><h2>Alpha Diversity Summary</h2>{_df_to_html_table(alpha_df)}</section>")
     if assoc_df is not None and not assoc_df.empty:
-        sections.append(f"<section><h2>Multivariable Differential Association (Two-Part Abundance and Prevalence Model)</h2>{_df_to_html_table(assoc_df)}</section>")
+        sections.append(
+            "<section><h2>Multivariable Differential Association (MaAsLin3-like OLS and Logistic Model)</h2>"
+            f"{_df_to_html_table(assoc_df)}</section>"
+        )
     if pathway_df is not None and not pathway_df.empty:
-        sections.append(f"<section><h2>Metabolic Pathway Abundance Profile (CPM)</h2>{_df_to_html_table(pathway_df)}</section>")
+        sections.append(
+            "<section><h2>Conserved Marker-Gene Category Abundance (CPM)</h2>"
+            f"{_df_to_html_table(pathway_df)}</section>"
+        )
     if amr_df is not None and not amr_df.empty:
-        sections.append(f"<section><h2>Antimicrobial Resistance and Virulence Hits (ARO Ontology)</h2>{_df_to_html_table(amr_df)}</section>")
+        sections.append(
+            "<section><h2>Antimicrobial Resistance and Virulence Hits (Single-Best-Allele ARO Harmonization)</h2>"
+            f"{_df_to_html_table(amr_df)}</section>"
+        )
     if strain_df is not None and not strain_df.empty:
-        sections.append(f"<section><h2>Within-Species Shared-Strain Events (Core-Marker Allele Pileup)</h2>{_df_to_html_table(strain_df)}</section>")
+        sections.append(
+            "<section><h2>Within-Species Shared-Strain Events (SameStr-style Core-Marker Pileup)</h2>"
+            f"{_df_to_html_table(strain_df)}</section>"
+        )
     if quast_df is not None and not quast_df.empty:
-        sections.append(f"<section><h2>Metagenomic Assembly Contig QC Metrics</h2>{_df_to_html_table(quast_df)}</section>")
+        sections.append(
+            f"<section><h2>Metagenomic Assembly Contig QC Metrics (QUAST-style)</h2>{_df_to_html_table(quast_df)}</section>"
+        )
     if mag_df is not None and not mag_df.empty:
-        sections.append(f"<section><h2>Consensus Refined MAG Quality, Taxonomy, and Dereplication</h2>{_df_to_html_table(mag_df)}</section>")
+        sections.append(
+            "<section><h2>Consensus Refined MAG Quality, Taxonomy, and CoverM-style Abundance</h2>"
+            f"{_df_to_html_table(mag_df)}</section>"
+        )
 
-    footer_txt = f"Focaloop MetaLoop unified streaming microbiome engine | active mode: {_esc(mode)} | reference tier: {_esc(db_tier)}"
+    footer_txt = (
+        f"Focaloop MetaLoop unified streaming microbiome engine | active mode: {_esc(mode)} | "
+        f"reference tier: {_esc(db_tier)} | streamed: {pct_streamed:.1f}% ({_esc(stop_reason)})"
+    )
 
     doc = f"""<!DOCTYPE html>
 <html lang="en">
@@ -169,6 +210,7 @@ footer {{ font-size: 11px; color: #64748b; margin-top: 24px; }}
 </header>
 <main>
   <div class="grid">{card_html}</div>
+  {compact_notice}
   {sensor_block}
   {''.join(sections)}
   <footer>{footer_txt}</footer>

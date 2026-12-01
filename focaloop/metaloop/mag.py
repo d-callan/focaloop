@@ -131,8 +131,19 @@ def compute_quast_metrics(fasta_path: Path, min_contig_len: int = 100) -> dict[s
     }
 
 
-def filter_fasta_by_min_len(src_fa: Path, dst_fa: Path, min_len: int) -> tuple[int, int]:
-    if min_len <= 1 and src_fa.suffix in (".fa", ".fasta"):
+def _prefix_contig_header_line(hdr_line: str, contig_prefix: str) -> str:
+    body = hdr_line[1:].strip()
+    if not body:
+        return f">{contig_prefix}contig\n"
+    parts = body.split(None, 1)
+    cid = parts[0]
+    if contig_prefix and not cid.startswith(contig_prefix):
+        cid = f"{contig_prefix}{cid}"
+    return f">{cid} {parts[1]}\n" if len(parts) > 1 else f">{cid}\n"
+
+
+def filter_fasta_by_min_len(src_fa: Path, dst_fa: Path, min_len: int, *, contig_prefix: str = "") -> tuple[int, int]:
+    if not contig_prefix and min_len <= 1 and src_fa.suffix in (".fa", ".fasta"):
         shutil.copy2(src_fa, dst_fa)
         m = compute_quast_metrics(dst_fa, 1)
         return int(m["# contigs"]), int(m["Total length"])
@@ -150,7 +161,10 @@ def filter_fasta_by_min_len(src_fa: Path, dst_fa: Path, min_len: int) -> tuple[i
                     fo.writelines(lines)
                     n_kept += 1
                     tot_bp += slen
-                hdr = ln if ln.endswith("\n") else (ln + "\n")
+                if contig_prefix:
+                    hdr = _prefix_contig_header_line(ln, contig_prefix)
+                else:
+                    hdr = ln if ln.endswith("\n") else (ln + "\n")
                 lines = []
                 slen = 0
             else:
@@ -192,15 +206,13 @@ def assemble_metagenome_unit(
     """Assemble or filter one sample or co-assembly unit within MemoryMax (supports multi-sample metaSPAdes & MEGAHIT)."""
     work_dir.mkdir(parents=True, exist_ok=True)
     safe_u = sanitize_identifier(unit_id, default="assembly")
+    unit_prefix = f"{safe_u}__"
     final_fa = work_dir / f"{safe_u}.contigs.fasta"
 
     if assembler.lower() == "custom" or custom_fasta is not None:
         if custom_fasta is None or not custom_fasta.is_file():
             raise ValueError(f"Custom assembly requested for {unit_id!r} without valid FASTA")
-        if not str(custom_fasta).endswith(".gz"):
-            shutil.copy2(custom_fasta, final_fa)
-        else:
-            filter_fasta_by_min_len(custom_fasta, final_fa, 1)
+        filter_fasta_by_min_len(custom_fasta, final_fa, 1, contig_prefix=unit_prefix)
         metrics = compute_quast_metrics(final_fa, 1)
         metrics["Assembly"] = unit_id
         metrics["assembler_used"] = "custom"
@@ -246,7 +258,7 @@ def assemble_metagenome_unit(
         raw_scaf = sp_dir / "contigs.fasta"
         if not raw_scaf.is_file():
             raw_scaf = sp_dir / "scaffolds.fasta"
-        filter_fasta_by_min_len(raw_scaf, final_fa, min_contig_len)
+        filter_fasta_by_min_len(raw_scaf, final_fa, min_contig_len, contig_prefix=unit_prefix)
         shutil.rmtree(sp_dir, ignore_errors=True)
         metrics = compute_quast_metrics(final_fa, min_contig_len)
         metrics["Assembly"] = unit_id
@@ -272,7 +284,7 @@ def assemble_metagenome_unit(
     else:
         cmd.extend(["-r", ",".join(r1_list)])
     _run_logged_cmd(cmd, work_dir / f"megahit_{safe_u}.log", check=True)
-    filter_fasta_by_min_len(mh_dir / "final.contigs.fa", final_fa, min_contig_len)
+    filter_fasta_by_min_len(mh_dir / "final.contigs.fa", final_fa, min_contig_len, contig_prefix=unit_prefix)
     shutil.rmtree(mh_dir, ignore_errors=True)
     metrics = compute_quast_metrics(final_fa, min_contig_len)
     metrics["Assembly"] = unit_id
@@ -728,7 +740,7 @@ def ensemble_bin_and_refine(
 
     while True:
         best_cand = None
-        best_key = (-1e9, -1)
+        best_key = (-1e9, -1, -1)
         for cand in candidates:
             rem = [c for c in cand["contigs"] if c not in claimed]
             if not rem:
@@ -737,7 +749,8 @@ def ensemble_bin_and_refine(
             sc = q["completeness"] - contamination_weight * q["contamination"]
             # Strictly honor user completeness and contamination thresholds (zero silent threshold override!)
             if q["completeness"] >= min_completeness and q["contamination"] <= max_contamination:
-                cand_key = (sc, q["size_bp"])
+                non_whole = 0 if cand["binner"] == "assembly_whole" else 1
+                cand_key = (round(sc, 4), non_whole, q["size_bp"])
                 if cand_key > best_key:
                     best_key = cand_key
                     best_cand = (rem, q, sc, cand["binner"])
@@ -746,7 +759,7 @@ def ensemble_bin_and_refine(
 
         rem_c, q_best, sc_best, src_binner = best_cand
         bin_idx += 1
-        bname = f"binette_bin{bin_idx}"
+        bname = f"consensus_bin{bin_idx}"
         bpath = bins_out_dir / f"{safe_uid}_{bname}.fasta"
         with open(bpath, "w", encoding="utf-8") as fo:
             for c in sorted(rem_c):
@@ -787,7 +800,11 @@ def evaluate_amber_biobox(
     binner_sets: dict[str, dict[str, list[str]]],
     refined_bins: dict[str, Path],
 ) -> dict[str, pd.DataFrame]:
-    """Compute exact AMBER Biobox gold-standard purity & completeness per bin and per genome."""
+    """Compute AMBER-style Biobox gold-standard purity & completeness per bin and per genome."""
+    bare_to_prefixed: dict[str, str] = {}
+    for ck in contig_seqs:
+        if "__" in ck:
+            bare_to_prefixed.setdefault(ck.split("__", 1)[1], ck)
     truth_contig_to_genome: dict[str, str] = {}
     genome_bp: dict[str, int] = {}
     with open_text_any(biobox_gs_path) as fh:
@@ -798,11 +815,12 @@ def evaluate_amber_biobox(
             parts = s.split("\t")
             if len(parts) >= 2:
                 cid, gid = parts[0], parts[1]
-                truth_contig_to_genome[cid] = gid
-                genome_bp[gid] = genome_bp.get(gid, 0) + len(contig_seqs.get(cid, ""))
+                eff_cid = cid if cid in contig_seqs else bare_to_prefixed.get(cid, cid)
+                truth_contig_to_genome[eff_cid] = gid
+                genome_bp[gid] = genome_bp.get(gid, 0) + len(contig_seqs.get(eff_cid, ""))
 
     all_tools: dict[str, dict[str, list[str]]] = dict(binner_sets)
-    all_tools["Binette_consensus"] = {bid: list(_read_fasta_dict(bp).keys()) for bid, bp in refined_bins.items()}
+    all_tools["Binette-style_consensus"] = {bid: list(_read_fasta_dict(bp).keys()) for bid, bp in refined_bins.items()}
 
     bin_rows: list[dict[str, Any]] = []
     genome_rows: list[dict[str, Any]] = []
@@ -948,10 +966,14 @@ def compute_coverm_relative_abundance(
     total_reads_by_sample: dict[str, int],
     mapped_reads_by_sample: dict[str, int],
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Compute CoverM-compatible per-sample MAG relative abundance + integer mapped read counts per MAG."""
-    contig_depths: dict[str, dict[str, float]] = {}
+    """Compute CoverM-style per-sample MAG relative abundance + integer mapped read counts without cross-unit contig collisions."""
+    unit_contig_depths: dict[str, dict[str, dict[str, float]]] = {}
+    global_contig_depths: dict[str, dict[str, float]] = {}
+    contig_units_seen: dict[str, set[str]] = {}
     sample_ids: list[str] = []
-    for jdf in jgi_dfs_by_unit.values():
+
+    for unit_id, jdf in jgi_dfs_by_unit.items():
+        u_map = unit_contig_depths.setdefault(str(unit_id), {})
         bcols = [c for c in jdf.columns if c.endswith(".bam")]
         for bc in bcols:
             sid = bc[:-4]
@@ -959,9 +981,18 @@ def compute_coverm_relative_abundance(
                 sample_ids.append(sid)
         for _, row in jdf.iterrows():
             cn = str(row["contigName"])
-            contig_depths.setdefault(cn, {})
+            contig_units_seen.setdefault(cn, set()).add(str(unit_id))
+            u_c = u_map.setdefault(cn, {})
+            g_c = global_contig_depths.setdefault(cn, {})
             for bc in bcols:
-                contig_depths[cn][bc[:-4]] = float(row[bc])
+                sid = bc[:-4]
+                val = float(row[bc])
+                u_c[sid] = val
+                g_c[sid] = val
+
+    for sid in total_reads_by_sample.keys():
+        if sid not in sample_ids:
+            sample_ids.append(sid)
 
     mag_names = sorted(rep_mag_fastas.keys())
     raw_dep = np.zeros((len(mag_names), len(sample_ids)), dtype=float)
@@ -970,8 +1001,36 @@ def compute_coverm_relative_abundance(
         cseqs = _read_fasta_dict(rep_mag_fastas[gname])
         tot_len = max(1, sum(len(s) for s in cseqs.values()))
         mag_bp[gi] = float(tot_len)
+
+        g_unit: str | None = None
+        if ":" in gname:
+            cand_u = gname.split(":", 1)[0]
+            if cand_u in unit_contig_depths:
+                g_unit = cand_u
+        elif gname in unit_contig_depths:
+            g_unit = gname
+
+        for c in cseqs:
+            if g_unit is None and len(contig_units_seen.get(c, ())) > 1:
+                raise ValueError(
+                    f"Ambiguous unprefixed contig name {c!r} appears across multiple assembly units "
+                    f"{sorted(contig_units_seen[c])} — prefix contigs with <unit_id>__ before abundance quantification."
+                )
+
         for si, sid in enumerate(sample_ids):
-            weighted = sum(len(seq) * contig_depths.get(c, {}).get(sid, 0.0) for c, seq in cseqs.items())
+            weighted = 0.0
+            for c, seq in cseqs.items():
+                if g_unit is not None:
+                    d_cs = unit_contig_depths[g_unit].get(c, {}).get(sid)
+                    if d_cs is None and f"{sanitize_identifier(g_unit)}__{c}" in unit_contig_depths[g_unit]:
+                        d_cs = unit_contig_depths[g_unit][f"{sanitize_identifier(g_unit)}__{c}"].get(sid, 0.0)
+                    elif d_cs is None and "rep_catalog" in unit_contig_depths:
+                        rep_u = unit_contig_depths["rep_catalog"]
+                        pref_c = f"{sanitize_identifier(g_unit)}__{c}"
+                        d_cs = rep_u.get(pref_c, rep_u.get(c, {})).get(sid, 0.0)
+                    weighted += len(seq) * float(d_cs or 0.0)
+                else:
+                    weighted += len(seq) * float(global_contig_depths.get(c, {}).get(sid, 0.0))
             raw_dep[gi, si] = weighted / float(tot_len)
 
     out_rows: list[dict[str, Any]] = []
@@ -980,6 +1039,8 @@ def compute_coverm_relative_abundance(
     for si, sid in enumerate(sample_ids):
         tot_r = max(1, int(total_reads_by_sample.get(sid, 1)))
         map_r = min(tot_r, int(mapped_reads_by_sample.get(sid, 0)))
+        if raw_dep[:, si].sum() <= 0.0:
+            map_r = 0
         mapped_pct = 100.0 * map_r / float(tot_r)
         unmapped_row[sid] = round(max(0.0, 100.0 - mapped_pct), 4)
 
@@ -990,6 +1051,10 @@ def compute_coverm_relative_abundance(
     for gi, gname in enumerate(mag_names):
         r: dict[str, Any] = {"Genome": gname}
         for si, sid in enumerate(sample_ids):
+            if raw_dep[:, si].sum() <= 0.0:
+                r[sid] = 0.0
+                cnt_rows[gname][sid] = 0
+                continue
             mapped_pct = 100.0 - float(unmapped_row[sid])
             r[sid] = round(mapped_pct * (raw_dep[gi, si] / col_sums[si]), 4)
             tot_mapped_s = int(mapped_reads_by_sample.get(sid, 0))
@@ -1172,6 +1237,7 @@ def annotate_mag_and_gene_catalog(
     fasta_paths: dict[str, Path],
     work_dir: Path,
     *,
+    amr_db: str | Path | None = None,
     cluster_catalog: bool = False,
     threads: int = 4,
 ) -> dict[str, Any]:
@@ -1190,7 +1256,7 @@ def annotate_mag_and_gene_catalog(
     cds_coords: dict[str, tuple[str, str, int, int, str]] = {}
 
     plasmid_db = resolve_amr_vf_db(None, panel="plasmid")
-    amr_db = resolve_amr_vf_db(None, panel="amr")
+    amr_ref = resolve_amr_vf_db(amr_db, panel="amr")
     vf_db = resolve_amr_vf_db(None, panel="vfdb")
 
     total_cds = 0
@@ -1239,7 +1305,7 @@ def annotate_mag_and_gene_catalog(
 
             # AMR & VFDB scan on contigs: use minimap2 -c -x asm20 (>=80% nucleotide identity, matching ABRicate/AMRFinderPlus sensitivity across wobble-divergent orthologs) with C99 k-mer fallback
             mm2_bin = shutil.which("minimap2")
-            for db_tag, db_ref in (("amr", amr_db), ("vfdb", vf_db)):
+            for db_tag, db_ref in (("amr", amr_ref), ("vfdb", vf_db)):
                 if not db_ref.path.is_file():
                     continue
                 if mm2_bin:

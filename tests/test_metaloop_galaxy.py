@@ -144,7 +144,9 @@ def test_metaloop_shotgun_amr_pathways_strains_and_mag_zero_bam(tmp_path: Path) 
         ]
     )
     assert rc == 0
-    assert "ARO:3003002" in out_amr.read_text(encoding="utf-8")
+    amr_txt = out_amr.read_text(encoding="utf-8")
+    assert "ARO:3003001" in amr_txt
+    assert "cfxA" in amr_txt
     assert out_pwy.is_file()
     assert list((tmp_path / "sh_state_dir").rglob("*.bam")) == []
     assert list((tmp_path / "sh_state_dir").rglob("*.sam")) == []
@@ -344,36 +346,61 @@ def test_bundled_host_sketch_hg38_recall_and_bacterial_specificity(tmp_path: Pat
         ) == 0
         bac_fp_pct = 100.0 * float(hst_bac.host_reads) / float(hst_bac.total_reads)
         assert bac_fp_pct < 1.0, f"Bacterial false-positive loss {bac_fp_pct:.2f}% >= 1.0%"
+    finally:
+        lib.meta_free_buffer(ptr)
 
-        # 2. Human hg38 recall (>= 95% removal on random 2x150bp hg38 read pairs when hg38 FASTA is cached locally)
-        gcache = os.environ.get("FOCALOOP_GENOME_CACHE", "/media/anton/wd4tb/iwc_focaloops_desk/data/iwc_test_cache/genomes")
-        hg38_cand = next((Path(gcache) / nm for nm in ("hg38canon.fa", "hg38.fa", "GRCh38.fa") if (Path(gcache) / nm).is_file()), None)
-        if hg38_cand is not None:
-            fsz = hg38_cand.stat().st_size
-            hr1, hr2 = tmp_path / "hg38_R1.fq", tmp_path / "hg38_R2.fq"
-            written = 0
-            with open(hg38_cand, "rb") as gfh, open(hr1, "w", encoding="utf-8") as f1, open(hr2, "w", encoding="utf-8") as f2:
-                while written < 500:
-                    off = rng.randrange(0, max(1, fsz - 8192))
-                    gfh.seek(off)
-                    chunk = gfh.read(4096).decode("ascii", errors="ignore")
-                    if ">" in chunk:
-                        chunk = chunk.split(">")[0]
-                    seq_clean = "".join(ln.strip() for ln in chunk.splitlines()).upper()
-                    if len(seq_clean) < 400:
-                        continue
-                    frag = seq_clean[:350]
-                    if set(frag) <= {"A", "C", "G", "T"}:
-                        f1.write(f"@hum_{written}\n{frag[:150]}\n+\n{'I'*150}\n")
-                        f2.write(f"@hum_{written}\n{revcomp(frag[-150:])}\n+\n{'I'*150}\n")
-                        written += 1
 
-            hst_hum = MetaHostStatsC()
-            assert lib.meta_deplete_host_fastq(
-                str(hr1).encode("utf-8"), str(hr2).encode("utf-8"), None, None, ptr, cnt.value, 2, 30, 0.0, ctypes.byref(hst_hum)
-            ) == 0
-            hum_recall_pct = 100.0 * float(hst_hum.host_reads) / float(hst_hum.total_reads)
-            assert hum_recall_pct >= 95.0, f"Random hg38 2x150bp removal {hum_recall_pct:.2f}% < 95.0%"
+def test_bundled_host_sketch_hg38_recall(tmp_path: Path) -> None:
+    """Verify bundled host_phix_human_compact.msync achieves >=95% hg38 2x150bp removal when FOCALOOP_GENOME_CACHE provides hg38."""
+    import ctypes
+    import random
+    from focaloop.metaloop.db_resolver import DATA_DIR
+    from focaloop.metaloop.native import MetaHostStatsC, load_meta_core
+
+    gcache = os.environ.get("FOCALOOP_GENOME_CACHE", "").strip()
+    if not gcache or not Path(gcache).is_dir():
+        pytest.skip("FOCALOOP_GENOME_CACHE environment variable not set or not a directory")
+    hg38_cand = next((Path(gcache) / nm for nm in ("hg38canon.fa", "hg38.fa", "GRCh38.fa") if (Path(gcache) / nm).is_file()), None)
+    if hg38_cand is None:
+        pytest.skip("No hg38 FASTA found inside FOCALOOP_GENOME_CACHE")
+
+    sk_path = DATA_DIR / "host_phix_human_compact.msync"
+    lib, _ = load_meta_core()
+    ptr = ctypes.POINTER(ctypes.c_uint64)()
+    cnt = ctypes.c_size_t()
+    assert lib.meta_load_syncmer_sketch(str(sk_path).encode("utf-8"), ctypes.byref(ptr), ctypes.byref(cnt)) == 0
+    comp = str.maketrans("ACGTacgtNn", "TGCAtgcaNn")
+
+    def revcomp(s: str) -> str:
+        return s.translate(comp)[::-1]
+
+    rng = random.Random(202605)
+    try:
+        fsz = hg38_cand.stat().st_size
+        hr1, hr2 = tmp_path / "hg38_R1.fq", tmp_path / "hg38_R2.fq"
+        written = 0
+        with open(hg38_cand, "rb") as gfh, open(hr1, "w", encoding="utf-8") as f1, open(hr2, "w", encoding="utf-8") as f2:
+            while written < 500:
+                off = rng.randrange(0, max(1, fsz - 8192))
+                gfh.seek(off)
+                chunk = gfh.read(4096).decode("ascii", errors="ignore")
+                if ">" in chunk:
+                    chunk = chunk.split(">")[0]
+                seq_clean = "".join(ln.strip() for ln in chunk.splitlines()).upper()
+                if len(seq_clean) < 400:
+                    continue
+                frag = seq_clean[:350]
+                if set(frag) <= {"A", "C", "G", "T"}:
+                    f1.write(f"@hum_{written}\n{frag[:150]}\n+\n{'I'*150}\n")
+                    f2.write(f"@hum_{written}\n{revcomp(frag[-150:])}\n+\n{'I'*150}\n")
+                    written += 1
+
+        hst_hum = MetaHostStatsC()
+        assert lib.meta_deplete_host_fastq(
+            str(hr1).encode("utf-8"), str(hr2).encode("utf-8"), None, None, ptr, cnt.value, 2, 30, 0.0, ctypes.byref(hst_hum)
+        ) == 0
+        hum_recall_pct = 100.0 * float(hst_hum.host_reads) / float(hst_hum.total_reads)
+        assert hum_recall_pct >= 95.0, f"Random hg38 2x150bp removal {hum_recall_pct:.2f}% < 95.0%"
     finally:
         lib.meta_free_buffer(ptr)
 
