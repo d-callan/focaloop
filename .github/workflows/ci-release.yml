@@ -16,15 +16,19 @@ jobs:
         shell: bash -el {0}
     steps:
       - uses: actions/checkout@v4
-      - uses: mambaorg/setup-micromamba@v2
+      - uses: mamba-org/setup-micromamba@v2
         with:
           environment-name: focaloop-ci
           environment-file: container/environment.yml
-          create-args: >-
-            -c conda-forge -c bioconda
-            gcc_linux-64 gxx_linux-64 make libgomp hifiasm=0.25.0
-      - name: Install standalone kallisto, compleasm v0.2.10, Focaloop, and Galaxy linter deps
+      - name: Install build tools, streaming hifiasm, standalone kallisto, compleasm v0.2.10, Focaloop, and Galaxy linter deps
         run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+            build-essential gcc g++ make libc6-dev libgomp1 zlib1g-dev git curl ca-certificates
+          git clone --branch feat/single-pass-stream https://github.com/nekrut/hifiasm.git /tmp/hifiasm
+          git -C /tmp/hifiasm checkout a8b131bd6e950db384658ea09076d31291b821dc
+          make -C /tmp/hifiasm -j"$(nproc)" CXXFLAGS="-g -O3 -msse4.2 -mpopcnt -fomit-frame-pointer -Wall"
+          install -m 0755 /tmp/hifiasm/hifiasm "$CONDA_PREFIX/bin/hifiasm"
+          rm -rf /tmp/hifiasm
           curl -sSL --fail --retry 5 "https://github.com/pachterlab/kallisto/releases/download/v0.51.1/kallisto_linux-v0.51.1.tar.gz" -o /tmp/kallisto.tar.gz
           tar -xzf /tmp/kallisto.tar.gz -C /tmp
           install -m 0755 /tmp/kallisto/kallisto "$CONDA_PREFIX/bin/kallisto"
