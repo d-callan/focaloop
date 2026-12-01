@@ -229,6 +229,7 @@ def build_all(prefix: Path | None, cache_dir: Path | None, bin_dir: Path | None,
     for bin_name, omp in (
         ("asm_trim_core", False),
         ("asm_decon_core", True),
+        ("asm_logan_yak_core", False),
     ):
         out_bin = cache_dir / bin_name
         _compile(cc_cmd, cflags, ldflags, isa_flags, [asm_csrc / f"{bin_name}.c"], out_bin, shared=False, use_openmp=omp, is_darwin=is_darwin, libs=["-lm"])
@@ -274,6 +275,7 @@ def build_all(prefix: Path | None, cache_dir: Path | None, bin_dir: Path | None,
             "asm_hic_core",
             "asm_trim_core",
             "asm_decon_core",
+            "asm_logan_yak_core",
             "chrom_core",
             "meta_depth_stream",
         ):

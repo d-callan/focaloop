@@ -317,7 +317,7 @@ def _run_fastga_paf(
     env["PATH"] = f"{fastga_bin.parent}:{env.get('PATH', '')}"
     cmd = [
         str(fastga_bin),
-        f"-T{max(1, int(threads))}",
+        f"-T{min(32, max(1, int(threads)))}",
         f"-P{fga_tmp}",
         "-pafx",
         str(asm_stage),

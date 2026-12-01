@@ -12,7 +12,7 @@ Install the complete environment and precompiled C99/OpenMP binaries from Biocon
 mamba install -c conda-forge -c bioconda focaloop=0.5.0
 ```
 
-Build from source to compile all 22 portable C99/OpenMP binaries and shared libraries into `PREFIX/bin` and `PREFIX/share/focaloop/native_cache` (`FOCALOOP_PORTABLE_ISA=1`).
+Build from source to compile all 23 portable C99/OpenMP binaries and shared libraries into `PREFIX/bin` and `PREFIX/share/focaloop/native_cache` (`FOCALOOP_PORTABLE_ISA=1`).
 
 ```bash
 make install PREFIX=/usr/local PYTHON=python3
@@ -43,18 +43,18 @@ apptainer build focaloop_0.5.0.sif docker://ghcr.io/nekrut/focaloop:0.5.0
 
 | Path | Contents |
 |---|---|
-| `Makefile`, `scripts/build_native.py` | Pure-stdlib portable C99/OpenMP build system (`make install-native`) for all 22 native binaries and shared libraries |
+| `Makefile`, `scripts/build_native.py` | Pure-stdlib portable C99/OpenMP build system (`make install-native`) for all 23 native binaries and shared libraries |
 | `focaloop/panexpr/`, `runners_expression.py` | Adaptive RNA-seq engine, C99 CSR EM solver, multi-reference orthology catalog, and Logan unitig expression quantifier |
 | `focaloop/malariavar/`, `runners_variation.py` | Paged C pileup accumulator (`varloop_core.c`), local reassembly, Logan unitig variant caller, CRAM `.crai` range fetcher, and `WSAF`/diploid cohort caller |
 | `focaloop/geneloop/`, `runners_geneloop.py` | `glcore.c` OpenMP syncmer engine, `orf_scout.c`, `homology_fetch.py` (NCBI RefSeq and OrthoDB v12), `Tiberius` integration, and splice/micro-exon refinement |
-| `focaloop/assemblyloop/`, `runners_assemblyloop.py` | Streaming `asm_trim_core`, unified `asm_hic_core`, `asm_decon_core`, wave `YaHS` controller, UL-ONT gap closer, and `chrom_align.py` synteny engine |
+| `focaloop/assemblyloop/`, `runners_assemblyloop.py` | Streaming `asm_trim_core`, `asm_logan_yak_core`, unified `asm_hic_core`, `asm_decon_core`, wave `YaHS` controller, UL-ONT gap closer, and `chrom_align.py` synteny engine |
 | `focaloop/chromatinloop/` | `chrom_core.c` 1D fragment engine, `asm_hic_core.c` 3D Hi-C kernel, BigWig v4 / Cooler v3 writers, and `PyDESeq2` differential peak solver |
 | `focaloop/metaloop/` | `libmeta_core` C99/OpenMP amplicon/host/AMR/strain library, `meta_depth_stream`, compact `<50 MiB` reference bundle, and MAG pipeline |
-| `tools/focaloop/` | Seven Galaxy XML wrappers (`0.5.0+galaxy0`, profile `25.0`): `expressionloop.xml`, `variationloop.xml`, `geneloop.xml`, `assemblyloop.xml`, `chromatinloop.xml`, `metaloop.xml`, `focaloop_query.xml`, `macros.xml`, `.shed.yml`, and `test-data/` |
+| `tools/focaloop/` | Eight Galaxy XML wrappers (`0.5.0+galaxy0`, profile `25.0`): `expressionloop.xml`, `variationloop.xml`, `geneloop.xml`, `assemblyloop.xml`, `chrom_align.xml`, `chromatinloop.xml`, `metaloop.xml`, `focaloop_query.xml`, `macros.xml`, `.shed.yml`, and `test-data/` |
 | `container/` | Reproducible `Dockerfile`, `Apptainer.def`, and `environment.yml` for `ghcr.io/nekrut/focaloop:0.5.0` |
 
 ## Galaxy deployment (`0.5.0+galaxy0`)
 
-The seven Galaxy wrappers in `tools/focaloop/` (`suite_focaloop` `0.5.0+galaxy0`) support Galaxy History collections, public SRA/ENA Logan and raw-read streaming, and CVMFS or NCBI reference selection, starting every job command with a job-local writable `$TMPDIR` (`wrk`) for strict `--contain --cleanenv --no-mount tmp` Apptainer execution on Slurm compute nodes.
+The eight Galaxy wrappers in `tools/focaloop/` (`suite_focaloop` `0.5.0+galaxy0`) support Galaxy History collections, public SRA/ENA Logan and raw-read streaming, and CVMFS or NCBI reference selection, starting every job command with a job-local writable `$TMPDIR` (`wrk`) for strict `--contain --cleanenv --no-mount tmp` Apptainer execution on Slurm compute nodes.
 
 License: MIT.

@@ -78,11 +78,7 @@ FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
         --logan-mode '$input_source.logan_mode'
     #end if
     --ploidy '$calling_model.ploidy'
-    #if str($calling_model.ploidy) == "haploid"
-        --min-wsaf $calling_model.min_wsaf
-    #else
-        --min-wsaf $streaming_options.logan_min_wsaf
-    #end if
+    --min-wsaf $calling_model.min_wsaf
     #if $targets_bed
         --targets-bed '$targets_bed'
     #end if
@@ -215,7 +211,7 @@ ${a}	${gname}	${a}
                         </repeat>
                     </when>
                     <when value="manifest">
-                        <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Cohort manifest (TSV or CSV)" help="Table with required columns sample_id, group, and source (public SRA/ENA run accession, remote CRAM URL, or remote FASTQ URL), plus optional crai_uri (for remote CRAMs) or mate2_url (for remote paired FASTQs)."/>
+                        <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Cohort manifest (TSV or CSV)" help="Table with sample_id, condition (or group), and run_or_url (or source: public SRA/ENA run accession, remote CRAM URL, or remote FASTQ URL), plus optional crai_uri (for remote CRAMs) or mate2_url (for remote paired FASTQs)."/>
                     </when>
                 </conditional>
                 <param argument="--logan-mode" type="select" label="Pre-assembled Logan unitig streaming" help="When public SRA/ENA run accessions are available in the public Logan archive, VariationLoop can stream compact pre-assembled unitig graphs (~10-20x smaller than raw reads) and call variants directly.">
@@ -231,7 +227,9 @@ ${a}	${gname}	${a}
                 <option value="diploid" selected="true">Diploid (0/1, 1/1, 1/2 genotypes - human, vertebrates, diploid eukaryotes)</option>
                 <option value="haploid">Haploid or mixed-clone mixture (continuous WSAF, no diploid genotypes - haploid parasites, bacteria, viruses, fungi)</option>
             </param>
-            <when value="diploid"/>
+            <when value="diploid">
+                <param argument="--min-wsaf" type="float" min="0.05" max="0.95" value="0.25" label="Minimum within-sample allele fraction (Logan unitig mode)" help="Minimum weighted alternate allele fraction required when calling variants from Logan unitigs under Diploid mode (default 0.25)."/>
+            </when>
             <when value="haploid">
                 <param argument="--min-wsaf" type="float" min="0.05" max="0.95" value="0.25" label="Minimum within-sample allele fraction (WSAF)" help="Minimum continuous alternate allele fraction required to report a variant in haploid or mixed-clone samples (default 0.25 balances precision and clonal sensitivity). Lower to 0.10-0.15 to detect minor clones in polyclonal infections, or raise to 0.50 for major-allele-only calls."/>
             </when>
@@ -251,7 +249,6 @@ ${a}	${gname}	${a}
                 <option value="2.0">Fixed minimum ka = 2.0 (balanced)</option>
                 <option value="3.0">Fixed minimum ka = 3.0 (high-depth samples)</option>
             </param>
-            <param name="logan_min_wsaf" type="float" min="0.05" max="0.95" value="0.25" label="Minimum within-sample allele fraction (WSAF, diploid Logan unitigs)" help="Minimum weighted alternate allele fraction required when running Logan unitigs under Diploid mode (default 0.25). In Haploid mode, use the top-level Minimum within-sample allele fraction (WSAF) setting above."/>
             <param argument="--cram-pad-bp" type="integer" min="0" max="50000" value="1000" label="Flanking padding around BED targets for CRAM slicing (bp)" help="Extra bases included on both sides of each BED interval when selecting compressed CRAM containers (applies to indexed CRAM inputs only)."/>
             <param argument="--subsample-fraction" type="float" min="0.01" max="1.0" value="1.0" label="Read subsampling fraction (raw FASTQ only, 1.0 = all reads)" help="Deterministically retains this fraction of paired FASTQ reads before alignment (ignored for BAM/CRAM and Logan unitig inputs). Leave at 1.0 to analyze every read."/>
             <param argument="--mapper" type="select" label="Read and unitig aligner" help="Auto selects the fastest working aligner installed on the server (BWA-MEM2 preferred for Logan unitigs, strobealign/minimap2/BWA-MEM2 for raw FASTQ).">

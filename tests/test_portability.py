@@ -537,7 +537,7 @@ def test_makefile_build_native_and_trimmed_geneloop_query_ui(tmp_path, monkeypat
     import sys
     import xml.etree.ElementTree as ET
 
-    # 1. Verify Makefile install-native builds all 22 C/OpenMP artifacts and 10 CLI helpers
+    # 1. Verify Makefile install-native builds all 23 C/OpenMP artifacts and CLI helpers
     prefix = tmp_path / "conda_prefix"
     subprocess.run(
         ["make", "install-native", f"PREFIX={prefix}", f"PYTHON={sys.executable}"],
@@ -548,7 +548,7 @@ def test_makefile_build_native_and_trimmed_geneloop_query_ui(tmp_path, monkeypat
     )
     cache_dir = prefix / "share" / "focaloop" / "native_cache"
     bin_dir = prefix / "bin"
-    assert len(list(cache_dir.iterdir())) == 22
+    assert len(list(cache_dir.iterdir())) == 23
     for exe_name in (
         "glcore",
         "prep_unitigs_filt_adapt",
@@ -579,7 +579,7 @@ def test_makefile_build_native_and_trimmed_geneloop_query_ui(tmp_path, monkeypat
     monkeypatch.setattr(fc, "_LIB", None)
     monkeypatch.setattr(mc, "_LOADED", {})
     built = prebuild_all_native_libs()
-    assert len(built) == 22
+    assert len(built) == 23
 
     # 3. Verify trimmed orthogonal UI choices in GeneLoop and Focaloop Query XMLs
     gl_root = ET.parse(REPO_ROOT / "tools" / "focaloop" / "geneloop.xml").getroot()

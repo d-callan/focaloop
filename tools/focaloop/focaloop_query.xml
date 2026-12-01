@@ -52,9 +52,11 @@ focaloop query
     #elif str($query_type.mode) == "curate"
         --mode curate
         --contrast '${str($query_type.agp_spec).strip() or "agp:summary"}'
+        --out-fasta '$curated_fasta'
     #elif str($query_type.mode) == "decon"
         --mode decon
         --contrast '${str($query_type.decon_spec).strip() or "decon:all"}'
+        --out-fasta '$curated_fasta'
     #else
         --mode gaps
         --contrast 'gaps:all'
@@ -80,8 +82,8 @@ focaloop query
                 <option value="gaps">Assembly unresolved gap and tangle spans (AssemblyLoop state)</option>
             </param>
             <when value="contrast">
-                <param name="factor_name" type="text" value="condition" label="Grouping column in original sample sheet" help="Name of the metadata column containing the groups you want to compare (for example condition or treatment).">
-                    <validator type="regex" message="Use letters, digits, or underscores only">^[A-Za-z0-9_]+$</validator>
+                <param name="factor_name" type="text" value="condition" label="Grouping column in sample metadata" help="Name of the metadata column containing the groups you want to compare (for example condition or treatment).">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
                 </param>
                 <param name="group_a" type="text" value="treated" label="Test group (numerator)" help="Group level for the numerator. Positive log2 fold changes mean higher expression or chromatin signal in this group.">
                     <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
@@ -90,23 +92,19 @@ focaloop query
                     <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
                 </param>
                 <param argument="--subset" type="text" value="" label="Filter samples to a subset before fitting (optional)" help="Optional space-separated metadata filters such as plate_id=plate1 or drug=cip timepoint=60m,120m. Automatically drops any constant design covariate inside the subset.">
-                    <validator type="regex" message="Use space-separated column=val1,val2 clauses (letters, digits, underscores, dots, hyphens, commas, equals)">^($|[A-Za-z0-9_]+=[A-Za-z0-9_,.-]+(\s+[A-Za-z0-9_]+=[A-Za-z0-9_,.-]+)*)$</validator>
+                    <validator type="regex" message="Use space-separated column=val1,val2 clauses (letters, digits, underscores, dots, hyphens, commas, equals)">^($|[A-Za-z0-9_.-]+=[A-Za-z0-9_,.-]+(\s+[A-Za-z0-9_.-]+=[A-Za-z0-9_,.-]+)*)$</validator>
                 </param>
                 <param argument="--hypothesis" type="text" value="" label="Specific gene ID or consensus peak ID to validate on held-out reads (optional)" help="Leave blank to validate the top-ranked gene or chromatin peak automatically. Results for all features are always written to the output table.">
                     <validator type="regex" message="Use letters, digits, underscores, colons, dots, hyphens, or equals signs only">^[A-Za-z0-9_:.=-]*$</validator>
                 </param>
-                <param argument="--design" type="text" value="" label="Override statistical model formula (optional)" help="Leave blank to reuse the original model formula, or supply a new formula such as ~batch + condition.">
-                    <sanitizer>
-                        <valid initial="default">
-                            <add value="~"/>
-                        </valid>
-                    </sanitizer>
-                    <validator type="regex" message="Formula must start with ~ followed by valid column names">^($|~\s*[A-Za-z0-9_]+(\s*[+*:]\s*[A-Za-z0-9_]+)*)$</validator>
+                <param argument="--design" type="text" value="" label="Override statistical model formula (optional)" help="Leave blank to reuse the original model formula, or supply a new additive formula such as ~batch + condition or ~C(batch) + condition.">
+                    <expand macro="design_sanitizer"/>
+                    <validator type="regex" message="Formula must start with ~ followed by additive column names joined by + (for example ~condition, ~batch + condition, or ~C(batch) + condition)">^($|~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*)$</validator>
                 </param>
             </when>
             <when value="fst">
-                <param name="group_column" type="text" value="group" label="Grouping column in original sample manifest" help="Metadata column defining the sub-cohorts to compare (for example group, site, or population).">
-                    <validator type="regex" message="Use letters, digits, or underscores only">^[A-Za-z0-9_]+$</validator>
+                <param name="group_column" type="text" value="group" label="Grouping column in sample metadata" help="Metadata column defining the sub-cohorts to compare (for example group, condition, site, or population).">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
                 </param>
                 <param name="group_a" type="text" value="group_a" label="First group (Group A)" help="One group label (or comma-separated labels) for the first population.">
                     <validator type="regex" message="Use letters, digits, underscores, dots, commas, or hyphens only">^[A-Za-z0-9_,.-]+$</validator>
@@ -142,13 +140,9 @@ focaloop query
                 <param argument="--hypothesis" type="text" value="" label="Specific ASV or taxon ID to focus on (optional)" help="Leave blank to validate the top-ranked feature automatically.">
                     <validator type="regex" message="Use letters, digits, underscores, colons, dots, pipes, hyphens, or equals signs only">^[A-Za-z0-9_:|.=-]*$</validator>
                 </param>
-                <param argument="--design" type="text" value="" label="Override multivariable model formula (optional)" help="Optional formula such as ~batch + condition for two-part taxon abundance and prevalence modeling.">
-                    <sanitizer>
-                        <valid initial="default">
-                            <add value="~"/>
-                        </valid>
-                    </sanitizer>
-                    <validator type="regex" message="Formula must start with ~ followed by valid column names">^($|~\s*[A-Za-z0-9_.-]+(\s*[+*:]\s*[A-Za-z0-9_.-]+)*)$</validator>
+                <param argument="--design" type="text" value="" label="Override multivariable model formula (optional)" help="Optional additive formula such as ~batch + condition or ~C(batch) + condition for two-part taxon abundance and prevalence modeling.">
+                    <expand macro="design_sanitizer"/>
+                    <validator type="regex" message="Formula must start with ~ followed by additive column names joined by +">^($|~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*)$</validator>
                 </param>
             </when>
             <when value="curate">
@@ -184,6 +178,9 @@ focaloop query
     <outputs>
         <data name="query_table" format="tabular" label="${tool.name} on ${on_string}: Query results (TSV)"/>
         <data name="verdict" format="json" label="${tool.name} on ${on_string}: Validation summary (JSON)"/>
+        <data name="curated_fasta" format="fasta" label="${tool.name} on ${on_string}: Curated primary assembly (FASTA)">
+            <filter>str(query_type['mode']) in ("curate", "decon")</filter>
+        </data>
         <data name="query_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
         <data name="state_out" format="data" label="${tool.name} on ${on_string}: Updated state bundle (.focaloop.tar.zst)"/>
     </outputs>
@@ -380,7 +377,7 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
-        <test expect_num_outputs="4">
+        <test expect_num_outputs="5">
             <param name="state" value="assemblyloop/assemblyloop_state.focaloop.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="curate"/>
@@ -395,6 +392,11 @@ focaloop query
                 <assert_contents>
                     <has_text text="&quot;engine&quot;: &quot;assemblyloop&quot;"/>
                     <has_text text="&quot;new_bytes&quot;: 0"/>
+                </assert_contents>
+            </output>
+            <output name="curated_fasta">
+                <assert_contents>
+                    <has_text text="&gt;"/>
                 </assert_contents>
             </output>
             <output name="query_report">

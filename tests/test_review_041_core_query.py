@@ -1367,6 +1367,7 @@ def test_lesser_l95_l99_l101_wrapper_tests_containers_and_galaxy_setup(tmp_path)
         out_ver = tmp_path / f"t{idx}_verdict.json"
         out_rep = tmp_path / f"t{idx}_report.html"
         out_arc = tmp_path / f"t{idx}_state.focaloop.tar.zst"
+        out_fa = tmp_path / f"t{idx}_curated.fa"
         argv = [
             "query",
             "--state",
@@ -1384,6 +1385,8 @@ def test_lesser_l95_l99_l101_wrapper_tests_containers_and_galaxy_setup(tmp_path)
             "--out-state-archive",
             str(out_arc),
         ]
+        if mode in ("curate", "decon"):
+            argv.extend(["--out-fasta", str(out_fa)])
         if q_params.get("subset"):
             argv.extend(["--subset", q_params["subset"]])
         if q_params.get("hypothesis"):
@@ -1395,6 +1398,7 @@ def test_lesser_l95_l99_l101_wrapper_tests_containers_and_galaxy_setup(tmp_path)
         out_map = {
             "query_table": out_tbl,
             "verdict": out_ver,
+            "curated_fasta": out_fa,
             "query_report": out_rep,
             "state_out": out_arc,
         }

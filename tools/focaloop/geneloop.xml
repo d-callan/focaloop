@@ -472,7 +472,7 @@ focaloop geneloop
 
 **What is saved in the state bundle**
 
-The `.focaloop.tar.zst` archive stores compact locus, splice-junction, coverage-bin, and run-statistic summaries for archiving and auditing the annotation run. Note that GeneLoop state bundles are archival summaries and are not queried in **Focaloop Query** (which operates on **Focaloop ExpressionLoop** and **Focaloop VariationLoop** states).
+The `.focaloop.tar.zst` archive stores compact locus, splice-junction, coverage-bin, and run-statistic summaries for archiving and auditing the annotation run. Note that GeneLoop state bundles are archival summaries and are not queried in **Focaloop Query** (which operates on **Focaloop ExpressionLoop**, **Focaloop ChromatinLoop**, **Focaloop VariationLoop**, **Focaloop MetaLoop**, and **Focaloop AssemblyLoop** state bundles).
 
 -----
 

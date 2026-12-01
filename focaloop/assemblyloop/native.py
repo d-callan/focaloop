@@ -15,7 +15,7 @@ import uuid
 
 
 CSRC_DIR = Path(__file__).resolve().parent / "csrc"
-ASM_BINS = ("asm_hic_core", "asm_trim_core", "asm_decon_core")
+ASM_BINS = ("asm_hic_core", "asm_trim_core", "asm_decon_core", "asm_logan_yak_core")
 
 
 def _default_native_cache() -> Path:

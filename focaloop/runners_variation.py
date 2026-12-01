@@ -1539,9 +1539,9 @@ def _run_pf3d7_surveillance(
         if sid in seen_sids:
             raise ValueError(f"Duplicate sample_id {sid!r} in surveillance manifest")
         seen_sids.add(sid)
-        grp = _pick_col(row, ("country_or_group", "Country", "group", "Population"), "cohort")
+        grp = _pick_col(row, ("country_or_group", "Country", "group", "condition", "Population"), "cohort")
         pop = _pick_col(row, ("population", "Population"), grp)
-        src = _pick_col(row, ("source_uri_or_srr", "cram_url", "accession", "ena_runs", "source", "url"))
+        src = _pick_col(row, ("source_uri_or_srr", "cram_url", "run_or_url", "run_accession", "accession", "ena_runs", "source", "url"))
         crai_u = _pick_col(row, ("crai_uri", "crai_uri_optional", "crai_url", "crai"))
         stype = _pick_col(row, ("sample_type", "Sample_type"), "gDNA")
         year_s = _pick_col(row, ("year", "Year"), "2020")
@@ -2132,7 +2132,7 @@ def run_variationloop_galaxy(
                     raise ValueError(f"Duplicate sample_id {sid!r} in manifest {Path(manifest_path).name!r}")
                 seen_man_sids.add(sid)
                 grp = _pick_col(row, ("country_or_group", "population", "group", "condition"), "cohort")
-                src = _pick_col(row, ("source_uri_or_srr", "cram_url", "bam_url", "run_or_url", "fastq_1", "accession", "source", "url"))
+                src = _pick_col(row, ("source_uri_or_srr", "cram_url", "bam_url", "run_or_url", "run_accession", "fastq_1", "accession", "source", "url"))
                 crai_u = _pick_col(row, ("crai_uri", "crai_uri_optional", "crai_url", "crai"))
                 mate2 = _pick_col(row, ("mate2_url", "fastq_2", "r2", "mate2"))
                 if not src and sid in local_map:

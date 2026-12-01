@@ -397,8 +397,15 @@ def compute_auto_keep_frac(total_bases: int, genome_size_bp: int, target_cap_x: 
     return round(min(1.0, max(0.05, target_cap_x / cov)), 6)
 
 
-def build_yak_from_logan_unitigs(accessions: Sequence[str], out_yak: str | Path, threads: int = 16, k: int = 31) -> bool:
-    """Build a parental/sample `yak` k-mer DB from Logan `.unitigs.fa.zst`, checking EVERY accession strictly."""
+def build_yak_from_logan_unitigs(
+    accessions: Sequence[str],
+    out_yak: str | Path,
+    threads: int = 16,
+    k: int = 31,
+    min_ka: float = 2.0,
+    max_mult: int = 100,
+) -> bool:
+    """Build a parental/sample `yak` k-mer DB from Logan `.unitigs.fa.zst` weighted by `ka:f:` k-mer abundance."""
     clean_accs = [a.strip().upper() for a in accessions if a and a.strip()]
     if not clean_accs:
         return False
@@ -412,9 +419,33 @@ def build_yak_from_logan_unitigs(accessions: Sequence[str], out_yak: str | Path,
     if not (yak_bin and zstd_bin and curl_bin):
         return False
 
+    ka_bin: Path | None = None
+    try:
+        from .native import ensure_asm_native_bins
+        ka_bin = ensure_asm_native_bins().get("asm_logan_yak_core")
+    except Exception:
+        ka_bin = None
+
     out_p = Path(out_yak)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.unlink(missing_ok=True)
+
+    if ka_bin is not None and ka_bin.is_file():
+        parts = [
+            f"({shlex.quote(curl_bin)} -4 -sSL --fail --retry 6 --speed-limit 10000 --speed-time 60 "
+            f"{shlex.quote(logan_unitigs_url(acc))} | {shlex.quote(zstd_bin)} -dc)"
+            for acc in avail
+        ]
+        pipe_cmd = (
+            f"set -eo pipefail && {{ {' && '.join(parts)}; }} | "
+            f"{shlex.quote(str(ka_bin))} --min-ka {float(min_ka):g} --max-mult {int(max_mult)} --k {int(k)} | "
+            f"{shlex.quote(yak_bin)} count -k{int(k)} -b0 -t{int(threads)} -o {shlex.quote(str(out_p))} /dev/stdin"
+        )
+        res = subprocess.run(["bash", "-c", pipe_cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if res.returncode != 0 or not out_p.is_file() or out_p.stat().st_size <= 1024:
+            out_p.unlink(missing_ok=True)
+            return False
+        return True
 
     yak_proc = subprocess.Popen(
         [yak_bin, "count", f"-k{int(k)}", "-b0", f"-t{int(threads)}", "-o", str(out_p), "/dev/stdin"],
@@ -434,17 +465,40 @@ def build_yak_from_logan_unitigs(accessions: Sequence[str], out_yak: str | Path,
                 ["bash", "-c", fetch_cmd],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="ascii",
+                errors="ignore",
             )
             assert prod.stdout is not None
-            acc_bytes = 0
-            while True:
-                chunk = prod.stdout.read(1 << 20)
-                if not chunk:
-                    break
-                acc_bytes += len(chunk)
-                yak_proc.stdin.write(chunk)
+            mult = 0
+            seq_parts: list[str] = []
+            emitted = 0
+            for ln in prod.stdout:
+                if ln.startswith(">"):
+                    if mult > 0 and seq_parts:
+                        s = "".join(seq_parts)
+                        if len(s) >= k:
+                            yak_proc.stdin.write((f">u\n{s}\n" * mult).encode("ascii"))
+                            emitted += 1
+                    idx = ln.find("ka:f:")
+                    if idx >= 0:
+                        try:
+                            ka = float(ln[idx + 5 :].split()[0])
+                        except ValueError:
+                            ka = 0.0
+                        mult = min(int(max_mult), max(2, int(round(ka)))) if ka >= min_ka else 0
+                    else:
+                        mult = 12
+                    seq_parts = []
+                elif mult > 0:
+                    seq_parts.append(ln.strip())
+            if mult > 0 and seq_parts:
+                s = "".join(seq_parts)
+                if len(s) >= k:
+                    yak_proc.stdin.write((f">u\n{s}\n" * mult).encode("ascii"))
+                    emitted += 1
             prod.wait()
-            if prod.returncode != 0 or acc_bytes == 0:
+            if prod.returncode != 0 or emitted == 0:
                 yak_proc.stdin.close()
                 yak_proc.kill()
                 yak_proc.wait()

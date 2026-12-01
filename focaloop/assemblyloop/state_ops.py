@@ -489,6 +489,7 @@ def run_assemblyloop_warm_query(
     alpha_budget: float = 0.05,
     out_report: str | Path | None = None,
     out_state_archive: str | Path | None = None,
+    out_fasta: str | Path | None = None,
 ) -> dict[str, Any]:
     """Execute zero-network-byte warm inspection or stateful AGP/decon curation on an AssemblyLoop bundle."""
     t0 = time.time()
@@ -623,6 +624,17 @@ def run_assemblyloop_warm_query(
             "headline_detail": detail,
         }
         render_query_report(out_report, engine="AssemblyLoop", contrast_str=norm_contrast, verdict=vdict, table_df=table)
+
+    if out_fasta:
+        import shutil as _shutil
+
+        out_fa_p = Path(out_fasta)
+        out_fa_p.parent.mkdir(parents=True, exist_ok=True)
+        nuc_src = state_dir / (meta.get("primary_fasta_in_state") or "hap1_nuclear.fa")
+        if nuc_src.is_file():
+            _shutil.copy2(nuc_src, out_fa_p)
+        else:
+            out_fa_p.write_text("", encoding="utf-8")
 
     if out_state_archive:
         pack_state(state_dir, out_state_archive)

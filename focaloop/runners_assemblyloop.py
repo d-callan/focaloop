@@ -737,6 +737,7 @@ def run_assemblyloop_galaxy(
     ref_name: str = "",
     ref_aligner: str = "auto",
     out_chrom_align: str | Path | None = None,
+    out_cobionts: str | Path | None = None,
 ) -> dict[str, Any]:
     """Execute full `focaloop assemblyloop` or multi-haplotype `--resume-state` incremental upgrade."""
     t_start = time.time()
@@ -773,20 +774,24 @@ def run_assemblyloop_galaxy(
                 agp1 = state_root / (prev_meta.get("primary_agp") or "hap1.agp")
                 ctg1 = state_root / "hap1_contigs.fa"
                 lowq1 = state_root / "hap1_scaffolds.lowQ.bed"
-                zoom1 = close_gaps_with_long_reads(
-                    base_fa1,
-                    supp_reads,
-                    out_primary,
-                    agp_path=agp1 if agp1.is_file() else None,
-                    out_agp=agp1 if agp1.is_file() else None,
-                    contigs_fasta_append=ctg1 if ctg1.is_file() else None,
-                    lowq_bed=lowq1 if lowq1.is_file() else None,
-                    read_preset=read_preset,
-                    threads=threads,
-                    store=store,
-                    assembly_label="hap1",
-                )
-                shutil.copy2(out_primary, base_fa1)
+                if supp_reads:
+                    zoom1 = close_gaps_with_long_reads(
+                        base_fa1,
+                        supp_reads,
+                        out_primary,
+                        agp_path=agp1 if agp1.is_file() else None,
+                        out_agp=agp1 if agp1.is_file() else None,
+                        contigs_fasta_append=ctg1 if ctg1.is_file() else None,
+                        lowq_bed=lowq1 if lowq1.is_file() else None,
+                        read_preset=read_preset,
+                        threads=threads,
+                        store=store,
+                        assembly_label="hap1",
+                    )
+                    shutil.copy2(out_primary, base_fa1)
+                else:
+                    shutil.copy2(base_fa1, out_primary)
+                    zoom1 = {"n_gaps_total": 0, "n_baited_reads": 0, "n_gaps_closed": 0, "filled_bp": 0}
 
                 base_fa2 = state_root / (prev_meta.get("hap2_fasta_in_state") or "hap2_nuclear.fa")
                 agp2 = state_root / (prev_meta.get("hap2_agp") or "hap2.agp")
@@ -798,20 +803,24 @@ def run_assemblyloop_galaxy(
 
                 if is_dip_resume:
                     tmp_hap2_out = work / "hap2_resumed.fa"
-                    zoom2 = close_gaps_with_long_reads(
-                        base_fa2,
-                        supp_reads,
-                        tmp_hap2_out,
-                        agp_path=agp2 if agp2.is_file() else None,
-                        out_agp=agp2 if agp2.is_file() else None,
-                        contigs_fasta_append=ctg2 if ctg2.is_file() else None,
-                        lowq_bed=lowq2 if lowq2.is_file() else None,
-                        read_preset=read_preset,
-                        threads=threads,
-                        store=None,
-                        assembly_label="hap2",
-                    )
-                    shutil.copy2(tmp_hap2_out, base_fa2)
+                    if supp_reads:
+                        zoom2 = close_gaps_with_long_reads(
+                            base_fa2,
+                            supp_reads,
+                            tmp_hap2_out,
+                            agp_path=agp2 if agp2.is_file() else None,
+                            out_agp=agp2 if agp2.is_file() else None,
+                            contigs_fasta_append=ctg2 if ctg2.is_file() else None,
+                            lowq_bed=lowq2 if lowq2.is_file() else None,
+                            read_preset=read_preset,
+                            threads=threads,
+                            store=None,
+                            assembly_label="hap2",
+                        )
+                        shutil.copy2(tmp_hap2_out, base_fa2)
+                    else:
+                        shutil.copy2(base_fa2, tmp_hap2_out)
+                        zoom2 = {"n_gaps_total": 0, "n_baited_reads": 0, "n_gaps_closed": 0, "filled_bp": 0}
                     shutil.copy2(out_primary, hap_dir / "hap1.fasta")
                     shutil.copy2(tmp_hap2_out, hap_dir / "hap2.fasta")
                     hap2_stats = fasta_contiguity_stats(base_fa2, gsize)
@@ -823,6 +832,14 @@ def run_assemblyloop_galaxy(
                     shutil.copy2(org_state, out_organelle)
                 else:
                     Path(out_organelle).write_text("")
+
+                if out_cobionts:
+                    out_cob_p = Path(out_cobionts)
+                    out_cob_p.parent.mkdir(parents=True, exist_ok=True)
+                    with open(out_cob_p, "w", encoding="utf-8") as fcob:
+                        for csrc in (state_root / "hap1_cobionts.fa", state_root / "hap2_cobionts.fa"):
+                            if csrc.is_file():
+                                fcob.write(csrc.read_text(encoding="utf-8"))
 
                 saved_pre_dir = state_root / "pretext"
                 if saved_pre_dir.is_dir():
@@ -1280,6 +1297,13 @@ def run_assemblyloop_galaxy(
 
         shutil.copy2(org_collected, out_organelle)
         shutil.copy2(org_collected, state_root / "organelle.fa")
+        if out_cobionts:
+            out_cob_p = Path(out_cobionts)
+            out_cob_p.parent.mkdir(parents=True, exist_ok=True)
+            with open(out_cob_p, "w", encoding="utf-8") as fcob:
+                for csrc in (state_root / "hap1_cobionts.fa", state_root / "hap2_cobionts.fa"):
+                    if csrc.is_file():
+                        fcob.write(csrc.read_text(encoding="utf-8"))
 
         prim_stats = fasta_contiguity_stats(out_primary, int(eff_gsize))
         hap2_stats = fasta_contiguity_stats(final_hap_fastas["hap2"], int(eff_gsize)) if "hap2" in final_hap_fastas else None

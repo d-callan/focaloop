@@ -413,6 +413,7 @@ def run_metaloop_galaxy(
     biobox_path: str | Path | None = None,
     host_fasta: str | Path | None = None,
     host_dbkey: str = "",
+    host_ncbi_accession: str | None = None,
     taxonomy_db: str | Path | None = None,
     taxonomy_loc_key: str = "",
     marker_type: str = "ssu",
@@ -761,6 +762,18 @@ def run_metaloop_galaxy(
             else:
                 disc_samples = samples
                 hold_samples = []
+
+            if not host_fasta and host_ncbi_accession and str(host_ncbi_accession).strip():
+                from ..ncbi_ref import fetch_ncbi_assembly
+
+                fetched_host = fetch_ncbi_assembly(
+                    str(host_ncbi_accession).strip(),
+                    work_dir / "ncbi_host",
+                    need_annotation=False,
+                )
+                host_fasta = Path(fetched_host["fasta"])
+                if not host_dbkey:
+                    host_dbkey = str(fetched_host.get("accession") or host_ncbi_accession).strip()
 
             clean_disc, qc_disc_df, host_lbl = deplete_host_cohort(
                 disc_samples,

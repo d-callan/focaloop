@@ -32,7 +32,7 @@ focaloop metaloop
         #end for
         --read-ids
         #for $pair in $input_source.paired_reads
-            '${str($pair.element_identifier).replace("'", "_")}'
+            '${(str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
         #end for
         #if $input_source.long_reads
             --long-reads
@@ -41,7 +41,7 @@ focaloop metaloop
             #end for
             --long-read-ids
             #for $lr in $input_source.long_reads
-                '${str($lr.element_identifier).replace("'", "_")}'
+                '${(str($lr.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
             #end for
         #end if
         #if $input_source.sample_metadata
@@ -54,7 +54,7 @@ focaloop metaloop
             #end for
             --assembly-ids
             #for $asm in $input_source.custom_assemblies
-                '${str($asm.element_identifier).replace("'", "_")}'
+                '${(str($asm.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
             #end for
         #end if
     #elif str($input_source.source_type) == 'single_collection'
@@ -64,7 +64,7 @@ focaloop metaloop
         #end for
         --read-ids
         #for $s in $input_source.single_reads
-            '${str($s.element_identifier).replace("'", "_")}'
+            '${(str($s.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
         #end for
         #if $input_source.sample_metadata
             --manifest '$input_source.sample_metadata'
@@ -96,7 +96,7 @@ focaloop metaloop
         #end for
         --otu-table-ids
         #for $ot in $input_source.otu_tables
-            '${str($ot.element_identifier).replace("'", "_")}'
+            '${(str($ot.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
         #end for
         #if $input_source.sample_metadata
             --manifest '$input_source.sample_metadata'
@@ -108,22 +108,34 @@ focaloop metaloop
         #end for
         --assembly-ids
         #for $asm in $input_source.assemblies
-            '${str($asm.element_identifier).replace("'", "_")}'
+            '${(str($asm.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
         #end for
+        #if $input_source.sample_metadata
+            --manifest '$input_source.sample_metadata'
+        #end if
     #elif str($input_source.source_type) == 'sra_accession_list'
-        --sra-accession-list '$input_source.sra_accession_list'
+        #if str($input_source.sra_input.mode) == 'inline'
+            --sra-accession-list '$inline_sra_list'
+        #else
+            --sra-accession-list '$input_source.sra_input.sra_accession_list'
+        #end if
+        #if $input_source.sample_metadata
+            --manifest '$input_source.sample_metadata'
+        #end if
     #end if
 
     #if str($reference_options.host_source.source) == 'cached'
         --host-fasta '$reference_options.host_source.cached_host.fields.path'
-        --host-dbkey '${str($reference_options.host_source.cached_host.fields.dbkey).replace("'", "_")}'
-    #elif str($reference_options.host_source.source) == 'history' and $reference_options.host_source.host_fasta
+        --host-dbkey '${str($reference_options.host_source.cached_host.fields.dbkey).replace("'", "_").lstrip("-")}'
+    #elif str($reference_options.host_source.source) == 'history'
         --host-fasta '$reference_options.host_source.host_fasta'
+    #elif str($reference_options.host_source.source) == 'ncbi'
+        --host-ncbi-accession '${str($reference_options.host_source.host_ncbi_accession).strip()}'
     #end if
 
     #if str($reference_options.taxonomy_source.source) == 'cached_kraken2'
         --taxonomy-db '$reference_options.taxonomy_source.cached_kraken2_db.fields.path'
-    #elif str($reference_options.taxonomy_source.source) == 'history' and $reference_options.taxonomy_source.taxonomy_db
+    #elif str($reference_options.taxonomy_source.source) == 'history'
         --taxonomy-db '$reference_options.taxonomy_source.taxonomy_db'
     #elif str($reference_options.taxonomy_source.taxonomy_loc_key).strip()
         --taxonomy-loc-key '$reference_options.taxonomy_source.taxonomy_loc_key'
@@ -131,6 +143,22 @@ focaloop metaloop
     --marker-type '$reference_options.marker_type'
     #if $reference_options.amr_db
         --amr-db '$reference_options.amr_db'
+    #end if
+
+    #if str($statistical_options.contrast).strip()
+        --contrast '${str($statistical_options.contrast).strip()}'
+    #end if
+    #if str($statistical_options.formula).strip()
+        --formula '${str($statistical_options.formula).strip()}'
+    #end if
+    #if str($statistical_options.batch_col).strip()
+        --batch-col '${str($statistical_options.batch_col).strip()}'
+    #end if
+    #if str($statistical_options.neg_control_col).strip()
+        --neg-control-col '${str($statistical_options.neg_control_col).strip()}'
+    #end if
+    #if str($statistical_options.agglom_rank).strip()
+        --agglom-rank '$statistical_options.agglom_rank'
     #end if
 
     --trim-left-f $amplicon_options.trim_left_f
@@ -143,18 +171,6 @@ focaloop metaloop
     #if str($amplicon_options.rev_primer).strip()
         --rev-primer '$amplicon_options.rev_primer'
     #end if
-    #if str($amplicon_options.neg_control_col).strip()
-        --neg-control-col '$amplicon_options.neg_control_col'
-    #end if
-    #if str($amplicon_options.batch_col).strip()
-        --batch-col '$amplicon_options.batch_col'
-    #end if
-    #if str($amplicon_options.contrast).strip()
-        --contrast '$amplicon_options.contrast'
-    #end if
-    #if str($amplicon_options.agglom_rank).strip()
-        --agglom-rank '$amplicon_options.agglom_rank'
-    #end if
 
     --assembler '$mag_options.assembler'
     #if str($mag_options.group_col).strip()
@@ -165,14 +181,14 @@ focaloop metaloop
     --min-mag-completeness $mag_options.min_mag_completeness
     --max-mag-contamination $mag_options.max_mag_contamination
     --ani-threshold $mag_options.ani_threshold
-    #if $mag_options.build_gene_catalog
+    #if str($mag_options.build_gene_catalog) == "true"
         --build-gene-catalog
         --out-gene-catalog '$gene_catalog_fasta'
     #end if
-    #if $reference_options.emit_host_depleted_reads and str($mode) in ('auto', 'shotgun')
+    #if str($reference_options.emit_host_depleted_reads) == "true" and str($mode) in ('auto', 'shotgun')
         --out-host-depleted-dir 'host_depleted_out'
     #end if
-    #if $mag_options.emit_mag_bins and str($mode) in ('auto', 'mag')
+    #if str($mag_options.emit_mag_bins) == "true" and str($mode) in ('auto', 'mag')
         --out-mags-dir 'mag_bins_out'
     #end if
 
@@ -196,6 +212,17 @@ focaloop metaloop
     #end if
     --out-report '$html_report'
     ]]></command>
+    <configfiles>
+        <configfile name="inline_sra_list"><![CDATA[#if str($input_source.source_type) == 'sra_accession_list' and str($input_source.sra_input.mode) == 'inline'
+#set $raw_accs = str($input_source.sra_input.sra_accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
+#for $acc in $raw_accs.split()
+#set $a = $acc.strip().upper()
+#if $a
+${a}
+#end if
+#end for
+#end if]]></configfile>
+    </configfiles>
     <inputs>
         <param argument="--mode" type="select" label="Microbiome analysis mode" help="Leave on Automatic sensor to classify amplicon marker reads vs shotgun metagenomes vs genome-resolved assemblies from the first read wave, or pick an explicit engine.">
             <option value="auto" selected="true">Automatic Wave-0 modality and chemistry sensor</option>
@@ -205,30 +232,30 @@ focaloop metaloop
         </param>
 
         <conditional name="input_source">
-            <param name="source_type" type="select" label="Input data layout" help="Provide a paired or single-end read collection directly without writing a manifest, multiplexed barcode reads, precomputed feature or OTU tables, or assembled contigs.">
-                <option value="paired_collection" selected="true">Paired-end FASTQ collection (zero-manifest)</option>
-                <option value="single_collection">Single-end or long-read FASTQ collection (zero-manifest)</option>
+            <param name="source_type" type="select" label="Input data layout" help="Provide a paired-end collection or single-end/long-read datasets directly without writing a manifest, stream public SRA/ENA accessions, or supply multiplexed barcode reads, precomputed feature/OTU tables, or assembled contigs.">
+                <option value="paired_collection" selected="true">Paired-end FASTQ collection (list:paired, zero-manifest)</option>
+                <option value="single_collection">Single-end or long-read FASTQ/FASTA datasets (zero-manifest)</option>
+                <option value="sra_accession_list">Public SRA or ENA run accessions (inline or file)</option>
                 <option value="multiplexed_emp">Multiplexed Earth Microbiome Project reads plus barcode FASTQ</option>
                 <option value="feature_table">Precomputed feature table (QIIME2 QZA, BIOM, R phyloseq RDS, or TSV)</option>
-                <option value="otu_collection">Collection of per-sample MAPseq or MGnify OTU tables</option>
-                <option value="assemblies_only">Pre-assembled MAG or metagenome FASTA collection</option>
-                <option value="sra_accession_list">Public SRA or ENA run accession list</option>
+                <option value="otu_collection">Per-sample MAPseq or MGnify OTU tables</option>
+                <option value="assemblies_only">Pre-assembled MAG or metagenome FASTA datasets</option>
             </param>
             <when value="paired_collection">
-                <param name="paired_reads" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Paired-end reads collection" help="List of forward and reverse read pairs for your cohort samples."/>
-                <param name="long_reads" type="data_collection" collection_type="list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Companion Nanopore or PacBio long-read collection (optional)" help="Optional long reads matched by sample identifier for hybrid metaSPAdes metagenome assembly."/>
-                <param name="sample_metadata" type="data" format="tabular,csv,txt" optional="true" label="Sample metadata table (optional)" help="Optional TSV or CSV mapping sample identifiers to study groups, batches, co-assembly groups, or negative controls."/>
-                <param name="custom_assemblies" type="data_collection" collection_type="list" format="fasta,fasta.gz" optional="true" label="Pre-assembled contigs for MAG binning (optional)" help="Supply existing sample or co-assembly FASTA files to skip de novo assembly during MAG binning."/>
+                <param name="paired_reads" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Paired-end reads collection (list:paired)" help="List of forward and reverse read pairs for your cohort samples."/>
+                <param name="long_reads" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" optional="true" label="Companion Nanopore or PacBio long-read datasets (optional)" help="Optional long-read datasets or list collection matched by sample identifier for hybrid metaSPAdes metagenome assembly."/>
+                <param name="sample_metadata" type="data" format="tabular,tsv,csv,txt" optional="true" label="Sample metadata table (TSV or CSV, optional)" help="Optional table mapping sample_id to condition/group, batch, co-assembly group, or negative controls."/>
+                <param name="custom_assemblies" type="data" format="fasta,fasta.gz" multiple="true" optional="true" label="Pre-assembled contigs for MAG binning (optional)" help="Supply existing sample or co-assembly FASTA datasets (or a list collection) to skip de novo assembly during MAG binning."/>
             </when>
             <when value="single_collection">
-                <param name="single_reads" type="data_collection" collection_type="list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz,fasta,fasta.gz" label="Single-end or long-read collection" help="List of single-end Illumina, PacBio HiFi, or Oxford Nanopore read datasets."/>
-                <param name="sample_metadata" type="data" format="tabular,csv,txt" optional="true" label="Sample metadata table (optional)" help="Optional TSV or CSV mapping sample identifiers to study groups, batches, or negative controls."/>
+                <param name="single_reads" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz,fasta,fasta.gz" multiple="true" label="Single-end or long-read FASTQ/FASTA datasets" help="One or more single-end Illumina, PacBio HiFi, or Oxford Nanopore read datasets (or a list collection)."/>
+                <param name="sample_metadata" type="data" format="tabular,tsv,csv,txt" optional="true" label="Sample metadata table (TSV or CSV, optional)" help="Optional table mapping sample_id to condition/group, batch, or negative controls."/>
             </when>
             <when value="multiplexed_emp">
                 <param name="mux_r1" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Multiplexed forward sequences" help="Undemultiplexed forward FASTQ file."/>
                 <param name="mux_r2" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Multiplexed reverse sequences (optional)" help="Provide for paired-end Earth Microbiome Project runs."/>
                 <param name="barcodes" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Multiplexed index barcodes FASTQ" help="FASTQ file containing per-read index barcodes in matching read order."/>
-                <param name="sample_metadata" type="data" format="tabular,csv,txt" label="Sample barcode mapping table" help="Sample metadata table containing a barcode sequence column."/>
+                <param name="sample_metadata" type="data" format="tabular,tsv,csv,txt" label="Sample barcode mapping table" help="Sample metadata table containing a barcode sequence column."/>
                 <param name="barcode_col" type="text" value="barcode-sequence" label="Barcode column name" help="Header name of the barcode column in the metadata table.">
                     <validator type="regex" message="Use letters, digits, underscores, or hyphens only">^[A-Za-z0-9_-]+$</validator>
                 </param>
@@ -239,41 +266,70 @@ focaloop metaloop
                 </param>
             </when>
             <when value="feature_table">
-                <param name="feature_table" type="data" format="data,tabular,biom1,h5" label="Feature count table" help="Accepts QIIME2 FeatureTable QZA archives, BIOM v1 or v2 files, R phyloseq RDS files, or tabular count matrices."/>
-                <param name="rep_seqs" type="data" format="data,fasta" optional="true" label="Representative sequences (optional)" help="Optional FASTA or QIIME2 FeatureData QZA archive for taxonomic classification and tree building."/>
-                <param name="tree_in" type="data" format="data,newick" optional="true" label="Rooted phylogenetic tree (optional)" help="Optional Newick or QIIME2 Phylogeny QZA archive for Faith PD and UniFrac diversity."/>
-                <param name="sample_metadata" type="data" format="tabular,csv,txt" optional="true" label="Sample metadata table (optional)" help="Metadata table for decontamination, batch correction, diversity, and multivariable association."/>
+                <param name="feature_table" type="data" format="qza,biom1,biom2,h5,tabular,tsv,csv,rds,rdata" label="Feature count table" help="Accepts QIIME2 FeatureTable QZA archives, BIOM v1 or v2 files, R phyloseq RDS/RData files, or tabular count matrices."/>
+                <param name="rep_seqs" type="data" format="fasta,fasta.gz,qza" optional="true" label="Representative sequences (optional)" help="Optional FASTA or QIIME2 FeatureData QZA archive for taxonomic classification and tree building."/>
+                <param name="tree_in" type="data" format="newick,qza" optional="true" label="Rooted phylogenetic tree (optional)" help="Optional Newick or QIIME2 Phylogeny QZA archive for Faith PD and UniFrac diversity."/>
+                <param name="sample_metadata" type="data" format="tabular,tsv,csv,txt" optional="true" label="Sample metadata table (TSV or CSV, optional)" help="Metadata table for decontamination, batch correction, diversity, and multivariable association."/>
             </when>
             <when value="otu_collection">
-                <param name="otu_tables" type="data_collection" collection_type="list" format="tabular,tsv,txt" label="Per-sample OTU table collection" help="Collection of per-sample MAPseq or MGnify OTU tables with lineage annotations to merge into a cohort abundance and taxonomy matrix."/>
-                <param name="sample_metadata" type="data" format="tabular,csv,txt" optional="true" label="Sample metadata table (optional)" help="Optional metadata table for diversity and multivariable association modeling."/>
+                <param name="otu_tables" type="data" format="tabular,tsv,txt" multiple="true" label="Per-sample OTU tables" help="Multiple per-sample MAPseq or MGnify OTU tables (or a list collection) with lineage annotations to merge into a cohort abundance and taxonomy matrix."/>
+                <param name="sample_metadata" type="data" format="tabular,tsv,csv,txt" optional="true" label="Sample metadata table (TSV or CSV, optional)" help="Optional metadata table for diversity and multivariable association modeling."/>
             </when>
             <when value="assemblies_only">
-                <param name="assemblies" type="data_collection" collection_type="list" format="fasta,fasta.gz" label="MAG or metagenome FASTA collection" help="Collection of assembled prokaryotic genomes or contigs for taxonomic classification, plasmid and resistome screening, and coding gene prediction."/>
+                <param name="assemblies" type="data" format="fasta,fasta.gz" multiple="true" label="MAG or metagenome FASTA datasets" help="One or more assembled prokaryotic genomes or contigs (or a list collection) for taxonomic classification, plasmid and resistome screening, and coding gene prediction."/>
+                <param name="sample_metadata" type="data" format="tabular,tsv,csv,txt" optional="true" label="Sample metadata table (TSV or CSV, optional)"/>
             </when>
             <when value="sra_accession_list">
-                <param argument="--sra-accession-list" type="data" format="txt,csv,tabular" label="SRA or ENA run accession list" help="Newline-delimited list of public run accessions to stream and analyze."/>
+                <conditional name="sra_input">
+                    <param name="mode" type="select" label="How to provide public SRA/ENA run accessions">
+                        <option value="inline" selected="true">Paste public SRA/ENA run accessions directly</option>
+                        <option value="file">Upload SRA/ENA accession list file from History</option>
+                    </param>
+                    <when value="inline">
+                        <param name="sra_accessions" type="text" area="true" value="" label="Public SRA/ENA run accession(s)" help="Enter one or more public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">
+                            <sanitizer invalid_char="">
+                                <valid initial="string.ascii_letters,string.digits,string.whitespace">
+                                    <add value=","/>
+                                    <add value="_"/>
+                                    <add value="-"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="empty_field" message="Enter at least one public SRA/ENA run accession."/>
+                            <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
+                        </param>
+                    </when>
+                    <when value="file">
+                        <param argument="--sra-accession-list" type="data" format="txt,csv,tabular,tsv" label="SRA or ENA run accession list" help="Newline-delimited list of public run accessions to stream and analyze."/>
+                    </when>
+                </conditional>
+                <param name="sample_metadata" type="data" format="tabular,tsv,csv,txt" optional="true" label="Sample metadata table (TSV or CSV, optional)" help="Optional table mapping run accessions (sample_id) to condition/group or batch covariates."/>
             </when>
         </conditional>
 
         <section name="reference_options" title="Reference databases and host removal" expanded="false">
             <conditional name="host_source">
-                <param name="source" type="select" label="Host or contaminant reference for shotgun read filtering" help="Use the bundled human and PhiX syncmer sketch, pick a pre-cached server genome from CVMFS, or provide a custom FASTA from your History.">
+                <param name="source" type="select" label="Host or contaminant reference for shotgun read filtering" help="Use the bundled human and PhiX syncmer sketch, pick a pre-cached server genome from CVMFS, select a custom FASTA from your History, or fetch any host genome automatically by NCBI accession.">
                     <option value="bundled" selected="true">Bundled human and PhiX syncmer sketch</option>
                     <option value="cached">Built-in Galaxy host genome (CVMFS all_fasta)</option>
                     <option value="history">Custom host FASTA from Galaxy History</option>
+                    <option value="ncbi">Fetch host genome by NCBI assembly accession</option>
                 </param>
                 <when value="bundled"/>
                 <when value="cached">
                     <param name="cached_host" type="select" label="Built-in host genome assembly" help="Select a host genome pre-cached on this Galaxy server.">
                         <options from_data_table="all_fasta">
                             <filter type="sort_by" column="2"/>
-                            <validator type="no_options" message="No built-in host genomes are cached on this Galaxy server. Switch to Bundled or History."/>
+                            <validator type="no_options" message="No built-in host genomes are cached on this Galaxy server. Switch to Bundled, History, or NCBI accession."/>
                         </options>
                     </param>
                 </when>
                 <when value="history">
-                    <param argument="--host-fasta" type="data" format="fasta,fasta.gz" optional="true" label="Custom host or contaminant FASTA" help="Host genome FASTA for streaming open-syncmer host read removal in shotgun mode."/>
+                    <param argument="--host-fasta" type="data" format="fasta,fasta.gz" label="Custom host or contaminant FASTA" help="Host genome FASTA for streaming open-syncmer host read removal in shotgun mode."/>
+                </when>
+                <when value="ncbi">
+                    <param argument="--host-ncbi-accession" type="text" value="" label="Host NCBI assembly accession" help="RefSeq (GCF_ prefix) or GenBank (GCA_ prefix) assembly accession for host read filtering.">
+                        <expand macro="ncbi_accession_validators"/>
+                    </param>
                 </when>
             </conditional>
 
@@ -297,7 +353,7 @@ focaloop metaloop
                     </param>
                 </when>
                 <when value="history">
-                    <param argument="--taxonomy-db" type="data" format="fasta,fasta.gz,tabular" optional="true" label="Custom taxonomy reference database" help="Custom 16S, LSU, ITS, or shotgun marker reference file."/>
+                    <param argument="--taxonomy-db" type="data" format="fasta,fasta.gz,tabular,tsv" label="Custom taxonomy reference database" help="Custom 16S, LSU, ITS, or shotgun marker reference file."/>
                 </when>
             </conditional>
 
@@ -312,7 +368,30 @@ focaloop metaloop
             <param name="emit_host_depleted_reads" type="boolean" truevalue="true" falsevalue="false" checked="false" label="Output host-depleted sequencing reads collection" help="Export per-sample microbial FASTQ datasets after streaming host and contaminant removal in shotgun mode."/>
         </section>
 
-        <section name="amplicon_options" title="Amplicon denoising, batch adjustment, and association options" expanded="false">
+        <section name="statistical_options" title="Differential microbiome contrast, batch adjustment, and decontamination" expanded="false">
+            <param argument="--contrast" type="text" value="" label="Primary group comparison (optional)" help="Optional contrast in column:test_group:reference_group format (for example condition:treated:control) used across both amplicon and shotgun association models.">
+                <validator type="regex" message="Leave blank or use column:test_group:reference_group">^($|([A-Za-z0-9_.-]+[:=])?[A-Za-z0-9_,.-]+:[A-Za-z0-9_,.-]+)$</validator>
+            </param>
+            <param argument="--formula" type="text" value="" label="Multivariable association formula (optional)" help="Optional additive formula such as ~batch + condition or ~C(batch) + condition. Leave blank to infer automatically from Primary group comparison.">
+                <expand macro="design_sanitizer"/>
+                <validator type="regex" message="Leave blank or enter an additive formula such as ~batch + condition">^($|~?\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*)$</validator>
+            </param>
+            <param argument="--batch-col" type="text" value="" label="Batch-effect metadata column (optional)" help="Column in sample metadata identifying sequencing runs or study batches for zero-preserving empirical-Bayes adjustment.">
+                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]*$</validator>
+            </param>
+            <param argument="--neg-control-col" type="text" value="" label="Negative-control metadata column (optional)" help="Column in sample metadata marking extraction blanks or negative controls for prevalence decontamination.">
+                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]*$</validator>
+            </param>
+            <param argument="--agglom-rank" type="select" label="Taxonomic rank for association testing" help="Test individual features (ASVs or species clades) directly or agglomerate counts to a higher rank before fitting two-part abundance and prevalence models.">
+                <option value="" selected="true">Feature level (ASV or species clade)</option>
+                <option value="Genus">Genus</option>
+                <option value="Family">Family</option>
+                <option value="Order">Order</option>
+                <option value="Phylum">Phylum</option>
+            </param>
+        </section>
+
+        <section name="amplicon_options" title="Amplicon primer clipping and read trimming options" expanded="false">
             <param argument="--trim-left-f" type="integer" min="0" max="100" value="0" label="Trim 5-prime bases on forward reads" help="Number of leading bases to trim from forward reads after primer clipping."/>
             <param argument="--trim-left-r" type="integer" min="0" max="100" value="0" label="Trim 5-prime bases on reverse reads" help="Number of leading bases to trim from reverse reads after primer clipping."/>
             <param argument="--trunc-len-f" type="integer" min="0" max="1000" value="0" label="Truncate forward reads at length (0 = disabled)" help="Truncate forward reads to a fixed length and discard shorter reads. Leave at 0 for variable-length ITS or full-length amplicons."/>
@@ -322,22 +401,6 @@ focaloop metaloop
             </param>
             <param argument="--rev-primer" type="text" value="" label="Reverse primer IUPAC sequence (optional)" help="Optional reverse primer sequence to clip before ASV inference.">
                 <validator type="regex" message="Use IUPAC nucleotide letters only">^[ACGTURYSWKMBDHVNacgturyswkmbdhvn]*$</validator>
-            </param>
-            <param argument="--neg-control-col" type="text" value="" label="Negative-control metadata column (optional)" help="Column in sample metadata marking extraction blanks or negative controls for prevalence decontamination.">
-                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]*$</validator>
-            </param>
-            <param argument="--batch-col" type="text" value="" label="Batch-effect metadata column (optional)" help="Column in sample metadata identifying sequencing runs or study batches for zero-preserving empirical-Bayes adjustment.">
-                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]*$</validator>
-            </param>
-            <param argument="--contrast" type="text" value="" label="Primary group comparison (optional)" help="Optional contrast in factor:TestGroup:BaselineGroup format such as condition:treated:control.">
-                <validator type="regex" message="Use factor:GroupA:GroupB format with letters, digits, underscores, dots, commas, or hyphens">^($|[A-Za-z0-9_.-]+(:|=)[A-Za-z0-9_,.-]+(:[A-Za-z0-9_,.-]+)?)$</validator>
-            </param>
-            <param argument="--agglom-rank" type="select" label="Taxonomic rank for association testing" help="Test individual ASVs directly or agglomerate counts to a higher rank before fitting two-part abundance and prevalence models.">
-                <option value="" selected="true">Feature level (ASV or species clade)</option>
-                <option value="Genus">Genus</option>
-                <option value="Family">Family</option>
-                <option value="Order">Order</option>
-                <option value="Phylum">Phylum</option>
             </param>
         </section>
 
@@ -390,7 +453,7 @@ focaloop metaloop
             <discover_datasets pattern="__designation_and_ext__" directory="mag_bins_out"/>
         </collection>
         <data name="html_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
-        <data name="state_bundle" format="data" label="${tool.name} on ${on_string}: Saved state bundle (.focaloop.tar.zst)"/>
+        <data name="state_bundle" format="data" label="${tool.name} on ${on_string}: State bundle (.focaloop.tar.zst)"/>
     </outputs>
     <tests>
         <test expect_num_outputs="6">
@@ -415,7 +478,7 @@ focaloop metaloop
                 </param>
                 <param name="sample_metadata" value="metaloop/amp_metadata.tsv" ftype="tabular"/>
             </conditional>
-            <section name="amplicon_options">
+            <section name="statistical_options">
                 <param name="contrast" value="condition:treated:control"/>
             </section>
             <output name="abundance_table">
@@ -517,7 +580,7 @@ focaloop metaloop
 **Three integrated microbiome modes**
 
 1. **Amplicon mode (`16S`, `18S`, `23S`, `28S`, `ITS`):** Performs multiplexed barcode demultiplexing with automatic orientation detection, IUPAC 5-prime and 3-prime read-through primer clipping, dovetail-aware paired-end overlap consensus merging, exact division-partitioning amplicon sequence variant (`ASV`) denoising, unequal-length chimera filtering, 8-mer Naive Bayes taxonomic classification (`SILVA`, `UNITE`, and `ITSoneDB`), midpoint-rooted `MAFFT` plus `FastTree` phylogeny, alpha and beta diversity (`Shannon`, `Faith PD`, `Bray-Curtis`, `UniFrac`, and `Aitchison`), negative-control and positive-control prevalence decontamination, zero-preserving empirical-Bayes batch adjustment, and two-part multivariable abundance and prevalence association modeling.
-2. **Shotgun mode:** Performs whole-genome human and `PhiX174` canonical minimizer blocked Bloom and open-syncmer host read removal with zero intermediate `BAM` files and optional host-depleted `FASTQ` collection export, multi-marker taxonomic community profiling (`Sylph`, `Kraken2`, or `RefSeq` core markers), `CPM`-normalized metabolic pathway and gene-family quantification, colored k-mer antimicrobial resistance and virulence gene detection with `ARO` ontology harmonization, and piped zero-`BAM` core-marker four-allele pileup to distinguish shared-strain engraftment from distinct conspecific strains.
+2. **Shotgun mode:** Performs whole-genome human and `PhiX174` (or custom/NCBI host) canonical minimizer blocked Bloom and open-syncmer host read removal with zero intermediate `BAM` files and optional host-depleted `FASTQ` collection export, multi-marker taxonomic community profiling (`Sylph`, `Kraken2`, or `RefSeq` core markers), `CPM`-normalized metabolic pathway and gene-family quantification, colored k-mer antimicrobial resistance and virulence gene detection with `ARO` ontology harmonization, and piped zero-`BAM` core-marker four-allele pileup to distinguish shared-strain engraftment from distinct conspecific strains.
 3. **MAG mode:** Performs memory-bounded de novo, co-assembled, or hybrid metagenomic assembly (`MEGAHIT` or `metaSPAdes`), pipes unsorted read alignments directly into a zero-`BAM` contig coverage mean and variance accumulator, runs ensemble composition-and-coverage binning (`MetaBAT2` plus tetranucleotide-depth clustering) with 124-marker prokaryotic single-copy ortholog `HMM` quality scoring and consensus refinement, optionally exports refined `MAG` `FASTA` bins as a dataset collection, clusters species-level representatives with `skani`, assigns sequence-derived `GTDB` and `NCBI` taxonomy, and optionally exports a 95% non-redundant microbial gene catalog with `MMseqs2 Linclust`.
 
 -----

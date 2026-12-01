@@ -45,14 +45,53 @@ focaloop expressionloop
             --auto-expand-taxon '${str($secondary_reference.auto_expand.auto_expand_taxon).strip()}'
         #end if
     #end if
-    #if str($input_source.source_type) == "manifest_insdc" and str($input_source.insdc_input.mode) == "inline"
+    #if str($input_source.source_type) in ("collections_pe", "collections_se")
+        --manifest '$auto_collection_manifest_tsv'
+    #elif str($input_source.source_type) == "manifest_insdc" and str($input_source.insdc_input.mode) == "inline"
         --manifest '$inline_manifest_tsv'
     #elif str($input_source.source_type) == "manifest_insdc"
         --manifest '$input_source.insdc_input.manifest'
     #else
         --manifest '$input_source.manifest'
     #end if
-    #if str($input_source.source_type) == "history_paired"
+    #if str($input_source.source_type) == "collections_pe"
+        --reads-r1
+        #for $pair in $input_source.group_a_paired
+            '$pair.forward'
+        #end for
+        #for $pair in $input_source.group_b_paired
+            '$pair.forward'
+        #end for
+        --reads-r2
+        #for $pair in $input_source.group_a_paired
+            '$pair.reverse'
+        #end for
+        #for $pair in $input_source.group_b_paired
+            '$pair.reverse'
+        #end for
+        --read-ids
+        #for $pair in $input_source.group_a_paired
+            '${(str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #end for
+        #for $pair in $input_source.group_b_paired
+            '${(str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #end for
+    #elif str($input_source.source_type) == "collections_se"
+        --reads
+        #for $r in $input_source.group_a_single
+            '$r'
+        #end for
+        #for $r in $input_source.group_b_single
+            '$r'
+        #end for
+        --read-ids
+        #for $r in $input_source.group_a_single
+            '${(str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #end for
+        #for $r in $input_source.group_b_single
+            '${(str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #end for
+    #elif str($input_source.source_type) == "history_paired"
         --reads-r1
         #for $pair in $input_source.paired_reads
             '$pair.forward'
@@ -188,6 +227,31 @@ ${a}	${gname}	${a}
 #end for
 #end for
 #end if]]></configfile>
+        <configfile name="auto_collection_manifest_tsv"><![CDATA[#if str($input_source.source_type) == "collections_pe"
+sample_id	condition
+#set $ga = str($input_source.group_a_label).strip() or "treated"
+#set $gb = str($input_source.group_b_label).strip() or "control"
+#for $pair in $input_source.group_a_paired
+#set $sid = str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample"
+${sid}	${ga}
+#end for
+#for $pair in $input_source.group_b_paired
+#set $sid = str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample"
+${sid}	${gb}
+#end for
+#elif str($input_source.source_type) == "collections_se"
+sample_id	condition
+#set $ga = str($input_source.group_a_label).strip() or "treated"
+#set $gb = str($input_source.group_b_label).strip() or "control"
+#for $r in $input_source.group_a_single
+#set $sid = str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample"
+${sid}	${ga}
+#end for
+#for $r in $input_source.group_b_single
+#set $sid = str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample"
+${sid}	${gb}
+#end for
+#end if]]></configfile>
     </configfiles>
     <inputs>
         <conditional name="ref_source">
@@ -228,11 +292,33 @@ ${a}	${gname}	${a}
         </conditional>
 
         <conditional name="input_source">
-            <param name="source_type" type="select" label="RNA-seq read source" help="Analyze FASTQ files already in your Galaxy History, or stream public SRA/ENA run accessions and remote URLs on demand.">
-                <option value="history_paired" selected="true">Galaxy History paired-end collection (list:paired) and sample sheet</option>
+            <param name="source_type" type="select" label="RNA-seq read source" help="Compare two Galaxy FASTQ collections directly without writing a sample sheet, attach a multi-factor sample sheet to History datasets, or stream public SRA/ENA run accessions and remote URLs on demand.">
+                <option value="collections_pe" selected="true">Paired-end FASTQ collections (list:paired, zero sample sheet required)</option>
+                <option value="collections_se">Single-end FASTQ datasets (zero sample sheet required)</option>
+                <option value="history_paired">Galaxy History paired-end collection (list:paired) and sample sheet</option>
                 <option value="history_single">Galaxy History single-end FASTQ files and sample sheet</option>
                 <option value="manifest_insdc">Public SRA/ENA accessions or remote FASTQ URLs</option>
             </param>
+            <when value="collections_pe">
+                <param name="group_a_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Test / Group A paired-end collection (list:paired)" help="Paired-end RNA-seq replicates for the numerator group (for example treated or KO)."/>
+                <param argument="--group-a-label" type="text" value="treated" label="Group A condition label" help="Label matched against Primary differential expression contrast below.">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                </param>
+                <param name="group_b_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Reference / Group B paired-end collection (list:paired)" help="Paired-end RNA-seq replicates for the baseline denominator group (for example control or WT)."/>
+                <param argument="--group-b-label" type="text" value="control" label="Group B condition label">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                </param>
+            </when>
+            <when value="collections_se">
+                <param name="group_a_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" label="Test / Group A single-end FASTQ datasets" help="Single-end RNA-seq replicates (or a list collection) for the numerator group."/>
+                <param argument="--group-a-label" type="text" value="treated" label="Group A condition label">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                </param>
+                <param name="group_b_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" label="Reference / Group B single-end FASTQ datasets" help="Single-end RNA-seq replicates (or a list collection) for the baseline denominator group."/>
+                <param argument="--group-b-label" type="text" value="control" label="Group B condition label">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                </param>
+            </when>
             <when value="history_paired">
                 <param name="paired_reads" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Paired-end FASTQ collection (list:paired)" help="Galaxy list-of-pairs collection where each pair's element identifier matches sample_id in the sample sheet."/>
                 <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Sample sheet (TSV or CSV)" help="Table with required columns sample_id and condition (plus optional covariates such as batch). Each sample_id must match a collection element identifier."/>
@@ -425,11 +511,11 @@ ${a}	${gname}	${a}
     </inputs>
     <outputs>
         <data name="de_results" format="tabular" label="${tool.name} on ${on_string}: Differential expression table (TSV)"/>
-        <data name="focaloop_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
-        <data name="expression_state" format="data" label="${tool.name} on ${on_string}: State bundle (.focaloop.tar.zst)"/>
         <data name="transcript_abundances" format="tabular" label="${tool.name} on ${on_string}: Transcript abundances (TSV)">
             <filter>output_options['include_transcript_table']</filter>
         </data>
+        <data name="focaloop_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
+        <data name="expression_state" format="data" label="${tool.name} on ${on_string}: State bundle (.focaloop.tar.zst)"/>
     </outputs>
     <tests>
         <!-- Test 1: Single-end History FASTQs with dual-assembly orthology bridging -->

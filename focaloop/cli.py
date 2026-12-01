@@ -377,6 +377,7 @@ def cmd_assemblyloop(a: argparse.Namespace) -> int:
             ref_name=a.ref_name,
             ref_aligner=a.ref_aligner,
             out_chrom_align=a.out_chrom_align,
+            out_cobionts=a.out_cobionts,
         )
     except Exception as exc:
         _err(str(exc))
@@ -391,24 +392,92 @@ def cmd_assemblyloop(a: argparse.Namespace) -> int:
 
 
 def cmd_chrom_align(a: argparse.Namespace) -> int:
+    import html as _html
+    import tempfile as _tempfile
     from .assemblyloop.chrom_align import run_chrom_to_chrom_alignability
 
+    tmp_ctx = _tempfile.TemporaryDirectory(prefix="focaloop_chromalign_")
     try:
+        ref_fa = a.ref_fasta
+        eff_ref_label = (a.ref_label or a.ref_dbkey or "").strip()
+        if not ref_fa and a.ref_ncbi_accession and str(a.ref_ncbi_accession).strip():
+            from .ncbi_ref import fetch_ncbi_assembly
+
+            fetched = fetch_ncbi_assembly(
+                str(a.ref_ncbi_accession).strip(),
+                Path(tmp_ctx.name) / "ncbi_ref",
+                need_annotation=False,
+            )
+            ref_fa = str(fetched["fasta"])
+            if not eff_ref_label or eff_ref_label == "reference":
+                eff_ref_label = str(fetched.get("accession") or a.ref_ncbi_accession).strip()
+        if not ref_fa:
+            _err("Provide --ref-fasta or --ref-ncbi-accession for focaloop chrom-align.")
+            return EXIT_ERROR
+        if not eff_ref_label:
+            eff_ref_label = "reference"
+
+        svg_target = a.out_svg or (str(Path(tmp_ctx.name) / "synteny.svg") if a.out_report else None)
         res = run_chrom_to_chrom_alignability(
             asm_fasta=a.asm_fasta,
-            ref_fasta=a.ref_fasta,
+            ref_fasta=ref_fa,
             out_tsv=a.out_tsv,
             out_json=a.out_json,
-            out_svg=a.out_svg,
+            out_svg=svg_target,
             aligner=a.aligner,
             threads=a.threads,
             min_ref_chr_bp=a.min_ref_chr_bp,
             sample_label=a.sample_label,
-            ref_label=a.ref_label,
+            ref_label=eff_ref_label,
         )
+        if a.out_report:
+            svg_markup = str(res.get("synteny_svg") or "")
+            if not svg_markup and svg_target and Path(svg_target).is_file():
+                svg_markup = Path(svg_target).read_text(encoding="utf-8")
+            tiers = res.get("tier_counts") or {}
+            rows_html = "".join(
+                f"<tr><td>{_html.escape(str(r['ref_chrom']))}</td>"
+                f"<td>{int(r['ref_length_bp']):,}</td>"
+                f"<td>{_html.escape(str(r['primary_asm_scaffold']))}</td>"
+                f"<td>{float(r['ref_aligned_pct']):.2f}%</td>"
+                f"<td>{float(r['primary_scaffold_ref_pct']):.2f}%</td>"
+                f"<td>{float(r['gap_compressed_identity_pct']):.3f}%</td>"
+                f"<td>{int(r['chr_nga50_bp']):,}</td>"
+                f"<td>{float(r['collinearity_spearman_rho']):.3f}</td>"
+                f"<td>{int(r['inversions_ge10kb'])}</td>"
+                f"<td>{_html.escape(str(r['reliability_tier']))}</td></tr>"
+                for r in (res.get("chromosomes") or [])
+            )
+            rep_html = (
+                "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>"
+                f"<title>Focaloop ChromAlign Report — {_html.escape(str(a.sample_label))}</title>"
+                "<style>body{font-family:system-ui,-apple-system,sans-serif;margin:24px;color:#0f172a;background:#f8fafc}"
+                ".container{max-width:1280px;margin:0 auto;background:#fff;padding:24px;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}"
+                ".cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}"
+                ".card{border:1px solid #e2e8f0;border-radius:8px;padding:12px;background:#f8fafc}"
+                ".card h3{margin:0 0 6px;font-size:13px;color:#475569}.big{font-size:22px;font-weight:700;color:#0f172a}"
+                "table{width:100%;border-collapse:collapse;font-size:13px;margin-top:16px}"
+                "th,td{border-bottom:1px solid #e2e8f0;padding:8px;text-align:left}th{background:#f1f5f9}</style></head>"
+                f"<body><div class='container'><h1>Focaloop ChromAlign Report</h1>"
+                f"<p>Query: <b>{_html.escape(str(a.sample_label))}</b> | Reference: <b>{_html.escape(str(eff_ref_label))}</b> | Aligner: <b>{_html.escape(str(res['aligner_used']))}</b></p>"
+                "<div class='cards'>"
+                f"<div class='card'><h3>Reference Aligned</h3><div class='big'>{float(res['ref_aligned_pct']):.2f}%</div><div>{int(res['ref_aligned_bp']):,} / {int(res['ref_eval_bp']):,} bp</div></div>"
+                f"<div class='card'><h3>NGA50 / LGA50</h3><div class='big'>{int(res['nga50_bp']):,} bp</div><div>NGA90: {int(res['nga90_bp']):,} bp (LGA50={int(res['lga50'])})</div></div>"
+                f"<div class='card'><h3>Gap-Compressed Identity</h3><div class='big'>{float(res['gap_compressed_identity_pct']):.3f}%</div><div>Empirical QV: {float(res['empirical_alignment_qv']):.1f}</div></div>"
+                f"<div class='card'><h3>1:1 Chromosomes / Purity</h3><div class='big'>{tiers.get('1to1_complete', 0)} 1:1</div><div>Purity: {float(res['scaffold_chr_purity_pct']):.2f}% | Chimeras: {int(res['interchrom_chimera_count'])}</div></div>"
+                "</div>"
+                f"<div style='margin:16px 0'>{svg_markup}</div>"
+                "<table><thead><tr><th>Reference Chrom</th><th>Length (bp)</th><th>Primary Scaffold</th><th>Ref Covered</th><th>Primary Covered</th><th>Gap-Comp ID</th><th>Chr NGA50 (bp)</th><th>Collinearity rho</th><th>Inversions (&gt;=10 kb)</th><th>Tier</th></tr></thead>"
+                f"<tbody>{rows_html}</tbody></table></div></body></html>"
+            )
+            out_r = Path(a.out_report)
+            out_r.parent.mkdir(parents=True, exist_ok=True)
+            out_r.write_text(rep_html, encoding="utf-8")
     except Exception as exc:
         _err(str(exc))
         return EXIT_ERROR
+    finally:
+        tmp_ctx.cleanup()
     print(
         f"focaloop chrom-align: aligner={res['aligner_used']} ref_aligned={res['ref_aligned_pct']:.2f}% "
         f"gc_id={res['gap_compressed_identity_pct']:.3f}% qv={res['empirical_alignment_qv']:.1f} "
@@ -542,6 +611,7 @@ def cmd_metaloop(a: argparse.Namespace) -> int:
             biobox_path=a.biobox,
             host_fasta=a.host_fasta,
             host_dbkey=a.host_dbkey,
+            host_ncbi_accession=a.host_ncbi_accession,
             taxonomy_db=a.taxonomy_db,
             taxonomy_loc_key=a.taxonomy_loc_key,
             marker_type=a.marker_type,
@@ -628,7 +698,7 @@ def cmd_query(a: argparse.Namespace) -> int:
     try:
         out = run_query(a.state_dir, contrast, actor, a.out_table, a.out_verdict, hypothesis, a.mode,
                         a.out_state_archive, a.alpha_budget, a.n_perm, out_report=a.out_report, design=design,
-                        subset=subset)
+                        subset=subset, out_fasta=a.out_fasta)
     except MemoryError:
         _err(
             "Out of memory while executing Focaloop Query. "
@@ -922,6 +992,7 @@ def build_parser() -> argparse.ArgumentParser:
     al.add_argument("--out-primary", required=True, help="output primary or Hap1 nuclear assembly FASTA")
     al.add_argument("--out-haplotypes-dir", required=True, help="output directory for haplotype FASTA collection")
     al.add_argument("--out-organelle", required=True, help="output circularized mitochondrial or plastid FASTA")
+    al.add_argument("--out-cobionts", help="optional output confirmed microbial cobionts FASTA")
     al.add_argument("--out-pretext-dir", required=True, help="output directory for Pretext Hi-C contact maps")
     al.add_argument("--out-summary", required=True, help="output assembly and QC summary TSV")
     al.add_argument("--out-report", required=True, help="output self-contained HTML report")
@@ -929,7 +1000,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     ca = sub.add_parser("chrom-align", help="chromosome-to-chromosome reference alignability, empirical QV, and synteny dotplot")
     ca.add_argument("--asm-fasta", required=True, help="query assembly FASTA(.gz)")
-    ca.add_argument("--ref-fasta", required=True, help="reference genome FASTA(.gz)")
+    ca.add_argument("--ref-fasta", help="reference genome FASTA(.gz)")
+    ca.add_argument("--ref-ncbi-accession", help="optional NCBI RefSeq or GenBank assembly accession (GCF_.../GCA_...)")
+    ca.add_argument("--ref-dbkey", default="", help="optional Galaxy cached genome dbkey")
     ca.add_argument("--aligner", choices=("auto", "fastga", "minimap2"), default="auto", help="whole-genome aligner (default: auto)")
     ca.add_argument("--threads", type=int, default=_default_threads())
     ca.add_argument("--min-ref-chr-bp", type=int, default=0, help="minimum reference chromosome length in bp (0 = auto)")
@@ -938,6 +1011,7 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument("--out-tsv", required=True, help="output per-chromosome alignability TSV")
     ca.add_argument("--out-json", help="optional output summary and per-chromosome metrics JSON")
     ca.add_argument("--out-svg", help="optional output vector Oxford synteny dotplot SVG")
+    ca.add_argument("--out-report", help="optional self-contained HTML report")
     ca.set_defaults(func=cmd_chrom_align)
 
     cl = sub.add_parser("chromatinloop", help="unified 1D (ATAC/ChIP/CUT&RUN) and 3D (Hi-C) zero-BAM chromatin engine")
@@ -1039,6 +1113,7 @@ def build_parser() -> argparse.ArgumentParser:
     ml.add_argument("--biobox", help="optional CAMI/AMBER gold-standard Biobox ground-truth file")
     ml.add_argument("--host-fasta", help="optional host or contaminant reference FASTA")
     ml.add_argument("--host-dbkey", default="", help="optional cached host genome dbkey")
+    ml.add_argument("--host-ncbi-accession", help="optional NCBI assembly accession (GCF_.../GCA_...) for host removal")
     ml.add_argument("--taxonomy-db", help="optional explicit taxonomy reference FASTA/TSV/Sylph DB")
     ml.add_argument("--taxonomy-loc-key", default="", help="optional CVMFS .loc database key")
     ml.add_argument("--marker-type", default="ssu", help="amplicon marker family: ssu, lsu, its_unite, its_itsonedb, all, or comma-separated list")
@@ -1108,6 +1183,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--out-verdict", required=True)
     q.add_argument("--out-report", help="optional self-contained HTML query report")
     q.add_argument("--out-state-archive", help="write the updated state archive (.focaloop.tar.zst)")
+    q.add_argument("--out-fasta", help="optional output curated primary assembly FASTA (AssemblyLoop curate or decon mode)")
     q.set_defaults(func=cmd_query)
 
     b = sub.add_parser("bait", help="Stage-0 canonical 31-mer pan-repository screen")

@@ -174,12 +174,12 @@ def test_assemblyloop_galaxy_xml_passes_strict_linter() -> None:
     assert cmd is not None and cmd.get("detect_errors") == "aggressive"
     assert "@THREADS@" in (cmd.text or "")
     outputs = root.find("outputs")
-    assert outputs is not None and len(list(outputs)) == 8
+    assert outputs is not None and len(list(outputs)) == 9
     tests_el = root.find("tests")
     assert tests_el is not None and len(tests_el.findall("test")) >= 2
     test_list = tests_el.findall("test")
-    assert test_list[0].get("expect_num_outputs") == "7"
-    assert test_list[1].get("expect_num_outputs") == "8"
+    assert test_list[0].get("expect_num_outputs") == "6"
+    assert test_list[1].get("expect_num_outputs") == "7"
     td_file = REPO_ROOT / "tools" / "focaloop" / "test-data" / "assemblyloop" / "reads.fastq"
     ref_file = REPO_ROOT / "tools" / "focaloop" / "test-data" / "assemblyloop" / "ref.fasta"
     assert td_file.is_file() and td_file.stat().st_size < 100_000
