@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import os
 import sys
 from pathlib import Path
+from typing import Any, Callable
 
 import yaml
 
@@ -16,6 +18,14 @@ from .engine import EXIT_ERROR, EXIT_OK, FocaloopRun, RunSpec
 
 def _err(msg: str) -> None:
     print(f"focaloop: error: {msg}", file=sys.stderr)
+
+
+def _call_supported(fn: Callable[..., Any], **kwargs: Any) -> Any:
+    sig = inspect.signature(fn)
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+        return fn(**kwargs)
+    allowed = {k: v for k, v in kwargs.items() if k in sig.parameters}
+    return fn(**allowed)
 
 
 def cmd_validate(a: argparse.Namespace) -> int:
@@ -78,7 +88,8 @@ def cmd_panexpr(a: argparse.Namespace) -> int:
     from .galaxy_runners import run_panexpr_galaxy
 
     try:
-        meta = run_panexpr_galaxy(
+        meta = _call_supported(
+            run_panexpr_galaxy,
             manifest_path=a.manifest,
             ref_fasta=a.ref_fasta,
             ref_gtf=a.ref_gtf,
@@ -103,6 +114,8 @@ def cmd_panexpr(a: argparse.Namespace) -> int:
             threads=a.threads,
             kernel_names=a.kernels,
             n_tournament_reads=a.tournament_reads,
+            disallow_local_manifest_paths=a.disallow_local_manifest_paths,
+            allow_local_manifest_paths=a.allow_local_manifest_paths,
         )
     except Exception as exc:
         _err(str(exc))
@@ -160,7 +173,8 @@ def cmd_expressionloop(a: argparse.Namespace) -> int:
             extra_refs.append({"ncbi_accession": str(acc).strip()})
 
     try:
-        meta = run_expressionloop_galaxy(
+        meta = _call_supported(
+            run_expressionloop_galaxy,
             manifest_path=a.manifest,
             ref_fasta=a.ref_fasta,
             ref_gtf=a.ref_gtf,
@@ -202,6 +216,8 @@ def cmd_expressionloop(a: argparse.Namespace) -> int:
             threads=a.threads,
             kernel_names=a.kernels,
             n_tournament_reads=a.tournament_reads,
+            disallow_local_manifest_paths=a.disallow_local_manifest_paths,
+            allow_local_manifest_paths=a.allow_local_manifest_paths,
         )
     except Exception as exc:
         _err(str(exc))
@@ -219,7 +235,8 @@ def cmd_variationloop(a: argparse.Namespace) -> int:
     from .runners_variation import run_variationloop_galaxy
 
     try:
-        meta = run_variationloop_galaxy(
+        meta = _call_supported(
+            run_variationloop_galaxy,
             analysis_mode=a.analysis_mode,
             out_variants=a.out_variants,
             out_report=a.out_report,
@@ -262,6 +279,8 @@ def cmd_variationloop(a: argparse.Namespace) -> int:
             dedup_bits=a.dedup_bits,
             reference_label=a.reference_label,
             surveillance_panel=a.surveillance_panel,
+            max_byte_fraction=a.max_byte_fraction,
+            adaptive_stop=a.adaptive_stop,
         )
     except Exception as exc:
         _err(str(exc))
@@ -279,7 +298,8 @@ def cmd_geneloop(a: argparse.Namespace) -> int:
     from .runners_geneloop import run_geneloop_galaxy
 
     try:
-        meta = run_geneloop_galaxy(
+        meta = _call_supported(
+            run_geneloop_galaxy,
             genome_fasta=a.genome,
             ncbi_accession=a.ncbi_accession,
             genome_dbkey=a.genome_dbkey,
@@ -319,6 +339,7 @@ def cmd_geneloop(a: argparse.Namespace) -> int:
             structural_ncrna=a.structural_ncrna,
             rfam_dir=a.rfam_dir,
             enable_zoom=a.enable_zoom,
+            orphan_orf_scout=a.orphan_orf_scout,
             threads=a.threads,
         )
     except Exception as exc:
@@ -338,7 +359,8 @@ def cmd_assemblyloop(a: argparse.Namespace) -> int:
     from .runners_assemblyloop import run_assemblyloop_galaxy
 
     try:
-        meta = run_assemblyloop_galaxy(
+        meta = _call_supported(
+            run_assemblyloop_galaxy,
             out_primary=a.out_primary,
             out_haplotypes_dir=a.out_haplotypes_dir,
             out_organelle=a.out_organelle,
@@ -378,6 +400,7 @@ def cmd_assemblyloop(a: argparse.Namespace) -> int:
             ref_aligner=a.ref_aligner,
             out_chrom_align=a.out_chrom_align,
             out_cobionts=a.out_cobionts,
+            enable_gap_closing=a.enable_gap_closing,
         )
     except Exception as exc:
         _err(str(exc))
@@ -463,7 +486,7 @@ def cmd_chrom_align(a: argparse.Namespace) -> int:
                 "<div class='cards'>"
                 f"<div class='card'><h3>Reference Aligned</h3><div class='big'>{float(res['ref_aligned_pct']):.2f}%</div><div>{int(res['ref_aligned_bp']):,} / {int(res['ref_eval_bp']):,} bp</div></div>"
                 f"<div class='card'><h3>NGA50 / LGA50</h3><div class='big'>{int(res['nga50_bp']):,} bp</div><div>NGA90: {int(res['nga90_bp']):,} bp (LGA50={int(res['lga50'])})</div></div>"
-                f"<div class='card'><h3>Gap-Compressed Identity</h3><div class='big'>{float(res['gap_compressed_identity_pct']):.3f}%</div><div>Empirical QV: {float(res['empirical_alignment_qv']):.1f}</div></div>"
+                f"<div class='card'><h3>Gap-Compressed Identity</h3><div class='big'>{float(res['gap_compressed_identity_pct']):.3f}%</div><div>Ref Identity (QV-scale): {float(res['empirical_alignment_qv']):.1f}</div></div>"
                 f"<div class='card'><h3>1:1 Chromosomes / Purity</h3><div class='big'>{tiers.get('1to1_complete', 0)} 1:1</div><div>Purity: {float(res['scaffold_chr_purity_pct']):.2f}% | Chimeras: {int(res['interchrom_chimera_count'])}</div></div>"
                 "</div>"
                 f"<div style='margin:16px 0'>{svg_markup}</div>"
@@ -580,7 +603,8 @@ def cmd_metaloop(a: argparse.Namespace) -> int:
         revcomp_val = False
 
     try:
-        meta = run_metaloop_galaxy(
+        meta = _call_supported(
+            run_metaloop_galaxy,
             mode=a.mode,
             reads=a.reads,
             reads_r1=a.reads_r1,
@@ -660,6 +684,8 @@ def cmd_metaloop(a: argparse.Namespace) -> int:
             state_dir=a.state_dir,
             state_archive=a.state_archive,
             threads=a.threads,
+            max_byte_fraction=a.max_byte_fraction,
+            adaptive_stop=a.adaptive_stop,
         )
     except Exception as exc:
         _err(str(exc))
@@ -709,8 +735,12 @@ def cmd_query(a: argparse.Namespace) -> int:
         _err(str(exc))
         return EXIT_ERROR
     v = out["verdict"]
-    print(f"focaloop query {v['query_id']}: confirmed={v['confirmed']} wealth={v['alpha_wealth_after']:.4f} new_bytes=0",
-          file=sys.stderr)
+    print(
+        f"focaloop query {v['query_id']}: confirmed={v['confirmed']} "
+        f"holdout_kind={v.get('holdout_kind', 'technical_split')} "
+        f"wealth={v['alpha_wealth_after']:.4f} new_bytes=0",
+        file=sys.stderr,
+    )
     return EXIT_OK
 
 
@@ -776,6 +806,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     pe = sub.add_parser("panexpr", help="production 5-stage adaptive RNA-seq differential expression loop")
     pe.add_argument("--manifest", required=True, help="TSV/CSV sample manifest (sample_id, condition, run_or_url)")
+    pe.add_argument("--disallow-local-manifest-paths", action="store_true", help="reject local filesystem paths in manifest rows")
+    pe.add_argument("--allow-local-manifest-paths", action="store_true", help="allow local filesystem paths in manifest rows on CLI")
     pe.add_argument("--ref-fasta", required=True, help="primary reference genome FASTA(.gz)")
     pe.add_argument("--ref-gtf", required=True, help="primary reference annotation GTF/GFF3(.gz)")
     pe.add_argument("--secondary-fasta", help="optional secondary strain/assembly/virus FASTA(.gz)")
@@ -819,6 +851,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     el = sub.add_parser("expressionloop", help="adaptive RNA-seq differential gene and isoform expression")
     el.add_argument("--manifest", required=True, help="TSV/CSV sample manifest")
+    el.add_argument("--disallow-local-manifest-paths", action="store_true", help="reject local filesystem paths in manifest rows")
+    el.add_argument("--allow-local-manifest-paths", action="store_true", help="allow local filesystem paths in manifest rows on CLI")
     el.add_argument("--ref-fasta", help="primary reference genome FASTA(.gz)")
     el.add_argument("--ref-gtf", help="primary reference annotation GTF/GFF3(.gz)")
     el.add_argument("--ref-dbkey", default="", help="optional Galaxy dbkey for built-in CVMFS genome metadata")
@@ -892,6 +926,9 @@ def build_parser() -> argparse.ArgumentParser:
     vl.add_argument("--no-host-depletion", action="store_true", dest="no_host_depletion", help="disable 31-mer host/off-target read filter")
     vl.add_argument("--mapper", choices=("auto", "strobealign", "minimap2", "bwa-mem2", "bwa"), default="auto")
     vl.add_argument("--subsample-fraction", type=float, default=1.0)
+    vl.add_argument("--max-byte-fraction", type=float, default=1.0, help="maximum fraction of each input stream to read (0.01 to 1.0)")
+    vl.add_argument("--adaptive-stop", action="store_true", dest="adaptive_stop", default=True, help="enable wave genotype-precision saturation stopping when streaming")
+    vl.add_argument("--no-adaptive-stop", action="store_false", dest="adaptive_stop", help="disable wave stopping and process the full budget")
     vl.add_argument("--reassembly", action="store_false", dest="no_reassembly", default=False, help="enable local haplotype reassembly")
     vl.add_argument("--no-reassembly", action="store_true", dest="no_reassembly", help="disable local haplotype reassembly")
     vl.add_argument("--min-mapq", type=int, default=20)
@@ -946,6 +983,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="enable micro-exon rescue and retrocopy filtering")
     gl.add_argument("--no-zoom", action="store_false", dest="enable_zoom",
                     help="disable micro-exon rescue and retrocopy filtering")
+    gl.add_argument("--orphan-orf-scout", action="store_true", default=False,
+                    help="scan unannotated intergenic windows for long conserved orphan ORFs")
     gl.add_argument("--threads", type=int, default=_default_threads())
     gl.add_argument("--state-dir", required=True)
     gl.add_argument("--state-archive", help="output .focaloop.tar.zst state bundle")
@@ -970,6 +1009,10 @@ def build_parser() -> argparse.ArgumentParser:
     al.add_argument("--paternal-sra", help="optional paternal SRA/ENA run accessions (streams Logan unitigs when available)")
     al.add_argument("--maternal-sra", help="optional maternal SRA/ENA run accessions (streams Logan unitigs when available)")
     al.add_argument("--ul-reads", nargs="*", help="optional Ultra-Long ONT or reserve long reads for residual-span gap filling")
+    al.add_argument("--enable-gap-closing", action="store_true", dest="enable_gap_closing", default=False,
+                    help="enable opt-in consensus-verified gap closing across scaffold gaps")
+    al.add_argument("--disable-gap-closing", action="store_false", dest="enable_gap_closing",
+                    help="disable scaffold gap closing (default)")
     al.add_argument("--resume-state", help="optional saved AssemblyLoop .focaloop.tar.zst state for incremental gap closing")
     al.add_argument("--compleasm-lineage", default="auto", help="Compleasm BUSCO lineage (for example aves, mammalia, fungi, or auto)")
     al.add_argument("--budget", choices=("auto", "exhaustive"), default="auto")
@@ -1148,6 +1191,9 @@ def build_parser() -> argparse.ArgumentParser:
     ml.add_argument("--contamination-weight", type=float, default=2.0)
     ml.add_argument("--ani-threshold", type=float, default=0.95)
     ml.add_argument("--build-gene-catalog", action="store_true")
+    ml.add_argument("--max-byte-fraction", type=float, default=1.0, help="maximum fraction of each FASTQ stream to read (0.05 to 1.0)")
+    ml.add_argument("--adaptive-stop", action="store_true", dest="adaptive_stop", default=True, help="halt read waves early once Good-Turing unseen singleton fraction and composition stabilize")
+    ml.add_argument("--no-adaptive-stop", action="store_false", dest="adaptive_stop", help="disable wave stopping and process full input")
     ml.add_argument("--threads", type=int, default=_default_threads())
     ml.add_argument("--state-dir", required=True)
     ml.add_argument("--state-archive", help="output .focaloop.tar.zst state bundle")

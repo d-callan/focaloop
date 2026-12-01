@@ -454,8 +454,21 @@ class SteeringMask:
 # ============================================================================
 
 
+HoldoutKind = Literal[
+    "biological_sample",
+    "site_panel",
+    "technical_split",
+    "non_inferential",
+    "primary_seed",
+]
+
+
 def is_holdout_block(run_id: str, block_index: int, holdout_fraction: float = 0.10, salt: str = "focaloop-v1") -> bool:
-    """Deterministic block-level split keeping `holdout_fraction` of streamed blocks out of discovery."""
+    """Deterministic block-level technical split keeping `holdout_fraction` of blocks out of discovery.
+
+    Note: Block/read splits of the same biological libraries measure technical counting stability only
+    (`holdout_kind='technical_split'`) and do not constitute independent biological replication.
+    """
     if holdout_fraction <= 0.0:
         return False
     if holdout_fraction >= 1.0:
@@ -465,6 +478,46 @@ def is_holdout_block(run_id: str, block_index: int, holdout_fraction: float = 0.
     return u < holdout_fraction
 
 
+def partition_biological_holdout(
+    samples_by_group: dict[str, Sequence[str]],
+    *,
+    min_per_arm: int = 4,
+    holdout_fraction: float = 0.25,
+    salt: str = "focaloop-bio-v1",
+) -> tuple[dict[str, list[str]], dict[str, list[str]], str]:
+    """Deterministically partition biological replicates per condition into discovery and biological holdout.
+
+    When every condition in `samples_by_group` has at least `min_per_arm` (default 4) distinct biological
+    samples, holds out `max(1, round(holdout_fraction * n_g))` biological samples per arm (leaving at least 2,
+    and >=3 when `min_per_arm >= 4`, discovery samples per arm) and returns `holdout_kind='biological_sample'`.
+    When any arm has fewer than `min_per_arm` samples, keeps all samples in discovery and returns
+    `holdout_kind='technical_split'`.
+    """
+    cleaned: dict[str, list[str]] = {}
+    for grp, sids in samples_by_group.items():
+        uniq = [str(s) for s in dict.fromkeys(sids) if str(s)]
+        if uniq:
+            cleaned[str(grp)] = uniq
+    if len(cleaned) < 2 or any(len(v) < max(3, int(min_per_arm)) for v in cleaned.values()):
+        return (
+            {g: list(v) for g, v in cleaned.items()},
+            {g: [] for g in cleaned},
+            "technical_split",
+        )
+    disc_out: dict[str, list[str]] = {}
+    hold_out: dict[str, list[str]] = {}
+    for grp, sids in cleaned.items():
+        ranked = sorted(
+            sids,
+            key=lambda sid: hashlib.blake2b(f"{salt}:{grp}:{sid}".encode("utf-8"), digest_size=8).digest(),
+        )
+        n_hold = max(1, min(len(ranked) - 2, int(round(len(ranked) * float(holdout_fraction)))))
+        hold_set = set(ranked[:n_hold])
+        hold_out[grp] = [s for s in sids if s in hold_set]
+        disc_out[grp] = [s for s in sids if s not in hold_set]
+    return disc_out, hold_out, "biological_sample"
+
+
 @dataclass(frozen=True)
 class QueryVerdict:
     query_index: int
@@ -472,13 +525,18 @@ class QueryVerdict:
     actor: str
     hypothesis_spec: str
     discovery_estimate: float
-    discovery_pvalue: float
+    discovery_pvalue: float | None
     holdout_estimate: float | None
     holdout_pvalue: float | None
     alpha_allocated: float
     alpha_wealth_after: float
-    confirmed: bool
+    confirmed: bool | None
     holdout_available: bool = True
+    holdout_kind: str = "technical_split"
+    technical_concordant: bool = False
+    n_candidates_selected_from: int = 1
+    selection_adjusted_pvalue: float | None = None
+    parent_bundle_sha256: str = ""
 
 
 class HypothesisLedger:
@@ -499,6 +557,7 @@ class HypothesisLedger:
         self.holdout_alpha = holdout_alpha
         self._query_index = 0
         self._seen_specs: set[str] = set()
+        self.last_parent_bundle_sha256: str = ""
 
     @classmethod
     def from_store(cls, store: FocaloopStateStore, **kwargs: float) -> "HypothesisLedger":
@@ -507,11 +566,19 @@ class HypothesisLedger:
         if store.exists("hypothesis_ledger"):
             tbl = store.read("hypothesis_ledger")
             if tbl.num_rows:
-                ledger.wealth = float(tbl.column("alpha_wealth_after")[-1].as_py())
-                ledger._query_index = int(tbl.column("query_index")[-1].as_py())
+                w_last = tbl.column("alpha_wealth_after")[-1].as_py()
+                if w_last is not None:
+                    ledger.wealth = float(w_last)
+                q_last = tbl.column("query_index")[-1].as_py()
+                if q_last is not None:
+                    ledger._query_index = int(q_last)
                 for s in tbl.column("hypothesis_spec").to_pylist():
                     if s:
                         ledger._seen_specs.add(str(s).strip())
+                if "parent_bundle_sha256" in tbl.column_names:
+                    p_last = tbl.column("parent_bundle_sha256")[-1].as_py()
+                    if p_last:
+                        ledger.last_parent_bundle_sha256 = str(p_last)
         return ledger
 
     def evaluate_query(
@@ -520,13 +587,16 @@ class HypothesisLedger:
         actor: str,
         hypothesis_spec: str,
         discovery_estimate: float,
-        discovery_pvalue: float,
+        discovery_pvalue: float | None,
         holdout_estimate: float | None = None,
         holdout_pvalue: float | None = None,
         store: FocaloopStateStore | None = None,
         *,
         holdout_available: bool = True,
         allow_reward: bool = True,
+        holdout_kind: str = "technical_split",
+        n_candidates_selected_from: int = 1,
+        parent_bundle_sha256: str = "",
     ) -> QueryVerdict:
         self._query_index += 1
         spec_norm = str(hypothesis_spec or "").strip()
@@ -536,9 +606,68 @@ class HypothesisLedger:
             and str(actor).startswith("focaloop-")
             and spec_norm.endswith((":primary_discovery", ":logan_primary"))
         )
+        eff_kind = str(holdout_kind or "technical_split").strip().lower()
+        n_cand = max(1, int(n_candidates_selected_from or 1))
 
-        d_est = float(discovery_estimate) if discovery_estimate is not None and math.isfinite(float(discovery_estimate)) else 0.0
-        d_p = float(discovery_pvalue) if discovery_pvalue is not None and math.isfinite(float(discovery_pvalue)) else 1.0
+        d_est = (
+            float(discovery_estimate)
+            if discovery_estimate is not None and math.isfinite(float(discovery_estimate))
+            else 0.0
+        )
+
+        if eff_kind == "non_inferential":
+            if spec_norm:
+                self._seen_specs.add(spec_norm)
+            verdict = QueryVerdict(
+                query_index=self._query_index,
+                query_id=query_id,
+                actor=actor,
+                hypothesis_spec=hypothesis_spec,
+                discovery_estimate=d_est,
+                discovery_pvalue=None,
+                holdout_estimate=None,
+                holdout_pvalue=None,
+                alpha_allocated=0.0,
+                alpha_wealth_after=self.wealth,
+                confirmed=None,
+                holdout_available=False,
+                holdout_kind="non_inferential",
+                technical_concordant=False,
+                n_candidates_selected_from=1,
+                selection_adjusted_pvalue=None,
+                parent_bundle_sha256=str(parent_bundle_sha256 or ""),
+            )
+            if store is not None:
+                store.append(
+                    "hypothesis_ledger",
+                    {
+                        "query_index": [verdict.query_index],
+                        "query_id": [verdict.query_id],
+                        "actor": [verdict.actor],
+                        "hypothesis_spec": [verdict.hypothesis_spec],
+                        "discovery_estimate": [verdict.discovery_estimate],
+                        "discovery_pvalue": [None],
+                        "holdout_estimate": [None],
+                        "holdout_pvalue": [None],
+                        "alpha_allocated": [0.0],
+                        "alpha_wealth_after": [verdict.alpha_wealth_after],
+                        "confirmed": [None],
+                        "holdout_kind": [verdict.holdout_kind],
+                        "technical_concordant": [False],
+                        "n_candidates_selected_from": [1],
+                        "selection_adjusted_pvalue": [None],
+                        "parent_bundle_sha256": [verdict.parent_bundle_sha256],
+                    },
+                    schema=HYPOTHESIS_LEDGER_SCHEMA,
+                )
+            return verdict
+
+        d_p = (
+            float(discovery_pvalue)
+            if discovery_pvalue is not None and math.isfinite(float(discovery_pvalue))
+            else 1.0
+        )
+        d_p_adj = min(1.0, max(0.0, d_p) * float(n_cand))
 
         eff_holdout_avail = bool(
             holdout_available
@@ -551,22 +680,27 @@ class HypothesisLedger:
 
         if is_primary_seed:
             alpha_j = 0.0
-            confirmed = False
+            confirmed: bool | None = False
+            tech_conc = False
             reward = 0.0
             h_est_out: float | None = None
             h_p_out: float | None = None
+            eff_kind = "primary_seed"
         else:
             alpha_j = self.wealth * self.spend_fraction
             if eff_holdout_avail:
                 h_est_f = float(holdout_estimate)  # type: ignore[arg-type]
                 h_p_f = float(holdout_pvalue)  # type: ignore[arg-type]
                 same_sign = (d_est > 0.0 and h_est_f > 0.0) or (d_est < 0.0 and h_est_f < 0.0)
-                confirmed = (d_p <= alpha_j) and (h_p_f <= self.holdout_alpha) and same_sign
+                tech_conc = bool((d_p_adj <= alpha_j) and (h_p_f <= self.holdout_alpha) and same_sign)
+                is_bio_holdout = eff_kind in ("biological_sample", "site_panel")
+                confirmed = bool(tech_conc and is_bio_holdout)
                 reward = self.discovery_reward if (confirmed and allow_reward and not is_repeat_spec) else 0.0
                 h_est_out = h_est_f
                 h_p_out = h_p_f
             else:
                 confirmed = False
+                tech_conc = False
                 reward = 0.0
                 h_est_out = None
                 h_p_out = None
@@ -588,6 +722,11 @@ class HypothesisLedger:
             alpha_wealth_after=self.wealth,
             confirmed=confirmed,
             holdout_available=eff_holdout_avail,
+            holdout_kind=eff_kind,
+            technical_concordant=tech_conc,
+            n_candidates_selected_from=n_cand,
+            selection_adjusted_pvalue=d_p_adj,
+            parent_bundle_sha256=str(parent_bundle_sha256 or ""),
         )
         if store is not None:
             store.append(
@@ -604,6 +743,11 @@ class HypothesisLedger:
                     "alpha_allocated": [verdict.alpha_allocated],
                     "alpha_wealth_after": [verdict.alpha_wealth_after],
                     "confirmed": [verdict.confirmed],
+                    "holdout_kind": [verdict.holdout_kind],
+                    "technical_concordant": [verdict.technical_concordant],
+                    "n_candidates_selected_from": [verdict.n_candidates_selected_from],
+                    "selection_adjusted_pvalue": [verdict.selection_adjusted_pvalue],
+                    "parent_bundle_sha256": [verdict.parent_bundle_sha256],
                 },
                 schema=HYPOTHESIS_LEDGER_SCHEMA,
             )

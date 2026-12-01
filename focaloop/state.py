@@ -12,7 +12,9 @@ extension tables for:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import uuid
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -129,6 +131,11 @@ HYPOTHESIS_LEDGER_SCHEMA = pa.schema([
     ("alpha_allocated", pa.float64()),
     ("alpha_wealth_after", pa.float64()),
     ("confirmed", pa.bool_()),
+    ("holdout_kind", pa.string()),
+    ("technical_concordant", pa.bool_()),
+    ("n_candidates_selected_from", pa.int64()),
+    ("selection_adjusted_pvalue", pa.float64()),
+    ("parent_bundle_sha256", pa.string()),
 ])
 
 SCHEMA_REGISTRY: dict[str, pa.Schema] = {
@@ -144,6 +151,15 @@ SCHEMA_REGISTRY: dict[str, pa.Schema] = {
 }
 
 
+def _align_table_to_schema(table: pa.Table, target_schema: pa.Schema) -> pa.Table:
+    existing = set(table.column_names)
+    for field in target_schema:
+        if field.name not in existing:
+            null_arr = pa.nulls(table.num_rows, type=field.type)
+            table = table.append_column(field, null_arr)
+    return table.select(target_schema.names).cast(target_schema)
+
+
 class FocaloopStateStore:
     """Typed Zstd-Parquet state directory shared across all Focaloop stages and hooks."""
 
@@ -157,16 +173,27 @@ class FocaloopStateStore:
     def write(self, name: str, table: pa.Table, schema: pa.Schema | None = None) -> Path:
         target_schema = schema or SCHEMA_REGISTRY.get(name)
         if target_schema is not None:
-            table = table.select(target_schema.names).cast(target_schema)
+            table = _align_table_to_schema(table, target_schema)
         out = self.path(name)
-        pq.write_table(table, out, compression="zstd")
+        tmp = self.dir / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.parquet"
+        try:
+            pq.write_table(table, tmp, compression="zstd")
+            os.replace(tmp, out)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         return out
 
     def append(self, name: str, rows: dict[str, list], schema: pa.Schema | None = None) -> Path:
         target_schema = schema or SCHEMA_REGISTRY[name]
-        new_tbl = pa.Table.from_pydict(rows, schema=target_schema)
+        n_rows = max((len(v) for v in rows.values()), default=0)
+        padded = dict(rows)
+        for field in target_schema:
+            if field.name not in padded:
+                padded[field.name] = [None] * n_rows
+        new_tbl = pa.Table.from_pydict(padded, schema=target_schema)
         if self.exists(name):
-            prev = self.read(name).select(target_schema.names).cast(target_schema)
+            prev = _align_table_to_schema(self.read(name), target_schema)
             new_tbl = pa.concat_tables([prev, new_tbl])
         return self.write(name, new_tbl, schema=target_schema)
 
