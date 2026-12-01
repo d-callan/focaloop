@@ -1,0 +1,36 @@
+{
+  "alpha_spent": 0.0045,
+  "command": "query",
+  "contrast": {
+    "a": [
+      "cell_std"
+    ],
+    "b": [
+      "dna_std"
+    ],
+    "field": "condition"
+  },
+  "engine": "metaloop",
+  "headline_detail": "Bray-Curtis PERMANOVA F = 7.11 (p = 0.345)",
+  "headline_metric": "R2 = 0.781",
+  "mode": "diversity",
+  "network_sockets_blocked": true,
+  "new_bytes": 0,
+  "tool": "focaloop",
+  "verdict": {
+    "actor": "human",
+    "alpha_allocated": 0.0045,
+    "alpha_wealth_after": 0.0405,
+    "confirmed": false,
+    "discovery_estimate": 0.78051,
+    "discovery_pvalue": 0.345,
+    "holdout_available": true,
+    "holdout_estimate": 0.98109,
+    "holdout_pvalue": 0.34,
+    "hypothesis_spec": "PERMANOVA(condition:cell_std_vs_dna_std)",
+    "query_id": "q0002",
+    "query_index": 2
+  },
+  "wall_seconds": 0.187,
+  "wealth_after": 0.0405
+}

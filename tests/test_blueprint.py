@@ -30,7 +30,8 @@ def test_shipped_blueprint_validates_and_loads(bid: str) -> None:
     assert bp.id == bid and bp.modality in MODALITIES
     assert "proteomics" not in MODALITIES and "assembly" in MODALITIES
     assert set(bp.traps) == set(TRAP_CODES)
-    assert bp.container in ("ghcr.io/nekrut/focaloop:0.5.0", "ghcr.io/galaxyproject/focaloop:0.1.0")
+    assert bp.version == "0.5.1"
+    assert bp.container == "ghcr.io/nekrut/focaloop:0.5.1"
 
 
 def test_builtin_id_resolution_and_cli_validate(capsys) -> None:

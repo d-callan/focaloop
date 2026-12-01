@@ -280,8 +280,10 @@ def test_technical_adapter_cleaning_tandem_mitogenome_and_iwc_harness_portabilit
     assert len(ev_end) == 1 and ev_end[0]["mask_action"] == "ACTION_TRIM"
     assert trimmed_seq == left
 
-    # AT-rich 2x tandem circular mitogenome concatemer routes cleanly to organelle.fa trimmed to 1x monomer
-    at_mito_monomer = "".join(rng.choices("AAATCG", k=15_300))
+    # AT-rich 2x tandem circular mitogenome concatemer with conserved 12S/COX1 hallmarks routes cleanly to organelle.fa trimmed to 1x monomer
+    mito_hallmarks = "CAAGTCGTAACATGGTA" + "GGTCAACAAATCATAAAGATATTGG"
+    at_mito_bg = "".join(rng.choices("AAATCG", k=15_300 - len(mito_hallmarks)))
+    at_mito_monomer = at_mito_bg[:5_000] + mito_hallmarks + at_mito_bg[5_000:]
     concatemer = at_mito_monomer + at_mito_monomer[:14_900]
     in_fa = tmp_path / "in_decon.fa"
     in_fa.write_text(f">mito_concat\n{concatemer}\n>host_scaf\n{left + truseq + right}\n", encoding="ascii")

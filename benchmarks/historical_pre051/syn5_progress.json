@@ -1,0 +1,246 @@
+{
+  "synthesis": "syn5_wsaf",
+  "mode": "full",
+  "status": "COMPLETED",
+  "current_stage": "All Synthesis 5 batches and zero-byte Fst queries completed",
+  "updated_at_utc": "2026-11-27T03:31:26Z",
+  "elapsed_seconds": 16820.08,
+  "shm_used_gib": 0.437,
+  "shm_limit_gib": 7.8,
+  "batches_done": 52,
+  "batches_total": 52,
+  "samples_done": 12676,
+  "samples_total": 12676,
+  "phase_counts": {
+    "cryptic_logan_done": 12285,
+    "cryptic_logan_total": 12285,
+    "cryptic_raw_confirm_done": 196,
+    "cdc_PRJNA1237251_raw_done": 60,
+    "cdc_PRJNA1237251_total": 60,
+    "ltee_12pop_logan_done": 331,
+    "ltee_12pop_raw_fastq_done": 329,
+    "ltee_12pop_total": 331,
+    "quarantined_failed_samples": 6
+  },
+  "failed_samples": [
+    {
+      "sample_id": "ERR4831002",
+      "mode": "wgs_stream",
+      "reason": "[focaloop-variationloop] Built target 31-mer pre-filter table (26,130 k-mers across 0.03 Mb) | focaloop: error: Truncated or corrupt gzip FASTQ '000_ERR4831002_R2.fastq.gz': gzip: <LOCAL_WORK_ROOT>/work/full/step3a_r01/wave_02/fq_prefetch/000_ERR4831002_R2.fastq.gz: invalid compressed data--crc err"
+    },
+    {
+      "sample_id": "ERR4796402",
+      "mode": "wgs_stream",
+      "reason": "[focaloop-variationloop] Built target 31-mer pre-filter table (26,130 k-mers across 0.03 Mb) | focaloop: error: FASTQ sieve failed: rc=-4, in=(-13,-13), out=(0,0)"
+    },
+    {
+      "sample_id": "ERR4796279",
+      "mode": "wgs_stream",
+      "reason": "[focaloop-variationloop] Built target 31-mer pre-filter table (26,130 k-mers across 0.03 Mb) | focaloop: error: FASTQ sieve failed: rc=-4, in=(-13,-13), out=(0,0)"
+    },
+    {
+      "sample_id": "ERR4812285",
+      "mode": "wgs_stream",
+      "reason": "[focaloop-variationloop] Built target 31-mer pre-filter table (26,130 k-mers across 0.03 Mb) | focaloop: error: Truncated or corrupt gzip FASTQ '007_ERR4812285_R2.fastq.gz': gzip: <LOCAL_WORK_ROOT>/work/full/step3a_r03/wave_01/fq_prefetch/007_ERR4812285_R2.fastq.gz: invalid compressed data--crc err"
+    },
+    {
+      "sample_id": "Arapos3_g17500_SRR6171014",
+      "mode": "auto",
+      "reason": "focaloop: error: Truncated or corrupt gzip FASTQ '007_Arapos3_g17500_SRR6171014_R2.fastq.gz': gzip: <LOCAL_WORK_ROOT>/work/full/step4_l03/wave_02/fq_prefetch/007_Arapos3_g17500_SRR6171014_R2.fastq.gz: invalid compressed data--crc error |  | gzip: <LOCAL_WORK_ROOT>/work/full/step4_l03/wave_02/fq_pr"
+    },
+    {
+      "sample_id": "Arapos4_g01000_SRR6174397",
+      "mode": "auto",
+      "reason": "focaloop: error: Truncated or corrupt gzip FASTQ '002_Arapos4_g01000_SRR6174397_R1.fastq.gz': gzip: <LOCAL_WORK_ROOT>/work/full/step4_l04/wave_02/fq_prefetch/002_Arapos4_g01000_SRR6174397_R1.fastq.gz: invalid compressed data--crc error |  | gzip: <LOCAL_WORK_ROOT>/work/full/step4_l04/wave_02/fq_pr"
+    }
+  ],
+  "ltee_headline": {
+    "source": "raw_fastq_plus_logan_validation",
+    "n_raw_runs_done": 329,
+    "n_trajectory_calls": 256955,
+    "mutator_fold_surge": 23.27,
+    "logan_vs_raw_polyclonal": {
+      "n_matched_polyclonal_calls": 177002,
+      "pearson_r_all_wsaf": 0.9753,
+      "spearman_rho_all_wsaf": 0.9427,
+      "median_abs_wsaf_error": 0.0123,
+      "n_polymorphic_08_85_calls": 83553,
+      "pearson_r_polymorphic_08_85": 0.925
+    },
+    "mutator_fold_surge_11pop_60k": 19.39,
+    "missing_60k_population": "Ara+5"
+  },
+  "cryptic_headline": {
+    "unexplained_R_or_I_drug_isolate_pairs": 8007,
+    "unexplained_R_or_I_with_cryptic_het_08_50": 643,
+    "unexplained_R_or_I_cryptic_het_pct": 8.03,
+    "low_mic_S_drug_isolate_pairs": 68713,
+    "low_mic_S_with_cryptic_het_08_50": 3087,
+    "low_mic_S_cryptic_het_pct": 4.493,
+    "fisher_odds_ratio_all_ravs": 1.857,
+    "fisher_pvalue_all_ravs": 3.0149e-38,
+    "unexplained_R_or_I_with_who_hotspot_het_08_50": 450,
+    "low_mic_S_with_who_hotspot_het_08_50": 745,
+    "fisher_odds_ratio_who_hotspots": 5.435,
+    "fisher_pvalue_who_hotspots": 4.2039e-139
+  },
+  "logan_vs_raw_mtb": {
+    "n_raw_confirmed_isolates": 196,
+    "n_matched_variant_calls": 3208,
+    "pearson_r_all_wsaf": 0.9675,
+    "spearman_rho_all_wsaf": 0.9288,
+    "median_abs_wsaf_error": 0.0104,
+    "n_subconsensus_tested_on_raw_fastq": 761,
+    "n_subconsensus_confirmed_wsaf_ge_005": 508,
+    "subconsensus_confirmation_rate_pct": 66.75
+  },
+  "focaloop_fst_queries": {
+    "ltee_fst_queries": {
+      "ltee_late_vs_early_epoch": {
+        "status": "OK",
+        "contrast": "epoch:late_40k_60k:early_500_10k",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.0421,
+        "pvalue": 0.005,
+        "informative_sites": 65393,
+        "new_bytes": 0,
+        "wall_seconds": 2.741
+      },
+      "ltee_ara2_vs_ara1": {
+        "status": "OK",
+        "contrast": "population_id:Araneg2:Araneg1",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.4109,
+        "pvalue": 0.005,
+        "informative_sites": 11065,
+        "new_bytes": 0,
+        "wall_seconds": 0.693
+      },
+      "ltee_hypermutator_vs_nonmutator": {
+        "status": "OK",
+        "contrast": "mutator_status:hypermutator:non_mutator",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.0756,
+        "pvalue": 0.005,
+        "informative_sites": 100819,
+        "new_bytes": 0,
+        "wall_seconds": 4.278
+      },
+      "ltee_ara2_coexistence_vs_canonical": {
+        "status": "OK",
+        "contrast": "ecotype:S_L_coexistence:canonical_sweep",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.3167,
+        "pvalue": 0.005,
+        "informative_sites": 97356,
+        "new_bytes": 0,
+        "wall_seconds": 4.229
+      },
+      "ltee_ara_minus_vs_plus": {
+        "status": "OK",
+        "contrast": "ara_marker:Ara_minus:Ara_plus",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.0743,
+        "pvalue": 0.005,
+        "informative_sites": 100819,
+        "new_bytes": 0,
+        "wall_seconds": 4.3
+      },
+      "ltee_pykF_locus_zoom": {
+        "status": "OK",
+        "contrast": "epoch:late_40k_60k:early_500_10k",
+        "subset": null,
+        "hypothesis": "NC_012967.1:1732500-1735000",
+        "genome_fst": 0.0059,
+        "pvalue": 0.08,
+        "informative_sites": 38,
+        "new_bytes": 0,
+        "wall_seconds": 0.166
+      },
+      "ltee_spoT_locus_zoom": {
+        "status": "OK",
+        "contrast": "epoch:late_40k_60k:early_500_10k",
+        "subset": null,
+        "hypothesis": "NC_012967.1:3760000-3763500",
+        "genome_fst": 0.0076,
+        "pvalue": 0.11,
+        "informative_sites": 46,
+        "new_bytes": 0,
+        "wall_seconds": 0.125
+      },
+      "ltee_topA_locus_zoom": {
+        "status": "OK",
+        "contrast": "epoch:late_40k_60k:early_500_10k",
+        "subset": null,
+        "hypothesis": "NC_012967.1:1329000-1332500",
+        "genome_fst": 0.0262,
+        "pvalue": 0.005,
+        "informative_sites": 58,
+        "new_bytes": 0,
+        "wall_seconds": 0.131
+      }
+    },
+    "cryptic_fst_queries": {
+      "cryptic_rif_R_vs_S": {
+        "status": "OK",
+        "contrast": "RIF_pheno:R:S",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.0976,
+        "pvalue": 0.005,
+        "informative_sites": 14663,
+        "new_bytes": 0,
+        "wall_seconds": 6.643
+      },
+      "cryptic_inh_R_vs_S": {
+        "status": "OK",
+        "contrast": "INH_pheno:R:S",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.099,
+        "pvalue": 0.005,
+        "informative_sites": 14656,
+        "new_bytes": 0,
+        "wall_seconds": 6.708
+      },
+      "cryptic_emb_R_vs_S": {
+        "status": "OK",
+        "contrast": "EMB_pheno:R:S",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.1015,
+        "pvalue": 0.005,
+        "informative_sites": 12996,
+        "new_bytes": 0,
+        "wall_seconds": 5.28
+      },
+      "cryptic_lev_R_vs_S": {
+        "status": "OK",
+        "contrast": "LEV_pheno:R:S",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.0854,
+        "pvalue": 0.005,
+        "informative_sites": 14699,
+        "new_bytes": 0,
+        "wall_seconds": 6.647
+      },
+      "cryptic_lineage2_vs_lineage4": {
+        "status": "OK",
+        "contrast": "lineage:Lineage_2:Lineage_4",
+        "subset": null,
+        "hypothesis": null,
+        "genome_fst": 0.3126,
+        "pvalue": 0.005,
+        "informative_sites": 12405,
+        "new_bytes": 0,
+        "wall_seconds": 4.85
+      }
+    }
+  }
+}

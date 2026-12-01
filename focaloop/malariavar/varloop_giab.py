@@ -47,6 +47,8 @@ def _lib() -> ct.CDLL:
     if _LIB is not None:
         return _LIB
     lib = load_shared_lib("varloop_core", ["varloop_core.c"], use_openmp=False)
+    if not hasattr(lib, "vl_acc_page_sizeof"):
+        lib = load_shared_lib("varloop_core", ["varloop_core.c"], use_openmp=False, extra_cflags=["-DVL_CORE_ABI=3"])
 
     u8p = ct.POINTER(ct.c_uint8)
     u32p = ct.POINTER(ct.c_uint32)
@@ -155,6 +157,9 @@ def _lib() -> ct.CDLL:
         ct.c_void_p, ct.c_int32, ct.c_int32, i32p, i32p, ct.c_int64,
     ]
     lib.vl_acc_extract_callable_runs.restype = ct.c_int64
+
+    lib.vl_acc_page_sizeof.argtypes = []
+    lib.vl_acc_page_sizeof.restype = ct.c_int64
 
     _LIB = lib
     return lib
@@ -684,7 +689,61 @@ class PagedContigAccumulator:
             ))
             page_counts.append(np_c)
         tot_alloc_pages = sum(page_counts)
-        if 0 < tot_alloc_pages <= 512:
+        small_genome = 0 < tot_alloc_pages <= 512
+        arrays["has_cand1"] = np.array([1 if small_genome else 0], dtype=np.int8)
+        cand_min_alt_npz = 1 if small_genome else 2
+        for cid, cname in enumerate(self.g.names):
+            np_c = page_counts[cid]
+            if np_c <= 0:
+                continue
+            n_cand = int(self._lib.vl_acc_count_contig_candidates(
+                self._handle, ct.c_int32(cid), ct.c_int32(cand_min_alt_npz), ct.c_int32(0)
+            ))
+            if n_cand > 0:
+                cpos = np.empty(n_cand, dtype=np.int32)
+                ccnt = np.empty((n_cand, 4), dtype=np.uint32)
+                cdel = np.empty(n_cand, dtype=np.uint32)
+                cclip = np.empty(n_cand, dtype=np.uint32)
+                cunc = np.empty(n_cand, dtype=np.uint32)
+                cref = np.empty(n_cand, dtype=np.uint8)
+                self._lib.vl_acc_extract_contig_candidates(
+                    self._handle, ct.c_int32(cid), ct.c_int32(cand_min_alt_npz), ct.c_int32(0),
+                    _ptr(cpos, ct.c_int32), _ptr(ccnt, ct.c_uint32), _ptr(cdel, ct.c_uint32),
+                    _ptr(cclip, ct.c_uint32), _ptr(cunc, ct.c_uint32), _ptr(cref, ct.c_uint8),
+                )
+                arrays[f"cpos_{cname}"] = cpos
+                arrays[f"ccnt_{cname}"] = ccnt
+                arrays[f"cdel_{cname}"] = cdel
+            ind_min_cnt = 1 if small_genome else 2
+            keys_i, cnt_i, ins_seqs_i = self.contig_indels(cid, min_cnt=ind_min_cnt)
+            if len(keys_i) > 0:
+                norm_keys_i, norm_cnt_i = C.normalize_indels(self.g, keys_i, cnt_i, ins_seqs=ins_seqs_i)
+                keep_i = norm_cnt_i >= ind_min_cnt
+                if keep_i.any():
+                    nk = norm_keys_i[keep_i]
+                    nc = norm_cnt_i[keep_i].astype(np.int32)
+                    cstart_i = int(self.g.offsets[cid])
+                    dpos0_i = (nk[:, 0] - cstart_i).astype(np.int32)
+                    kind_i = nk[:, 1]
+                    alen_i = nk[:, 2].astype(np.int16)
+                    del_mask = kind_i == 1
+                    if del_mask.any():
+                        d_pos = dpos0_i[del_mask]
+                        d_len = alen_i[del_mask]
+                        d_cnt = nc[del_mask]
+                        ord_d = np.argsort(d_pos, kind="mergesort")
+                        arrays[f"dels_{cname}"] = d_pos[ord_d]
+                        arrays[f"dell_{cname}"] = d_len[ord_d]
+                        arrays[f"deln_{cname}"] = d_cnt[ord_d]
+                    ins_mask = kind_i == 2
+                    if ins_mask.any():
+                        ins_pos = dpos0_i[ins_mask]
+                        ins_cnt = nc[ins_mask]
+                        u_ipos, inv_ipos = np.unique(ins_pos, return_inverse=True)
+                        agg_icnt = np.bincount(inv_ipos, weights=ins_cnt).astype(np.int32)
+                        arrays[f"inss_{cname}"] = u_ipos.astype(np.int32)
+                        arrays[f"insn_{cname}"] = agg_icnt
+        if small_genome:
             for cid, cname in enumerate(self.g.names):
                 np_c = page_counts[cid]
                 if np_c <= 0:
@@ -874,8 +933,8 @@ def call_diploid_snvs_contig(g: G.Genome, ctg_id: int, cand: dict[str, np.ndarra
         for rank_k in range(3):
             ak = order[:, rank_k]
             ack = np.maximum(counts[idx_m, ak], 0)
-            wsafk = ack / np.maximum(tot, 1).astype(np.float64)
-            qualk = _wsaf_llr_qual(ack, tot - ack, err_snv_h)
+            wsafk = ack / np.maximum(dp_full, 1).astype(np.float64)
+            qualk = _wsaf_llr_qual(ack, dp_full - ack, err_snv_h)
             for i in range(m):
                 if hom_del[i] or int(ak[i]) == int(ref[i]):
                     continue
@@ -1572,27 +1631,38 @@ def reassemble_active_regions_contig(
         if raw_uncap == 0 and (u_s0 < 48 or u_e0 > L_ctg - 48):
             raw_uncap = max(0, int(dp_mids[w_idx]) - n_sel_raw)
 
-        # Subsample scaling factor so n_uncap matches the 120-read subsampled `sel` population
-        est_cap_pop = max(float(n_sel_raw), float(int(dp_mids[w_idx]) - raw_uncap), 1.0)
-        cap_scale = min(1.0, float(n_sel_raw) / est_cap_pop)
-        sub_frac = (float(len(sel)) / float(n_sel_raw)) * cap_scale
-        inv_sub = 1.0 / max(sub_frac, 1e-6)
+        # Subsample scaling factor only when `sel` was actually subsampled below `n_sel_raw`
+        subsampled = len(sel) < n_sel_raw
+        if subsampled:
+            est_cap_pop = (
+                max(float(n_sel_raw), float(int(dp_mids[w_idx]) - raw_uncap), 1.0)
+                if n_sel_raw >= 200
+                else float(n_sel_raw)
+            )
+            cap_scale = min(1.0, float(n_sel_raw) / est_cap_pop)
+            sub_frac = (float(len(sel)) / float(n_sel_raw)) * cap_scale
+            inv_sub = 1.0 / max(sub_frac, 1e-6)
+        else:
+            cap_scale = 1.0
+            sub_frac = 1.0
+            inv_sub = 1.0
 
         w_span_bp = max(1, u_e0 - u_s0)
         span_frac = max(0.05, min(1.0, (obs_L - float(w_span_bp - 1)) / max(obs_L, 1.0)))
 
         if is_str and not in_zoom_win:
             # At STR/tandem-repeat windows, exclude partial-flank overhang reads that did not span
-            # the full repeat + both anchors: total full-spanning reads <= expected_full_span, and
-            # `n_cap_rep_span` of them are already in `sel_all`.
+            # the full repeat + both anchors while preserving Poisson depth slack for true 0/1 REF homologs.
             q_flk = np.clip(
                 np.array([max(0, u_s0 - 20), min(max(0, L_ctg - 1), u_e0 + 20)], dtype=np.int32),
                 0, max(0, L_ctg - 1),
             )
             dp_flk_arr, _, _ = acc.query_positions(ctg_id, q_flk)
             dp_flank = max(int(dp_flk_arr.max()), int(dp_mids[w_idx]))
-            full_rep_prob = max(0.05, min(1.0, (obs_L - float(w_span_bp + 15)) / max(obs_L, 1.0)))
-            expected_full_span = int(round(float(dp_flank) * full_rep_prob))
+            full_rep_prob = max(0.10, min(1.0, (obs_L - float(w_span_bp + 6)) / max(obs_L, 1.0)))
+            expected_full_span = int(round(
+                float(dp_flank) * full_rep_prob + 1.25 * math.sqrt(max(float(dp_flank), 1.0))
+            ))
             est_cap_rep_pop = int(round(float(n_cap_rep_span) / max(cap_scale, 1e-6)))
             max_true_uncap_str = max(0, expected_full_span - est_cap_rep_pop)
             n_uncap_full = min(int(round(float(raw_uncap) * span_frac)), max_true_uncap_str)
@@ -1632,8 +1702,8 @@ def reassemble_active_regions_contig(
         ll_mat = np.maximum(ll_mat, row_best - 18.0)
 
         n_h = len(cand_haps)
-        # At STR repeat windows, residual boundary overhang reads align as ungapped M with ~5-6% probability (-2.8 nats).
-        pure_indel_ll = -2.8 if is_str else -8.5
+        # Calibrated residual STR slippage/overhang escape rate (~1% = -4.6 nats) after full-span STR adjustment.
+        pure_indel_ll = -4.6 if is_str else -8.5
         pure_ll = np.full(n_h, pure_indel_ll, dtype=np.float64)
         pure_ll[0] = -0.15
         for h_i in range(1, n_h):
@@ -1643,16 +1713,33 @@ def reassemble_active_regions_contig(
                 if n_mm <= 1:
                     pure_ll[h_i] = -0.15
 
+        def _scale_counts_to_dp(counts_seq: Sequence[int], target_dp: int) -> tuple[int, ...]:
+            raw_c = [max(0, int(x)) for x in counts_seq]
+            tot_c = sum(raw_c)
+            if tot_c <= 0 or target_dp <= 0:
+                return tuple(raw_c)
+            exact = [float(c_k) * float(target_dp) / float(tot_c) for c_k in raw_c]
+            floored = [int(math.floor(v)) for v in exact]
+            rem = int(target_dp) - sum(floored)
+            if rem > 0:
+                order_rem = sorted(range(len(raw_c)), key=lambda i_k: (exact[i_k] - floored[i_k], raw_c[i_k]), reverse=True)
+                for i_k in order_rem[:rem]:
+                    floored[i_k] += 1
+            return tuple(floored)
+
+        row_best_1d = row_best[:, 0]
         if str(p.ploidy).strip().lower() == "haploid":
             eff_asm_wsaf = max(0.15, min(0.99, float(p.haploid_min_wsaf)))
             best_per_r = np.argmax(ll_mat, axis=1)
-            win_sub_denom = max(len(sel) + n_uncap, 1)
+            non_tie_any = (row_best_1d - ll_mat[:, 0] > 0.25) | ((ll_mat[:, 0] - ll_mat[:, 1:].max(axis=1)) > 0.25)
+            win_sub_denom = max(int(non_tie_any.sum()) + n_uncap, 1)
             ll_ref_only = float(ll_mat[:, 0].sum() + n_uncap * pure_ll[0])
-            # Track per-allele read indices in `sel` so WSAF is computed on the subsampled reads spanning each allele
+            # Track per-allele read indices and supporting haplotype indices in `sel`
             allele_reads: dict[tuple[int, str, str], set[int]] = {}
+            allele_haps: dict[tuple[int, str, str], set[int]] = {}
             allele_qual: dict[tuple[int, str, str], float] = {}
             for h_i in range(1, n_h):
-                r_idxs = np.where(best_per_r == h_i)[0]
+                r_idxs = np.where((best_per_r == h_i) & ((ll_mat[:, h_i] - ll_mat[:, 0]) > 0.25))[0]
                 sup_h = int(len(r_idxs))
                 if sup_h < 2:
                     continue
@@ -1670,19 +1757,25 @@ def reassemble_active_regions_contig(
                     key_d = (p0_d, r_s, a_s)
                     s_set = allele_reads.setdefault(key_d, set())
                     s_set.update(int(x) for x in r_idxs)
+                    allele_haps.setdefault(key_d, set()).add(int(h_i))
                     allele_qual[key_d] = max(allele_qual.get(key_d, 0.0), q_h)
 
             asm_records = []
             for (p0_d, r_s, a_s), alt_idx_set in allele_reads.items():
                 q_best = allele_qual[(p0_d, r_s, a_s)]
                 a_end_d = p0_d + len(r_s)
-                span_mask = (r_span_s <= p0_d + 2) & (r_span_e >= a_end_d - 2)
+                h_list_d = sorted(allele_haps[(p0_d, r_s, a_s)])
+                alt_best_vec = ll_mat[:, h_list_d].max(axis=1)
+                inf_mask_d = (row_best_1d - ll_mat[:, 0] > 0.25) | (ll_mat[:, 0] - alt_best_vec > 0.25)
+                span_mask = (r_span_s <= p0_d - 3) & (r_span_e >= a_end_d + 3) & inf_mask_d
                 alt_span_sub = sum(1 for k_i in alt_idx_set if bool(span_mask[k_i]))
                 if alt_span_sub < 2 and len(alt_idx_set) >= 2:
-                    # Fallback for soft-clip-only edge support
-                    alt_span_sub = len(alt_idx_set)
-                    cap_span_sub = len(sel)
-                    ref_cap_sub = int((best_per_r == 0).sum())
+                    # Fallback for soft-clip-only or large-insertion breakpoint support (excluding uninformative ties)
+                    alt_span_sub = sum(1 for k_i in alt_idx_set if bool(inf_mask_d[k_i]))
+                    if alt_span_sub < 2:
+                        continue
+                    cap_span_sub = int(inf_mask_d.sum())
+                    ref_cap_sub = int(((best_per_r == 0) & inf_mask_d).sum())
                 else:
                     cap_span_sub = int(span_mask.sum())
                     ref_cap_sub = int(((best_per_r == 0) & span_mask).sum())
@@ -1700,18 +1793,31 @@ def reassemble_active_regions_contig(
                     a_span_frac = max(0.05, min(1.0, (obs_L - float(max(1, len(r_s)) - 1)) / max(obs_L, 1.0)))
                     uncap_a_sub = int(round(float(u_a_raw) * a_span_frac * sub_frac))
 
-                denom_sub = max(cap_span_sub + uncap_a_sub, alt_span_sub, 1)
+                other_cap_sub = max(0, cap_span_sub - alt_span_sub - ref_cap_sub)
+                denom_sub = max(ref_cap_sub + uncap_a_sub + alt_span_sub + other_cap_sub, alt_span_sub, 1)
                 w_tot = float(np.clip(alt_span_sub / float(denom_sub), 0.01, 0.9999))
                 if w_tot < eff_asm_wsaf:
                     continue
                 gq_h = min(99, max(0, int(round(q_best))))
-                alt_full = max(2, int(round(float(alt_span_sub) * inv_sub)))
-                ref_full = max(0, int(round(float(ref_cap_sub + uncap_a_sub) * inv_sub)))
-                dp_full_a = max(int(round(float(denom_sub) * inv_sub)), ref_full + alt_full)
+                if subsampled:
+                    dp_target_a = max(int(dp_mids[w_idx]), int(round(float(denom_sub) * inv_sub)), 2)
+                    ref_ad, alt_ad, other_ad = _scale_counts_to_dp(
+                        (ref_cap_sub + uncap_a_sub, alt_span_sub, other_cap_sub), dp_target_a
+                    )
+                    if alt_ad < 2:
+                        alt_ad = 2
+                        if ref_ad > 0:
+                            ref_ad = max(0, dp_target_a - alt_ad - other_ad)
+                    dp_full_a = ref_ad + alt_ad + other_ad
+                else:
+                    alt_ad = max(2, int(alt_span_sub))
+                    ref_ad = max(0, int(ref_cap_sub + uncap_a_sub))
+                    other_ad = max(0, int(other_cap_sub))
+                    dp_full_a = ref_ad + alt_ad + other_ad
                 asm_records.append(dict(
                     ctg_id=ctg_id, chrom=ctg_name, pos0=p0_d, pos=p0_d + 1,
                     ref=r_s, alt=a_s, gt="1", qual=round(q_best, 2), gq=gq_h,
-                    dp=dp_full_a, ad=(ref_full, alt_full),
+                    dp=dp_full_a, ad=(ref_ad, alt_ad),
                     wsaf=(round(w_tot, 4),), filter="PASS", hap_side=0, source="omnitig_asm_wsaf",
                 ))
             if not asm_records:
@@ -1747,30 +1853,6 @@ def reassemble_active_regions_contig(
             s_posts = np.sort(posts_arr)
             gq = min(99, max(0, int(round(10.0 * (s_posts[-1] - s_posts[-2]) / LN10))))
 
-            # Count read support per winning haplotype on subsampled population, then sanity-check GT vs AD
-            best_per_r = np.argmax(ll_mat, axis=1)
-            cap_ref = int((best_per_r == 0).sum())
-            sup_0 = n_uncap + cap_ref
-            sup_1 = int((best_per_r == h2_b).sum())
-            sup_a = int((best_per_r == h1_b).sum())
-
-            if h1_b == 0 and h2_b > 0:
-                tot_ad_sub = sup_0 + sup_1
-                af_sub = float(sup_1) / float(max(tot_ad_sub, 1))
-                if (
-                    (tot_ad_sub >= 10 and af_sub >= 0.88 and cap_ref <= max(1, int(0.06 * sup_1)))
-                    or (is_str and sup_1 >= 8 and cap_ref <= 1 and af_sub >= 0.82)
-                ):
-                    h1_b = h2_b
-                    sup_a = sup_1
-                    if is_str and cap_ref <= 1:
-                        sup_0 = cap_ref
-
-            sup_0_full = int(round(float(sup_0) * inv_sub))
-            sup_a_full = int(round(float(sup_a) * inv_sub))
-            sup_1_full = int(round(float(sup_1) * inv_sub))
-            dp_est = max(int(dp_mids[w_idx]), int(round(float(len(sel) + n_uncap) * inv_sub)))
-
             if h1_b == 0 and h2_b == 0:
                 if in_zoom_win and gq >= 25 and len(call_pos):
                     ov = (call_pos < u_e0) & (call_end > u_s0)
@@ -1779,15 +1861,73 @@ def reassemble_active_regions_contig(
                             drop_mask[ci_drop] = True
                 continue
 
-            if qual < p.active_min_qual or sup_1 < 2:
-                continue
+            # Score read support strictly across the winning diploid haplotypes (excluding uninformative overhang ties)
+            if h1_b == 0 or h1_b == h2_b:
+                ll_0_v = ll_mat[:, 0]
+                ll_2_v = ll_mat[:, h2_b]
+                cap_ref = int(((ll_0_v - ll_2_v) > 0.25).sum())
+                sup_1 = int(((ll_2_v - ll_0_v) > 0.25).sum())
+                sup_0 = n_uncap + cap_ref
+                sup_a = sup_1 if h1_b == h2_b else 0
 
-            ad_est = (sup_0_full, sup_a_full, sup_1_full)
+                if h1_b == 0 and h2_b > 0:
+                    tot_ad_sub = sup_0 + sup_1
+                    af_sub = float(sup_1) / float(max(tot_ad_sub, 1))
+                    if (
+                        (tot_ad_sub >= 10 and af_sub >= 0.88 and cap_ref <= max(1, int(0.06 * sup_1)))
+                        or (is_str and sup_1 >= 10 and cap_ref == 0 and n_uncap <= max(2, int(0.15 * sup_1)) and af_sub >= 0.85)
+                    ):
+                        h1_b = h2_b
+                        sup_a = sup_1
+                        if is_str and cap_ref == 0:
+                            sup_0 = 0
+
+                if qual < p.active_min_qual or sup_1 < 2:
+                    continue
+
+                if subsampled:
+                    tot_sub_d = max(sup_0 + sup_1, 1)
+                    dp_target_d = max(int(dp_mids[w_idx]), int(round(float(tot_sub_d) * inv_sub)), 2)
+                    sup_0_ad, sup_1_ad = _scale_counts_to_dp((sup_0, sup_1), dp_target_d)
+                    if sup_1_ad < 2:
+                        sup_1_ad = 2
+                        sup_0_ad = max(0, dp_target_d - sup_1_ad)
+                    dp_est = sup_0_ad + sup_1_ad
+                else:
+                    sup_0_ad = int(sup_0)
+                    sup_1_ad = int(sup_1)
+                    dp_est = sup_0_ad + sup_1_ad
+                sup_a_ad = sup_1_ad if h1_b == h2_b else 0
+            else:
+                sub3 = np.column_stack([ll_mat[:, 0], ll_mat[:, h1_b], ll_mat[:, h2_b]])
+                inf3 = (sub3.max(axis=1) - sub3.min(axis=1)) > 0.25
+                arg3 = np.argmax(sub3, axis=1)
+                cap_ref = int(((arg3 == 0) & inf3).sum())
+                sup_a = int(((arg3 == 1) & inf3).sum())
+                sup_1 = int(((arg3 == 2) & inf3).sum())
+                sup_0 = n_uncap + cap_ref
+
+                if qual < p.active_min_qual or (sup_a + sup_1) < 2:
+                    continue
+
+                if subsampled:
+                    tot_sub_d = max(sup_0 + sup_a + sup_1, 1)
+                    dp_target_d = max(int(dp_mids[w_idx]), int(round(float(tot_sub_d) * inv_sub)), 2)
+                    sup_0_ad, sup_a_ad, sup_1_ad = _scale_counts_to_dp((sup_0, sup_a, sup_1), dp_target_d)
+                    dp_est = sup_0_ad + sup_a_ad + sup_1_ad
+                else:
+                    sup_0_ad = int(sup_0)
+                    sup_a_ad = int(sup_a)
+                    sup_1_ad = int(sup_1)
+                    dp_est = sup_0_ad + sup_a_ad + sup_1_ad
+
+            ad_est = (sup_0_ad, sup_a_ad, sup_1_ad)
             asm_records = _format_diploid_pair_calls(
                 ctg_id, ctg_name, ctg_seq_u8, ref_win, lo,
                 cand_haps[h1_b], cand_haps[h2_b], qual, gq, dp_est, ad_est,
             )
 
+        deferred_asm_snvs: set[tuple[int, str]] = set()
         if not in_zoom_win and asm_records:
             # Outside explicit zoom regions, single-SNV reads (NM==1, indel==0) are uncaptured (#30, #31).
             # Keep indels, complex records, MNPs, and close SNV clusters (<=45 bp) from reassembly; leave isolated SNVs to full pileup!
@@ -1801,11 +1941,19 @@ def reassemble_active_regions_contig(
                     idx_sp + 1 < len(snv_positions) and snv_positions[idx_sp + 1] - snv_positions[idx_sp] <= 45
                 ):
                     clustered_snv_pos.add(snv_positions[idx_sp])
-            asm_records = [
-                r for r in asm_records
-                if not (len(r["ref"]) == 1 and all(len(a) == 1 for a in str(r["alt"]).split(",")))
-                or (r["pos0"] in clustered_snv_pos)
-            ]
+            kept_asm_records = []
+            for r in asm_records:
+                is_iso_snv = (
+                    len(r["ref"]) == 1
+                    and all(len(a) == 1 for a in str(r["alt"]).split(","))
+                    and r["pos0"] not in clustered_snv_pos
+                )
+                if is_iso_snv:
+                    for a_def in str(r["alt"]).split(","):
+                        deferred_asm_snvs.add((int(r["pos0"]), a_def))
+                else:
+                    kept_asm_records.append(r)
+            asm_records = kept_asm_records
 
         if not asm_records:
             continue
@@ -1816,16 +1964,71 @@ def reassemble_active_regions_contig(
             if len(call_pos):
                 drop_mask |= (call_pos < rep_hi) & (call_end > rep_lo)
         elif len(call_pos):
-            # Drop ALL pileup records (SNVs and indels) whose reference span overlaps the modified span of an
-            # emitted reassembly record (fixing complex SNV+indel duplication & phantom 1/2 merges while
-            # preserving uncaptured trans SNVs at the unmodified anchor base of pure insertions in #31).
+            # Drop overlapping pileup indels and cis duplicates while preserving genuine trans SNVs
+            # (carried by uncaptured NM<=1 reads on the non-r homolog/clone) across het/partial deletions & complex alleles.
             is_hap = str(p.ploidy).strip().lower() == "haploid"
             for r in asm_records:
                 r_lo = int(r["pos0"])
                 r_hi = r_lo + len(str(r["ref"]))
                 eff_lo, eff_hi = _effective_span(r)
+                is_pure_del = _is_pure_anchored_indel(r) and len(str(r["ref"])) > 1
+                if is_hap:
+                    w_vals = r.get("wsaf") or (1.0,)
+                    r_max_w = max((float(w) for w in w_vals), default=1.0)
+                    has_trans_homolog = r_max_w < 0.88
+                else:
+                    has_trans_homolog = (r.get("gt") == "0/1")
                 if eff_hi > eff_lo:
-                    drop_mask |= (call_pos < eff_hi) & (call_end > eff_lo)
+                    if has_trans_homolog:
+                        drop_mask |= call_is_ind & (call_pos < eff_hi) & (call_end > eff_lo)
+                        ov_snv_idxs = np.where((~call_is_ind) & (call_pos < eff_hi) & (call_end > eff_lo))[0]
+                        r_alts_split = str(r["alt"]).split(",")
+                        for ci_s in ov_snv_idxs:
+                            pc_s = pileup_calls[int(ci_s)]
+                            p_snv = int(pc_s["pos0"])
+                            s_alts = str(pc_s["alt"]).split(",")
+                            rc_s = int(pc_s["ad"][0])
+                            ac_s = max((int(x) for x in pc_s["ad"][1:]), default=0)
+                            q_p_arr = np.array([min(hi_clamp, max(lo_clamp, p_snv))], dtype=np.int32)
+                            _, _, u_p_arr = acc.query_positions(ctg_id, q_p_arr)
+                            u_p_raw = int(u_p_arr[0]) if len(u_p_arr) else 0
+                            rel_s = p_snv - r_lo
+                            is_true_trans = any((p_snv, a_x) in deferred_asm_snvs for a_x in s_alts)
+                            if not is_true_trans and ac_s >= 2:
+                                if is_pure_del:
+                                    # Pure deletion contributes 0 REF bases at p_snv; any REF reads came from the intact homolog
+                                    is_true_trans = (u_p_raw - rc_s) >= max(2, int(0.35 * ac_s))
+                                else:
+                                    r_ref_str = str(r["ref"])
+                                    r_keeps_ref_at_p = any(
+                                        len(a_part) == len(r_ref_str)
+                                        and 0 <= rel_s < len(a_part)
+                                        and a_part[rel_s] == r_ref_str[rel_s]
+                                        for a_part in r_alts_split
+                                    )
+                                    is_true_trans = (
+                                        (u_p_raw - rc_s) >= max(2, int(0.35 * ac_s))
+                                        or (r_keeps_ref_at_p and u_p_raw >= max(2, int(0.40 * ac_s)))
+                                    )
+                            if not is_true_trans:
+                                drop_mask[int(ci_s)] = True
+                                continue
+                            if not is_hap and pc_s.get("gt") == "1/1":
+                                pileup_calls[int(ci_s)] = dict(pc_s, gt="0/1", dp=max(int(pc_s["dp"]), int(r["dp"])))
+                            elif is_hap:
+                                dp_comb_s = max(int(pc_s["dp"]), int(r["dp"]), 1)
+                                if dp_comb_s > int(pc_s["dp"]):
+                                    ws_old = pc_s.get("wsaf") or ()
+                                    ads_s = list(pc_s["ad"])
+                                    ws_new = tuple(
+                                        round(min(float(w_o), float(ads_s[k_w + 1]) / float(dp_comb_s)), 4)
+                                        for k_w, w_o in enumerate(ws_old)
+                                        if k_w + 1 < len(ads_s)
+                                    )
+                                    if ws_new:
+                                        pileup_calls[int(ci_s)] = dict(pc_s, dp=dp_comb_s, wsaf=ws_new)
+                    else:
+                        drop_mask |= (call_pos < eff_hi) & (call_end > eff_lo)
                 has_len_change = any(len(a) != len(str(r["ref"])) for a in str(r["alt"]).split(","))
                 if has_len_change:
                     if not is_hap:
@@ -1838,7 +2041,9 @@ def reassemble_active_regions_contig(
                                 if (len(pc["alt"]) - len(pc["ref"])) in r_dlens:
                                     drop_mask[ci_p] = True
                 else:
-                    drop_mask |= (~call_is_ind) & (call_pos < r_hi + 1) & (call_end > r_lo - 1)
+                    # Only drop adjacent pileup SNVs outside [eff_lo, eff_hi) when r is NOT a het complex event with kept trans SNVs
+                    drop_mask |= (~call_is_ind) & (call_pos < r_lo) & (call_end > r_lo - 1)
+                    drop_mask |= (~call_is_ind) & (call_pos < r_hi + 1) & (call_pos >= r_hi)
         new_calls.extend(asm_records)
 
     kept = [c for i, c in enumerate(pileup_calls) if not drop_mask[i]]
@@ -1910,12 +2115,16 @@ def resolve_diploid_overlaps(calls: list[dict], ploidy: str = "diploid") -> list
             if not allele_entries:
                 continue
             ordered_alts = sorted(allele_entries.items(), key=lambda kv: (-kv[1][0], -kv[1][1], -kv[1][2], kv[0]))
+            if len(ordered_alts) > 1 and sum(v[0] for _, v in ordered_alts) > 1.15:
+                ordered_alts = ordered_alts[:1]
             sum_alt_ad = sum(v[1] for _, v in ordered_alts)
-            dp_u = max(max(int(g_i["dp"]) for g_i in work_grp), sum_alt_ad)
             min_ref_ad = min(int(g_i["ad"][0]) for g_i in work_grp)
-            ref_ad = max(0, min(min_ref_ad, dp_u - sum_alt_ad))
-            dp_u = max(dp_u, ref_ad + sum_alt_ad)
-            ws_tuple = tuple(round(min(1.0, max(0.0, v[0])), 4) for _, v in ordered_alts)
+            ref_ad = max(0, min_ref_ad)
+            dp_u = max(1, ref_ad + sum_alt_ad)
+            ws_tuple = tuple(
+                round(min(1.0, max(0.0, float(v[1]) / float(dp_u) if sum_alt_ad > 0 else v[0])), 4)
+                for _, v in ordered_alts
+            )
             ad_tuple = (ref_ad,) + tuple(v[1] for _, v in ordered_alts)
             top_rec = ordered_alts[0][1][4]
             out_h.append(dict(
@@ -1967,6 +2176,7 @@ def resolve_diploid_overlaps(calls: list[dict], ploidy: str = "diploid") -> list
             and ac_sum <= int(1.20 * max(dp_comb, 1))
             and true_rc <= 0.18 * max(1, dp_comb)
             and not (mixed_asm_pileup and eff_spans_overlap)
+            and not (hs0 in (1, 2) and hs0 == hs1)
         )
         u_ref = g0["ref"] if len(g0["ref"]) >= len(g1["ref"]) else g1["ref"]
         can_unify = u_ref.startswith(g0["ref"]) and u_ref.startswith(g1["ref"])
@@ -2325,6 +2535,10 @@ def _qname_stem_bytes(hdr_line: bytes) -> bytes:
     s = s[:cut]
     if len(s) > 2 and s[-2] == ord("/") and s[-1] in (ord("1"), ord("2")):
         s = s[:-2]
+    elif len(s) > 2 and s[-2] == ord(".") and s[-1] in (ord("0"), ord("1"), ord("2")):
+        prefix = s[:-2]
+        if b"." in prefix or b":" in prefix:
+            s = prefix
     return s
 
 
@@ -3158,9 +3372,25 @@ def _validate_local_aln_integrity(g: G.Genome, aln_path: Path, ref_fasta: Path, 
     _validate_sq_against_genome(g, sq_list, required_contigs=req_contigs, label=aln_path.name)
 
 
-def _fetch_remote_range_chunked(url: str, start: int, end: int, write_fn, max_chunk: int = 32 << 20, tries: int = 4) -> int:
-    """Fetch remote byte interval `[start, end)` in `<= 32 MiB` HTTP 206 streaming chunks with retries (#26, #42)."""
+def _fetch_remote_range_chunked(
+    url: str,
+    start: int,
+    end: int,
+    write_fn,
+    max_chunk: int = 32 << 20,
+    tries: int = 4,
+    *,
+    disallow_loopback: bool = False,
+    allow_private: bool = False,
+) -> int:
+    """Fetch remote byte interval `[start, end)` in `<= 32 MiB` HTTP 206 streaming chunks with per-hop SSRF validation."""
     from . import streamer as ST
+    ST._validate_remote_url(
+        url,
+        disallow_loopback=disallow_loopback,
+        allow_private=allow_private,
+        field_name="cram_url",
+    )
     ss = ST._session()
     total_written = 0
     pos = int(start)
@@ -3171,12 +3401,18 @@ def _fetch_remote_range_chunked(url: str, start: int, end: int, write_fn, max_ch
         for attempt in range(tries):
             got_sub = 0
             try:
-                with ss.get(
+                r = ST._request_ssrf_safe(
+                    ss,
+                    "GET",
                     url,
                     headers={"Range": f"bytes={pos + got_sub}-{sub_end - 1}"},
                     timeout=(30, 180),
                     stream=True,
-                ) as r:
+                    disallow_loopback=disallow_loopback,
+                    allow_private=allow_private,
+                    field_name="cram_url",
+                )
+                try:
                     r.raise_for_status()
                     if r.status_code != 206:
                         raise RuntimeError(
@@ -3186,11 +3422,15 @@ def _fetch_remote_range_chunked(url: str, start: int, end: int, write_fn, max_ch
                         if chunk:
                             write_fn(chunk)
                             got_sub += len(chunk)
+                finally:
+                    r.close()
                 if got_sub != want:
                     raise RuntimeError(f"Truncated HTTP 206 range response: got {got_sub} bytes, expected {want}")
                 total_written += got_sub
                 pos = sub_end
                 break
+            except ValueError:
+                raise
             except Exception:
                 if attempt + 1 >= tries:
                     raise
@@ -3198,26 +3438,162 @@ def _fetch_remote_range_chunked(url: str, start: int, end: int, write_fn, max_ch
     return total_written
 
 
-def _probe_remote_cram_size(url: str) -> int | None:
+def _probe_remote_cram_size(
+    url: str,
+    *,
+    disallow_loopback: bool = False,
+    allow_private: bool = False,
+) -> int | None:
     from . import streamer as ST
+    ST._validate_remote_url(
+        url,
+        disallow_loopback=disallow_loopback,
+        allow_private=allow_private,
+        field_name="cram_url",
+    )
     ss = ST._session()
     try:
-        rh = ss.head(url, allow_redirects=True, timeout=30)
-        if 200 <= rh.status_code < 300 and rh.headers.get("Content-Length"):
-            return int(rh.headers["Content-Length"])
+        rh = ST._request_ssrf_safe(
+            ss,
+            "HEAD",
+            url,
+            timeout=30,
+            disallow_loopback=disallow_loopback,
+            allow_private=allow_private,
+            field_name="cram_url",
+        )
+        try:
+            if 200 <= rh.status_code < 300 and rh.headers.get("Content-Length"):
+                return int(rh.headers["Content-Length"])
+        finally:
+            rh.close()
+    except ValueError:
+        raise
     except Exception:
         pass
     try:
-        with ss.get(url, headers={"Range": "bytes=0-0"}, allow_redirects=True, timeout=30, stream=True) as rg:
+        rg = ST._request_ssrf_safe(
+            ss,
+            "GET",
+            url,
+            headers={"Range": "bytes=0-0"},
+            timeout=30,
+            stream=True,
+            disallow_loopback=disallow_loopback,
+            allow_private=allow_private,
+            field_name="cram_url",
+        )
+        try:
             if rg.status_code == 206:
                 cr = rg.headers.get("Content-Range", "")
                 if "/" in cr:
                     tot_s = cr.rsplit("/", 1)[-1].strip()
                     if tot_s.isdigit():
                         return int(tot_s)
+        finally:
+            rg.close()
+    except ValueError:
+        raise
     except Exception:
         pass
     return None
+
+
+_head_content_length = _probe_remote_cram_size
+
+
+def _stream_sam_paired_in_ram(
+    sam_lines,
+    acc: PagedContigAccumulator,
+    max_waiting: int = 500_000,
+) -> None:
+    """Pair primary SAM alignments by QNAME in O(active_inserts) RAM with zero temp BAM files."""
+    waiting: dict[bytes, tuple[int, bytes]] = {}
+    out_buf: list[bytes] = []
+    out_bytes = 0
+    flush_bytes = 1 << 20
+    for raw_line in sam_lines:
+        if not raw_line:
+            continue
+        if not raw_line.endswith(b"\n"):
+            raw_line = raw_line + b"\n"
+        if raw_line[:1] == b"@":
+            out_buf.append(raw_line)
+            out_bytes += len(raw_line)
+            continue
+        t1 = raw_line.find(b"\t")
+        if t1 <= 0:
+            out_buf.append(raw_line)
+            out_bytes += len(raw_line)
+            continue
+        t2 = raw_line.find(b"\t", t1 + 1)
+        if t2 <= t1 + 1:
+            out_buf.append(raw_line)
+            out_bytes += len(raw_line)
+            continue
+        try:
+            flag = int(raw_line[t1 + 1 : t2])
+        except ValueError:
+            continue
+        if flag & 0x900:
+            continue
+        # Unpaired, unmapped, or mate-unmapped records cannot overlap a mapped mate; emit immediately
+        if not (flag & 0x1) or (flag & 0xC):
+            out_buf.append(raw_line)
+            out_bytes += len(raw_line)
+        else:
+            # Check RNEXT (field 6) vs RNAME (field 2): inter-chromosomal discordant pairs cannot base-overlap
+            same_chr = True
+            t3 = raw_line.find(b"\t", t2 + 1)
+            if t3 > t2:
+                rname = raw_line[t2 + 1 : t3]
+                p_cur = t3 + 1
+                for _ in range(3):
+                    nxt_t = raw_line.find(b"\t", p_cur)
+                    if nxt_t < 0:
+                        p_cur = -1
+                        break
+                    p_cur = nxt_t + 1
+                if p_cur > 0:
+                    t7 = raw_line.find(b"\t", p_cur)
+                    if t7 > p_cur:
+                        rnext = raw_line[p_cur:t7]
+                        if rnext != b"=" and rnext != rname:
+                            same_chr = False
+            if not same_chr:
+                out_buf.append(raw_line)
+                out_bytes += len(raw_line)
+            else:
+                qname = _qname_stem_bytes(raw_line[:t1])
+                mate_entry = waiting.pop(qname, None)
+                if mate_entry is not None:
+                    prev_flag, mate = mate_entry
+                    if (flag & 0xC0) != 0 and (prev_flag & 0xC0) == (flag & 0xC0):
+                        # Duplicate same-mate primary alignment; flush previous orphan and retain current
+                        out_buf.append(mate)
+                        out_bytes += len(mate)
+                        waiting[qname] = (flag, raw_line)
+                    else:
+                        out_buf.append(mate)
+                        out_buf.append(raw_line)
+                        out_bytes += len(mate) + len(raw_line)
+                else:
+                    waiting[qname] = (flag, raw_line)
+                    if len(waiting) > max_waiting:
+                        oldest_q = next(iter(waiting))
+                        _, orphan = waiting.pop(oldest_q)
+                        out_buf.append(orphan)
+                        out_bytes += len(orphan)
+        if out_bytes >= flush_bytes:
+            acc.feed_bytes(b"".join(out_buf))
+            out_buf.clear()
+            out_bytes = 0
+    for _, orphan in waiting.values():
+        out_buf.append(orphan)
+    waiting.clear()
+    if out_buf:
+        acc.feed_bytes(b"".join(out_buf))
+        out_buf.clear()
 
 
 def _stream_aln_via_pysam(
@@ -3227,34 +3603,32 @@ def _stream_aln_via_pysam(
     tmp_dir: Path,
     target_regions: Sequence[tuple[str, int, int]] | None = None,
 ) -> None:
-    """Fallback when `samtools` CLI is absent: collate via pysam and stream SAM records into `acc`."""
+    """Fallback when `samtools` CLI is absent: pair primary alignments in RAM via pysam without temp BAMs."""
     import pysam
 
-    coll_bam = tmp_dir / "collated.bam"
-    pysam.collate("-u", "-o", str(coll_bam), "--reference", str(ref_fasta), str(aln_path))
     iv_by_ctg: dict[str, list[tuple[int, int]]] = {}
     if target_regions:
         for cn, s0, e0 in target_regions:
             iv_by_ctg.setdefault(cn, []).append((int(s0), int(e0)))
-    with pysam.AlignmentFile(str(coll_bam), "rb") as af:
-        hdr_bytes = str(af.header).encode("ascii")
-        acc.feed_bytes(hdr_bytes)
-        buf: list[str] = []
-        for seg in af.fetch(until_eof=True):
-            if iv_by_ctg and not seg.is_unmapped:
-                rn = seg.reference_name
-                ivs = iv_by_ctg.get(rn)
-                if not ivs:
+
+    def _iter_pysam_lines():
+        with pysam.AlignmentFile(str(aln_path), "rb", reference_filename=str(ref_fasta)) as af:
+            for hln in str(af.header).splitlines(True):
+                yield hln.encode("ascii")
+            for seg in af.fetch(until_eof=True):
+                if seg.is_secondary or seg.is_supplementary:
                     continue
-                rs, re_ = seg.reference_start, seg.reference_end or (seg.reference_start + 1)
-                if not any(a < re_ and b > rs for a, b in ivs):
-                    continue
-            buf.append(seg.to_string() + "\n")
-            if len(buf) >= 4096:
-                acc.feed_bytes("".join(buf).encode("ascii"))
-                buf.clear()
-        if buf:
-            acc.feed_bytes("".join(buf).encode("ascii"))
+                if iv_by_ctg and not seg.is_unmapped:
+                    rn = seg.reference_name
+                    ivs = iv_by_ctg.get(rn)
+                    if not ivs:
+                        continue
+                    rs, re_ = seg.reference_start, seg.reference_end or (seg.reference_start + 1)
+                    if not any(a < re_ and b > rs for a, b in ivs):
+                        continue
+                yield (seg.to_string() + "\n").encode("ascii")
+
+    _stream_sam_paired_in_ram(_iter_pysam_lines(), acc)
 
 
 def run_varloop_crai_focused(
@@ -3342,15 +3716,14 @@ def run_varloop_crai_focused(
         ]
         zoom_arg = padded_targets if zoom_assisted else None
         ref_q = shlex.quote(str(ref_fasta))
-        coll_q = shlex.quote(str(tmp_coll_dir / "coll"))
-        crai_cmd = f"samtools collate -u -O -r 50000 --reference {ref_q} - {coll_q} | samtools view -h -"
+        crai_cmd = f"samtools view -h -F 0x900 --reference {ref_q} -"
 
         with PagedContigAccumulator(g, p, target_regions=padded_targets, zoom_regions=zoom_arg) as acc:
             if shutil.which("samtools"):
                 with tempfile.TemporaryFile(dir=str(tmp_coll_dir)) as crai_err_f:
                     view_proc = subprocess.Popen(
                         ["bash", "-o", "pipefail", "-c", crai_cmd],
-                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=crai_err_f, bufsize=0,
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=crai_err_f, bufsize=1 << 20,
                     )
                     feeder_exc: list[BaseException] = []
                     bytes_fed = [0]
@@ -3392,7 +3765,8 @@ def run_varloop_crai_focused(
                     th = threading.Thread(target=_feed_cram, daemon=True)
                     th.start()
                     try:
-                        acc.consume_sam_fd(view_proc.stdout.fileno())
+                        assert view_proc.stdout is not None
+                        _stream_sam_paired_in_ram(view_proc.stdout, acc)
                     finally:
                         if view_proc.stdout:
                             view_proc.stdout.close()
@@ -3565,19 +3939,8 @@ def run_varloop_bam_cram(
     t_q = max(1, int(threads))
     ref_q = shlex.quote(str(ref_fasta))
     in_q = shlex.quote(str(bam_or_cram))
-    coll_q = shlex.quote(str(tmp_coll_dir / "coll"))
     bed_arg = f"-L {shlex.quote(str(targets_bed))} " if targets_bed else ""
-    if bed_arg:
-        bam_cmd = (
-            f"samtools view -@ {t_q} -u --reference {ref_q} {bed_arg}{in_q} | "
-            f"samtools collate -u -O -r 50000 --reference {ref_q} - {coll_q} | "
-            f"samtools view -h -"
-        )
-    else:
-        bam_cmd = (
-            f"samtools collate -@ {t_q} -u -O -r 50000 --reference {ref_q} {in_q} {coll_q} | "
-            f"samtools view -h -"
-        )
+    bam_cmd = f"samtools view -@ {t_q} -h -F 0x900 --reference {ref_q} {bed_arg}{in_q}"
 
     t_stream0 = time.time()
     try:
@@ -3586,10 +3949,11 @@ def run_varloop_bam_cram(
                 with tempfile.TemporaryFile(dir=str(tmp_coll_dir)) as bam_err_f:
                     view_proc = subprocess.Popen(
                         ["bash", "-o", "pipefail", "-c", bam_cmd],
-                        stdout=subprocess.PIPE, stderr=bam_err_f, bufsize=0,
+                        stdout=subprocess.PIPE, stderr=bam_err_f, bufsize=1 << 20,
                     )
                     try:
-                        acc.consume_sam_fd(view_proc.stdout.fileno())
+                        assert view_proc.stdout is not None
+                        _stream_sam_paired_in_ram(view_proc.stdout, acc)
                     finally:
                         if view_proc.stdout:
                             view_proc.stdout.close()

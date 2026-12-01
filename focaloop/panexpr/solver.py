@@ -30,9 +30,7 @@ from .catalog import Catalog, Target, effective_lengths_array, tximport_gene_lev
 from .kernels import RunAccumulator
 from .state import TARGET_COUNTS_SCHEMA, TRANSCRIPT_ABUNDANCE_SCHEMA
 
-warnings.filterwarnings("ignore", category=UserWarning)
-warnings.filterwarnings("ignore", category=RuntimeWarning)
-warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings("ignore", category=FutureWarning, module=r"^(anndata|pydeseq2)(\.|$)")
 
 LN2_SQ = math.log(2.0) ** 2
 
@@ -726,11 +724,11 @@ def assembly_assignment_summary(table: pa.Table) -> dict[str, float]:
 # ---------------------------------------------------------------------------
 
 DE_EXCLUDED_BIOTYPES = (
-    "rRNA", "tRNA", "tmRNA", "RNase_P_RNA", "SRP_RNA", "window",
+    "rRNA", "tRNA", "snoRNA", "snRNA", "tmRNA", "RNase_P_RNA", "SRP_RNA", "window",
     "Mt_rRNA", "Mt_tRNA", "mt_rRNA", "mt_tRNA",
-    "rRNA_pseudogene", "tRNA_pseudogene",
+    "rRNA_pseudogene", "tRNA_pseudogene", "snoRNA_pseudogene", "snRNA_pseudogene",
     "5S_rRNA", "5_8S_rRNA", "5.8S_rRNA", "12S_rRNA", "16S_rRNA", "18S_rRNA", "23S_rRNA", "28S_rRNA",
-    "SSU_rRNA", "LSU_rRNA", "ribosomal_RNA", "transfer_RNA",
+    "SSU_rRNA", "LSU_rRNA", "ribosomal_RNA", "transfer_RNA", "small_nucleolar_RNA", "small_nuclear_RNA",
 )
 
 
@@ -758,10 +756,10 @@ def gene_level_tables(
     if want_tx_cols:
         cols_sel += ["target_id", "length_bp"]
     has_asm_col = (len(catalog.assemblies) > 1) and ("assembly_id" in avail_cols)
+    if (len(catalog.assemblies) > 1) and ("target_id" in avail_cols) and ("target_id" not in cols_sel):
+        cols_sel.append("target_id")
     if has_asm_col:
         cols_sel.append("assembly_id")
-    elif (len(catalog.assemblies) > 1) and ("target_id" in avail_cols) and ("target_id" not in cols_sel):
-        cols_sel.append("target_id")
     t = table.filter(keep).select(cols_sel)
     s_codes, s_lab = _sorted_codes(t.column("sample"))
     g_codes, g_lab = _sorted_codes(t.column("group_id"))
@@ -805,33 +803,80 @@ def gene_level_tables(
         "group_asms": grp_asms,
     }
     if len(catalog.assemblies) > 1 and n_s > 0 and len(s_codes) > 0:
-        if has_asm_col:
-            a_codes, a_lab = _sorted_codes(t.column("assembly_id"))
-            if len(a_lab) > 0:
-                asm_mat = np.bincount(
-                    s_codes * len(a_lab) + a_codes,
-                    weights=eff_np,
-                    minlength=n_s * len(a_lab),
-                ).reshape(n_s, len(a_lab))
-                out["asm_counts"] = pd.DataFrame(asm_mat, index=s_idx, columns=pd.Index(a_lab, name="assembly_id"))
-        elif "target_id" in t.column_names:
+        n_cat_asms = len(catalog.assemblies)
+        seq_asms: dict[str, set[str]] = {}
+        for tgt_c in catalog.gene_targets:
+            seq_asms.setdefault(tgt_c.seq, set()).add(tgt_c.assembly_id)
+        discrim_tids = {
+            tgt_c.target_id for tgt_c in catalog.gene_targets if len(seq_asms.get(tgt_c.seq, set())) < n_cat_asms
+        }
+        core_discrim_tids = {
+            tgt_c.target_id
+            for tgt_c in catalog.gene_targets
+            if tgt_c.target_id in discrim_tids and len(grp_asms.get(tgt_c.group_id, set())) >= 2
+        }
+        a_lab = sorted(catalog.assemblies)
+        a_to_i = {a: i for i, a in enumerate(a_lab)}
+        if "target_id" in t.column_names and discrim_tids:
             tx_e = t.column("target_id").combine_chunks().dictionary_encode()
-            a_lab = sorted(catalog.assemblies)
-            a_to_i = {a: i for i, a in enumerate(a_lab)}
+            tx_dict_list = tx_e.dictionary.to_pylist()
+            tx_idx_np = tx_e.indices.to_numpy(zero_copy_only=False)
             dict_a = np.fromiter(
-                (a_to_i.get(catalog.targets[x].assembly_id, -1) if x in catalog.targets else -1 for x in tx_e.dictionary.to_pylist()),
+                (
+                    a_to_i.get(catalog.targets[x].assembly_id, -1)
+                    if (x in discrim_tids and x in catalog.targets)
+                    else -1
+                    for x in tx_dict_list
+                ),
                 dtype=np.int64,
-                count=len(tx_e.dictionary),
+                count=len(tx_dict_list),
             )
-            row_a = dict_a[tx_e.indices.to_numpy(zero_copy_only=False)]
+            row_a = dict_a[tx_idx_np]
             ok_a = row_a >= 0
-            if np.any(ok_a) and len(a_lab) > 0:
-                asm_mat = np.bincount(
+            asm_mat = (
+                np.bincount(
                     s_codes[ok_a] * len(a_lab) + row_a[ok_a],
                     weights=eff_np[ok_a],
                     minlength=n_s * len(a_lab),
                 ).reshape(n_s, len(a_lab))
-                out["asm_counts"] = pd.DataFrame(asm_mat, index=s_idx, columns=pd.Index(a_lab, name="assembly_id"))
+                if np.any(ok_a)
+                else np.zeros((n_s, len(a_lab)), dtype=np.float64)
+            )
+            out["asm_counts"] = pd.DataFrame(asm_mat, index=s_idx, columns=pd.Index(a_lab, name="assembly_id"))
+            if core_discrim_tids:
+                dict_core_a = np.fromiter(
+                    (
+                        a_to_i.get(catalog.targets[x].assembly_id, -1)
+                        if (x in core_discrim_tids and x in catalog.targets)
+                        else -1
+                        for x in tx_dict_list
+                    ),
+                    dtype=np.int64,
+                    count=len(tx_dict_list),
+                )
+                row_core_a = dict_core_a[tx_idx_np]
+                ok_core_a = row_core_a >= 0
+                core_mat = (
+                    np.bincount(
+                        s_codes[ok_core_a] * len(a_lab) + row_core_a[ok_core_a],
+                        weights=eff_np[ok_core_a],
+                        minlength=n_s * len(a_lab),
+                    ).reshape(n_s, len(a_lab))
+                    if np.any(ok_core_a)
+                    else np.zeros((n_s, len(a_lab)), dtype=np.float64)
+                )
+                out["core_asm_counts"] = pd.DataFrame(
+                    core_mat, index=s_idx, columns=pd.Index(a_lab, name="assembly_id")
+                )
+        elif has_asm_col:
+            a_codes, a_lab_col = _sorted_codes(t.column("assembly_id"))
+            if len(a_lab_col) > 0:
+                asm_mat = np.bincount(
+                    s_codes * len(a_lab_col) + a_codes,
+                    weights=eff_np,
+                    minlength=n_s * len(a_lab_col),
+                ).reshape(n_s, len(a_lab_col))
+                out["asm_counts"] = pd.DataFrame(asm_mat, index=s_idx, columns=pd.Index(a_lab_col, name="assembly_id"))
     if want_tx_cols:
         tx_codes, tx_lab = _sorted_codes(t.column("target_id"))
         n_tx, n_s = len(tx_lab), len(s_lab)
@@ -1128,7 +1173,15 @@ def run_pydeseq2(
     if "design" in dds_sig:
         dds_kwargs["design"] = deseq_design
     else:
-        dds_kwargs["design_factors"] = [col for col, _ in parsed_terms]
+        cat_factors = [
+            col
+            for col, is_cat in parsed_terms
+            if is_cat or col == contrast[0] or not pd.api.types.is_numeric_dtype(meta_aligned[col])
+        ]
+        cont_factors = [col for col, _ in parsed_terms if col not in cat_factors]
+        dds_kwargs["design_factors"] = cat_factors if cat_factors else [col for col, _ in parsed_terms]
+        if cont_factors and "continuous_factors" in dds_sig:
+            dds_kwargs["continuous_factors"] = cont_factors
     if "inference" in dds_sig:
         dds_kwargs["inference"] = inf
     elif "n_cpus" in dds_sig:
@@ -1138,9 +1191,26 @@ def run_pydeseq2(
     dds = DeseqDataSet(**dds_kwargs)
     dds.deseq2()
 
+    eff_contrast = list(contrast)
+    if hasattr(dds, "obs"):
+        fac_col = eff_contrast[0]
+        if fac_col not in dds.obs.columns:
+            alt_fac = fac_col.replace("_", "-")
+            if alt_fac in dds.obs.columns:
+                fac_col = alt_fac
+                eff_contrast[0] = fac_col
+        if fac_col in dds.obs.columns:
+            obs_vals = set(dds.obs[fac_col].astype(str))
+            for idx_lvl in (1, 2):
+                lvl = str(eff_contrast[idx_lvl])
+                if lvl not in obs_vals and "_" in lvl:
+                    alt_lvl = lvl.replace("_", "-")
+                    if alt_lvl in obs_vals:
+                        eff_contrast[idx_lvl] = alt_lvl
+
     ds_sig = inspect.signature(DeseqStats.__init__).parameters
     ds_kwargs: dict[str, object] = {
-        "contrast": contrast,
+        "contrast": eff_contrast,
         "alpha": 0.05,
         "cooks_filter": bool(cooks_filter),
         "independent_filter": True,
@@ -1152,7 +1222,12 @@ def run_pydeseq2(
         ds_kwargs["n_cpus"] = eff_cpus
     ds = DeseqStats(dds, **ds_kwargs)
     ds.summary()
-    disp = pd.Series(np.asarray(dds.var["dispersions"]), index=dds.var_names)
+    raw_disp = (
+        dds.var["dispersions"].to_numpy(dtype=np.float64)
+        if hasattr(dds, "var") and "dispersions" in dds.var
+        else np.asarray(dds.varm["dispersions"], dtype=np.float64).ravel()
+    )
+    disp = pd.Series(raw_disp, index=dds.var_names)
     raw_sf = dds.obs["size_factors"] if "size_factors" in dds.obs else np.asarray(dds.obsm["size_factors"]).ravel()
     sf = pd.Series(np.asarray(raw_sf, dtype=np.float64), index=dds.obs_names).reindex(counts.index).fillna(1.0)
     return ds.results_df.copy(), disp, sf
@@ -1176,6 +1251,7 @@ def _assemble_de_dataframe(
     present_in_all_strains: dict[str, bool] | None = None,
     asm_counts: pd.DataFrame | None = None,
     group_asms: dict[str, set[str]] | None = None,
+    core_asm_counts: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Vectorized uncertainty propagation, tech-vs-bio variance fraction, and exact BH adjustment."""
     factor, lvl_a, lvl_b = contrast
@@ -1225,28 +1301,172 @@ def _assemble_de_dataframe(
         and not bool(pres_arr.all())
         and a_s
         and b_s
+        and asm_counts is not None
+        and group_asms is not None
     ):
-        share_a: dict[str, float] = {}
-        share_b: dict[str, float] = {}
-        if asm_counts is not None and group_asms is not None:
-            ac_re = asm_counts.reindex(counts.index).fillna(0.0)
-            tot_arm_a = max(1.0, float(ac_re.loc[a_s].to_numpy().sum()))
-            tot_arm_b = max(1.0, float(ac_re.loc[b_s].to_numpy().sum()))
-            share_a = {c: float(ac_re.loc[a_s, c].sum()) / tot_arm_a for c in ac_re.columns}
-            share_b = {c: float(ac_re.loc[b_s, c].sum()) / tot_arm_b for c in ac_re.columns}
+        ac_re = asm_counts.reindex(counts.index).fillna(0.0)
+        core_re = (
+            core_asm_counts.reindex(counts.index).fillna(0.0)
+            if core_asm_counts is not None and not core_asm_counts.empty
+            else None
+        )
+        raw_ac_a = {c: float(ac_re.loc[a_s, c].sum()) for c in ac_re.columns}
+        raw_ac_b = {c: float(ac_re.loc[b_s, c].sum()) for c in ac_re.columns}
+        raw_g_a = counts.loc[a_s].sum(axis=0).to_numpy(dtype=np.float64)
+        raw_g_b = counts.loc[b_s].sum(axis=0).to_numpy(dtype=np.float64)
+        counts_a_np = counts.loc[a_s].to_numpy(dtype=np.float64)
+        counts_b_np = counts.loc[b_s].to_numpy(dtype=np.float64)
+
+        # Partition assemblies into connected homologous strain components (sharing >= 10% of groups).
+        # Non-homologous extra references (plasmids, prophages, viruses, AMR panels, co-infecting
+        # pathogens) form self-contained components so whole-library host depth never blanks them out.
+        all_asms: set[str] = set(ac_re.columns)
+        n_grp_per_asm: dict[str, int] = {}
+        shared_pairs: dict[tuple[str, str], int] = {}
+        for g_set in group_asms.values():
+            if not g_set:
+                continue
+            all_asms.update(g_set)
+            g_sorted = sorted(g_set)
+            for m in g_sorted:
+                n_grp_per_asm[m] = n_grp_per_asm.get(m, 0) + 1
+            if len(g_sorted) > 1:
+                for idx1 in range(len(g_sorted)):
+                    for idx2 in range(idx1 + 1, len(g_sorted)):
+                        pk = (g_sorted[idx1], g_sorted[idx2])
+                        shared_pairs[pk] = shared_pairs.get(pk, 0) + 1
+
+        adj_asm: dict[str, set[str]] = {m: {m} for m in all_asms}
+        for (m1, m2), n_sh in shared_pairs.items():
+            min_n = min(n_grp_per_asm.get(m1, 1), n_grp_per_asm.get(m2, 1))
+            if n_sh >= max(1, int(math.ceil(0.10 * min_n))):
+                adj_asm[m1].add(m2)
+                adj_asm[m2].add(m1)
+
+        comp_of_asm: dict[str, frozenset[str]] = {}
+        for m in all_asms:
+            if m in comp_of_asm:
+                continue
+            visited: set[str] = set()
+            stack = [m]
+            while stack:
+                cur_m = stack.pop()
+                if cur_m in visited:
+                    continue
+                visited.add(cur_m)
+                stack.extend(adj_asm.get(cur_m, ()) - visited)
+            comp_f = frozenset(visited)
+            for vm in visited:
+                comp_of_asm[vm] = comp_f
+
+        comp_sum_a: dict[frozenset[str], float] = {}
+        comp_sum_b: dict[frozenset[str], float] = {}
+        for j_col, g_col in enumerate(cols_list):
+            gs_col = group_asms.get(g_col)
+            if not gs_col:
+                continue
+            cf_col = frozenset().union(*(comp_of_asm.get(m, frozenset((m,))) for m in gs_col))
+            if gs_col <= cf_col:
+                comp_sum_a[cf_col] = comp_sum_a.get(cf_col, 0.0) + float(raw_g_a[j_col])
+                comp_sum_b[cf_col] = comp_sum_b.get(cf_col, 0.0) + float(raw_g_b[j_col])
+
+        ac_a_df = ac_re.loc[a_s]
+        ac_b_df = ac_re.loc[b_s]
+        core_a_df = core_re.loc[a_s] if core_re is not None else None
+        core_b_df = core_re.loc[b_s] if core_re is not None else None
+
+        def _per_sample_strain_share(
+            ac_arm_df: pd.DataFrame,
+            core_arm_df: pd.DataFrame | None,
+            raw_ac_arm: dict[str, float],
+            g_col_vec: np.ndarray,
+            g_arm_sum: float,
+            gasms_s: set[str],
+            comp_s: frozenset[str],
+            single_m_s: str | None,
+        ) -> float | None:
+            if core_arm_df is not None:
+                c_cols_comp = [m for m in comp_s if m in core_arm_df.columns]
+                c_cols_g = [m for m in gasms_s if m in core_arm_df.columns]
+                if c_cols_comp:
+                    tot_s = core_arm_df[c_cols_comp].sum(axis=1).to_numpy(dtype=np.float64)
+                    sup_s = (
+                        core_arm_df[c_cols_g].sum(axis=1).to_numpy(dtype=np.float64)
+                        if c_cols_g
+                        else np.zeros(len(tot_s), dtype=np.float64)
+                    )
+                    ok_s = tot_s >= 5.0
+                    if np.any(ok_s):
+                        return float(np.mean(sup_s[ok_s] / tot_s[ok_s]))
+                    tot_pool = float(np.sum(tot_s))
+                    if tot_pool >= 10.0:
+                        return float(np.sum(sup_s)) / tot_pool
+
+            a_cols_comp = [m for m in comp_s if m in ac_arm_df.columns]
+            a_cols_g = [m for m in gasms_s if m in ac_arm_df.columns]
+            if a_cols_comp:
+                sub_s = g_col_vec if (single_m_s is not None and single_m_s in ac_arm_df.columns) else 0.0
+                tot_s = np.maximum(0.0, ac_arm_df[a_cols_comp].sum(axis=1).to_numpy(dtype=np.float64) - sub_s)
+                sup_raw_s = (
+                    ac_arm_df[a_cols_g].sum(axis=1).to_numpy(dtype=np.float64)
+                    if a_cols_g
+                    else np.zeros(len(tot_s), dtype=np.float64)
+                )
+                sup_s = np.maximum(0.0, sup_raw_s - sub_s)
+                ok_s = tot_s >= 5.0
+                if np.any(ok_s):
+                    return float(np.mean(sup_s[ok_s] / tot_s[ok_s]))
+                sub_pool = g_arm_sum if (single_m_s is not None and single_m_s in raw_ac_arm) else 0.0
+                tot_pool = max(0.0, sum(raw_ac_arm.get(m, 0.0) for m in comp_s) - sub_pool)
+                if tot_pool >= 10.0:
+                    sup_pool = max(0.0, sum(raw_ac_arm.get(m, 0.0) for m in gasms_s) - sub_pool)
+                    return sup_pool / tot_pool
+            return None
+
         for i, g in enumerate(cols_list):
             if pres_arr[i]:
                 continue
-            if (raw_mean_a[i] < 0.5 and raw_mean_b[i] >= 5.0) or (raw_mean_b[i] < 0.5 and raw_mean_a[i] >= 5.0):
-                is_struct_abs[i] = True
+            gasms = group_asms.get(g, set())
+            if not gasms:
                 continue
-            if group_asms is not None and share_a and share_b:
-                gasms = group_asms.get(g, set())
-                if gasms:
-                    sa = sum(share_a.get(a, 0.0) for a in gasms)
-                    sb = sum(share_b.get(a, 0.0) for a in gasms)
-                    if (sa < 0.05 and raw_mean_a[i] < 1.0) or (sb < 0.05 and raw_mean_b[i] < 1.0):
+            comp_f = frozenset().union(*(comp_of_asm.get(m, frozenset((m,))) for m in gasms))
+            single_m = next(iter(gasms)) if len(gasms) == 1 else None
+
+            if gasms >= comp_f:
+                # Non-homologous extra reference (plasmid, prophage, virus, AMR panel, co-infecting
+                # pathogen): never penalize low whole-library share. Only mark structural_absence when
+                # one arm has near-zero counts for both gene g AND all other genes on that reference.
+                if raw_mean_a[i] < 0.5 and raw_mean_b[i] >= 1.5:
+                    sub_a = float(raw_g_a[i]) if (single_m is not None and single_m in raw_ac_a) else 0.0
+                    other_ac_a = max(0.0, sum(raw_ac_a.get(m, 0.0) for m in comp_f) - sub_a)
+                    other_grp_a = max(0.0, comp_sum_a.get(comp_f, 0.0) - float(raw_g_a[i]))
+                    if max(other_ac_a, other_grp_a) < max(5.0, 1.0 * len(a_s)):
                         is_struct_abs[i] = True
+                elif raw_mean_b[i] < 0.5 and raw_mean_a[i] >= 1.5:
+                    sub_b = float(raw_g_b[i]) if (single_m is not None and single_m in raw_ac_b) else 0.0
+                    other_ac_b = max(0.0, sum(raw_ac_b.get(m, 0.0) for m in comp_f) - sub_b)
+                    other_grp_b = max(0.0, comp_sum_b.get(comp_f, 0.0) - float(raw_g_b[i]))
+                    if max(other_ac_b, other_grp_b) < max(5.0, 1.0 * len(b_s)):
+                        is_struct_abs[i] = True
+            else:
+                # Strain-restricted gene inside a multi-strain homologous component: evaluate per-sample
+                # strain share within the homologous component and require positive strain presence in
+                # any near-zero arm before calling transcriptional repression/induction.
+                s_a = _per_sample_strain_share(
+                    ac_a_df, core_a_df, raw_ac_a, counts_a_np[:, i], float(raw_g_a[i]), gasms, comp_f, single_m
+                )
+                s_b = _per_sample_strain_share(
+                    ac_b_df, core_b_df, raw_ac_b, counts_b_np[:, i], float(raw_g_b[i]), gasms, comp_f, single_m
+                )
+                lacks_strain = (s_a is not None and s_a < 0.10) or (s_b is not None and s_b < 0.10)
+                if not lacks_strain and raw_mean_a[i] < 0.5 and raw_mean_b[i] >= 1.5:
+                    if not (s_a is not None and s_a >= 0.35 and (s_b is None or s_a >= 0.5 * s_b)):
+                        lacks_strain = True
+                if not lacks_strain and raw_mean_b[i] < 0.5 and raw_mean_a[i] >= 1.5:
+                    if not (s_b is not None and s_b >= 0.35 and (s_a is None or s_b >= 0.5 * s_a)):
+                        lacks_strain = True
+                if lacks_strain:
+                    is_struct_abs[i] = True
 
     is_absent = p_dna < 0.05
     in_res = cols.isin(res.index) if len(res) else np.zeros(n_cols, dtype=bool)
@@ -1384,6 +1604,7 @@ def fast_nb_mom_de(
     present_in_all_strains: dict[str, bool] | None = None,
     asm_counts: pd.DataFrame | None = None,
     group_asms: dict[str, set[str]] | None = None,
+    core_asm_counts: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Closed-form NB Method-of-Moments + batched BLAS Fisher-scoring DE for intermediate loop iterations.
 
@@ -1407,6 +1628,7 @@ def fast_nb_mom_de(
             present_in_all_strains=present_in_all_strains,
             asm_counts=asm_counts,
             group_asms=group_asms,
+            core_asm_counts=core_asm_counts,
         )
 
     sub_cols = counts.columns[keep_g]
@@ -1489,6 +1711,7 @@ def fast_nb_mom_de(
         present_in_all_strains=present_in_all_strains,
         asm_counts=asm_counts,
         group_asms=group_asms,
+        core_asm_counts=core_asm_counts,
     )
 
 
@@ -1508,6 +1731,7 @@ def de_with_uncertainty(
     present_in_all_strains: dict[str, bool] | None = None,
     asm_counts: pd.DataFrame | None = None,
     group_asms: dict[str, set[str]] | None = None,
+    core_asm_counts: pd.DataFrame | None = None,
 ) -> pd.DataFrame | tuple[pd.DataFrame, pd.Series, pd.Series]:
     """DE with placement-ambiguity variance propagated into lfc_se_total, 95% CIs and BH padj.
 
@@ -1522,6 +1746,7 @@ def de_with_uncertainty(
         present_in_all_strains=present_in_all_strains,
         asm_counts=asm_counts,
         group_asms=group_asms,
+        core_asm_counts=core_asm_counts,
     )
     return (df, disp, sf) if return_fit else df
 
@@ -1860,9 +2085,11 @@ def refit_genes_with_depth_offsets(
         zj = zc_col_idx.get(g)
         if ri is None or zj is None:
             continue
+        if status_arr[ri] in ("cooks_outlier", "structural_absence", "genetically_absent"):
+            continue
         y = zc_vals[:, zj]
         # Preserve unexpressed status when a 0-count candidate received zero reads in both global and zoom passes
-        if float(y[keep].sum()) < 1.0 and status_arr[ri] in ("unexpressed", "genetically_absent", "structural_absence"):
+        if float(y[keep].sum()) < 1.0 and status_arr[ri] == "unexpressed":
             continue
         alpha = float(disp.get(g, np.nan))
         if not np.isfinite(alpha):

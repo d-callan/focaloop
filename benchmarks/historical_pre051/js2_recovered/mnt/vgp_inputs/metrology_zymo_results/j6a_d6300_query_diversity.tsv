@@ -1,0 +1,6 @@
+metric	pseudo_f	r2	pvalue	holdout_r2	holdout_pvalue	n_samples
+bray_curtis	7.11202	0.78051	0.345	0.98109	0.34	4
+jaccard	2.8938	0.59132	0.345	0.91649	0.34	4
+aitchison	3.08679	0.60682	0.345	0.90337	0.34	4
+unweighted_unifrac	3.31388	0.62363	0.345	0.90012	0.34	4
+weighted_unifrac	55.7227	0.96535	0.345	0.99618	0.34	4

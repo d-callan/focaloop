@@ -36,7 +36,8 @@ def _ipv4_session():
 
     _conn.allowed_gai_family = lambda: socket.AF_INET  # type: ignore[assignment]
     sess = requests.Session()
-    sess.headers["User-Agent"] = "focaloop/0.5.0"
+    from focaloop import __version__
+    sess.headers["User-Agent"] = f"focaloop/{__version__}"
     return sess
 
 
@@ -58,12 +59,21 @@ def probe_logan_url(
             "status": 0,
             "url": "",
         }
+    from .runners_expression import _request_ssrf_safe
+
     url = logan_unitigs_url(clean) if kind == "unitigs" else logan_contigs_url(clean)
     sess = _ipv4_session()
     last_status = 0
     for attempt in range(max(1, retries)):
         try:
-            r = sess.head(url, timeout=timeout, allow_redirects=True)
+            r = _request_ssrf_safe(
+                sess,
+                "HEAD",
+                url,
+                disallow_loopback=False,
+                strict_allowlist=False,
+                timeout=timeout,
+            )
             last_status = int(r.status_code)
             if r.status_code == 200:
                 cl = int(r.headers.get("Content-Length") or 0)
@@ -86,6 +96,8 @@ def probe_logan_url(
                     "status": last_status,
                     "url": url,
                 }
+        except ValueError:
+            raise
         except Exception:
             pass
         if attempt + 1 < retries:
@@ -207,6 +219,8 @@ def fetch_ena_run_lengths(
         return parsed_rows
 
     def _fetch_single(acc: str) -> dict[str, dict[str, Any]]:
+        from .runners_expression import _request_ssrf_safe
+
         url = (
             "https://www.ebi.ac.uk/ena/portal/api/filereport?"
             f"accession={acc}&result=read_run"
@@ -216,9 +230,21 @@ def fetch_ena_run_lengths(
         n_tries = max(1, int(retries))
         for attempt in range(n_tries):
             try:
-                r = sess.get(url, timeout=timeout)
+                r = _request_ssrf_safe(
+                    sess,
+                    "GET",
+                    url,
+                    disallow_loopback=False,
+                    strict_allowlist=False,
+                    timeout=timeout,
+                )
                 r.raise_for_status()
                 return _parse_rows(r.text)
+            except ValueError as exc:
+                if "disallowed" in str(exc) or "redirects" in str(exc):
+                    raise
+                if attempt + 1 < n_tries:
+                    time.sleep(0.5 * (attempt + 1))
             except Exception:
                 if attempt + 1 < n_tries:
                     time.sleep(0.5 * (attempt + 1))

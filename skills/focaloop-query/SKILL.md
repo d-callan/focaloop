@@ -1,14 +1,14 @@
 ---
 name: focaloop-query
-description: Use when running zero-download follow-up queries against a saved `.focaloop.tar.zst` state archive via `focaloop query` or the Galaxy `focaloop_query` tool (`0.5.0+galaxy0`).
-version: 0.5.0
+description: Use when running zero-download follow-up queries against a saved `.focaloop.tar.zst` state archive via `focaloop query` or the Galaxy `focaloop_query` tool (`0.5.1+galaxy0`).
+version: 0.5.1
 ---
 
 # Zero-Download Warm-State Queries (`focaloop query`)
 
-A Focaloop `0.5.0` state bundle (`.focaloop.tar.zst` or state directory) stores sufficient per-sample count matrices, variant allele counts, microbiome profiles, or scaffold AGP graphs so `focaloop query` (`focaloop_query` in Galaxy, container `ghcr.io/nekrut/focaloop:0.5.0`) executes follow-up questions with `new_bytes: 0`.
+A Focaloop `0.5.1` state bundle (`.focaloop.tar.zst` or state directory) stores sufficient per-sample count matrices, variant allele counts, microbiome profiles, or scaffold AGP graphs so `focaloop query` (`focaloop_query` in Galaxy, container `ghcr.io/nekrut/focaloop:0.5.1`) executes follow-up questions with `new_bytes: 0`.
 
-## Supported `0.5.0` Query Modes
+## Supported `0.5.1` Query Modes
 
 - `contrast`: Pairwise or multi-factor differential contrast on saved `expressionloop` or `chromatinloop` state bundles.
 - `fst`: Sub-cohort Hudson `F_ST` and variant prevalence comparisons on saved `variationloop` state bundles.
@@ -19,7 +19,8 @@ A Focaloop `0.5.0` state bundle (`.focaloop.tar.zst` or state directory) stores 
 
 ```bash
 focaloop query --state-dir state.focaloop.tar.zst --contrast condition:treated:control --actor agent:<name> \
-  [--mode auto|contrast|fst|meta_assoc|curate|decon|gaps] \
+  [--mode auto|contrast|fst|meta_assoc|diversity|strain_sharing|curate|decon|gaps] \
+  [--subject-col subject_id] \
   --out-table query_table.tsv --out-verdict verdict.json \
   --out-report query_report.html --out-state-archive state_next.focaloop.tar.zst
 ```

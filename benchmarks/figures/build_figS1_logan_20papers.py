@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build Supplementary Figure S1 for the unified Focaloops manuscript:
-Panel A: 4-study live 31-mer Logan zoom F1 recovery vs. pure Logan unitigs and full raw-stream ExpressionLoop.
+Panel A: 4-study live 31-mer Logan zoom F1 trajectory across 15%, 35%, and 100% zoom checkpoints vs. pure Logan and full raw ExpressionLoop.
 Panel B: Cross-loop Logan unitig and haploid WSAF pathogen surveillance accuracy (180 Pf8 + 890/70 Pv4).
 All numbers are read dynamically from verified JSON/Parquet archives using portable relative paths.
 """
@@ -37,13 +37,12 @@ OI = {
 }
 
 BASE_DIR = Path(__file__).resolve().parent
-ART_DIR = BASE_DIR / "artifacts"
-LZ_ROOT = ART_DIR / "live_logan_zoom"
-ALL20_JSON = ART_DIR / "mac_recovered" / "all20_forensics.json"
-PV4_JSON = ART_DIR / "eval_pv4_truth_report.json"
-PV4_890_JSON = ART_DIR / "eval_pv4_890_haploid_report.json"
-PF180_PQ = ART_DIR / "pilot_180_adapt_k15host_eval.parquet"
-PF180_SUM = ART_DIR / "pilot_180_adapt_k15host_summary.json"
+HIST_DIR = BASE_DIR.parent / "historical_pre051"
+LZ_ROOT = HIST_DIR / "live_logan_zoom"
+PV4_JSON = HIST_DIR / "eval_pv4_truth_report.json"
+PV4_890_JSON = HIST_DIR / "eval_pv4_890_haploid_report.json"
+PF180_PQ = HIST_DIR / "pilot_180_adapt_k15host_eval.parquet"
+PF180_SUM = HIST_DIR / "pilot_180_adapt_k15host_summary.json"
 
 
 def despine(ax) -> None:
@@ -71,58 +70,80 @@ def audit_figure_text(fig: plt.Figure) -> None:
 
 
 def main() -> None:
-    fig, (axA, axB) = plt.subplots(1, 2, figsize=(10.5, 4.55))
-    fig.subplots_adjust(left=0.22, right=0.97, top=0.76, bottom=0.16, wspace=0.52)
+    fig, (axA, axB) = plt.subplots(1, 2, figsize=(11.2, 5.15))
+    fig.subplots_adjust(left=0.22, right=0.97, top=0.74, bottom=0.14, wspace=0.50)
 
-    all20 = json.loads(ALL20_JSON.read_text()) if ALL20_JSON.exists() else {}
-    all20_by_id = {r["study_id"]: r for r in all20.get("studies", [])} if isinstance(all20.get("studies"), list) else {}
-
-    # Panel A: 4-study Live 31-mer Zoom F1 trajectory (Pure Logan -> Live Zoom -> Raw ExpressionLoop)
+    # Panel A: 4-study Live 31-mer Zoom F1 across Pure Logan, 15%, 35%, 100% Zoom, and Full Raw-Stream
     study_meta = [
-        ("mouse_plx5622_islets", "Mouse pancreatic\nislets"),
-        ("dual_rcnmv_arabidopsis_timecourse", "Arabidopsis + virus\ndual"),
-        ("human_klf7_pluripotency", "Human KLF7\npluripotency"),
-        ("human_vilmir_crispri_ifn", "Human interferon\nCRISPRi"),
+        ("mouse_plx5622_islets", "Mouse pancreatic islets"),
+        ("dual_rcnmv_arabidopsis_timecourse", "Arabidopsis + virus dual"),
+        ("human_klf7_pluripotency", "Human KLF7 pluripotency"),
+        ("human_vilmir_crispri_ifn", "Human interferon CRISPRi"),
     ]
     ya = np.arange(len(study_meta))[::-1]
-    h = 0.23
-    pure_vals, zoom_vals, raw_vals, y_labels = [], [], [], []
+    h = 0.145
+    pure_vals, z15_vals, z35_vals, z100_vals, raw_vals = [], [], [], [], []
+    y_labels, pure_wxs, z100_wxs = [], [], []
+
     for sid, base_lbl in study_meta:
-        s = json.loads((LZ_ROOT / sid / "live_zoom_summary.json").read_text())
+        s = json.loads((LZ_ROOT / sid / "live_zoom_summary.json").read_text(encoding="utf-8"))
         pv = float(s["baseline_logan_pure"]["vs_batch_align"]["all"]["f1"])
+        z15 = float(s["checkpoints"]["live_zoom_15"]["eval"]["vs_batch_align"]["all"]["f1"])
+        z35 = float(s["checkpoints"]["live_zoom_35"]["eval"]["vs_batch_align"]["all"]["f1"])
         zv = float(s["checkpoints"]["live_zoom_100"]["eval"]["vs_batch_align"]["all"]["f1"])
         rv = float(s["baseline_focaloop_raw"]["vs_batch_align"]["all"]["f1"])
         pure_vals.append(pv)
-        zoom_vals.append(zv)
+        z15_vals.append(z15)
+        z35_vals.append(z35)
+        z100_vals.append(zv)
         raw_vals.append(rv)
-        wire_cut = float(s["raw_fastq_gb"]) / max(float(s["logan_wire_gb"]), 1e-9)
-        y_labels.append(f"{base_lbl} ({wire_cut:.1f}x pure-Logan wire)")
+        wire_cut = float(s["raw_fastq_gb"]) / float(s["logan_wire_gb"])
+        pure_wxs.append(wire_cut)
+        z100_wx = float(s["checkpoints"]["live_zoom_100"]["wire_reduction_x"])
+        z100_wxs.append(z100_wx)
+        y_labels.append(f"{base_lbl}\n({wire_cut:.1f}x pure, {z100_wx:.2f}x@100%)")
 
-    axA.barh(ya + h, pure_vals, height=h * 0.92, color=OI["orange"], alpha=0.85, label="Pure Logan Unitigs", zorder=3)
-    bars_z = axA.barh(ya, zoom_vals, height=h * 0.92, color=OI["green"], alpha=0.94, label="Logan + Live C 31-mer Zoom", zorder=3)
-    axA.barh(ya - h, raw_vals, height=h * 0.92, color=OI["blue"], alpha=0.82, label="Full Raw-Stream ExpressionLoop", zorder=3)
+    axA.barh(ya + 2 * h, pure_vals, height=h * 0.90, color=OI["orange"], alpha=0.88,
+             label=f"Pure Logan ({min(pure_wxs):.1f}-{max(pure_wxs):.1f}x less wire)", zorder=3)
+    axA.barh(ya + h, z15_vals, height=h * 0.90, color=OI["vermilion"], alpha=0.72,
+             label="15% Live Zoom checkpoint", zorder=3)
+    axA.barh(ya, z35_vals, height=h * 0.90, color=OI["sky"], alpha=0.82,
+             label="35% Live Zoom checkpoint", zorder=3)
+    bars_z100 = axA.barh(ya - h, z100_vals, height=h * 0.90, color=OI["green"], alpha=0.94,
+                         label=f"100% Live Zoom ({min(z100_wxs):.2f}-{max(z100_wxs):.2f}x wire)", zorder=3)
+    axA.barh(ya - 2 * h, raw_vals, height=h * 0.90, color=OI["blue"], alpha=0.84,
+             label="Full Raw-Stream ExpressionLoop", zorder=3)
 
-    for b, pv, zv in zip(bars_z, pure_vals, zoom_vals):
-        axA.text(zv + 0.015, b.get_y() + b.get_height() / 2, f"{pv:.2f} to {zv:.2f}",
-                 va="center", ha="left", fontsize=7.3, fontweight="bold", color=OI["green"])
+    for yi, b100, pv, z15, z35, zv, rv in zip(ya, bars_z100, pure_vals, z15_vals, z35_vals, z100_vals, raw_vals):
+        max_x = max(pv, z15, z35, zv, rv)
+        axA.text(
+            max_x + 0.014,
+            yi,
+            f"15%:{z15:.2f}  35%:{z35:.2f}\n100%:{zv:.2f}  raw:{rv:.3f}",
+            va="center",
+            ha="left",
+            fontsize=6.1,
+            fontweight="bold",
+            color=OI["black"],
+        )
 
-    axA.set_xlim(0.0, 1.15)
+    axA.set_xlim(0.0, 1.32)
     axA.set_xticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
     axA.set_yticks(ya)
-    axA.set_yticklabels(y_labels, fontsize=7.8)
+    axA.set_yticklabels(y_labels, fontsize=7.0)
     axA.set_xlabel("Overall DEG F1 vs. 100% Genome Alignment", fontsize=8.3)
-    axA.set_title("Live C 31-mer Zoom Rescues Logan Unitig F1", fontsize=9.6, fontweight="bold", pad=32)
+    axA.set_title("Recovers Full-Depth F1 at 100% Zoom (vs Checkpoints)", fontsize=9.1, fontweight="bold", pad=48)
     axA.grid(axis="x", linestyle=":", alpha=0.35, zorder=0)
     despine(axA)
-    axA.legend(loc="upper center", bbox_to_anchor=(0.48, 1.15), ncol=2, frameon=True,
-               facecolor="white", edgecolor="#CBD5E1", fontsize=7.1)
-    axA.text(-0.28, 1.23, "A", transform=axA.transAxes, fontsize=12.5, fontweight="bold", va="top")
+    axA.legend(loc="upper center", bbox_to_anchor=(0.48, 1.22), ncol=2, frameon=True,
+               facecolor="white", edgecolor="#CBD5E1", fontsize=6.2)
+    axA.text(-0.28, 1.25, "A", transform=axA.transAxes, fontsize=12.5, fontweight="bold", va="top")
 
     # Panel B: Unified Pathogen Logan & Haploid WSAF Concordance (180 P. falciparum + 890/70 P. vivax Pv4)
-    pv4 = json.loads(PV4_JSON.read_text())
-    pv4_890 = json.loads(PV4_890_JSON.read_text())
+    pv4 = json.loads(PV4_JSON.read_text(encoding="utf-8"))
+    pv4_890 = json.loads(PV4_890_JSON.read_text(encoding="utf-8"))
     pf180 = pd.read_parquet(PF180_PQ)
-    pf180_sum = json.loads(PF180_SUM.read_text())
+    pf180_sum = json.loads(PF180_SUM.read_text(encoding="utf-8"))
 
     n_pf = int(pf180_sum["n_isolates"])
     drm_ok = int(pf180_sum["drm_major_ok"])
@@ -139,10 +160,10 @@ def main() -> None:
     wall_med = float(pf180_sum["wall_s_median"])
 
     fst_r = float(pv4_890["population_genetics"]["pairwise_fst_wsaf_pearson_r"])
-    fst_mae = float(pv4_890["population_genetics"].get("pairwise_fst_wsaf_mae", 0.004))
+    fst_mae = float(pv4_890["population_genetics"]["pairwise_fst_wsaf_mae"])
     pv_compat = float(pv4_890["drm_markers"]["overall"]["compat_pct"])
     pv_exact = float(pv4_890["drm_markers"]["overall"]["exact_pct"])
-    pv_tot_calls = int(pv4_890["drm_markers"]["overall"].get("n_compared", 6210))
+    pv_tot_calls = int(pv4_890["drm_markers"]["overall"]["n_eval"])
     pv_f1_25 = float(pv4_890["core_snv_accuracy"]["wsaf_sweep"]["wsaf>=0.25"]["f1_clonal_med"])
     pv_f1_70 = float(pv4_890["core_snv_accuracy"]["wsaf_sweep"]["wsaf>=0.70"]["f1_clonal_med"])
     pv70_f1 = float(pv4["direct_pvp01"]["qhom_1_1_f1_clonal_median"])
@@ -177,7 +198,7 @@ def main() -> None:
     axB.set_title("Logan Unitig & Haploid WSAF Pathogen Validation", fontsize=9.6, fontweight="bold", pad=32)
     axB.grid(axis="x", linestyle=":", alpha=0.35, zorder=0)
     despine(axB)
-    axB.text(-0.32, 1.23, "B", transform=axA.transAxes if False else axB.transAxes, fontsize=12.5, fontweight="bold", va="top")
+    axB.text(-0.32, 1.25, "B", transform=axB.transAxes, fontsize=12.5, fontweight="bold", va="top")
 
     audit_figure_text(fig)
     out_pdf = BASE_DIR / "figS1_logan_20papers.pdf"

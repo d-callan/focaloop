@@ -242,7 +242,9 @@ def _resolve_size_factors_and_lib_sizes(
         lib_sizes = np.maximum(sf * max(anchor, 1.0), 1.0)
         return sf, lib_sizes, "spikein"
 
-    if norm in ("auto", "spmr", "cpm", "library", "total"):
+    # Note: normalization='raw' leaves BigWig signal tracks unscaled in chrom_core while PyDESeq2
+    # always estimates proper library or median-of-ratios size factors to prevent depth-confounded DARs.
+    if norm in ("auto", "spmr", "cpm", "library", "total", "raw", "none", "unscaled"):
         if partition == "holdout":
             cand_cols: tuple[str, ...] = ("holdout_fragments", "dedup_fragments")
         elif partition == "full":
@@ -686,13 +688,14 @@ def evaluate_biological_holdout_peak(
     contrast: str,
     design: str,
     normalization: str,
-    disc_de_df: pd.DataFrame,
+    disc_de_df: pd.DataFrame | None = None,
 ) -> tuple[float, float]:
-    """Evaluate out-of-sample biological holdout replicates on `target_peak` without touching discovery counts."""
+    """Evaluate out-of-sample biological holdout replicates on `target_peak` using independent holdout variance only."""
+    _ = disc_de_df  # Never borrow discovery dispersion or degrees of freedom for holdout confirmation
     fac, grp_a, grp_b = parse_chrom_contrast(contrast)
     hold_sids = [s for s in hold_meta_df["sample_id"].astype(str) if s in counts_df.columns]
     if not hold_sids:
-        return 0.0, 1.0
+        return 0.0, math.nan
     sub_h = hold_meta_df.drop_duplicates(subset=["sample_id"], keep="first").set_index("sample_id").loc[hold_sids].copy()
     sub_h[fac] = sub_h[fac].astype(str)
     mask_a = (sub_h[fac] == grp_a).to_numpy()
@@ -700,7 +703,7 @@ def evaluate_biological_holdout_peak(
     n_ha = int(mask_a.sum())
     n_hb = int(mask_b.sum())
     if n_ha == 0 or n_hb == 0:
-        return 0.0, 1.0
+        return 0.0, math.nan
 
     if n_ha >= 2 and n_hb >= 2:
         h_de = fit_differential_peaks(
@@ -715,55 +718,29 @@ def evaluate_biological_holdout_peak(
         )
         h_row = h_de[h_de["peak_id"].astype(str) == str(target_peak)]
         if h_row.empty:
-            return 0.0, 1.0
+            return 0.0, math.nan
         hv_lfc = h_row["log2FoldChange"].iloc[0]
         hv_p = h_row["pvalue"].iloc[0]
         return (
             float(hv_lfc) if pd.notna(hv_lfc) else 0.0,
-            float(hv_p) if pd.notna(hv_p) else 1.0,
+            float(hv_p) if pd.notna(hv_p) else math.nan,
         )
 
-    # 1v1 (or 1vN) independent biological holdout samples (e.g. 4v4 -> 3v3 discovery + 1v1 biological holdout):
-    # Use out-of-sample size factors from held-out samples and biological dispersion strictly from discovery cohort.
+    # Fewer than 2 biological holdout replicates in an arm cannot estimate independent variance
     raw_h = counts_df[hold_sids].to_numpy(dtype=np.float64)
     custom_sf_h, lib_h, _ = _resolve_size_factors_and_lib_sizes(raw_h, sub_h, normalization, "full")
-    if custom_sf_h is not None:
-        eff_sf_h = custom_sf_h
-    else:
-        # Geometric-mean median-of-ratios across held-out samples (fallback to library sums)
-        pos_all = np.all(raw_h > 0.0, axis=1)
-        if int(pos_all.sum()) >= 10:
-            log_gm = np.mean(np.log(raw_h[pos_all, :]), axis=1, keepdims=True)
-            ratios = np.exp(np.median(np.log(raw_h[pos_all, :]) - log_gm, axis=0))
-            eff_sf_h = ratios / math.exp(float(np.mean(np.log(ratios))))
-        else:
-            eff_sf_h = lib_h / math.exp(float(np.mean(np.log(lib_h))))
-
+    eff_sf_h = custom_sf_h if custom_sf_h is not None else (lib_h / math.exp(float(np.mean(np.log(lib_h)))))
     pk_mask = counts_df["peak_id"].astype(str) == str(target_peak)
     if not bool(pk_mask.any()):
-        return 0.0, 1.0
+        return 0.0, math.nan
     pk_idx = int(np.nonzero(pk_mask.to_numpy())[0][0])
     row_cnts = raw_h[pk_idx, :]
     ca_h = float(row_cnts[mask_a].sum())
     cb_h = float(row_cnts[mask_b].sum())
     sfa_h = max(1e-9, float(eff_sf_h[mask_a].sum()))
     sfb_h = max(1e-9, float(eff_sf_h[mask_b].sum()))
-    mu_a_h = (ca_h + 0.5) / sfa_h
-    mu_b_h = (cb_h + 0.5) / sfb_h
-    hold_lfc = math.log2(mu_a_h / mu_b_h)
-
-    disp_map = disc_de_df.attrs.get("peak_dispersions") or {}
-    med_disp = float(disc_de_df.attrs.get("median_dispersion") or 0.15)
-    pk_disp = float(disp_map.get(str(target_peak), med_disp))
-    # Bound peak dispersion floor by half the cohort median dispersion so 3v3 sampling luck never under-estimates noise
-    eff_disp = max(pk_disp, 0.5 * med_disp, 0.02)
-    df_disc = max(2.0, float(disc_de_df.attrs.get("moderated_df") or 4.0))
-
-    var_ln = (1.0 / (ca_h + 0.5)) + (1.0 / (cb_h + 0.5)) + eff_disp * (1.0 / max(1, n_ha) + 1.0 / max(1, n_hb))
-    se_lfc = math.sqrt(max(var_ln, 1e-12)) / math.log(2.0)
-    t_stat = hold_lfc / max(se_lfc, 1e-9)
-    hold_p = float(2.0 * sp_stats.t.sf(abs(t_stat), df=df_disc))
-    return hold_lfc, hold_p
+    hold_lfc = math.log2(((ca_h + 0.5) / sfa_h) / ((cb_h + 0.5) / sfb_h))
+    return hold_lfc, math.nan
 
 
 def run_chromatinloop_warm_query(
@@ -817,7 +794,7 @@ def run_chromatinloop_warm_query(
         eff_design = (design_override or "").strip() or str(meta.get("design") or f"~{fac}")
         norm_mode = str(meta.get("normalization") or (meta.get("summary") or {}).get("normalization") or "auto")
 
-        # Determine whether contrast groups have independent biological sample holdout (>=4 biological replicates/arm)
+        # Determine whether contrast groups have independent biological sample holdout (>=2 holdout & >=2 discovery per arm)
         s_in_a = [s for s in sample_df.loc[sample_df[fac].astype(str) == grp_a, "sample_id"].astype(str) if s in counts_df.columns]
         s_in_b = [s for s in sample_df.loc[sample_df[fac].astype(str) == grp_b, "sample_id"].astype(str) if s in counts_df.columns]
 
@@ -830,15 +807,17 @@ def run_chromatinloop_warm_query(
             if (
                 int((cand_disc[fac].astype(str) == grp_a).sum()) >= 2
                 and int((cand_disc[fac].astype(str) == grp_b).sum()) >= 2
-                and int((cand_hold[fac].astype(str) == grp_a).sum()) >= 1
-                and int((cand_hold[fac].astype(str) == grp_b).sum()) >= 1
+                and int((cand_hold[fac].astype(str) == grp_a).sum()) >= 2
+                and int((cand_hold[fac].astype(str) == grp_b).sum()) >= 2
             ):
                 use_bio_holdout = True
                 disc_sample_df = cand_disc
                 hold_sample_df = cand_hold
 
-        if not use_bio_holdout and len(s_in_a) >= 4 and len(s_in_b) >= 4:
-            disc_by_g, hold_by_g, h_kind = partition_biological_holdout({grp_a: s_in_a, grp_b: s_in_b})
+        if not use_bio_holdout and bool(meta.get("enable_bio_holdout")) and len(s_in_a) >= 6 and len(s_in_b) >= 6:
+            disc_by_g, hold_by_g, h_kind = partition_biological_holdout(
+                {grp_a: s_in_a, grp_b: s_in_b}, min_per_arm=6, holdout_fraction=0.34
+            )
             if h_kind == "biological_sample":
                 hold_set = set(hold_by_g.get(grp_a, [])) | set(hold_by_g.get(grp_b, []))
                 disc_sample_df = sample_df[~sample_df["sample_id"].astype(str).isin(hold_set)].copy()

@@ -1,0 +1,765 @@
+{
+  "vcf_verification": {
+    "vcf_path": "query_890_eval_contigs.vcf.gz",
+    "vcf_size_bytes": 960164594,
+    "n_records_total": 2354757,
+    "n_vcf_samples": 890,
+    "n_matched_manifest_samples": 890,
+    "all_890_present": true,
+    "has_format_wsaf": true,
+    "sampled_haploid_gt_calls": 15001,
+    "sampled_diploid_gt_calls": 0,
+    "wsaf_min": 0.25,
+    "wsaf_median": 1.0,
+    "wsaf_max": 1.0
+  },
+  "liftover": {
+    "chroms": [
+      "PvP01_03_v1"
+    ],
+    "core_bp_evaluated": 784843,
+    "lifted_1to1_core_bp": 769962,
+    "lifted_core_frac": 0.981,
+    "ref_diff_sites_in_lifted_core": 1301
+  },
+  "core_snv_accuracy": {
+    "n_samples": 890,
+    "snv_precision_median": 0.7914,
+    "snv_precision_iqr": [
+      0.7697,
+      0.8054
+    ],
+    "snv_precision_excl_unfilt_truth_median": 0.7984,
+    "snv_recall_all_median": 0.9055,
+    "snv_recall_all_iqr": [
+      0.8804,
+      0.9219
+    ],
+    "snv_f1_all_median": 0.8408,
+    "snv_f1_excl_unfilt_truth_median": 0.8448,
+    "snv_recall_clonal_hom_median": 0.9362,
+    "snv_recall_het_median": 0.5061,
+    "monoclonal_n": 588,
+    "monoclonal_snv_prec_median": 0.7885,
+    "monoclonal_snv_rec_median": 0.9138,
+    "monoclonal_snv_f1_median": 0.845,
+    "polyclonal_n": 262,
+    "polyclonal_snv_f1_median": 0.8181,
+    "polyclonal_snv_hom_rec_median": 0.9551,
+    "wsaf_sweep": {
+      "wsaf>=0.25": {
+        "prec_med": 0.7914,
+        "rec_all_med": 0.9055,
+        "f1_all_med": 0.8408,
+        "rec_hom_med": 0.9362,
+        "f1_clonal_med": 0.8555
+      },
+      "wsaf>=0.35": {
+        "prec_med": 0.8032,
+        "rec_all_med": 0.9044,
+        "f1_all_med": 0.8452,
+        "rec_hom_med": 0.9359,
+        "f1_clonal_med": 0.8622
+      },
+      "wsaf>=0.50": {
+        "prec_med": 0.8131,
+        "rec_all_med": 0.9026,
+        "f1_all_med": 0.8497,
+        "rec_hom_med": 0.9351,
+        "f1_clonal_med": 0.8682
+      },
+      "wsaf>=0.70": {
+        "prec_med": 0.818,
+        "rec_all_med": 0.9004,
+        "f1_all_med": 0.8547,
+        "rec_hom_med": 0.9346,
+        "f1_clonal_med": 0.8709
+      }
+    }
+  },
+  "population_genetics": {
+    "cohort_af_n_snps": 36175,
+    "cohort_af_wsaf_pearson_r": 0.88629,
+    "cohort_af_wsaf_mae": 0.00861,
+    "cohort_af_gt_pearson_r": 0.88784,
+    "cohort_af_gt_mae": 0.0099,
+    "common_af_n_snps": 3118,
+    "common_af_wsaf_pearson_r": 0.78376,
+    "common_af_wsaf_mae": 0.06248,
+    "pairwise_fst_wsaf_pearson_r": 0.99892,
+    "pairwise_fst_wsaf_mae": 0.0041,
+    "pairwise_fst_gt_pearson_r": 0.99887,
+    "pairwise_fst_gt_mae": 0.00531,
+    "fst_pairs": [
+      {
+        "pair": "AF-ESEA",
+        "truth_fst": 0.2438,
+        "pred_wsaf_fst": 0.2475,
+        "pred_gt_fst": 0.2498,
+        "diff_wsaf": 0.0037
+      },
+      {
+        "pair": "AF-LAM",
+        "truth_fst": 0.2083,
+        "pred_wsaf_fst": 0.2026,
+        "pred_gt_fst": 0.2085,
+        "diff_wsaf": -0.0057
+      },
+      {
+        "pair": "AF-MSEA",
+        "truth_fst": 0.3755,
+        "pred_wsaf_fst": 0.3707,
+        "pred_gt_fst": 0.3761,
+        "diff_wsaf": -0.0048
+      },
+      {
+        "pair": "AF-OCE",
+        "truth_fst": 0.2936,
+        "pred_wsaf_fst": 0.2982,
+        "pred_gt_fst": 0.2999,
+        "diff_wsaf": 0.0045
+      },
+      {
+        "pair": "AF-WAS",
+        "truth_fst": 0.1309,
+        "pred_wsaf_fst": 0.1308,
+        "pred_gt_fst": 0.1377,
+        "diff_wsaf": -0.0001
+      },
+      {
+        "pair": "AF-WSEA",
+        "truth_fst": 0.1998,
+        "pred_wsaf_fst": 0.2029,
+        "pred_gt_fst": 0.206,
+        "diff_wsaf": 0.0031
+      },
+      {
+        "pair": "AF-unassigned",
+        "truth_fst": 0.1471,
+        "pred_wsaf_fst": 0.1488,
+        "pred_gt_fst": 0.1539,
+        "diff_wsaf": 0.0017
+      },
+      {
+        "pair": "ESEA-LAM",
+        "truth_fst": 0.2368,
+        "pred_wsaf_fst": 0.2392,
+        "pred_gt_fst": 0.2375,
+        "diff_wsaf": 0.0025
+      },
+      {
+        "pair": "ESEA-MSEA",
+        "truth_fst": 0.2327,
+        "pred_wsaf_fst": 0.2308,
+        "pred_gt_fst": 0.2335,
+        "diff_wsaf": -0.0019
+      },
+      {
+        "pair": "ESEA-OCE",
+        "truth_fst": 0.1811,
+        "pred_wsaf_fst": 0.1877,
+        "pred_gt_fst": 0.1919,
+        "diff_wsaf": 0.0066
+      },
+      {
+        "pair": "ESEA-WAS",
+        "truth_fst": 0.2029,
+        "pred_wsaf_fst": 0.2127,
+        "pred_gt_fst": 0.215,
+        "diff_wsaf": 0.0098
+      },
+      {
+        "pair": "ESEA-WSEA",
+        "truth_fst": 0.0216,
+        "pred_wsaf_fst": 0.0216,
+        "pred_gt_fst": 0.0242,
+        "diff_wsaf": -0.0
+      },
+      {
+        "pair": "ESEA-unassigned",
+        "truth_fst": 0.0395,
+        "pred_wsaf_fst": 0.0412,
+        "pred_gt_fst": 0.0454,
+        "diff_wsaf": 0.0016
+      },
+      {
+        "pair": "LAM-MSEA",
+        "truth_fst": 0.3773,
+        "pred_wsaf_fst": 0.3736,
+        "pred_gt_fst": 0.3748,
+        "diff_wsaf": -0.0036
+      },
+      {
+        "pair": "LAM-OCE",
+        "truth_fst": 0.2881,
+        "pred_wsaf_fst": 0.2931,
+        "pred_gt_fst": 0.2893,
+        "diff_wsaf": 0.005
+      },
+      {
+        "pair": "LAM-WAS",
+        "truth_fst": 0.1713,
+        "pred_wsaf_fst": 0.1746,
+        "pred_gt_fst": 0.1799,
+        "diff_wsaf": 0.0033
+      },
+      {
+        "pair": "LAM-WSEA",
+        "truth_fst": 0.1988,
+        "pred_wsaf_fst": 0.2018,
+        "pred_gt_fst": 0.2006,
+        "diff_wsaf": 0.0029
+      },
+      {
+        "pair": "LAM-unassigned",
+        "truth_fst": 0.1541,
+        "pred_wsaf_fst": 0.1561,
+        "pred_gt_fst": 0.1556,
+        "diff_wsaf": 0.002
+      },
+      {
+        "pair": "MSEA-OCE",
+        "truth_fst": 0.2594,
+        "pred_wsaf_fst": 0.2605,
+        "pred_gt_fst": 0.2597,
+        "diff_wsaf": 0.001
+      },
+      {
+        "pair": "MSEA-WAS",
+        "truth_fst": 0.3506,
+        "pred_wsaf_fst": 0.3479,
+        "pred_gt_fst": 0.3524,
+        "diff_wsaf": -0.0026
+      },
+      {
+        "pair": "MSEA-WSEA",
+        "truth_fst": 0.226,
+        "pred_wsaf_fst": 0.2271,
+        "pred_gt_fst": 0.2296,
+        "diff_wsaf": 0.0011
+      },
+      {
+        "pair": "MSEA-unassigned",
+        "truth_fst": 0.2291,
+        "pred_wsaf_fst": 0.2277,
+        "pred_gt_fst": 0.2282,
+        "diff_wsaf": -0.0014
+      },
+      {
+        "pair": "OCE-WAS",
+        "truth_fst": 0.2704,
+        "pred_wsaf_fst": 0.2797,
+        "pred_gt_fst": 0.2817,
+        "diff_wsaf": 0.0092
+      },
+      {
+        "pair": "OCE-WSEA",
+        "truth_fst": 0.1711,
+        "pred_wsaf_fst": 0.1793,
+        "pred_gt_fst": 0.1817,
+        "diff_wsaf": 0.0083
+      },
+      {
+        "pair": "OCE-unassigned",
+        "truth_fst": 0.1666,
+        "pred_wsaf_fst": 0.1727,
+        "pred_gt_fst": 0.1731,
+        "diff_wsaf": 0.0061
+      },
+      {
+        "pair": "WAS-WSEA",
+        "truth_fst": 0.1526,
+        "pred_wsaf_fst": 0.1628,
+        "pred_gt_fst": 0.1653,
+        "diff_wsaf": 0.0101
+      },
+      {
+        "pair": "WAS-unassigned",
+        "truth_fst": 0.1019,
+        "pred_wsaf_fst": 0.1119,
+        "pred_gt_fst": 0.1172,
+        "diff_wsaf": 0.01
+      },
+      {
+        "pair": "WSEA-unassigned",
+        "truth_fst": 0.0191,
+        "pred_wsaf_fst": 0.0207,
+        "pred_gt_fst": 0.0234,
+        "diff_wsaf": 0.0016
+      }
+    ],
+    "by_population": {
+      "AF": {
+        "n": 136,
+        "snv_prec_med": 0.7991,
+        "snv_rec_med": 0.8996,
+        "snv_f1_med": 0.845,
+        "snv_hom_rec_med": 0.9249,
+        "af_wsaf_r": 0.8627
+      },
+      "ESEA": {
+        "n": 277,
+        "snv_prec_med": 0.7997,
+        "snv_rec_med": 0.8993,
+        "snv_f1_med": 0.8442,
+        "snv_hom_rec_med": 0.9394,
+        "af_wsaf_r": 0.8853
+      },
+      "LAM": {
+        "n": 159,
+        "snv_prec_med": 0.7796,
+        "snv_rec_med": 0.9182,
+        "snv_f1_med": 0.8391,
+        "snv_hom_rec_med": 0.9376,
+        "af_wsaf_r": 0.868
+      },
+      "MSEA": {
+        "n": 74,
+        "snv_prec_med": 0.7578,
+        "snv_rec_med": 0.9145,
+        "snv_f1_med": 0.829,
+        "snv_hom_rec_med": 0.9374,
+        "af_wsaf_r": 0.8298
+      },
+      "OCE": {
+        "n": 31,
+        "snv_prec_med": 0.735,
+        "snv_rec_med": 0.8731,
+        "snv_f1_med": 0.791,
+        "snv_hom_rec_med": 0.9243,
+        "af_wsaf_r": 0.8207
+      },
+      "WAS": {
+        "n": 46,
+        "snv_prec_med": 0.7912,
+        "snv_rec_med": 0.9113,
+        "snv_f1_med": 0.8465,
+        "snv_hom_rec_med": 0.9382,
+        "af_wsaf_r": 0.8696
+      },
+      "WSEA": {
+        "n": 127,
+        "snv_prec_med": 0.7991,
+        "snv_rec_med": 0.9053,
+        "snv_f1_med": 0.8466,
+        "snv_hom_rec_med": 0.94,
+        "af_wsaf_r": 0.8759
+      },
+      "unassigned": {
+        "n": 40,
+        "snv_prec_med": 0.7828,
+        "snv_rec_med": 0.9076,
+        "snv_f1_med": 0.8449,
+        "snv_hom_rec_med": 0.9307,
+        "af_wsaf_r": 0.8658
+      }
+    }
+  },
+  "drm_markers": {
+    "ref_check": {
+      "dhfr_57[F]": {
+        "ref_aa": "F",
+        "positions": [
+          1077530,
+          1077531,
+          1077532
+        ],
+        "lifted_all_3": true
+      },
+      "dhfr_58[R]": {
+        "ref_aa": "R",
+        "positions": [
+          1077533,
+          1077534,
+          1077535
+        ],
+        "lifted_all_3": true
+      },
+      "dhfr_61[T]": {
+        "ref_aa": "T",
+        "positions": [
+          1077542,
+          1077543,
+          1077544
+        ],
+        "lifted_all_3": true
+      },
+      "dhfr_111[V]": {
+        "ref_aa": "V",
+        "positions": [
+          1077692,
+          1077693,
+          1077694
+        ],
+        "lifted_all_3": true
+      },
+      "dhfr_117[N]": {
+        "ref_aa": "N",
+        "positions": [
+          1077710,
+          1077711,
+          1077712
+        ],
+        "lifted_all_3": true
+      },
+      "dhfr_173[I]": {
+        "ref_aa": "I",
+        "positions": [
+          1077878,
+          1077879,
+          1077880
+        ],
+        "lifted_all_3": true
+      },
+      "dhps_383[G]": {
+        "ref_aa": "G",
+        "positions": [
+          1270912,
+          1270911,
+          1270910
+        ],
+        "lifted_all_3": true
+      }
+    },
+    "per_marker": {
+      "dhfr_57[F]": {
+        "n_eval": 888,
+        "exact": 858,
+        "compat": 877,
+        "primary_compat": 876,
+        "exact_pct": 96.62,
+        "compat_pct": 98.76,
+        "primary_compat_pct": 98.65,
+        "mismatches": [
+          [
+            "SGH_1_357",
+            "F",
+            "C",
+            "discordant"
+          ],
+          [
+            "QS0023-C",
+            "F",
+            "L",
+            "discordant"
+          ],
+          [
+            "PH1113-C",
+            "F,I",
+            "F",
+            "het_partial"
+          ],
+          [
+            "PV0074-C",
+            "F",
+            "L",
+            "discordant"
+          ],
+          [
+            "Brazil01",
+            "F",
+            "F,L",
+            "het_partial"
+          ],
+          [
+            "Brazil_I",
+            "F",
+            "L",
+            "discordant"
+          ],
+          [
+            "PQ0003-C",
+            "F",
+            "L",
+            "discordant"
+          ],
+          [
+            "Colombia_30101099038",
+            "F",
+            "L",
+            "discordant"
+          ]
+        ]
+      },
+      "dhfr_58[R]": {
+        "n_eval": 882,
+        "exact": 871,
+        "compat": 881,
+        "primary_compat": 880,
+        "exact_pct": 98.75,
+        "compat_pct": 99.89,
+        "primary_compat_pct": 99.77,
+        "mismatches": [
+          [
+            "BBH_1_153",
+            "R,S",
+            "R",
+            "het_partial"
+          ],
+          [
+            "BBH_1_162",
+            "R,R",
+            "R,S",
+            "het_partial"
+          ],
+          [
+            "MICH_2_71",
+            "R",
+            "R,S",
+            "het_partial"
+          ],
+          [
+            "QS0012-C",
+            "R,R",
+            "R,S",
+            "het_partial"
+          ],
+          [
+            "QS0031-C",
+            "R,R",
+            "R,S",
+            "het_partial"
+          ],
+          [
+            "PW0032-C",
+            "S,R",
+            "R",
+            "het_partial"
+          ],
+          [
+            "Peru3280",
+            "R,K",
+            "K",
+            "het_partial"
+          ],
+          [
+            "Peru09",
+            "K",
+            "K,R",
+            "het_partial"
+          ]
+        ]
+      },
+      "dhfr_61[T]": {
+        "n_eval": 889,
+        "exact": 866,
+        "compat": 879,
+        "primary_compat": 879,
+        "exact_pct": 97.41,
+        "compat_pct": 98.88,
+        "primary_compat_pct": 98.88,
+        "mismatches": [
+          [
+            "QS0023-C",
+            "T",
+            "M",
+            "discordant"
+          ],
+          [
+            "cambodia8",
+            "T",
+            "M",
+            "discordant"
+          ],
+          [
+            "PH1113-C",
+            "T,M",
+            "T",
+            "het_partial"
+          ],
+          [
+            "PV0074-C",
+            "T",
+            "M",
+            "discordant"
+          ],
+          [
+            "PQ0003-C",
+            "T",
+            "M",
+            "discordant"
+          ],
+          [
+            "Colombia_30101099038",
+            "T",
+            "M",
+            "discordant"
+          ],
+          [
+            "VVX02337",
+            "T",
+            "M",
+            "discordant"
+          ],
+          [
+            "VVX02317",
+            "T",
+            "M",
+            "discordant"
+          ]
+        ]
+      },
+      "dhfr_111[V]": {
+        "n_eval": 887,
+        "exact": 886,
+        "compat": 886,
+        "primary_compat": 886,
+        "exact_pct": 99.89,
+        "compat_pct": 99.89,
+        "primary_compat_pct": 99.89,
+        "mismatches": [
+          [
+            "PY0032-C",
+            "L",
+            "V",
+            "discordant"
+          ]
+        ]
+      },
+      "dhfr_117[N]": {
+        "n_eval": 886,
+        "exact": 855,
+        "compat": 869,
+        "primary_compat": 868,
+        "exact_pct": 96.5,
+        "compat_pct": 98.08,
+        "primary_compat_pct": 97.97,
+        "mismatches": [
+          [
+            "QS0188-C",
+            "N",
+            "T",
+            "discordant"
+          ],
+          [
+            "QS0023-C",
+            "N",
+            "T",
+            "discordant"
+          ],
+          [
+            "QS0041-C",
+            "N",
+            "T",
+            "discordant"
+          ],
+          [
+            "IVC10-OM-0325",
+            "N",
+            "T",
+            "discordant"
+          ],
+          [
+            "PH0075-C",
+            "N",
+            "T",
+            "discordant"
+          ],
+          [
+            "PH0089-C",
+            "N",
+            "T",
+            "discordant"
+          ],
+          [
+            "PH1078-C",
+            "N",
+            "T",
+            "discordant"
+          ],
+          [
+            "PH1084-C",
+            "N",
+            "T",
+            "discordant"
+          ]
+        ]
+      },
+      "dhfr_173[I]": {
+        "n_eval": 888,
+        "exact": 887,
+        "compat": 888,
+        "primary_compat": 888,
+        "exact_pct": 99.89,
+        "compat_pct": 100.0,
+        "primary_compat_pct": 100.0,
+        "mismatches": [
+          [
+            "PD1530-C",
+            "I,L",
+            "I",
+            "het_partial"
+          ]
+        ]
+      },
+      "dhps_383[G]": {
+        "n_eval": 890,
+        "exact": 857,
+        "compat": 877,
+        "primary_compat": 877,
+        "exact_pct": 96.29,
+        "compat_pct": 98.54,
+        "primary_compat_pct": 98.54,
+        "mismatches": [
+          [
+            "VVX00897",
+            "G,A",
+            "A",
+            "het_partial"
+          ],
+          [
+            "SGH_1_337",
+            "G,A",
+            "G",
+            "het_partial"
+          ],
+          [
+            "QS0030-C",
+            "G",
+            "A",
+            "discordant"
+          ],
+          [
+            "PH0086-C",
+            "G",
+            "A",
+            "discordant"
+          ],
+          [
+            "PH0098-C",
+            "G,A",
+            "G",
+            "het_partial"
+          ],
+          [
+            "PH1117-C",
+            "G,A",
+            "A",
+            "het_partial"
+          ],
+          [
+            "PV0054-C",
+            "G",
+            "A",
+            "discordant"
+          ],
+          [
+            "PV0062-C",
+            "G,A",
+            "G",
+            "het_partial"
+          ]
+        ]
+      }
+    },
+    "overall": {
+      "n_eval": 6210,
+      "exact": 6080,
+      "compat": 6157,
+      "primary_compat": 6154,
+      "exact_pct": 97.91,
+      "compat_pct": 99.15,
+      "primary_compat_pct": 99.1
+    }
+  }
+}

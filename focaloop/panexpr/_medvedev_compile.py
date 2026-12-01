@@ -14,12 +14,14 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import threading
 
 from .._native_cache import (
     _effective_tempdir,
+    _ensure_build_dir,
     _ensure_private_dir,
     compute_artifact_key,
     load_verified_cdll,
@@ -95,12 +97,21 @@ def ensure_user_native_cache_dir(
 ) -> tuple[Path, bool]:
     """Return ``(cache_dir, is_build_dir)`` enforcing ``0700`` and ``st_uid == getuid()`` on user caches."""
     if explicit_build_dir:
-        bdir = _ensure_private_dir(Path(explicit_build_dir))
+        bdir = _ensure_build_dir(Path(explicit_build_dir))
         return bdir, True
 
     if explicit_cache_root:
         root = Path(explicit_cache_root)
-        cache_dir = root / f"{subdir_stem}_{os.getuid()}"
+        try:
+            rp = root.resolve()
+        except OSError:
+            rp = root
+        from .._native_cache import _is_under_container_root
+        if not _is_under_container_root(rp):
+            cache_dir = root / f"{subdir_stem}_{os.getuid()}"
+        else:
+            base = Path(os.environ.get("XDG_CACHE_HOME") or _effective_tempdir())
+            cache_dir = base / f"{subdir_stem}_{os.getuid()}"
     else:
         base = Path(os.environ.get("XDG_CACHE_HOME") or _effective_tempdir())
         cache_dir = base / f"{subdir_stem}_{os.getuid()}"
@@ -156,10 +167,10 @@ def compile_c_lib(name: str, c_path: str | Path, extra_flags: list[str] | None =
         exp_stamp = src_digest if out_path.name == prebuilt_name else rt_digest
 
         if (out_path.exists() or out_path.is_symlink()) and not verify_native_artifact(
-            out_path, require_current_uid=True, expected_sha256=exp_stamp
+            out_path, require_current_uid=not is_build_dir, expected_sha256=exp_stamp
         ):
             lst = os.lstat(out_path)
-            if not stat.S_ISLNK(lst.st_mode) and stat.S_ISREG(lst.st_mode) and lst.st_uid == os.getuid():
+            if not stat.S_ISLNK(lst.st_mode) and stat.S_ISREG(lst.st_mode) and lst.st_uid in (os.getuid(), os.geteuid()):
                 out_path.unlink(missing_ok=True)
             else:
                 raise PermissionError(f"Refusing untrusted cached shared library {out_path}")
@@ -174,13 +185,13 @@ def compile_c_lib(name: str, c_path: str | Path, extra_flags: list[str] | None =
                 res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=60)
                 if res.returncode != 0:
                     raise RuntimeError(f"Failed compiling {src.name}: {res.stderr.strip()}")
-                os.chmod(tmp_path, 0o700)
+                os.chmod(tmp_path, 0o755 if is_build_dir else 0o700)
                 os.replace(tmp_path, out_path)
-                write_artifact_stamp(out_path, exp_stamp, per_user_only=True)
+                write_artifact_stamp(out_path, exp_stamp, per_user_only=not is_build_dir)
             except Exception:
                 tmp_path.unlink(missing_ok=True)
                 raise
 
-        lib = load_verified_cdll(out_path, require_per_user_mode=True, expected_sha256=exp_stamp)
+        lib = load_verified_cdll(out_path, require_per_user_mode=not is_build_dir, expected_sha256=exp_stamp)
         _LOADED[key] = lib
         return lib

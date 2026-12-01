@@ -1,0 +1,1621 @@
+{
+  "synthesis": "Synthesis1_Songbird_bTaeGut7_T2T_Dot_and_W_Dark_Chromosomes",
+  "reference": "bTaeGut7.pat_WZ.T2T + gf777 EGAPx v0.1 + Quadron G4 + Cooltools 200kb AB",
+  "intermediate_bam_bytes": 0,
+  "expressionloop_cohorts": {
+    "B1_HVC_RA_Singing_vs_Silent": {
+      "cohort_id": "B1_HVC_RA_Singing_vs_Silent",
+      "contrast": "condition:HVC_singing:HVC_silent",
+      "n_samples": 38,
+      "wall_seconds": 1826.51,
+      "expressed_genes_by_class": {
+        "Macro": 9846,
+        "Relaxed_Micro": 6795,
+        "Dot_Strict": 1794,
+        "chrZ_pat": 1043,
+        "chrW_nonPAR": 138,
+        "chrZ_PAR": 65
+      },
+      "sig_deg_fdr05_by_class": {
+        "Macro": 193,
+        "Relaxed_Micro": 148,
+        "Dot_Strict": 22,
+        "chrZ_pat": 17,
+        "chrW_nonPAR": 2,
+        "chrZ_PAR": 1
+      },
+      "top_rescued_dot_chromosome_degs": [
+        {
+          "gene_id": "chr29_pat_egapxtmp_008990",
+          "symbol": "NR4A1",
+          "chrom": "chr29_pat",
+          "log2FoldChange": 6.0916,
+          "padj": 5.25769e-08,
+          "promoter_2kb_g4_bp": 343,
+          "biotype": "protein_coding",
+          "description": "nuclear receptor subfamily 4 group A member 1"
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010135",
+          "symbol": "chr31_pat_egapxtmp_010135",
+          "chrom": "chr31_pat",
+          "log2FoldChange": 5.57363,
+          "padj": 2.90753e-07,
+          "promoter_2kb_g4_bp": 1495,
+          "biotype": "protein_coding",
+          "description": "putative per-hexamer repeat protein 5"
+        },
+        {
+          "gene_id": "chr30_pat_egapxtmp_009766",
+          "symbol": "chr30_pat_egapxtmp_009766",
+          "chrom": "chr30_pat",
+          "log2FoldChange": 3.82204,
+          "padj": 2.15767e-06,
+          "promoter_2kb_g4_bp": 1025,
+          "biotype": "protein_coding",
+          "description": "transcription factor JunD-like"
+        },
+        {
+          "gene_id": "chr34_pat_egapxtmp_011348",
+          "symbol": "FOSB",
+          "chrom": "chr34_pat",
+          "log2FoldChange": 4.2021,
+          "padj": 0.000310123,
+          "promoter_2kb_g4_bp": 1061,
+          "biotype": "protein_coding",
+          "description": "FosB proto-oncogene, AP-1 transcription factor subunit"
+        },
+        {
+          "gene_id": "chr37_pat_egapxtmp_012398",
+          "symbol": "chr37_pat_egapxtmp_012398",
+          "chrom": "chr37_pat",
+          "log2FoldChange": -2.57899,
+          "padj": 0.00209783,
+          "promoter_2kb_g4_bp": 1639,
+          "biotype": "protein_coding",
+          "description": "epithelial membrane protein 3-like"
+        },
+        {
+          "gene_id": "chr16_pat_egapxtmp_002995",
+          "symbol": "chr16_pat_egapxtmp_002995",
+          "chrom": "chr16_pat",
+          "log2FoldChange": 1.63705,
+          "padj": 0.00278242,
+          "promoter_2kb_g4_bp": 1025,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr16_pat_egapxtmp_002848",
+          "symbol": "TLCD3B",
+          "chrom": "chr16_pat",
+          "log2FoldChange": 2.57466,
+          "padj": 0.00284373,
+          "promoter_2kb_g4_bp": 1438,
+          "biotype": "protein_coding",
+          "description": "TLC domain containing 3B"
+        },
+        {
+          "gene_id": "chr35_pat_egapxtmp_011789",
+          "symbol": "chr35_pat_egapxtmp_011789",
+          "chrom": "chr35_pat",
+          "log2FoldChange": -1.93375,
+          "padj": 0.00460955,
+          "promoter_2kb_g4_bp": 883,
+          "biotype": "protein_coding",
+          "description": "HLA class II histocompatibility antigen, DR alpha chain-like"
+        },
+        {
+          "gene_id": "chr37_pat_egapxtmp_012514",
+          "symbol": "chr37_pat_egapxtmp_012514",
+          "chrom": "chr37_pat",
+          "log2FoldChange": -1.35319,
+          "padj": 0.0136286,
+          "promoter_2kb_g4_bp": 679,
+          "biotype": "protein_coding",
+          "description": "ferritin, higher subunit-like"
+        },
+        {
+          "gene_id": "chr37_pat_egapxtmp_012397",
+          "symbol": "chr37_pat_egapxtmp_012397",
+          "chrom": "chr37_pat",
+          "log2FoldChange": -1.81113,
+          "padj": 0.0188451,
+          "promoter_2kb_g4_bp": 1738,
+          "biotype": "protein_coding",
+          "description": ""
+        },
+        {
+          "gene_id": "chr37_pat_egapxtmp_012373",
+          "symbol": "chr37_pat_egapxtmp_012373",
+          "chrom": "chr37_pat",
+          "log2FoldChange": 1.94434,
+          "padj": 0.0197992,
+          "promoter_2kb_g4_bp": 1292,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr34_pat_egapxtmp_011509",
+          "symbol": "chr34_pat_egapxtmp_011509",
+          "chrom": "chr34_pat",
+          "log2FoldChange": -3.25571,
+          "padj": 0.0238738,
+          "promoter_2kb_g4_bp": 906,
+          "biotype": "protein_coding",
+          "description": "serine/threonine-protein kinase pim-1-like"
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010353",
+          "symbol": "chr31_pat_egapxtmp_010353",
+          "chrom": "chr31_pat",
+          "log2FoldChange": -0.986677,
+          "padj": 0.0256934,
+          "promoter_2kb_g4_bp": 1287,
+          "biotype": "protein_coding",
+          "description": ""
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010320",
+          "symbol": "TM7SF2",
+          "chrom": "chr31_pat",
+          "log2FoldChange": 1.04713,
+          "padj": 0.0268087,
+          "promoter_2kb_g4_bp": 1581,
+          "biotype": "protein_coding",
+          "description": "transmembrane 7 superfamily member 2"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007082",
+          "symbol": "TXNIP",
+          "chrom": "chr25_pat",
+          "log2FoldChange": -1.47459,
+          "padj": 0.0281607,
+          "promoter_2kb_g4_bp": 387,
+          "biotype": "protein_coding",
+          "description": "thioredoxin interacting protein"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007071",
+          "symbol": "MUC1",
+          "chrom": "chr25_pat",
+          "log2FoldChange": -2.05872,
+          "padj": 0.0315925,
+          "promoter_2kb_g4_bp": 367,
+          "biotype": "protein_coding",
+          "description": "mucin 1, cell surface associated"
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010181",
+          "symbol": "WDR45",
+          "chrom": "chr31_pat",
+          "log2FoldChange": 0.887079,
+          "padj": 0.0360713,
+          "promoter_2kb_g4_bp": 1638,
+          "biotype": "protein_coding",
+          "description": "WD repeat domain 45"
+        },
+        {
+          "gene_id": "chr36_pat_egapxtmp_012124",
+          "symbol": "chr36_pat_egapxtmp_012124",
+          "chrom": "chr36_pat",
+          "log2FoldChange": 1.92465,
+          "padj": 0.0395299,
+          "promoter_2kb_g4_bp": 421,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr37_pat_egapxtmp_012366",
+          "symbol": "chr37_pat_egapxtmp_012366",
+          "chrom": "chr37_pat",
+          "log2FoldChange": 2.13286,
+          "padj": 0.0453981,
+          "promoter_2kb_g4_bp": 688,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr16_pat_egapxtmp_002924",
+          "symbol": "chr16_pat_egapxtmp_002924",
+          "chrom": "chr16_pat",
+          "log2FoldChange": 1.55348,
+          "padj": 0.0474645,
+          "promoter_2kb_g4_bp": 546,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr34_pat_egapxtmp_011689",
+          "symbol": "SIRT2",
+          "chrom": "chr34_pat",
+          "log2FoldChange": 1.09965,
+          "padj": 0.0494738,
+          "promoter_2kb_g4_bp": 1403,
+          "biotype": "protein_coding",
+          "description": "sirtuin 2"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007262",
+          "symbol": "PFDN2",
+          "chrom": "chr25_pat",
+          "log2FoldChange": 1.00133,
+          "padj": 0.0499608,
+          "promoter_2kb_g4_bp": 1527,
+          "biotype": "protein_coding",
+          "description": "prefoldin subunit 2"
+        }
+      ],
+      "top_rescued_chrW_female_degs": [
+        {
+          "gene_id": "chrW_mat_egapxtmp_012722",
+          "symbol": "chrW_mat_egapxtmp_012722",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.68742,
+          "padj": 0.0207679,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012621",
+          "symbol": "chrW_mat_egapxtmp_012621",
+          "chrom": "chrW_mat",
+          "log2FoldChange": -3.23396,
+          "padj": 0.0310479,
+          "biotype": "lncRNA",
+          "description": ""
+        }
+      ]
+    },
+    "B2a_RA_SexDimorphic_20d_50d_Regression": {
+      "cohort_id": "B2a_RA_SexDimorphic_20d_50d_Regression",
+      "contrast": "condition:RA_female_50DPH:RA_male_50DPH",
+      "n_samples": 22,
+      "wall_seconds": 1837.89,
+      "expressed_genes_by_class": {
+        "Macro": 9701,
+        "Relaxed_Micro": 6730,
+        "Dot_Strict": 1645,
+        "chrZ_pat": 933,
+        "chrW_nonPAR": 153,
+        "chrZ_PAR": 67
+      },
+      "sig_deg_fdr05_by_class": {
+        "Macro": 2371,
+        "Relaxed_Micro": 1743,
+        "chrZ_pat": 393,
+        "Dot_Strict": 202,
+        "chrW_nonPAR": 79,
+        "chrZ_PAR": 4
+      },
+      "top_rescued_dot_chromosome_degs": [
+        {
+          "gene_id": "chr25_pat_egapxtmp_007302",
+          "symbol": "KCNJ10",
+          "chrom": "chr25_pat",
+          "log2FoldChange": -2.26679,
+          "padj": 7.95403e-33,
+          "promoter_2kb_g4_bp": 1311,
+          "biotype": "protein_coding",
+          "description": "potassium inwardly rectifying channel subfamily J member 10"
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009208",
+          "symbol": "GPD1",
+          "chrom": "chr29_pat",
+          "log2FoldChange": -3.51955,
+          "padj": 2.09222e-18,
+          "promoter_2kb_g4_bp": 157,
+          "biotype": "protein_coding",
+          "description": "glycerol-3-phosphate dehydrogenase 1"
+        },
+        {
+          "gene_id": "chr35_pat_egapxtmp_011850",
+          "symbol": "chr35_pat_egapxtmp_011850",
+          "chrom": "chr35_pat",
+          "log2FoldChange": 0.640314,
+          "padj": 4.74566e-15,
+          "promoter_2kb_g4_bp": 756,
+          "biotype": "protein_coding",
+          "description": "tubulin beta-7 chain"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007482",
+          "symbol": "BCAN",
+          "chrom": "chr25_pat",
+          "log2FoldChange": -1.43403,
+          "padj": 4.75854e-12,
+          "promoter_2kb_g4_bp": 1085,
+          "biotype": "protein_coding",
+          "description": "brevican"
+        },
+        {
+          "gene_id": "chr32_pat_egapxtmp_010975",
+          "symbol": "ATP1B2",
+          "chrom": "chr32_pat",
+          "log2FoldChange": -1.53249,
+          "padj": 1.15952e-11,
+          "promoter_2kb_g4_bp": 835,
+          "biotype": "protein_coding",
+          "description": "ATPase Na+/K+ transporting subunit beta 2"
+        },
+        {
+          "gene_id": "chr32_pat_egapxtmp_010969",
+          "symbol": "chr32_pat_egapxtmp_010969",
+          "chrom": "chr32_pat",
+          "log2FoldChange": 2.53259,
+          "padj": 1.00786e-10,
+          "promoter_2kb_g4_bp": 669,
+          "biotype": "protein_coding",
+          "description": "antigen peptide transporter 2-like"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007345",
+          "symbol": "BGLAP",
+          "chrom": "chr25_pat",
+          "log2FoldChange": -4.57422,
+          "padj": 3.83651e-09,
+          "promoter_2kb_g4_bp": 373,
+          "biotype": "protein_coding",
+          "description": "bone gamma-carboxyglutamate protein"
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009155",
+          "symbol": "R3HDM2",
+          "chrom": "chr29_pat",
+          "log2FoldChange": 2.21433,
+          "padj": 2.40827e-08,
+          "promoter_2kb_g4_bp": 1109,
+          "biotype": "protein_coding",
+          "description": "R3H domain containing 2"
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009038",
+          "symbol": "CD63",
+          "chrom": "chr29_pat",
+          "log2FoldChange": -1.47341,
+          "padj": 2.83196e-08,
+          "promoter_2kb_g4_bp": 1576,
+          "biotype": "protein_coding",
+          "description": "CD63 molecule"
+        },
+        {
+          "gene_id": "chr37_pat_egapxtmp_012554",
+          "symbol": "chr37_pat_egapxtmp_012554",
+          "chrom": "chr37_pat",
+          "log2FoldChange": -8.06916,
+          "padj": 3.96658e-08,
+          "promoter_2kb_g4_bp": 1789,
+          "biotype": "protein_coding",
+          "description": "lutropin subunit beta-like"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007055",
+          "symbol": "MLLT11",
+          "chrom": "chr25_pat",
+          "log2FoldChange": -0.650885,
+          "padj": 1.46096e-07,
+          "promoter_2kb_g4_bp": 272,
+          "biotype": "protein_coding",
+          "description": "MLLT11 transcription factor 7 cofactor"
+        },
+        {
+          "gene_id": "chr30_pat_egapxtmp_009866",
+          "symbol": "chr30_pat_egapxtmp_009866",
+          "chrom": "chr30_pat",
+          "log2FoldChange": 6.3165,
+          "padj": 1.52786e-07,
+          "promoter_2kb_g4_bp": 186,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010354",
+          "symbol": "WNK3",
+          "chrom": "chr31_pat",
+          "log2FoldChange": 1.58456,
+          "padj": 4.75634e-07,
+          "promoter_2kb_g4_bp": 1086,
+          "biotype": "protein_coding",
+          "description": "WNK lysine deficient protein kinase 3"
+        },
+        {
+          "gene_id": "chr33_pat_egapxtmp_011044",
+          "symbol": "chr33_pat_egapxtmp_011044",
+          "chrom": "chr33_pat",
+          "log2FoldChange": -1.54247,
+          "padj": 5.96439e-07,
+          "promoter_2kb_g4_bp": 1853,
+          "biotype": "protein_coding",
+          "description": "phospholemman-like"
+        },
+        {
+          "gene_id": "chr35_pat_egapxtmp_011874",
+          "symbol": "chr35_pat_egapxtmp_011874",
+          "chrom": "chr35_pat",
+          "log2FoldChange": 0.960793,
+          "padj": 1.46318e-06,
+          "promoter_2kb_g4_bp": 1515,
+          "biotype": "protein_coding",
+          "description": "zinc finger protein 271-like"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007057",
+          "symbol": "CDC42SE1",
+          "chrom": "chr25_pat",
+          "log2FoldChange": -0.645211,
+          "padj": 1.46318e-06,
+          "promoter_2kb_g4_bp": 1114,
+          "biotype": "protein_coding",
+          "description": "CDC42 small effector 1"
+        },
+        {
+          "gene_id": "chr30_pat_egapxtmp_009760",
+          "symbol": "TIMM29",
+          "chrom": "chr30_pat",
+          "log2FoldChange": -1.26738,
+          "padj": 4.84383e-06,
+          "promoter_2kb_g4_bp": 1617,
+          "biotype": "protein_coding",
+          "description": "translocase of inner mitochondrial membrane 29"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007453",
+          "symbol": "UBQLN4",
+          "chrom": "chr25_pat",
+          "log2FoldChange": 0.267301,
+          "padj": 6.85903e-06,
+          "promoter_2kb_g4_bp": 1207,
+          "biotype": "protein_coding",
+          "description": "ubiquilin 4"
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010581",
+          "symbol": "RPL10",
+          "chrom": "chr31_pat",
+          "log2FoldChange": -0.596051,
+          "padj": 7.71339e-06,
+          "promoter_2kb_g4_bp": 1243,
+          "biotype": "protein_coding",
+          "description": "ribosomal protein L10"
+        },
+        {
+          "gene_id": "chr34_pat_egapxtmp_011379",
+          "symbol": "chr34_pat_egapxtmp_011379",
+          "chrom": "chr34_pat",
+          "log2FoldChange": 1.45447,
+          "padj": 7.92102e-06,
+          "promoter_2kb_g4_bp": 1652,
+          "biotype": "protein_coding",
+          "description": "splicing factor, proline- and glutamine-rich-like"
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010454",
+          "symbol": "SSR4",
+          "chrom": "chr31_pat",
+          "log2FoldChange": -0.625154,
+          "padj": 8.06784e-06,
+          "promoter_2kb_g4_bp": 1277,
+          "biotype": "protein_coding",
+          "description": "signal sequence receptor subunit 4"
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_008990",
+          "symbol": "NR4A1",
+          "chrom": "chr29_pat",
+          "log2FoldChange": 2.20721,
+          "padj": 2.03147e-05,
+          "promoter_2kb_g4_bp": 343,
+          "biotype": "protein_coding",
+          "description": "nuclear receptor subfamily 4 group A member 1"
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009162",
+          "symbol": "MAP3K12",
+          "chrom": "chr29_pat",
+          "log2FoldChange": 1.25136,
+          "padj": 2.85789e-05,
+          "promoter_2kb_g4_bp": 1469,
+          "biotype": "protein_coding",
+          "description": "mitogen-activated protein kinase kinase kinase 12"
+        },
+        {
+          "gene_id": "chr16_pat_egapxtmp_002954",
+          "symbol": "chr16_pat_egapxtmp_002954",
+          "chrom": "chr16_pat",
+          "log2FoldChange": -0.823954,
+          "padj": 3.31063e-05,
+          "promoter_2kb_g4_bp": 1365,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009229",
+          "symbol": "chr29_pat_egapxtmp_009229",
+          "chrom": "chr29_pat",
+          "log2FoldChange": -0.980719,
+          "padj": 4.50024e-05,
+          "promoter_2kb_g4_bp": 307,
+          "biotype": "protein_coding",
+          "description": "thiol S-methyltransferase TMT1A-like"
+        }
+      ],
+      "top_rescued_chrW_female_degs": [
+        {
+          "gene_id": "chrW_mat_egapxtmp_012465",
+          "symbol": "chrW_mat_egapxtmp_012465",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 6.50327,
+          "padj": 5.67668e-49,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012644",
+          "symbol": "chrW_mat_egapxtmp_012644",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 7.38304,
+          "padj": 2.22545e-47,
+          "biotype": "protein_coding",
+          "description": "mothers against decapentaplegic homolog 2-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012600",
+          "symbol": "chrW_mat_egapxtmp_012600",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 12.8471,
+          "padj": 5.17059e-39,
+          "biotype": "protein_coding",
+          "description": "ATP synthase subunit alpha, mitochondrial-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012649",
+          "symbol": "chrW_mat_egapxtmp_012649",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 11.8357,
+          "padj": 1.02491e-34,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012618",
+          "symbol": "chrW_mat_egapxtmp_012618",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 11.6401,
+          "padj": 8.20817e-32,
+          "biotype": "protein_coding",
+          "description": "spindlin-Z-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012699",
+          "symbol": "chrW_mat_egapxtmp_012699",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 11.2735,
+          "padj": 2.34428e-31,
+          "biotype": "protein_coding",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012865",
+          "symbol": "chrW_mat_egapxtmp_012865",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 12.4864,
+          "padj": 2.60911e-31,
+          "biotype": "protein_coding",
+          "description": "activated RNA polymerase II transcriptional coactivator p15"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012475",
+          "symbol": "chrW_mat_egapxtmp_012475",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 11.1603,
+          "padj": 1.83327e-30,
+          "biotype": "protein_coding",
+          "description": "microtubule-associated protein 1B-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012478",
+          "symbol": "chrW_mat_egapxtmp_012478",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 11.0284,
+          "padj": 2.16922e-30,
+          "biotype": "protein_coding",
+          "description": "AN1-type zinc finger protein 5-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012514",
+          "symbol": "chrW_mat_egapxtmp_012514",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 6.67941,
+          "padj": 2.07247e-29,
+          "biotype": "protein_coding",
+          "description": "protein ARK2N-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012563",
+          "symbol": "chrW_mat_egapxtmp_012563",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 11.6531,
+          "padj": 1.98386e-28,
+          "biotype": "protein_coding",
+          "description": "transitional endoplasmic reticulum ATPase-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012661",
+          "symbol": "chrW_mat_egapxtmp_012661",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 6.915,
+          "padj": 1.5387e-27,
+          "biotype": "protein_coding",
+          "description": "arrestin domain-containing protein 3-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012594",
+          "symbol": "chrW_mat_egapxtmp_012594",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 10.3488,
+          "padj": 7.96903e-27,
+          "biotype": "protein_coding",
+          "description": "Golgi phosphoprotein 3-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012468",
+          "symbol": "chrW_mat_egapxtmp_012468",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 10.4513,
+          "padj": 5.05359e-26,
+          "biotype": "protein_coding",
+          "description": "heterogeneous nuclear ribonucleoprotein K"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012586",
+          "symbol": "chrW_mat_egapxtmp_012586",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 10.3287,
+          "padj": 1.62058e-25,
+          "biotype": "protein_coding",
+          "description": "transcription factor BTF3-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012630",
+          "symbol": "chrW_mat_egapxtmp_012630",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 9.90208,
+          "padj": 2.74313e-24,
+          "biotype": "protein_coding",
+          "description": "kinesin-like protein KIF2A"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012737",
+          "symbol": "chrW_mat_egapxtmp_012737",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 9.79393,
+          "padj": 1.7947e-23,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012633",
+          "symbol": "chrW_mat_egapxtmp_012633",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 10.1761,
+          "padj": 2.06898e-23,
+          "biotype": "protein_coding",
+          "description": "splicing regulatory glutamine/lysine-rich protein 1-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012811",
+          "symbol": "chrW_mat_egapxtmp_012811",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 8.51882,
+          "padj": 2.19242e-23,
+          "biotype": "protein_coding",
+          "description": "DDB1- and CUL4-associated factor 12-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012608",
+          "symbol": "chrW_mat_egapxtmp_012608",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 9.58519,
+          "padj": 4.02384e-23,
+          "biotype": "protein_coding",
+          "description": "ubiquitin-associated protein 1-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012477",
+          "symbol": "chrW_mat_egapxtmp_012477",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 9.60812,
+          "padj": 7.38247e-23,
+          "biotype": "protein_coding",
+          "description": "mothers against decapentaplegic homolog 4"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012678",
+          "symbol": "chrW_mat_egapxtmp_012678",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 9.56564,
+          "padj": 1.07948e-22,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012550",
+          "symbol": "chrW_mat_egapxtmp_012550",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 6.61234,
+          "padj": 1.21316e-22,
+          "biotype": "protein_coding",
+          "description": "sorting nexin-18-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012469",
+          "symbol": "chrW_mat_egapxtmp_012469",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 10.115,
+          "padj": 1.55539e-22,
+          "biotype": "protein_coding",
+          "description": "E3 ubiquitin-protein ligase KCMF1-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012534",
+          "symbol": "chrW_mat_egapxtmp_012534",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 9.45355,
+          "padj": 3.04192e-22,
+          "biotype": "protein_coding",
+          "description": "chromodomain-helicase-DNA-binding protein 1-like"
+        }
+      ]
+    },
+    "B2b_Telencephalon_Female_vs_Male": {
+      "cohort_id": "B2b_Telencephalon_Female_vs_Male",
+      "contrast": "condition:Tel_female:Tel_male",
+      "n_samples": 24,
+      "wall_seconds": 1085.08,
+      "expressed_genes_by_class": {
+        "Macro": 10322,
+        "Relaxed_Micro": 7193,
+        "Dot_Strict": 2285,
+        "chrZ_pat": 1067,
+        "chrW_nonPAR": 210,
+        "chrZ_PAR": 73
+      },
+      "sig_deg_fdr05_by_class": {
+        "chrZ_pat": 347,
+        "chrW_nonPAR": 69,
+        "Macro": 9,
+        "Relaxed_Micro": 8,
+        "Dot_Strict": 6,
+        "chrZ_PAR": 1
+      },
+      "top_rescued_dot_chromosome_degs": [
+        {
+          "gene_id": "chr34_pat_egapxtmp_011400",
+          "symbol": "chr34_pat_egapxtmp_011400",
+          "chrom": "chr34_pat",
+          "log2FoldChange": 1.33726,
+          "padj": 9.92333e-05,
+          "promoter_2kb_g4_bp": 549,
+          "biotype": "protein_coding",
+          "description": ""
+        },
+        {
+          "gene_id": "chr30_pat_egapxtmp_009866",
+          "symbol": "chr30_pat_egapxtmp_009866",
+          "chrom": "chr30_pat",
+          "log2FoldChange": 2.72707,
+          "padj": 0.000100729,
+          "promoter_2kb_g4_bp": 186,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr30_pat_egapxtmp_010077",
+          "symbol": "chr30_pat_egapxtmp_010077",
+          "chrom": "chr30_pat",
+          "log2FoldChange": 3.59481,
+          "padj": 0.00017164,
+          "promoter_2kb_g4_bp": 679,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr36_pat_egapxtmp_012172",
+          "symbol": "chr36_pat_egapxtmp_012172",
+          "chrom": "chr36_pat",
+          "log2FoldChange": 3.19095,
+          "padj": 0.0028992,
+          "promoter_2kb_g4_bp": 807,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr30_pat_egapxtmp_009702",
+          "symbol": "chr30_pat_egapxtmp_009702",
+          "chrom": "chr30_pat",
+          "log2FoldChange": 2.57433,
+          "padj": 0.0297229,
+          "promoter_2kb_g4_bp": 646,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr30_pat_egapxtmp_009966",
+          "symbol": "chr30_pat_egapxtmp_009966",
+          "chrom": "chr30_pat",
+          "log2FoldChange": 2.41027,
+          "padj": 0.0444293,
+          "promoter_2kb_g4_bp": 522,
+          "biotype": "lncRNA",
+          "description": ""
+        }
+      ],
+      "top_rescued_chrW_female_degs": [
+        {
+          "gene_id": "chrW_mat_egapxtmp_012823",
+          "symbol": "chrW_mat_egapxtmp_012823",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.18539,
+          "padj": 1.86582e-10,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012824",
+          "symbol": "chrW_mat_egapxtmp_012824",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 7.96943,
+          "padj": 4.22857e-10,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012685",
+          "symbol": "chrW_mat_egapxtmp_012685",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.08899,
+          "padj": 9.03185e-09,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012620",
+          "symbol": "chrW_mat_egapxtmp_012620",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 2.79783,
+          "padj": 1.74711e-08,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012601",
+          "symbol": "chrW_mat_egapxtmp_012601",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 2.27864,
+          "padj": 2.56876e-07,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012585",
+          "symbol": "chrW_mat_egapxtmp_012585",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 2.19363,
+          "padj": 2.56876e-07,
+          "biotype": "protein_coding",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012617",
+          "symbol": "chrW_mat_egapxtmp_012617",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 2.54481,
+          "padj": 8.22338e-07,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012565",
+          "symbol": "chrW_mat_egapxtmp_012565",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.12418,
+          "padj": 1.21954e-06,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012711",
+          "symbol": "chrW_mat_egapxtmp_012711",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.78769,
+          "padj": 1.31823e-05,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012554",
+          "symbol": "chrW_mat_egapxtmp_012554",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 1.07507,
+          "padj": 1.6663e-05,
+          "biotype": "protein_coding",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012646",
+          "symbol": "chrW_mat_egapxtmp_012646",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.82354,
+          "padj": 2.22928e-05,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012631",
+          "symbol": "chrW_mat_egapxtmp_012631",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 1.49517,
+          "padj": 2.38803e-05,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012760",
+          "symbol": "chrW_mat_egapxtmp_012760",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.62974,
+          "padj": 2.72445e-05,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012872",
+          "symbol": "chrW_mat_egapxtmp_012872",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.64297,
+          "padj": 4.17452e-05,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012660",
+          "symbol": "chrW_mat_egapxtmp_012660",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.28397,
+          "padj": 6.3279e-05,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012559",
+          "symbol": "chrW_mat_egapxtmp_012559",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 2.20822,
+          "padj": 6.77895e-05,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012546",
+          "symbol": "chrW_mat_egapxtmp_012546",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.49798,
+          "padj": 0.00010697,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012681",
+          "symbol": "chrW_mat_egapxtmp_012681",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.42223,
+          "padj": 0.000152749,
+          "biotype": "protein_coding",
+          "description": "transportin-1-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012610",
+          "symbol": "chrW_mat_egapxtmp_012610",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.00862,
+          "padj": 0.000162266,
+          "biotype": "protein_coding",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012465",
+          "symbol": "chrW_mat_egapxtmp_012465",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.1553,
+          "padj": 0.00018103,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012480",
+          "symbol": "chrW_mat_egapxtmp_012480",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 1.47774,
+          "padj": 0.000182803,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012514",
+          "symbol": "chrW_mat_egapxtmp_012514",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.31797,
+          "padj": 0.000208133,
+          "biotype": "protein_coding",
+          "description": "protein ARK2N-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012485",
+          "symbol": "chrW_mat_egapxtmp_012485",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.6002,
+          "padj": 0.000238139,
+          "biotype": "protein_coding",
+          "description": "F-BAR domain only protein 2-like"
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012659",
+          "symbol": "chrW_mat_egapxtmp_012659",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 2.21575,
+          "padj": 0.000245636,
+          "biotype": "protein_coding",
+          "description": ""
+        },
+        {
+          "gene_id": "chrW_mat_egapxtmp_012751",
+          "symbol": "chrW_mat_egapxtmp_012751",
+          "chrom": "chrW_mat",
+          "log2FoldChange": 3.32024,
+          "padj": 0.000283898,
+          "biotype": "lncRNA",
+          "description": ""
+        }
+      ]
+    },
+    "B3_AreaX_vs_VentralStriatum": {
+      "cohort_id": "B3_AreaX_vs_VentralStriatum",
+      "contrast": "condition:AreaX_striatal:VSP_adjacent",
+      "n_samples": 8,
+      "wall_seconds": 754.21,
+      "expressed_genes_by_class": {
+        "Macro": 8765,
+        "Relaxed_Micro": 6348,
+        "Dot_Strict": 1910,
+        "chrZ_pat": 878,
+        "chrW_nonPAR": 95,
+        "chrZ_PAR": 66
+      },
+      "sig_deg_fdr05_by_class": {
+        "Macro": 1195,
+        "Relaxed_Micro": 886,
+        "chrZ_pat": 105,
+        "Dot_Strict": 88,
+        "chrZ_PAR": 1
+      },
+      "top_rescued_dot_chromosome_degs": [
+        {
+          "gene_id": "chr29_pat_egapxtmp_009208",
+          "symbol": "GPD1",
+          "chrom": "chr29_pat",
+          "log2FoldChange": 2.69912,
+          "padj": 2.00347e-21,
+          "promoter_2kb_g4_bp": 157,
+          "biotype": "protein_coding",
+          "description": "glycerol-3-phosphate dehydrogenase 1"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007482",
+          "symbol": "BCAN",
+          "chrom": "chr25_pat",
+          "log2FoldChange": 1.07081,
+          "padj": 1.187e-20,
+          "promoter_2kb_g4_bp": 1085,
+          "biotype": "protein_coding",
+          "description": "brevican"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007302",
+          "symbol": "KCNJ10",
+          "chrom": "chr25_pat",
+          "log2FoldChange": 1.22269,
+          "padj": 9.10819e-13,
+          "promoter_2kb_g4_bp": 1311,
+          "biotype": "protein_coding",
+          "description": "potassium inwardly rectifying channel subfamily J member 10"
+        },
+        {
+          "gene_id": "chr37_pat_egapxtmp_012446",
+          "symbol": "chr37_pat_egapxtmp_012446",
+          "chrom": "chr37_pat",
+          "log2FoldChange": 1.33065,
+          "padj": 1.94191e-12,
+          "promoter_2kb_g4_bp": 1096,
+          "biotype": "protein_coding",
+          "description": "voltage-gated potassium channel KCNC1-like"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007163",
+          "symbol": "IGSF9",
+          "chrom": "chr25_pat",
+          "log2FoldChange": 1.25403,
+          "padj": 1.85604e-10,
+          "promoter_2kb_g4_bp": 1309,
+          "biotype": "protein_coding",
+          "description": "immunoglobulin superfamily member 9"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007242",
+          "symbol": "HAPLN2",
+          "chrom": "chr25_pat",
+          "log2FoldChange": 2.3733,
+          "padj": 1.66512e-07,
+          "promoter_2kb_g4_bp": 390,
+          "biotype": "protein_coding",
+          "description": "hyaluronan and proteoglycan link protein 2"
+        },
+        {
+          "gene_id": "chr33_pat_egapxtmp_011289",
+          "symbol": "MAG",
+          "chrom": "chr33_pat",
+          "log2FoldChange": 1.69257,
+          "padj": 8.07167e-07,
+          "promoter_2kb_g4_bp": 780,
+          "biotype": "protein_coding",
+          "description": "myelin associated glycoprotein"
+        },
+        {
+          "gene_id": "chr32_pat_egapxtmp_010975",
+          "symbol": "ATP1B2",
+          "chrom": "chr32_pat",
+          "log2FoldChange": 1.13102,
+          "padj": 1.6707e-06,
+          "promoter_2kb_g4_bp": 835,
+          "biotype": "protein_coding",
+          "description": "ATPase Na+/K+ transporting subunit beta 2"
+        },
+        {
+          "gene_id": "chr32_pat_egapxtmp_010617",
+          "symbol": "RNASEK",
+          "chrom": "chr32_pat",
+          "log2FoldChange": 0.829304,
+          "padj": 5.04183e-06,
+          "promoter_2kb_g4_bp": 1712,
+          "biotype": "protein_coding",
+          "description": "ribonuclease K"
+        },
+        {
+          "gene_id": "chr33_pat_egapxtmp_011222",
+          "symbol": "chr33_pat_egapxtmp_011222",
+          "chrom": "chr33_pat",
+          "log2FoldChange": 0.736908,
+          "padj": 1.01757e-05,
+          "promoter_2kb_g4_bp": 1349,
+          "biotype": "protein_coding",
+          "description": "sodium channel regulatory subunit beta-1-like"
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009155",
+          "symbol": "R3HDM2",
+          "chrom": "chr29_pat",
+          "log2FoldChange": 0.782398,
+          "padj": 1.48598e-05,
+          "promoter_2kb_g4_bp": 1109,
+          "biotype": "protein_coding",
+          "description": "R3H domain containing 2"
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009030",
+          "symbol": "DDN",
+          "chrom": "chr29_pat",
+          "log2FoldChange": -1.33182,
+          "padj": 2.98529e-05,
+          "promoter_2kb_g4_bp": 741,
+          "biotype": "protein_coding",
+          "description": "dendrin"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007029",
+          "symbol": "KCNJ9",
+          "chrom": "chr25_pat",
+          "log2FoldChange": -0.699906,
+          "padj": 4.43769e-05,
+          "promoter_2kb_g4_bp": 1393,
+          "biotype": "protein_coding",
+          "description": "potassium inwardly rectifying channel subfamily J member 9"
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009038",
+          "symbol": "CD63",
+          "chrom": "chr29_pat",
+          "log2FoldChange": 0.841109,
+          "padj": 4.57271e-05,
+          "promoter_2kb_g4_bp": 1576,
+          "biotype": "protein_coding",
+          "description": "CD63 molecule"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007234",
+          "symbol": "chr25_pat_egapxtmp_007234",
+          "chrom": "chr25_pat",
+          "log2FoldChange": 0.859461,
+          "padj": 4.64091e-05,
+          "promoter_2kb_g4_bp": 1442,
+          "biotype": "protein_coding",
+          "description": "sodium/potassium-transporting ATPase subunit alpha-2"
+        },
+        {
+          "gene_id": "chr30_pat_egapxtmp_009771",
+          "symbol": "ELOF1",
+          "chrom": "chr30_pat",
+          "log2FoldChange": 0.906732,
+          "padj": 0.000181122,
+          "promoter_2kb_g4_bp": 1241,
+          "biotype": "protein_coding",
+          "description": "elongation factor 1"
+        },
+        {
+          "gene_id": "chr37_pat_egapxtmp_012445",
+          "symbol": "chr37_pat_egapxtmp_012445",
+          "chrom": "chr37_pat",
+          "log2FoldChange": 1.30684,
+          "padj": 0.000360171,
+          "promoter_2kb_g4_bp": 993,
+          "biotype": "lncRNA",
+          "description": ""
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009240",
+          "symbol": "MYL6",
+          "chrom": "chr29_pat",
+          "log2FoldChange": 0.649056,
+          "padj": 0.000369753,
+          "promoter_2kb_g4_bp": 1507,
+          "biotype": "protein_coding",
+          "description": "myosin light chain 6"
+        },
+        {
+          "gene_id": "chr25_pat_egapxtmp_007202",
+          "symbol": "TAGLN2",
+          "chrom": "chr25_pat",
+          "log2FoldChange": 1.3766,
+          "padj": 0.000378356,
+          "promoter_2kb_g4_bp": 1125,
+          "biotype": "protein_coding",
+          "description": "transgelin 2"
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010143",
+          "symbol": "FRMD8",
+          "chrom": "chr31_pat",
+          "log2FoldChange": 1.17097,
+          "padj": 0.000455266,
+          "promoter_2kb_g4_bp": 1387,
+          "biotype": "protein_coding",
+          "description": "FERM domain containing 8"
+        },
+        {
+          "gene_id": "chr29_pat_egapxtmp_009037",
+          "symbol": "DDIT3",
+          "chrom": "chr29_pat",
+          "log2FoldChange": 1.22604,
+          "padj": 0.000648864,
+          "promoter_2kb_g4_bp": 1058,
+          "biotype": "protein_coding",
+          "description": "DNA damage inducible transcript 3"
+        },
+        {
+          "gene_id": "chr30_pat_egapxtmp_009759",
+          "symbol": "CNN1",
+          "chrom": "chr30_pat",
+          "log2FoldChange": 2.07332,
+          "padj": 0.00101604,
+          "promoter_2kb_g4_bp": 1160,
+          "biotype": "protein_coding",
+          "description": "calponin 1"
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010132",
+          "symbol": "MARK2",
+          "chrom": "chr31_pat",
+          "log2FoldChange": 0.668135,
+          "padj": 0.00113267,
+          "promoter_2kb_g4_bp": 1275,
+          "biotype": "protein_coding",
+          "description": "microtubule affinity regulating kinase 2"
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010211",
+          "symbol": "CAPN1",
+          "chrom": "chr31_pat",
+          "log2FoldChange": 1.54763,
+          "padj": 0.00115523,
+          "promoter_2kb_g4_bp": 1215,
+          "biotype": "protein_coding",
+          "description": "calpain 1"
+        },
+        {
+          "gene_id": "chr31_pat_egapxtmp_010266",
+          "symbol": "HUWE1",
+          "chrom": "chr31_pat",
+          "log2FoldChange": 0.360485,
+          "padj": 0.00123344,
+          "promoter_2kb_g4_bp": 1090,
+          "biotype": "protein_coding",
+          "description": "HECT, UBA and WWE domain containing E3 ubiquitin protein ligase 1"
+        }
+      ],
+      "top_rescued_chrW_female_degs": []
+    }
+  },
+  "chromatinloop_cohorts": {
+    "chrom_PRJNA269549_Singing_H3K27ac": {
+      "group_id": "chrom_PRJNA269549_Singing_H3K27ac",
+      "assay": "chip",
+      "n_samples": 18,
+      "wall_seconds": 2005.14,
+      "g4_and_compartment_coupling": {
+        "total_peaks_called": 76706,
+        "peaks_on_dot_strict": 285,
+        "peaks_on_chrW_mat": 0,
+        "dot_A_over_macro_A_g4_fold_enrichment": 5.8,
+        "spearman_g4_vs_peak_density_rho": -0.0248,
+        "spearman_g4_vs_peak_density_p": 0.008212381290924406,
+        "by_chrom_class_and_compartment": {
+          "Dot_Strict:A": {
+            "n_windows": 208,
+            "mean_g4_pct": 56.0681,
+            "mean_peaks_per_100kb": 0.841
+          },
+          "Dot_Strict:B": {
+            "n_windows": 336,
+            "mean_g4_pct": 19.0669,
+            "mean_peaks_per_100kb": 0.327
+          },
+          "Macro:A": {
+            "n_windows": 3122,
+            "mean_g4_pct": 9.6727,
+            "mean_peaks_per_100kb": 8.162
+          },
+          "Macro:B": {
+            "n_windows": 3744,
+            "mean_g4_pct": 8.8891,
+            "mean_peaks_per_100kb": 4.272
+          },
+          "Relaxed_Micro:A": {
+            "n_windows": 1337,
+            "mean_g4_pct": 13.3291,
+            "mean_peaks_per_100kb": 18.366
+          },
+          "Relaxed_Micro:B": {
+            "n_windows": 1144,
+            "mean_g4_pct": 11.1309,
+            "mean_peaks_per_100kb": 9.022
+          },
+          "chrW_nonPAR:A": {
+            "n_windows": 106,
+            "mean_g4_pct": 9.4168,
+            "mean_peaks_per_100kb": 0.0
+          },
+          "chrW_nonPAR:B": {
+            "n_windows": 107,
+            "mean_g4_pct": 11.5101,
+            "mean_peaks_per_100kb": 0.0
+          },
+          "chrZ_pat:A": {
+            "n_windows": 370,
+            "mean_g4_pct": 9.8754,
+            "mean_peaks_per_100kb": 0.011
+          },
+          "chrZ_pat:B": {
+            "n_windows": 396,
+            "mean_g4_pct": 9.7335,
+            "mean_peaks_per_100kb": 0.005
+          }
+        }
+      }
+    },
+    "chrom_PRJNA356945_Tutor_Histones": {
+      "group_id": "chrom_PRJNA356945_Tutor_Histones",
+      "assay": "chip",
+      "n_samples": 14,
+      "wall_seconds": 1919.27,
+      "g4_and_compartment_coupling": {
+        "total_peaks_called": 19118,
+        "peaks_on_dot_strict": 1619,
+        "peaks_on_chrW_mat": 33,
+        "dot_A_over_macro_A_g4_fold_enrichment": 5.8,
+        "spearman_g4_vs_peak_density_rho": 0.2778,
+        "spearman_g4_vs_peak_density_p": 2.607281927378604e-200,
+        "by_chrom_class_and_compartment": {
+          "Dot_Strict:A": {
+            "n_windows": 208,
+            "mean_g4_pct": 56.0681,
+            "mean_peaks_per_100kb": 4.692
+          },
+          "Dot_Strict:B": {
+            "n_windows": 336,
+            "mean_g4_pct": 19.0669,
+            "mean_peaks_per_100kb": 1.646
+          },
+          "Macro:A": {
+            "n_windows": 3122,
+            "mean_g4_pct": 9.6727,
+            "mean_peaks_per_100kb": 2.118
+          },
+          "Macro:B": {
+            "n_windows": 3744,
+            "mean_g4_pct": 8.8891,
+            "mean_peaks_per_100kb": 0.632
+          },
+          "Relaxed_Micro:A": {
+            "n_windows": 1337,
+            "mean_g4_pct": 13.3291,
+            "mean_peaks_per_100kb": 3.97
+          },
+          "Relaxed_Micro:B": {
+            "n_windows": 1144,
+            "mean_g4_pct": 11.1309,
+            "mean_peaks_per_100kb": 1.469
+          },
+          "chrW_nonPAR:A": {
+            "n_windows": 106,
+            "mean_g4_pct": 9.4168,
+            "mean_peaks_per_100kb": 0.066
+          },
+          "chrW_nonPAR:B": {
+            "n_windows": 107,
+            "mean_g4_pct": 11.5101,
+            "mean_peaks_per_100kb": 0.019
+          },
+          "chrZ_pat:A": {
+            "n_windows": 370,
+            "mean_g4_pct": 9.8754,
+            "mean_peaks_per_100kb": 1.87
+          },
+          "chrZ_pat:B": {
+            "n_windows": 396,
+            "mean_g4_pct": 9.7335,
+            "mean_peaks_per_100kb": 0.99
+          }
+        }
+      }
+    },
+    "chrom_PRJNA1429414_Brain_ATAC": {
+      "group_id": "chrom_PRJNA1429414_Brain_ATAC",
+      "assay": "atac",
+      "n_samples": 8,
+      "wall_seconds": 4188.72,
+      "g4_and_compartment_coupling": {
+        "total_peaks_called": 27,
+        "peaks_on_dot_strict": 4,
+        "peaks_on_chrW_mat": 5,
+        "dot_A_over_macro_A_g4_fold_enrichment": 5.8,
+        "spearman_g4_vs_peak_density_rho": 0.0077,
+        "spearman_g4_vs_peak_density_p": 0.4133165395231888,
+        "by_chrom_class_and_compartment": {
+          "Dot_Strict:A": {
+            "n_windows": 208,
+            "mean_g4_pct": 56.0681,
+            "mean_peaks_per_100kb": 0.0
+          },
+          "Dot_Strict:B": {
+            "n_windows": 336,
+            "mean_g4_pct": 19.0669,
+            "mean_peaks_per_100kb": 0.012
+          },
+          "Macro:A": {
+            "n_windows": 3122,
+            "mean_g4_pct": 9.6727,
+            "mean_peaks_per_100kb": 0.002
+          },
+          "Macro:B": {
+            "n_windows": 3744,
+            "mean_g4_pct": 8.8891,
+            "mean_peaks_per_100kb": 0.002
+          },
+          "Relaxed_Micro:A": {
+            "n_windows": 1337,
+            "mean_g4_pct": 13.3291,
+            "mean_peaks_per_100kb": 0.003
+          },
+          "Relaxed_Micro:B": {
+            "n_windows": 1144,
+            "mean_g4_pct": 11.1309,
+            "mean_peaks_per_100kb": 0.0
+          },
+          "chrW_nonPAR:A": {
+            "n_windows": 106,
+            "mean_g4_pct": 9.4168,
+            "mean_peaks_per_100kb": 0.028
+          },
+          "chrW_nonPAR:B": {
+            "n_windows": 107,
+            "mean_g4_pct": 11.5101,
+            "mean_peaks_per_100kb": 0.019
+          },
+          "chrZ_pat:A": {
+            "n_windows": 370,
+            "mean_g4_pct": 9.8754,
+            "mean_peaks_per_100kb": 0.0
+          },
+          "chrZ_pat:B": {
+            "n_windows": 396,
+            "mean_g4_pct": 9.7335,
+            "mean_peaks_per_100kb": 0.0
+          }
+        }
+      }
+    }
+  },
+  "variationloop_popgen": {
+    "n_genomes_analyzed": 40,
+    "n_snv_calls": 125356005,
+    "n_polymorphic_loci": 16358161,
+    "popgen_by_bTaeGut7_chromosome_class": {
+      "Dot_Strict": {
+        "n_100kb_windows": 644,
+        "mean_pi_per_kb": 4.9575,
+        "median_pi_per_kb": 0.26865,
+        "mean_theta_w_per_kb": 7.34731,
+        "mean_tajimas_d": -1.2645,
+        "mean_fst_nsw_vs_singhal": 0.2319
+      },
+      "Macro": {
+        "n_100kb_windows": 923,
+        "mean_pi_per_kb": 9.39377,
+        "median_pi_per_kb": 9.7367,
+        "mean_theta_w_per_kb": 10.79297,
+        "mean_tajimas_d": -0.3554,
+        "mean_fst_nsw_vs_singhal": 0.4504
+      },
+      "Relaxed_Micro": {
+        "n_100kb_windows": 1168,
+        "mean_pi_per_kb": 10.98899,
+        "median_pi_per_kb": 11.97865,
+        "mean_theta_w_per_kb": 13.90899,
+        "mean_tajimas_d": -0.7567,
+        "mean_fst_nsw_vs_singhal": 0.478
+      },
+      "chrW_PAR": {
+        "n_100kb_windows": 32,
+        "mean_pi_per_kb": 1.65275,
+        "median_pi_per_kb": 0.01316,
+        "mean_theta_w_per_kb": 2.03874,
+        "mean_tajimas_d": -1.1159,
+        "mean_fst_nsw_vs_singhal": 0.0
+      },
+      "chrW_nonPAR": {
+        "n_100kb_windows": 302,
+        "mean_pi_per_kb": 0.22801,
+        "median_pi_per_kb": 0.22163,
+        "mean_theta_w_per_kb": 0.27308,
+        "mean_tajimas_d": -0.7528,
+        "mean_fst_nsw_vs_singhal": 0.0
+      },
+      "chrZ_PAR": {
+        "n_100kb_windows": 34,
+        "mean_pi_per_kb": 1.312,
+        "median_pi_per_kb": 0.01419,
+        "mean_theta_w_per_kb": 1.89054,
+        "mean_tajimas_d": -1.4749,
+        "mean_fst_nsw_vs_singhal": 0.1216
+      },
+      "chrZ_pat": {
+        "n_100kb_windows": 787,
+        "mean_pi_per_kb": 2.25295,
+        "median_pi_per_kb": 0.70163,
+        "mean_theta_w_per_kb": 2.40834,
+        "mean_tajimas_d": 0.2547,
+        "mean_fst_nsw_vs_singhal": 0.5119
+      }
+    }
+  },
+  "errors": {}
+}

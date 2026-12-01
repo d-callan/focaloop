@@ -11,7 +11,7 @@
     </edam_operations>
     <expand macro="creator"/>
     <expand macro="requirements">
-        <requirement type="package" version="0.4.12">pydeseq2</requirement>
+        <requirement type="package" version="0.7.0">pydeseq2</requirement>
     </expand>
     <version_command>focaloop --version</version_command>
     <command detect_errors="exit_code"><![CDATA[
@@ -50,6 +50,9 @@ focaloop query
         #end if
         #if str($query_type.design).strip()
             --design '$query_type.design'
+        #end if
+        #if str($query_type.subject_col).strip()
+            --subject-col '${str($query_type.subject_col).strip()}'
         #end if
     #elif str($query_type.mode) == "curate"
         --mode curate
@@ -145,6 +148,9 @@ focaloop query
                 <param argument="--design" type="text" value="" label="Override multivariable model formula (optional)" help="Optional additive formula such as ~batch + condition or ~C(batch) + condition for two-part taxon abundance and prevalence modeling.">
                     <expand macro="design_sanitizer"/>
                     <validator type="regex" message="Formula must start with ~ followed by additive column names joined by +">^($|~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*)$</validator>
+                </param>
+                <param argument="--subject-col" type="text" value="" optional="true" label="Repeated-measures subject or donor column (optional)" help="Optional sample-metadata column identifying subjects or donors so longitudinal or paired community beta-diversity PERMANOVA permutes group labels within subjects.">
+                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]*$</validator>
                 </param>
             </when>
             <when value="curate">
@@ -521,11 +527,11 @@ focaloop query
 2. **Engine-aware execution:**
    - **ExpressionLoop or 1D ChromatinLoop state:** Refits the negative-binomial PyDESeq2 differential model across every gene or consensus chromatin peak for your new group comparison and optional updated model formula (`~C(batch) + condition`).
    - **VariationLoop cohort state:** Computes per-site alternate allele frequencies, allele-frequency differences, and chromosome-adjusted Hudson Fst across called samples in your two selected sub-cohorts plus a permutation p-value.
-   - **MetaLoop state:** Runs MaAsLin3-like two-part taxon abundance and prevalence models, community beta-diversity PERMANOVA, or cross-group vs. within-group shared-strain enrichment tests.
+   - **MetaLoop state:** Runs MaAsLin3-like two-part taxon abundance and prevalence models, community beta-diversity PERMANOVA (with optional `--subject-col` repeated-measures subject blocking), or cross-group vs. within-group shared-strain enrichment tests.
    - **AssemblyLoop state:** Inspects or edits scaffold AGP layouts (`agp:summary`, `agp:break`, `agp:invert`, `agp:join`), moves sequences between nuclear and cobiont partitions (`decon:promote_cobiont`, `decon:rescue_host`), or lists unresolved scaffold gap spans (`gaps:all`).
 3. **Holdout semantics and chained online alpha-wealth:**
    - **Chained `--out-state-archive` lineage:** Because Galaxy History datasets are immutable, online alpha-wealth (`alpha_wealth_after`) tracks sequentially along a **chained Updated state bundle (`--out-state-archive`) lineage**. Always pass the **Updated state bundle** from query *k* as the input `--state` of query *k + 1* rather than re-running parallel queries off the original bundle.
-   - **Biological confirmation vs. technical concordance:** Biological holdout confirmation (`confirmed=true`) requires biological sample-level holdout (`n >= 4` biological replicates per arm, or an independent site/panel holdout). Smaller cohorts (`n < 4` per arm) evaluate within-sample read or molecule splits and report `technical_concordant` (`confirmed=false`) rather than claiming biological confirmation.
+   - **Biological confirmation vs. technical concordance:** Biological holdout confirmation (`confirmed=true`) requires biological sample-level holdout enabled (`--enable-bio-holdout`) on cohorts with `n >= 6` biological replicates per arm (and per categorical design cell, reserving at least 2 biological replicates per arm with independent holdout variance estimation). Runs with biological sample holdout disabled (default) or smaller cohorts (`n < 6` per arm or design cell) keep 100% of samples in primary outputs and evaluate within-sample read, molecule, or locus splits strictly as a technical concordance check (`technical_concordant`, `confirmed=false`) rather than claiming biological confirmation.
    - **Non-inferential assembly curation:** **Focaloop AssemblyLoop** scaffold curation, decontamination, and gap inspection queries (`curate`, `decon`, `gaps`) are deterministic structural operations (`holdout_kind="non_inferential"`, `confirmed=null`) that leave statistical alpha-wealth unchanged.
 4. **Updated state export:** Every query outputs an **Updated state bundle** with the new ledger entry or assembly edit recorded. Pass that updated bundle into your next **Focaloop Query** or **Focaloop AssemblyLoop** (`--resume-state`) call.
 

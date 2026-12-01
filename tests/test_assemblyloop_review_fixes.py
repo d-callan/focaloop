@@ -659,7 +659,7 @@ def test_organelle_guard_linear_gz_reader_and_executable_purge_dups(tmp_path: Pa
             "sync_total": 100, "sync_prok": 12, "sync_mito": 0, "sync_plastid": 0,
         },
         {
-            "contig": "unknown_circ", "length_bp": 42000, "gc_frac": 0.61, "cpg_oe": 0.9,
+            "contig": "unknown_circ", "length_bp": 15000, "gc_frac": 0.42, "cpg_oe": 0.9,
             "circular_overlap_bp": 120, "telomere_ends": 0,
             "sync_total": 100, "sync_prok": 0, "sync_mito": 0, "sync_plastid": 0,
         },
@@ -779,4 +779,154 @@ def test_fracminhash_k21_sketch_and_fast_smrtbell_under_asan(tmp_path: Path) -> 
     ensure_asm_native_bins(force=True)
     g_auto = estimate_genome_size_from_reads([f1, f2], sketch_scale=32)
     assert 170_000 <= g_auto <= 245_000
+
+
+def test_r3_diploid_low_het_extra_ref_competition_gfa_depth_and_yak_completeness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round-3 audit fixes: 0.1%/0.5% het diploid extra_ref_fastas gap closing, GFA depth parsing, yak CT completeness, and resume kmer_qc."""
+    import shutil
+    from focaloop.assemblyloop.contig import parse_gfa_segment_depths, read_fasta
+    from focaloop.assemblyloop.scout import compute_kmer_qv_and_completeness
+    from focaloop.assemblyloop.zoom import close_gaps_with_long_reads
+    from focaloop.runners_assemblyloop import STATE_META, run_assemblyloop_galaxy
+
+    rng = random.Random(20261204)
+    mut_map = {"A": "G", "G": "A", "C": "T", "T": "C"}
+
+    # A. Long (16.6 kb) spanning reads on a 0.1%-heterozygosity (human-level!) and 0.5%-heterozygosity diploid locus
+    #    where hap2 is 100% contiguous across hap1's 600 bp gap:
+    #    - Prior bug: contiguous hap2 scored higher total AS than gapped hap1, making hap2 primary (`tp:A:P`) and
+    #      rejecting 100% of hap1 reads (`0` gaps closed!).
+    #    - Fixed: flank query identity distinguishes hap1 reads (100% match to hap1 flanks) from hap2 reads!
+    flk_l_h1 = "".join(rng.choices("ACGT", k=10_000))
+    flk_r_h1 = "".join(rng.choices("ACGT", k=10_000))
+    fill_h1 = "".join(rng.choices("ACGT", k=600))
+
+    for step_bp, label in ((1000, "het0p1"), (200, "het0p5")):
+        flk_l_h2 = "".join(mut_map[b] if (i % step_bp == 50) else b for i, b in enumerate(flk_l_h1))
+        flk_r_h2 = "".join(mut_map[b] if (i % step_bp == 50) else b for i, b in enumerate(flk_r_h1))
+        fill_h2 = "".join(mut_map[b] if (i % 50 == 10) else b for i, b in enumerate(fill_h1))
+
+        h1_fa = tmp_path / f"{label}_h1.fa"
+        h2_fa = tmp_path / f"{label}_h2.fa"
+        h1_fa.write_text(f">h1_chr\n{flk_l_h1}{'N' * 600}{flk_r_h1}\n", encoding="ascii")
+        h2_fa.write_text(f">h2_chr\n{flk_l_h2}{fill_h2}{flk_r_h2}\n", encoding="ascii")
+
+        # Pure hap2 reads MUST NOT falsely cross-fill hap1's gap with hap2 sequence!
+        only_h2_reads = tmp_path / f"{label}_only_h2_reads.fa"
+        only_h2_reads.write_text(
+            "".join(
+                f">h2only_{k}\n{flk_l_h2[-(8000 + k * 50):] + fill_h2 + flk_r_h2[:(8000 + k * 50)]}\n"
+                for k in range(5)
+            ),
+            encoding="ascii",
+        )
+        out_h2only = tmp_path / f"{label}_out_h2only.fa"
+        res_h2only = close_gaps_with_long_reads(
+            h1_fa, [only_h2_reads], out_h2only, extra_ref_fastas=[h2_fa], read_preset="map-hifi", threads=2
+        )
+        assert res_h2only["n_gaps_closed"] == 0, f"hap2 reads cross-contaminated hap1 at {label}: {res_h2only}"
+
+        # Mixed diploid library (hap2 + hap1 16.6 kb reads) MUST close hap1's gap with exact `fill_h1`!
+        mixed_reads = tmp_path / f"{label}_mixed_reads.fa"
+        mixed_reads.write_text(
+            "".join(
+                f">h2m_{k}\n{flk_l_h2[-(8000 + k * 50):] + fill_h2 + flk_r_h2[:(8000 + k * 50)]}\n"
+                for k in range(5)
+            )
+            + "".join(
+                f">h1m_{k}\n{flk_l_h1[-(8000 + k * 50):] + fill_h1 + flk_r_h1[:(8000 + k * 50)]}\n"
+                for k in range(4)
+            ),
+            encoding="ascii",
+        )
+        out_closed = tmp_path / f"{label}_h1_closed.fa"
+        res_closed = close_gaps_with_long_reads(
+            h1_fa, [mixed_reads], out_closed, extra_ref_fastas=[h2_fa], read_preset="map-hifi", threads=2
+        )
+        assert res_closed["n_gaps_closed"] == 1, f"Contiguous hap2 blocked hap1 gap closing at {label}: {res_closed}"
+        assert read_fasta(out_closed)[0][1] == (flk_l_h1 + fill_h1 + flk_r_h1)
+
+    # B. GFA segment depth parser extracts both `dp:f:` and `rd:i:` tags
+    gfa_p = tmp_path / "depths.gfa"
+    gfa_p.write_text(
+        "S\tptg000001l\tACGTACGT\tLN:i:8\trd:i:32\n"
+        "S\tptg000002c\tTGCATGCA\tLN:i:8\tdp:f:415.5\n",
+        encoding="ascii",
+    )
+    dmap = parse_gfa_segment_depths(gfa_p)
+    assert dmap == {"ptg000001l": 32.0, "ptg000002c": 415.5}
+
+    # C. Real `yak qv` solid k-mer completeness (`CT` histogram) + warm `kmer_qc` preserved on UL-ONT resume + summary gap rows
+    if shutil.which("yak"):
+        ref_yak_seq = "".join(rng.choices("ACGT", k=40_000))
+        reads_yak = tmp_path / "yak_reads.fa"
+        with open(reads_yak, "w", encoding="ascii") as fy:
+            for cov_i in range(10):
+                for s0 in range(0, len(ref_yak_seq) - 1000, 1000):
+                    fy.write(f">yr_{cov_i}_{s0}\n{ref_yak_seq[s0:s0 + 1000]}\n")
+        yak_db = build_yak_from_reads([reads_yak], tmp_path / "reads.yak", threads=2)
+        assert yak_db is not None
+        asm_80pct = tmp_path / "asm80.fa"
+        asm_80pct.write_text(f">ctg80\n{ref_yak_seq[:32_000]}\n", encoding="ascii")
+        qv_res = compute_kmer_qv_and_completeness(asm_80pct, [reads_yak], yak_db=yak_db, threads=2)
+        assert qv_res is not None
+        assert qv_res["kmer_completeness_pct"] is not None
+        assert 75.0 <= float(qv_res["kmer_completeness_pct"]) <= 85.0
+
+    # Verify UL-ONT resume preserves prior HiFi `kmer_qc` and writes `gaps_closed` into `summary.tsv`
+    sdir_r3 = tmp_path / "ul_resume_st"
+    sdir_r3.mkdir()
+    c_l = flk_l_h1[:2500]
+    c_r = flk_r_h1[:2500]
+    c_fill = fill_h1[:200]
+    (sdir_r3 / "hap1_contigs.fa").write_text(f">c1\n{c_l}\n>c2\n{c_r}\n", encoding="ascii")
+    write_agp_rows(
+        [
+            {"object": "scaffold_1", "object_beg": 1, "object_end": 2500, "part_number": 1, "part_type": "W", "component_id": "c1", "component_beg": 1, "component_end": 2500, "orientation": "+"},
+            {"object": "scaffold_1", "object_beg": 2501, "object_end": 2700, "part_number": 2, "part_type": "N", "gap_length": 200},
+            {"object": "scaffold_1", "object_beg": 2701, "object_end": 5200, "part_number": 3, "part_type": "W", "component_id": "c2", "component_beg": 1, "component_end": 2500, "orientation": "+"},
+        ],
+        sdir_r3 / "hap1.agp",
+    )
+    rebuild_fasta_from_agp(sdir_r3 / "hap1_contigs.fa", sdir_r3 / "hap1.agp", sdir_r3 / "hap1_nuclear.fa")
+    (sdir_r3 / "organelle.fa").write_text("", encoding="ascii")
+    (sdir_r3 / "decon_audit.tsv").write_text("contig\tverdict\treason\nscaffold_1\tHOST_NUCLEAR\tok\n", encoding="ascii")
+    prior_kmer_qc = {"kmer_qv": 62.4, "kmer_completeness_pct": 99.12}
+    (sdir_r3 / STATE_META).write_text(
+        json.dumps({
+            "engine": "assemblyloop", "sample_name": "hifi_warm", "tech": "hifi",
+            "effective_mode": "haploid", "is_diploid": False, "hic_preset": "arima_v2",
+            "purge_gate": "SKIP", "genome_size_bp": 5200, "kmer_qc": prior_kmer_qc,
+        }),
+        encoding="utf-8",
+    )
+    arc_r3 = tmp_path / "hifi_warm.focaloop.tar.zst"
+    pack_state(sdir_r3, arc_r3)
+
+    ul_only_fa = tmp_path / "ul_bridge.fa"
+    ul_only_fa.write_text(
+        "".join(f">ulb_{i}\n{c_l[-1200:] + c_fill + c_r[:1200]}\n" for i in range(4)),
+        encoding="ascii",
+    )
+    sum_r3 = tmp_path / "ul_res_sum.tsv"
+    meta_r3 = run_assemblyloop_galaxy(
+        out_primary=tmp_path / "ul_res_prim.fa",
+        out_haplotypes_dir=tmp_path / "ul_res_haps",
+        out_organelle=tmp_path / "ul_res_org.fa",
+        out_pretext_dir=tmp_path / "ul_res_pre",
+        out_summary=sum_r3,
+        out_report=tmp_path / "ul_res_rep.html",
+        state_dir=tmp_path / "ul_res_sdir",
+        resume_state=arc_r3,
+        ul_reads=[ul_only_fa],
+        tech="ont",
+    )
+    assert meta_r3["kmer_qc"] == prior_kmer_qc, f"Warm HiFi kmer_qc wiped on UL-ONT resume: {meta_r3['kmer_qc']}"
+    sum_txt = sum_r3.read_text(encoding="utf-8")
+    assert "kmer_qv\t62.4" in sum_txt
+    assert "kmer_completeness_pct\t99.12" in sum_txt
+    assert "gaps_closed\t1" in sum_txt
+    assert "gaps_filled_bp\t200" in sum_txt
 

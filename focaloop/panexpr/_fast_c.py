@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1173,6 +1174,7 @@ def get_fast_lib() -> ctypes.CDLL | None:
     with _LOCK:
         if _TRIED:
             return _LIB
+        from .._native_cache import load_verified_cdll, write_artifact_stamp
         from ._medvedev_compile import (
             ensure_user_native_cache_dir,
             prebuilt_native_dirs,
@@ -1182,27 +1184,31 @@ def get_fast_lib() -> ctypes.CDLL | None:
         digest = hashlib.sha256(_C_SOURCE.encode("utf-8")).hexdigest()[:16]
         ext = ".dylib" if sys.platform == "darwin" else ".so"
         fname = f"panexpr_fast_{digest}{ext}"
-        for pre_dir in prebuilt_native_dirs():
-            cand = pre_dir / fname
-            if verify_native_artifact(cand, require_current_uid=False):
-                try:
-                    lib = ctypes.CDLL(str(cand))
-                    _bind_signatures(lib)
-                    _LIB = lib
-                    _TRIED = True
-                    return _LIB
-                except Exception:
-                    pass
+        explicit_build = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
+        if not explicit_build:
+            for pre_dir in prebuilt_native_dirs():
+                cand = pre_dir / fname
+                if verify_native_artifact(cand, require_current_uid=False, expected_sha256=digest):
+                    try:
+                        lib = load_verified_cdll(cand, require_per_user_mode=False, expected_sha256=digest)
+                        _bind_signatures(lib)
+                        _LIB = lib
+                        _TRIED = True
+                        return _LIB
+                    except Exception:
+                        pass
         try:
             cache_dir, is_build_dir = ensure_user_native_cache_dir(
-                explicit_build_dir=os.environ.get("FOCALOOP_BUILD_NATIVE_DIR"),
+                explicit_build_dir=explicit_build or None,
                 explicit_cache_root=os.environ.get("PANEXPR_C_CACHE") or os.environ.get("PANEXPR_C_CACHE_DIR"),
                 subdir_stem="panexpr_c_v24",
             )
             so_path = cache_dir / fname
-            if so_path.exists() and not verify_native_artifact(so_path, require_current_uid=True):
+            if (so_path.exists() or so_path.is_symlink()) and not verify_native_artifact(
+                so_path, require_current_uid=not is_build_dir, expected_sha256=digest
+            ):
                 lst = os.lstat(so_path)
-                if not stat.S_ISLNK(lst.st_mode) and stat.S_ISREG(lst.st_mode) and lst.st_uid == os.getuid():
+                if not stat.S_ISLNK(lst.st_mode) and stat.S_ISREG(lst.st_mode) and lst.st_uid in (os.getuid(), os.geteuid()):
                     so_path.unlink(missing_ok=True)
                 else:
                     _TRIED = True
@@ -1232,14 +1238,15 @@ def get_fast_lib() -> ctypes.CDLL | None:
                     )
                     os.chmod(tmp_so, 0o755 if is_build_dir else 0o700)
                     os.replace(tmp_so, so_path)
+                    write_artifact_stamp(so_path, digest, per_user_only=not is_build_dir)
                 finally:
                     src_path.unlink(missing_ok=True)
                     tmp_so.unlink(missing_ok=True)
-            if not verify_native_artifact(so_path, require_current_uid=True):
+            if not verify_native_artifact(so_path, require_current_uid=not is_build_dir, expected_sha256=digest):
                 _TRIED = True
                 _LIB = None
                 return None
-            lib = ctypes.CDLL(str(so_path))
+            lib = load_verified_cdll(so_path, require_per_user_mode=not is_build_dir, expected_sha256=digest)
             _bind_signatures(lib)
             _LIB = lib
         except Exception:

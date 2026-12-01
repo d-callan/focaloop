@@ -1,12 +1,11 @@
 """Borderline-gene targeted 31-mer zoom.
 
-Genes near the DE decision boundary (0.005 <= padj <= 0.25 with
-5 <= streamed_reads < 35) get a second, targeted pass: an exact canonical
-31-mer set is built from their catalog targets, additional FASTQ byte chunks are
-scanned, and only reads sharing >= 2 31-mers with the bait are mapped.  The
-extra evidence is folded back into the per-run accumulators and the zoomed
-genes' counts are rescaled to the global sampling depth so size factors stay
-consistent across the cohort.
+Genes near the DE decision boundary or below per-gene count thresholds receive a
+targeted second pass: an exact canonical 31-mer bait is built from candidate
+targets (or an abundant-target exclusion filter when configured), additional
+FASTQ byte chunks are scanned into dedicated zoom accumulators, and zoomed
+groups are refit via a negative-binomial GLM with ``log(size_factor * depth_scale)``
+offsets while keeping the global uniform-depth count table unmodified.
 """
 
 from __future__ import annotations
@@ -89,10 +88,15 @@ def bait_filter(reads: list[Read], bait: np.ndarray, min_hits: int = 2, k: int =
 
 
 def select_borderline(de: pd.DataFrame, padj_lo: float = 0.005, padj_hi: float = 0.25, reads_lo: float = 5.0, reads_hi: float = 35.0) -> list[str]:
+    eligible = (
+        ~de["status"].isin(["genetically_absent", "structural_absence", "cooks_outlier"])
+        if "status" in de.columns
+        else pd.Series(True, index=de.index)
+    )
     in_reads = (de["streamed_reads"] >= reads_lo) & (de["streamed_reads"] < reads_hi)
     in_padj = (de["padj"] >= padj_lo) & (de["padj"] <= padj_hi)
     in_low_pval = de["padj"].isna() & de["pvalue"].notna() & (de["pvalue"] <= padj_hi)
-    m = in_reads & (in_padj | in_low_pval)
+    m = eligible & in_reads & (in_padj | in_low_pval)
     return list(de.loc[m.fillna(False), "group_id"])
 
 
@@ -104,21 +108,27 @@ def select_zoom_targets(
     abundant_reads_min: float = 200.0,
     deplete_reads_min: float = 500.0,
 ) -> tuple[list[str], list[str]]:
-    """Select underpowered/borderline target groups and saturated abundant groups for v2.4 C-sieve zoom.
+    """Select underpowered or borderline target groups and saturated abundant groups for Stage-5 zoom.
 
     Target groups cover:
-      * undetected / rare transcripts and dilute spike-ins (``0 <= streamed_reads < 5``),
+      * undetected or rare transcripts and dilute spike-ins (``0 <= streamed_reads < 5``),
       * low-count expressed genes (``5 <= streamed_reads < low_reads_hi``), and
-      * borderline DE candidates (``padj_lo <= padj <= padj_hi``).
+      * borderline DE candidates (``padj_lo <= padj <= padj_hi``),
+    excluding genetically absent, structurally absent, and Cook's outlier genes.
     Abundant groups are non-target genes with ``streamed_reads >= max(abundant_reads_min, deplete_reads_min)``.
     """
     if len(de) == 0:
         return [], []
-    not_absent = (de["status"] != "genetically_absent") if "status" in de.columns else pd.Series(True, index=de.index)
+    if "status" in de.columns:
+        zoom_eligible = ~de["status"].isin(["genetically_absent", "structural_absence", "cooks_outlier"])
+        not_absent = ~de["status"].isin(["genetically_absent", "structural_absence"])
+    else:
+        zoom_eligible = pd.Series(True, index=de.index)
+        not_absent = pd.Series(True, index=de.index)
     sr = de["streamed_reads"].fillna(0.0)
     low_or_rare = (sr >= 0.0) & (sr < low_reads_hi)
     borderline = (de["padj"] >= padj_lo) & (de["padj"] <= padj_hi)
-    t_mask = (not_absent & (low_or_rare | borderline.fillna(False))).fillna(False)
+    t_mask = (zoom_eligible & (low_or_rare | borderline.fillna(False))).fillna(False)
     targets = list(de.loc[t_mask, "group_id"])
     tset = set(targets)
     abund_thresh = max(abundant_reads_min, deplete_reads_min)

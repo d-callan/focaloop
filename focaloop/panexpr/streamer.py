@@ -86,14 +86,33 @@ class HttpRangeSource(ByteSource):
     _HOST_SEMS: dict[str, threading.BoundedSemaphore] = {}
     _HOST_LOCK = threading.Lock()
 
-    def __init__(self, url: str, total_bytes: int, cache_file: str | Path | None = None, timeout: float = 90.0) -> None:
+    def __init__(
+        self,
+        url: str,
+        total_bytes: int,
+        cache_file: str | Path | None = None,
+        timeout: float = 90.0,
+        *,
+        disallow_loopback: bool = False,
+    ) -> None:
+        import os
         from urllib.parse import urlparse
+        from ..runners_expression import _check_remote_url_ssrf
 
         self.url = url
         self.host = (urlparse(url).hostname or "default").lower()
         self.total_bytes = total_bytes
         self.cache_file = Path(cache_file) if cache_file else None
         self.timeout = timeout
+        self.disallow_loopback = bool(disallow_loopback or os.environ.get("FOCALOOP_DISALLOW_LOOPBACK", "").strip() == "1")
+        self._allow_private = os.environ.get("FOCALOOP_ALLOW_PRIVATE_URLS", "").strip() == "1" and not self.disallow_loopback
+        _check_remote_url_ssrf(
+            self.url,
+            field_name="url",
+            disallow_loopback=self.disallow_loopback,
+            allow_private=self._allow_private,
+            strict_allowlist=self.disallow_loopback,
+        )
         self.network_bytes = 0
         self.requests_made = 0
         self.network_seconds = 0.0
@@ -149,20 +168,57 @@ class HttpRangeSource(ByteSource):
                 break
         return bytes(buf), wire, exceeded
 
+    def _resolve_verified_target_url(self, max_redirects: int = 5) -> str:
+        from urllib.parse import urljoin, urlsplit
+        from ..runners_expression import _HTTP_REDIRECT_STATUSES, _check_remote_url_ssrf
+
+        cur_url = self.url.strip()
+        init_netloc = (urlsplit(cur_url).netloc or "").strip().lower()
+        sess = self._get_session(self.host)
+        for hop in range(max_redirects + 1):
+            cur_netloc = (urlsplit(cur_url).netloc or "").strip().lower()
+            hop_no_lb = self.disallow_loopback or (hop > 0 and cur_netloc != init_netloc)
+            _check_remote_url_ssrf(
+                cur_url,
+                field_name="url",
+                disallow_loopback=hop_no_lb,
+                allow_private=(self._allow_private and hop == 0),
+                strict_allowlist=self.disallow_loopback,
+            )
+            try:
+                resp = sess.head(cur_url, timeout=min(30.0, self.timeout), allow_redirects=False)
+            except Exception:
+                return cur_url
+            try:
+                if resp.status_code in _HTTP_REDIRECT_STATUSES:
+                    loc = str(resp.headers.get("Location") or "").strip()
+                    if not loc:
+                        return cur_url
+                    if hop >= max_redirects:
+                        raise ValueError(f"Exceeded maximum HTTP redirects ({max_redirects}) for {self.url}")
+                    cur_url = urljoin(cur_url, loc)
+                    continue
+                return cur_url
+            finally:
+                resp.close()
+        raise ValueError(f"Exceeded maximum HTTP redirects ({max_redirects}) for {self.url}")
+
     def _curl_range_bounded(self, start: int, end_inclusive: int, expected_len: int) -> tuple[bytes, int]:
-        """Bounded curl byte-range fallback that aborts immediately if a server ignores Range."""
+        """Bounded curl byte-range fallback with SSRF-validated target URL and automatic redirects disabled."""
+        target_url = self._resolve_verified_target_url()
         proc = subprocess.Popen(
             [
                 "curl",
                 "-4",
                 "-sS",
-                "-L",
+                "--max-redirs",
+                "0",
                 "--fail",
                 "--max-time",
                 str(int(self.timeout)),
                 "-r",
                 f"{start}-{end_inclusive}",
-                self.url,
+                target_url,
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -227,8 +283,15 @@ class HttpRangeSource(ByteSource):
             with sem:
                 t0 = time.time()
                 try:
-                    r = self._get_session(self.host).get(
+                    from ..runners_expression import _request_ssrf_safe
+
+                    r = _request_ssrf_safe(
+                        self._get_session(self.host),
+                        "GET",
                         self.url,
+                        disallow_loopback=self.disallow_loopback,
+                        allow_private=self._allow_private,
+                        strict_allowlist=self.disallow_loopback,
                         headers={"Range": f"bytes={start}-{end_inclusive}"},
                         stream=True,
                         timeout=self.timeout,
@@ -285,7 +348,7 @@ class HttpRangeSource(ByteSource):
                         self.network_bytes += wire
                         self.network_seconds += dt
                     return data
-                except _NonRangeServerError:
+                except (_NonRangeServerError, ValueError):
                     raise
                 except Exception as exc:  # fall back to bounded curl -4
                     last = exc
@@ -298,7 +361,7 @@ class HttpRangeSource(ByteSource):
                             self.network_bytes += c_wire
                             self.network_seconds += dt
                         return out
-                    except _NonRangeServerError:
+                    except (_NonRangeServerError, ValueError):
                         raise
                     except Exception as exc2:
                         last = exc2
@@ -355,20 +418,20 @@ def _norm_qname(header: bytes) -> str:
     tb = h.find(b"\t")
     cut = sp if (sp >= 0 and (tb < 0 or sp < tb)) else tb
     tok = h[:cut] if cut >= 0 else h
-    if len(tok) > 2 and tok[-2:] in (b"/1", b"/2", b".1", b".2") and not tok[:-2].isdigit():
-        # Note: SRA headers like @SRR123.45.1 vs @SRR123.45/1: strip /1,/2 unconditionally;
-        # strip .1/.2 only when there are >=2 dots (@ACC.SPOT.READ) so @ACC.SPOT stays intact.
+    if len(tok) > 2 and tok[-2:] in (b"/1", b"/2", b".0", b".1", b".2") and not tok[:-2].isdigit():
+        # Note: SRA/xsra headers like @SRR123.45.0 / @SRR123.45.1 vs @SRR123.45/1: strip /1,/2 unconditionally;
+        # strip .0/.1/.2 only when there are >=2 dots (@ACC.SPOT.READ) so @ACC.SPOT stays intact.
         if tok[-2:-1] == b"/" or tok.count(b".") >= 2:
             tok = tok[:-2]
     return tok.decode("latin-1")
 
 
 def _complementary_mate_stem(q1: str, q2: str) -> str | None:
-    """If q1 and q2 end in complementary mate tags (_1/_2, .1/.2, :1/:2) with identical stem, return stem."""
+    """If q1 and q2 end in complementary mate tags (_1/_2, .0/.1, .1/.2, :1/:2) with identical stem, return stem."""
     if len(q1) > 2 and len(q1) == len(q2):
         sep1, m1 = q1[-2], q1[-1]
         sep2, m2 = q2[-2], q2[-1]
-        if sep1 == sep2 and sep1 in ("_", ".", ":") and m1 == "1" and m2 == "2" and q1[:-2] == q2[:-2]:
+        if sep1 == sep2 and sep1 in ("_", ".", ":") and (m1, m2) in (("0", "1"), ("1", "2")) and q1[:-2] == q2[:-2]:
             return q1[:-2]
     return None
 
@@ -775,7 +838,12 @@ def open_run_stream(run: Run, source_mode: str, cache_dir: str | Path | None = N
                 )
             url_hash = hashlib.sha1(f.url.encode("utf-8")).hexdigest()[:12]
             cache = (Path(cache_dir) / f"{safe_rid}_{mate_idx}_{url_hash}.part") if cache_dir else None
-            src = HttpRangeSource(f.url, f.bytes, cache)
+            src = HttpRangeSource(
+                f.url,
+                f.bytes,
+                cache,
+                disallow_loopback=bool((run.extra or {}).get("_disallow_loopback")),
+            )
         else:
             raise ValueError(f"unknown source_mode {source_mode!r}")
         streams.append(FastqPrefixStream(src))

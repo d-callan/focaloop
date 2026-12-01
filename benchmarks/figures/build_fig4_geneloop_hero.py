@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Unified Hero Figure 4 — GeneLoop (2x2 Publication Layout).
 
-100% data-driven from verified JSON and Nextflow trace artifacts under ./artifacts/
-using portable relative paths:
-  Panel A (Top-Left):  VGP Benchmarks — Vertebrata BUSCO vs. CPU-hours & disk footprint
-  Panel B (Top-Right): Single-Node Peak Scratch+Work vs. Galaxy EGAPx Cumulative Task Writes & CPU
-  Panel C (Bot-Left):  All 7 Truth-Benchmarked Genomes (2 EGAPx VGP + 5 NCBI RefSeq: coding & ncRNA)
-  Panel D (Bot-Right): Unannotated VGP Vertebrates + Cross-Species Sister-Taxon Logan Lift
+100% data-driven from verified JSON and Nextflow trace artifacts under ../results/ and ../historical_pre051/:
+  Panel A (Top-Left):  VGP Benchmarks — EGAPx Reference Coding Locus Coverage vs. CPU-hours & Disk
+  Panel B (Top-Right): Single-Node Peak Work+Scratch vs. Distributed Nextflow Cumulative Task Writes + Same-Node Human Gate
+  Panel C (Bot-Left):  Agreement With Galaxy EGAPx & RefSeq Overlap Across 7 Species
+  Panel D (Bot-Right): Logan-First & Unannotated VGP Vertebrates + Same-Commit Sister-Taxon Logan Lift
 """
 from __future__ import annotations
 
@@ -54,12 +53,15 @@ PAL = {
 }
 
 BASE_DIR = Path(__file__).resolve().parent
-ART_DIR = BASE_DIR / "artifacts"
-GENE_JSON = ART_DIR / "mac_recovered" / "d416ec0_coldstart_vgp_and_cal.json"
-STAGE2_JSON = ART_DIR / "mac_recovered" / "logan_stage2_results.json"
-GAR_TRACE = ART_DIR / "mac_recovered" / "egapx_gar_run.trace.txt"
-TUR_TRACE = ART_DIR / "mac_recovered" / "egapx_turtle_run.trace.txt"
-DISK_JSON = ART_DIR / "vgp_disk_telemetry.json"
+RESULTS_DIR = BASE_DIR.parent / "results"
+HIST_DIR = BASE_DIR.parent / "historical_pre051"
+GENE_JSON = HIST_DIR / "mac_recovered" / "d416ec0_coldstart_vgp_and_cal.json"
+STAGE2_JSON = HIST_DIR / "mac_recovered" / "logan_stage2_results.json"
+GAR_TRACE = HIST_DIR / "mac_recovered" / "egapx_gar_run.trace.txt"
+TUR_TRACE = HIST_DIR / "mac_recovered" / "egapx_turtle_run.trace.txt"
+DISK_JSON = HIST_DIR / "vgp_disk_telemetry.json"
+HSAP_HIST_JSON = HIST_DIR / "human_chr1_19_22_ceae485_vs_egapx101.json"
+HSAP_LIVE_JSON = RESULTS_DIR / "geneloop_human_chr1_19_22_v051.json"
 
 
 def despine(ax) -> None:
@@ -84,7 +86,7 @@ def parse_trace_metrics(trace_path: Path) -> tuple[float, float]:
             tot += float(v) * {"ms": 1e-3, "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}[u]
         return tot
 
-    rows = trace_path.read_text().splitlines()
+    rows = trace_path.read_text(encoding="utf-8").splitlines()
     hdr = rows[0].split("\t")
     tot_gib = 0.0
     tot_cpuh = 0.0
@@ -110,6 +112,7 @@ def audit_figure_text(fig: plt.Figure) -> None:
         (r"\bhuge\b", "huge"),
         (r"\bBroad\b", "Broad"),
         (r"\u2192", "Unicode arrow"),
+        (r"\bpure[- ]Logan\b", "pure Logan mislabel"),
         (r"\b(SRR|ERR|DRR|PRJNA|PRJEB|GSE|GSM|HG00\d|GM\d{4})\w*\b", "raw accession ID"),
     ]
     for t in fig.findobj(mpl.text.Text):
@@ -117,7 +120,7 @@ def audit_figure_text(fig: plt.Figure) -> None:
         if not txt.strip():
             continue
         for pat, desc in forbidden:
-            if re.search(pat, txt):
+            if re.search(pat, txt, flags=re.I if "Logan" in desc else 0):
                 raise ValueError(f"Hygiene check failed ({desc}) in text: {txt!r}")
 
 
@@ -127,11 +130,19 @@ def coding_cov_pct(run_obj: dict) -> float:
 
 
 def build_hero_fig4() -> None:
-    d = json.loads(GENE_JSON.read_text())
-    s2 = json.loads(STAGE2_JSON.read_text())
-    disk = json.loads(DISK_JSON.read_text())
+    d = json.loads(GENE_JSON.read_text(encoding="utf-8"))
+    s2 = json.loads(STAGE2_JSON.read_text(encoding="utf-8"))
+    disk = json.loads(DISK_JSON.read_text(encoding="utf-8"))
+    hsap = json.loads(HSAP_HIST_JSON.read_text(encoding="utf-8"))
     gar_eg_gib, gar_eg_cpu = parse_trace_metrics(GAR_TRACE)
     tur_eg_gib, tur_eg_cpu = parse_trace_metrics(TUR_TRACE)
+
+    hsap_eg_gb = float(hsap["ncbi_egapx_1_0_1"]["work_plus_output_disk_gb"])
+    hsap_gl_gb = float(hsap["geneloop_ceae485"]["work_plus_output_disk_gb"])
+    if HSAP_LIVE_JSON.is_file():
+        hsap_live = json.loads(HSAP_LIVE_JSON.read_text(encoding="utf-8"))
+        hsap_gl_gb = float(hsap_live["geneloop"]["peak_work_plus_output_disk_gb"])
+    hsap_disk_fold = hsap_eg_gb / hsap_gl_gb
 
     runs = {}
     runs.update(d["vgp_4taxa_coldstart"])
@@ -146,18 +157,17 @@ def build_hero_fig4() -> None:
     tur_gl_cpu = float(tur["stage_log_cpu_h"])
     gar_gl_gib = float(disk["vgp_fatrspa1_1183mb"]["single_node_peak_gib"])
     tur_gl_gib = float(disk["vgp_rplameg1_2209mb"]["single_node_peak_gib"])
-    mer_gl_gib = float(disk["vgp_bmerser1_1375mb"]["single_node_peak_gib"])
-    dor_gl_gib = float(disk["vgp_mgligli1_2474mb"]["single_node_peak_gib"])
 
     gar_busco = float(gar["busco"]["busco_vertebrata_odb10"]["C"])
     tur_busco = float(tur["busco"]["busco_vertebrata_odb10"]["C"])
     gar_cov = coding_cov_pct(gar)
     tur_cov = coding_cov_pct(tur)
 
-    # Logan c/ vs u/ alignment reduction on alligator gar
-    gar_c_recs = int(gar["stages"]["logan_align_extra"]["stream_stats"]["records"])
-    gar_c_runs = int(gar["stages"]["logan_align_extra"]["n_logan_runs"])
-    gar_rna_speedup = float(s2["gar_summary_table"]["Gar_Logan_Contigs_26plus2"]["rna_speedup_vs_hisat2_x"])
+    gar_logan_rec = s2["gar_summary_table"]["Gar_Logan_Contigs_26plus2"]
+    gar_raw_rec = s2["gar_summary_table"]["Baseline_f38a575_HISAT2_plus_Long"]
+    gar_logan_cpuh = float(gar_logan_rec["rna_cpuh"])
+    gar_raw_cpuh = float(gar_raw_rec["rna_cpuh"])
+    gar_rna_speedup = float(gar_logan_rec["rna_speedup_vs_hisat2_x"])
 
     fig = plt.figure(figsize=(10.6, 7.20), facecolor="white")
 
@@ -171,8 +181,8 @@ def build_hero_fig4() -> None:
     fig.text(0.0845, 0.958, "GeneLoop", fontsize=10.5, fontweight="bold", color="white", ha="center", va="center", zorder=6)
     fig.text(
         0.163, 0.958,
-        f"Annotates gigabase vertebrates on one CPU node under {gar_gl_gib:.1f} GiB peak disk (zero GPUs)",
-        fontsize=9.8, fontweight="bold", color=PAL["ink"], ha="left", va="center",
+        f"Annotates gigabase vertebrates on one CPU node ({hsap_disk_fold:.1f}x lower same-node human work+output disk, zero GPUs)",
+        fontsize=9.3, fontweight="bold", color=PAL["ink"], ha="left", va="center",
     )
     fig.lines.append(mpl.lines.Line2D([0.022, 0.978], [0.925, 0.925], transform=fig.transFigure, color=PAL["conv_light"], lw=1.0))
     fig.lines.append(mpl.lines.Line2D([0.022, 0.978], [0.438, 0.438], transform=fig.transFigure, color=PAL["conv_light"], lw=0.8, ls="--"))
@@ -186,105 +196,105 @@ def build_hero_fig4() -> None:
     axD = fig.add_subplot(gs_bot[0, 1])
 
     # =======================================================================
-    # PANEL A: Accuracy vs. Compute & Disk Footprint (vs Galaxy EGAPx)
+    # PANEL A: EGAPx Reference Coding Locus Coverage vs. Compute & Footprint
     # =======================================================================
     axA.set_xscale("log")
-    axA.set_xlim(62, 980)
-    axA.set_ylim(95.2, 101.6)
+    axA.set_xlim(46, 1050)
+    axA.set_ylim(93.4, 102.3)
 
-    axA.axvspan(62, 205, color=PAL["focal_tint"], alpha=0.82, zorder=0)
+    axA.axvspan(46, 205, color=PAL["focal_tint"], alpha=0.82, zorder=0)
     axA.axvline(205, color=PAL["focal_mid"], ls=":", lw=0.9, zorder=1)
-    axA.text(68, 101.25, f"Focaloop sweet spot\n(1 CPU node, <={gar_gl_gib:.1f} GiB peak)",
-             fontsize=6.7, fontweight="bold", color=PAL["focal_dark"], ha="left", va="top")
+    axA.text(51, 101.9, f"Single-node envelope\n(1 CPU node, <={gar_gl_gib:.1f} GiB peak)",
+             fontsize=6.6, fontweight="bold", color=PAL["focal_dark"], ha="left", va="top")
 
     scale_area = 0.38
 
-    axA.scatter(gar_eg_cpu, gar_busco, s=gar_eg_gib * scale_area, facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.55, lw=0.85, zorder=3)
-    axA.scatter(gar_gl_cpu, gar_busco, s=max(2.5, gar_gl_gib * scale_area), facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
-    axA.annotate("", xy=(gar_gl_cpu * 1.07, gar_busco), xytext=(gar_eg_cpu * 0.72, gar_busco),
+    axA.scatter(gar_eg_cpu, 100.0, s=gar_eg_gib * scale_area, facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.55, lw=0.85, zorder=3)
+    axA.scatter(gar_gl_cpu, gar_cov, s=max(3.2, gar_gl_gib * scale_area), facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
+    axA.annotate("", xy=(gar_gl_cpu * 1.08, gar_cov + 0.12), xytext=(gar_eg_cpu * 0.72, 100.0 - 0.15),
                  arrowprops=dict(arrowstyle="-|>,head_width=0.22,head_length=0.38", color=PAL["focal_dark"], lw=1.3), zorder=4)
-    axA.text(gar_eg_cpu * 1.04, gar_busco - 1.55, f"EGAPx Gar\n({gar_eg_gib/1024:.2f} TiB writes, {gar_eg_cpu:.0f} CPUh)",
-             fontsize=6.1, color=PAL["conv_dark"], ha="center", va="top")
-    axA.text(gar_gl_cpu * 0.94, gar_busco - 0.15,
-             f"Gar ({gar_cov:.1f}% EGAPx,\n{gar_busco:.1f}% BUSCO)\n{gar_gl_cpu:.0f} CPUh, {gar_gl_gib:.1f} GiB",
-             fontsize=6.2, fontweight="bold", color=PAL["focal_dark"], ha="right", va="top")
+    axA.text(gar_eg_cpu * 1.02, 100.0 - 1.75, f"EGAPx Gar ref (100%)\n({gar_eg_gib/1024:.2f} TiB cumul. wchar, {gar_eg_cpu:.0f} CPUh)",
+             fontsize=5.8, color=PAL["conv_dark"], ha="center", va="top")
+    axA.text(51, gar_cov + 1.05,
+             f"Gar ({gar_cov:.1f}% loci, {gar_busco:.1f}% BUSCO)\n{gar_gl_cpu:.0f} CPUh, {gar_gl_gib:.1f} GiB node peak",
+             fontsize=6.0, fontweight="bold", color=PAL["focal_dark"], ha="left", va="bottom")
 
-    axA.scatter(tur_eg_cpu, tur_busco, s=tur_eg_gib * scale_area, facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.58, lw=0.85, zorder=3)
-    axA.scatter(tur_gl_cpu, tur_busco, s=max(2.2, tur_gl_gib * scale_area), facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
-    axA.annotate("", xy=(tur_gl_cpu * 1.06, tur_busco), xytext=(tur_eg_cpu * 0.85, tur_busco),
+    axA.scatter(tur_eg_cpu, 100.0, s=tur_eg_gib * scale_area, facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.58, lw=0.85, zorder=3)
+    axA.scatter(tur_gl_cpu, tur_cov, s=max(3.2, tur_gl_gib * scale_area), facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
+    axA.annotate("", xy=(tur_gl_cpu * 1.07, tur_cov + 0.12), xytext=(tur_eg_cpu * 0.86, 100.0 - 0.18),
                  arrowprops=dict(arrowstyle="-|>,head_width=0.22,head_length=0.38", color=PAL["focal_dark"], lw=1.3), zorder=4)
-    axA.text(tur_eg_cpu, tur_busco - 0.85, f"EGAPx Turtle\n({tur_eg_gib:.0f} GiB writes,\n{tur_eg_cpu:.0f} CPUh)",
-             fontsize=6.1, color=PAL["conv_dark"], ha="center", va="top")
-    axA.text(tur_gl_cpu * 0.94, tur_busco - 0.35,
-             f"Turtle ({tur_cov:.1f}% EGAPx,\n{tur_busco:.1f}% BUSCO)\n{tur_gl_cpu:.0f} CPUh, {tur_gl_gib:.1f} GiB",
-             fontsize=6.2, fontweight="bold", color=PAL["focal_dark"], ha="right", va="top")
+    axA.text(tur_eg_cpu * 0.90, 100.0 - 1.15, f"EGAPx Turtle ref\n({tur_eg_gib:.0f} GiB cumul. wchar,\n{tur_eg_cpu:.0f} CPUh)",
+             fontsize=5.8, color=PAL["conv_dark"], ha="center", va="top")
+    axA.text(51, tur_cov + 0.15,
+             f"Turtle ({tur_cov:.1f}% loci, {tur_busco:.1f}% BUSCO)\n{tur_gl_cpu:.0f} CPUh, {tur_gl_gib:.1f} GiB node peak",
+             fontsize=6.0, fontweight="bold", color=PAL["focal_dark"], ha="left", va="bottom")
 
     axA.text(
         0.97, 0.05,
-        f"Circle area = GiB footprint\n(GeneLoop node peak {tur_gl_gib:.1f}-{gar_gl_gib:.1f} GiB\nvs EGAPx task wchar {tur_eg_gib:.0f}-{gar_eg_gib:.0f} GiB)",
-        transform=axA.transAxes, ha="right", va="bottom", fontsize=5.9, color=PAL["muted"],
+        f"Circle area = GiB (GeneLoop single-node peak\n{tur_gl_gib:.1f}-{gar_gl_gib:.1f} GiB vs distributed EGAPx\ncumulative task wchar {tur_eg_gib:.0f}-{gar_eg_gib:.0f} GiB)",
+        transform=axA.transAxes, ha="right", va="bottom", fontsize=5.6, color=PAL["muted"],
         bbox=dict(boxstyle="round,pad=0.20", facecolor="#F8FAFC", edgecolor=PAL["conv_light"], lw=0.7),
     )
 
     axA.set_xlabel("Total Compute (CPU-hours, log scale — left is faster)", fontsize=7.6)
-    axA.set_ylabel("Vertebrata BUSCO Completeness (%)", fontsize=7.6)
-    axA.set_xticks([80, 150, 300, 600])
-    axA.set_xticklabels(["80", "150", "300", "600"])
+    axA.set_ylabel("EGAPx Reference Coding Loci Covered (%)", fontsize=7.6)
+    axA.set_xticks([60, 150, 300, 600])
+    axA.set_xticklabels(["60", "150", "300", "600"])
     axA.xaxis.set_minor_formatter(mpl.ticker.NullFormatter())
-    axA.set_yticks([96, 97, 98, 99, 100])
+    axA.set_yticks([94, 96, 98, 100])
     axA.grid(axis="both", linestyle=":", color=PAL["conv_light"], alpha=0.6, zorder=0)
     despine(axA)
-    axA.set_title("A   VGP Vertebrates: Completeness vs. CPU & Disk", loc="left", fontsize=8.8, fontweight="bold", color=PAL["ink"], pad=16)
+    axA.set_title("A   VGP Vertebrates: Coding Locus Overlap vs. CPU & Disk", loc="left", fontsize=8.8, fontweight="bold", color=PAL["ink"], pad=16)
 
     # =======================================================================
-    # PANEL B: Single-Node Peak Scratch vs EGAPx Task Writes & CPU
+    # PANEL B: Same-Node Work+Output Disk (80.1x) + Single-Node Peak vs Cumulative Task Writes
     # =======================================================================
-    unann_mid_gib = 0.5 * (mer_gl_gib + dor_gl_gib)
     mer_h = float(mer["total_wall_s"]) / 3600.0
     dor_h = float(dor["total_wall_s"]) / 3600.0
     rows_b = [
-        ("Alligator gar\n(disk GiB)", gar_eg_gib, gar_gl_gib, f"{gar_eg_gib/gar_gl_gib:.0f}x lower"),
-        ("Big-headed turtle\n(disk GiB)", tur_eg_gib, tur_gl_gib, f"{tur_eg_gib/tur_gl_gib:.0f}x lower"),
-        ("Alligator gar\n(compute CPUh)", gar_eg_cpu, gar_gl_cpu, f"{gar_eg_cpu/gar_gl_cpu:.1f}x less"),
-        ("Big-headed turtle\n(compute CPUh)", tur_eg_cpu, tur_gl_cpu, f"{tur_eg_cpu/tur_gl_cpu:.1f}x less"),
-        ("Unannotated VGP\n(node peak GiB)", tur_eg_gib, unann_mid_gib, f"{dor_gl_gib:.1f}-{mer_gl_gib:.1f} GiB peak"),
+        ("Human chr1+19+22\n(same-node disk GB)", hsap_eg_gb, hsap_gl_gb, f"{hsap_disk_fold:.1f}x less work+output GB"),
+        ("Alligator gar\n(peak vs task wchar)", gar_eg_gib, gar_gl_gib, f"{gar_gl_gib:.1f} GiB peak vs {gar_eg_gib/1024:.2f} TiB wchar"),
+        ("Big-headed turtle\n(peak vs task wchar)", tur_eg_gib, tur_gl_gib, f"{tur_gl_gib:.1f} GiB peak vs {tur_eg_gib:.0f} GiB wchar"),
+        ("Alligator gar\n(compute CPUh)", gar_eg_cpu, gar_gl_cpu, f"{gar_eg_cpu/gar_gl_cpu:.1f}x less CPU"),
+        ("Big-headed turtle\n(compute CPUh)", tur_eg_cpu, tur_gl_cpu, f"{tur_eg_cpu/tur_gl_cpu:.1f}x less CPU"),
     ]
     yb = np.arange(len(rows_b))[::-1]
     bh = 0.34
 
     for idx, (lbl, conv_v, foc_v, badge) in enumerate(rows_b):
         y = yb[idx]
-        if idx < 4:
-            axB.barh(y + bh / 2, conv_v, height=bh, color=PAL["conv"], alpha=0.82, zorder=3,
-                     label="EGAPx 0.5.2 (task wchar / CPUh)" if idx == 0 else None)
-            cstr = f"{conv_v/1024:.2f} TiB" if conv_v > 3000 else (f"{conv_v:.0f} GiB" if "disk" in lbl else f"{conv_v:.0f} CPUh")
-            axB.text(conv_v * 1.22, y + bh / 2, cstr, va="center", ha="left", fontsize=6.5, color=PAL["conv_dark"])
+        axB.barh(y + bh / 2, conv_v, height=bh, color=PAL["conv"], alpha=0.82, zorder=3,
+                 label="EGAPx (same-node GB / cumul. wchar / CPUh)" if idx == 0 else None)
+        if idx == 0:
+            cstr = f"{conv_v:.0f} GB"
+            fstr = f"{foc_v:.2f} GB"
+        elif "wchar" in lbl:
+            cstr = f"{conv_v/1024:.2f} TiB" if conv_v > 3000 else f"{conv_v:.0f} GiB"
+            fstr = f"{foc_v:.1f} GiB"
         else:
-            axB.text(1.3, y + bh / 2, "1 CPU node (capped junction BAMs)", va="center", ha="left", fontsize=6.2, style="italic", color=PAL["muted"])
-
+            cstr = f"{conv_v:.0f} CPUh"
+            fstr = f"{foc_v:.1f} CPUh"
+        axB.text(conv_v * 1.22, y + bh / 2, cstr, va="center", ha="left", fontsize=6.3, color=PAL["conv_dark"])
         axB.barh(y - bh / 2, foc_v, height=bh, color=PAL["focal"], zorder=4,
-                 label="GeneLoop (node peak / CPUh)" if idx == 0 else None)
-        fstr = f"{foc_v:.1f} GiB" if "GiB" in lbl else f"{foc_v:.1f} CPUh"
-        if idx == 4:
-            fstr = f"{dor_gl_gib:.1f}-{mer_gl_gib:.1f} GiB ({mer_h:.1f}-{dor_h:.1f} h)"
-        axB.text(foc_v * 1.22, y - bh / 2, fstr, va="center", ha="left", fontsize=6.7, fontweight="bold", color=PAL["focal_dark"])
+                 label="GeneLoop (single-node peak / CPUh)" if idx == 0 else None)
+        axB.text(foc_v * 1.22, y - bh / 2, fstr, va="center", ha="left", fontsize=6.5, fontweight="bold", color=PAL["focal_dark"])
         axB.text(
-            420000, y, badge,
-            va="center", ha="right", fontsize=6.8, fontweight="bold", color=PAL["focal_dark"],
-            bbox=dict(boxstyle="round,pad=0.22", facecolor=PAL["focal_tint"], edgecolor=PAL["focal_mid"], lw=0.7),
+            18000000, y, badge,
+            va="center", ha="right", fontsize=5.9, fontweight="bold", color=PAL["focal_dark"],
+            bbox=dict(boxstyle="round,pad=0.20", facecolor=PAL["focal_tint"], edgecolor=PAL["focal_mid"], lw=0.7),
         )
 
     axB.set_xscale("log")
-    axB.set_xlim(1.0, 520000)
+    axB.set_xlim(0.7, 25000000)
     axB.set_yticks(yb)
-    axB.set_yticklabels([r[0] for r in rows_b], fontsize=7.0)
+    axB.set_yticklabels([r[0] for r in rows_b], fontsize=6.8)
     axB.set_xticks([1, 10, 100, 1000, 10000])
     axB.set_xticklabels(["1", "10", "100", "1,000", "10,000"])
-    axB.set_xlabel("Cost (Log Scale: GiB Footprint or CPU-hours)", fontsize=7.6)
+    axB.set_xlabel("Single-Node Peak Work+Scratch vs. Nextflow Cumulative Writes / CPUh", fontsize=7.2)
     axB.grid(axis="x", linestyle=":", color=PAL["conv_light"], alpha=0.65, zorder=0)
-    axB.legend(loc="lower left", bbox_to_anchor=(0.0, 1.005), ncol=2, frameon=False, fontsize=6.4, handlelength=1.3, columnspacing=0.8)
+    axB.legend(loc="lower left", bbox_to_anchor=(0.0, 1.005), ncol=1, frameon=False, fontsize=6.1, handlelength=1.3)
     despine(axB)
-    axB.set_title("B   Single-Node Peak Disk vs. Distributed EGAPx Runs", loc="left", fontsize=8.8, fontweight="bold", color=PAL["ink"], pad=16)
+    axB.set_title("B   Single-Node Peak Work+Scratch vs. Distributed Task Writes", loc="left", fontsize=8.4, fontweight="bold", color=PAL["ink"], pad=22)
 
     # =======================================================================
     # ROW 2 HEADER
@@ -292,13 +302,13 @@ def build_hero_fig4() -> None:
     fig.text(0.022, 0.412, "Coding & Non-Coding Recovery Across Nine Eukaryotic Genomes", fontsize=8.3, fontweight="bold", color=PAL["muted"], ha="left", va="center")
     fig.text(
         0.972, 0.412,
-        f"Zero GPUs · No HISAT2 index on pure-Logan runs · {gar_rna_speedup:.0f}x faster RNA stage via Logan contigs",
-        ha="right", va="center", fontsize=6.6, fontweight="bold", color=PAL["focal_dark"],
+        f"Zero GPUs · Gar contig-align+StringTie {gar_logan_cpuh:.2f} vs {gar_raw_cpuh:.2f} CPUh all-raw RNA ({gar_rna_speedup:.0f}x)",
+        ha="right", va="center", fontsize=6.4, fontweight="bold", color=PAL["focal_dark"],
         bbox=dict(boxstyle="round,pad=0.24", facecolor=PAL["focal_tint"], edgecolor=PAL["focal_mid"], lw=0.75),
     )
 
     # =======================================================================
-    # PANEL C: 7 Truth-Benchmarked Genomes (2 EGAPx + 5 NCBI RefSeq)
+    # PANEL C: Agreement With Galaxy EGAPx & RefSeq Overlap (7 Species)
     # =======================================================================
     taxa = [
         ("vgp_fatrspa1_1183mb", "Alligator gar [EGAPx]"),
@@ -329,30 +339,31 @@ def build_hero_fig4() -> None:
     axC.set_xlim(50, 108)
     axC.set_yticks(yc)
     axC.set_yticklabels([t[1] for t in taxa], fontsize=7.0)
-    axC.set_xlabel("Curated Locus Recovery (%)", fontsize=7.6)
+    axC.set_xlabel("Reference Locus Overlap (%)", fontsize=7.6)
     axC.legend(loc="lower left", bbox_to_anchor=(0.0, 1.005), ncol=2, frameon=False, fontsize=6.7, handletextpad=0.35, columnspacing=1.0)
     axC.grid(axis="x", linestyle=":", color=PAL["conv_light"], alpha=0.55, zorder=0)
     despine(axC)
-    axC.set_title("C   Parity With Galaxy EGAPx & NCBI RefSeq (7 Species)", loc="left", fontsize=8.6, fontweight="bold", color=PAL["ink"], pad=16)
+    axC.set_title("C   Agreement With Galaxy EGAPx & RefSeq Overlap", loc="left", fontsize=8.4, fontweight="bold", color=PAL["ink"], pad=16)
 
     # =======================================================================
-    # PANEL D: Unannotated VGP Vertebrates & Cross-Species Logan Lift
+    # PANEL D: Logan-First & Unannotated VGP Vertebrates + Same-Commit Dormouse Lift
     # =======================================================================
-    gar_pure_busco = float(s2["gar_summary_table"]["Gar_Logan_Contigs_26plus2_ka_stDefault"]["busco_vertebrata_C"])
+    gar_logan_busco = float(gar_logan_rec["busco_vertebrata_C"])
     mer_busco = float(mer["busco"]["busco_vertebrata_odb10"]["C"])
     mer_coding = int(mer["armC_structure"]["n_coding_genes"])
     dor_busco = float(dor["busco"]["busco_vertebrata_odb10"]["C"])
     dor_coding = int(dor["armC_structure"]["n_coding_genes"])
-    dor_glires_post = float(dor["busco"]["busco_glires_odb10"]["C"])
+    # Same-commit f38a575 Dormouse Glires BUSCO contrast (93.54% -> 97.92%)
     dor_glires_pre = float(s2["dormouse_summary_table"]["Baseline_f38a575_HISAT2"]["busco_glires_C"])
+    dor_glires_post = float(s2["dormouse_summary_table"]["Dormouse_Logan_Contigs_k14"]["busco_glires_C"])
     dor_lift = dor_glires_post - dor_glires_pre
 
     vgp_rows = [
-        ("Alligator gar\n(26 Logan + 1 raw)", gar_busco, f"{gar_busco:.1f}% · {float(gar['total_wall_s'])/3600:.1f} h ({gar_pure_busco:.1f}% pure Logan)", PAL["focal"]),
-        ("Big-headed turtle\n(pure Logan, 3 runs)", tur_busco, f"{tur_busco:.1f}% · {float(tur['total_wall_s'])/3600:.1f} h, {tur_gl_cpu:.0f} CPUh", PAL["focal"]),
+        ("Alligator gar\nLogan-first (26 contig + 2 raw)", gar_busco, f"{gar_busco:.1f}% · {float(gar['total_wall_s'])/3600:.1f} h ({gar_logan_busco:.1f}% 26+2 stage)", PAL["focal"]),
+        ("Big-headed turtle\n(3 Logan contig runs)", tur_busco, f"{tur_busco:.1f}% · {float(tur['total_wall_s'])/3600:.1f} h, {tur_gl_cpu:.0f} CPUh", PAL["focal"]),
         ("Red-breasted merganser\n(unannotated, 1.38 Gb)", mer_busco, f"{mer_busco:.1f}% · {mer_coding:,} coding, {mer_h:.1f} h", PAL["focal"]),
         ("Fat dormouse (2.47 Gb)\n+ sister-species Logan", dor_busco, f"{dor_busco:.1f}% · {dor_coding:,} coding, {dor_h:.1f} h", PAL["focal"]),
-        ("Fat dormouse Glires\n(pre-Logan to +sister)", dor_glires_post, f"{dor_glires_pre:.1f}% to {dor_glires_post:.1f}% (+{dor_lift:.1f}% lift)", PAL["focal_dark"]),
+        ("Fat dormouse Glires\n(same-commit +sister)", dor_glires_post, f"{dor_glires_pre:.1f}% to {dor_glires_post:.1f}% (+{dor_lift:.1f}% lift)", PAL["focal_dark"]),
     ]
     yd = np.arange(len(vgp_rows))[::-1]
     for idx, (lbl, val, note, col) in enumerate(vgp_rows):
@@ -362,19 +373,19 @@ def build_hero_fig4() -> None:
             axD.barh(y, dor_glires_pre, height=0.56, color=PAL["conv"], alpha=0.80, zorder=4, label="Pre-Logan baseline")
         else:
             axD.barh(y, val, height=0.56, color=col, zorder=3)
-        axD.text(val + 0.5, y, note, va="center", ha="left", fontsize=6.4, fontweight="bold", color=PAL["focal_dark"])
+        axD.text(val + 0.5, y, note, va="center", ha="left", fontsize=6.3, fontweight="bold", color=PAL["focal_dark"])
 
-    axD.set_xlim(85, 121)
+    axD.set_xlim(85, 122)
     axD.set_xticks([85, 90, 95, 100])
     axD.set_xticklabels(["85%", "90%", "95%", "100%"])
     axD.set_yticks(yd)
-    axD.set_yticklabels([r[0] for r in vgp_rows], fontsize=6.8)
+    axD.set_yticklabels([r[0] for r in vgp_rows], fontsize=6.6)
     axD.set_xlabel("BUSCO Completeness (% Vertebrata / Glires)", fontsize=7.6)
     axD.legend(loc="lower left", bbox_to_anchor=(0.0, 1.005), ncol=2, frameon=False, fontsize=6.6, handletextpad=0.35, columnspacing=0.9)
     axD.grid(axis="x", linestyle=":", color=PAL["conv_light"], alpha=0.55, zorder=0)
     despine(axD)
     axD.spines["bottom"].set_bounds(85, 100)
-    axD.set_title("D   Pure-Logan & Unannotated VGP Vertebrates", loc="left", fontsize=8.6, fontweight="bold", color=PAL["ink"], pad=16)
+    axD.set_title("D   Logan-First & Unannotated VGP Vertebrates", loc="left", fontsize=8.6, fontweight="bold", color=PAL["ink"], pad=16)
 
     audit_figure_text(fig)
     out_pdf = BASE_DIR / "fig4_geneloop_hero.pdf"

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import csv
-import hashlib
 import json
 import math
 import os
@@ -16,18 +15,15 @@ import sys
 import threading
 import time
 from typing import Any, Callable
+import urllib.parse
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ..logan import fetch_ena_run_lengths, is_insdc_run, logan_unitigs_url
-from ._medvedev_compile import (
-    ensure_user_native_cache_dir,
-    prebuilt_native_dirs,
-    verify_native_artifact,
-)
+from ..logan import _ipv4_session, fetch_ena_run_lengths, is_insdc_run, logan_unitigs_url
+from ._medvedev_compile import ensure_user_native_cache_dir
 from .catalog import Catalog, _strip_feature_prefix, effective_length, iter_features
 from .manifest import StudyManifest
 from .regime import available_ram_bytes
@@ -60,49 +56,21 @@ def _bin_cache_dir() -> Path:
     return cache_dir
 
 
-def _ensure_c_binary(name: str, src_path: Path) -> Path:
-    """Locate a prebuilt binary in read-only image dirs / PATH / package, or compile into an 0700 cache (L98)."""
-    h = hashlib.sha256(src_path.read_bytes()).hexdigest()[:12]
-    for pre_dir in prebuilt_native_dirs():
-        for cand_name in (f"{name}_{h}", name):
-            cand = pre_dir / cand_name
-            if cand.is_file() and os.access(cand, os.X_OK) and verify_native_artifact(cand, require_current_uid=False):
-                return cand
-    prefix_bin = Path(sys.prefix) / "bin" / name
-    if prefix_bin.is_file() and os.access(prefix_bin, os.X_OK) and verify_native_artifact(prefix_bin, require_current_uid=False):
-        return prefix_bin
-    pre = shutil.which(name)
-    if pre:
-        pre_p = Path(pre)
-        if verify_native_artifact(pre_p, require_current_uid=False):
-            return pre_p
-    pkg_bin = src_path.parent / name
-    if pkg_bin.is_file() and os.access(pkg_bin, os.X_OK) and verify_native_artifact(pkg_bin, require_current_uid=False):
-        return pkg_bin
+def _ensure_c_binary(name: str, src_path: Path, *, force: bool = False) -> Path:
+    """Locate a verified prebuilt binary in native_cache / sys.prefix, or compile into an 0700 user cache."""
+    from .._native_cache import ensure_compiled_artifact
 
-    cache_dir = _bin_cache_dir()
-    out_bin = cache_dir / f"{name}_{h}"
-    if verify_native_artifact(out_bin, require_current_uid=True) and os.access(out_bin, os.X_OK):
-        return out_bin
-    with _COMPILE_LOCK:
-        if verify_native_artifact(out_bin, require_current_uid=True) and os.access(out_bin, os.X_OK):
-            return out_bin
-        if out_bin.exists() or out_bin.is_symlink():
-            out_bin.unlink(missing_ok=True)
-        cc = shutil.which("gcc") or shutil.which("clang") or shutil.which("cc")
-        if not cc:
-            raise RuntimeError(f"C compiler required to build {name} from {src_path}")
-        tmp_out = Path(f"{out_bin}.{os.getpid()}.{threading.get_ident()}.tmp")
-        flags = [cc, "-O3", str(src_path), "-o", str(tmp_out), "-lm"]
-        if os.environ.get("FOCALOOP_PORTABLE_ISA", "1") != "0" and os.uname().machine in ("x86_64", "AMD64"):
-            flags[2:2] = ["-msse4.2", "-mpopcnt"]
-        res = subprocess.run(flags, capture_output=True, text=True)
-        if res.returncode != 0:
-            tmp_out.unlink(missing_ok=True)
-            raise RuntimeError(f"Failed to compile {name}: {res.stderr.strip()}")
-        os.chmod(tmp_out, 0o700)
-        os.replace(tmp_out, out_bin)
-    return out_bin
+    return ensure_compiled_artifact(
+        name,
+        sources=(src_path,),
+        shared=False,
+        use_openmp=False,
+        libs=("-lm",),
+        prebuilt_names=(name,),
+        cache_subdir="logan_expr_bins",
+        cache_env_vars=("FOCALOOP_BIN_CACHE",),
+        force=force,
+    )
 
 
 def ensure_expr_logan_bins() -> tuple[Path, Path]:
@@ -301,6 +269,52 @@ def _aligner_cmd(aligner_name: str, aligner_bin: str, tx_fa: Path, threads: int)
     ]
 
 
+def _zstd_decompress_cmd(input_path: Path | None = None) -> list[str]:
+    if shutil.which("zstd"):
+        return ["zstd", "-dc", str(input_path)] if input_path is not None else ["zstd", "-dc"]
+    if input_path is not None:
+        return [
+            sys.executable,
+            "-c",
+            (
+                "import sys, zstandard\n"
+                "with open(sys.argv[1], 'rb') as fh:\n"
+                "    zstandard.ZstdDecompressor().copy_stream(fh, sys.stdout.buffer)\n"
+            ),
+            str(input_path),
+        ]
+    return [
+        sys.executable,
+        "-c",
+        "import sys, zstandard; zstandard.ZstdDecompressor().copy_stream(sys.stdin.buffer, sys.stdout.buffer)",
+    ]
+
+
+def _resolve_logan_redirect_url(initial_url: str, max_hops: int = 5) -> str:
+    from ..runners_expression import _check_remote_url_ssrf
+
+    disallow_lb = os.environ.get("FOCALOOP_ALLOW_PRIVATE_URLS", "").strip() != "1"
+    cur = _check_remote_url_ssrf(initial_url, disallow_loopback=disallow_lb, strict_allowlist=False)
+    sess = _ipv4_session()
+    for _ in range(max_hops):
+        resp = sess.get(cur, stream=True, timeout=30.0, allow_redirects=False)
+        try:
+            if resp.status_code in (301, 302, 303, 307, 308):
+                loc = resp.headers.get("Location")
+                if not loc:
+                    break
+                cur = _check_remote_url_ssrf(
+                    urllib.parse.urljoin(cur, loc),
+                    disallow_loopback=disallow_lb,
+                    strict_allowlist=False,
+                )
+                continue
+            return cur
+        finally:
+            resp.close()
+    raise ValueError(f"Logan stream URL exceeded {max_hops} HTTP redirects: {initial_url}")
+
+
 def _parse_curl_status(curl_err_path: Path) -> tuple[int, str]:
     if not curl_err_path.is_file():
         return 0, ""
@@ -336,7 +350,9 @@ def stream_logan_expression_run(
     aln_err = out_dir / f"{acc}.aln.err"
     ec_err = out_dir / f"{acc}.ec.err"
 
-    def _run_once(a_name: str, a_bin: str) -> tuple[list[int], int]:
+    active_url = logan_unitigs_url(acc) if local_unitigs_path is None else ""
+
+    def _run_once(a_name: str, a_bin: str, fetch_url: str) -> tuple[list[int], int]:
         wbytes = 0
         procs: list[subprocess.Popen] = []
         p_curl: subprocess.Popen | None = None
@@ -368,7 +384,7 @@ def stream_logan_expression_run(
                 with open(lp, "rb") as fh:
                     magic = fh.read(4)
                 if magic == b"\x28\xb5\x2f\xfd":
-                    p_decomp = subprocess.Popen(["zstd", "-dc", str(lp)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                    p_decomp = subprocess.Popen(_zstd_decompress_cmd(lp), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                     prep_stdin = p_decomp.stdout
                     procs.append(p_decomp)
                 elif magic[:2] == b"\x1f\x8b":
@@ -379,20 +395,19 @@ def stream_logan_expression_run(
                     prep_stdin = open(lp, "rb")
                 feeder = None
             else:
-                url = logan_unitigs_url(acc)
                 p_curl = subprocess.Popen(
                     [
-                        "curl", "-4", "-sSL", "--fail",
+                        "curl", "-4", "-sS", "--max-redirs", "0", "--fail",
                         "--connect-timeout", "30",
                         "--speed-limit", "1024",
                         "--speed-time", "120",
                         "-w", "%{stderr}\n__CURL_HTTP_STATUS__:%{http_code}\n",
-                        url,
+                        fetch_url,
                     ],
                     stdout=subprocess.PIPE,
                     stderr=f_cerr,
                 )
-                p_decomp = subprocess.Popen(["zstd", "-dc"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                p_decomp = subprocess.Popen(_zstd_decompress_cmd(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 procs.extend([p_curl, p_decomp])
                 feeder = threading.Thread(target=_pipe_and_count, args=(p_curl.stdout, p_decomp.stdin), daemon=True)
                 feeder.start()
@@ -444,7 +459,12 @@ def stream_logan_expression_run(
             return list(reversed(rcs_rev)), wbytes
 
     retry_base_s = float(os.environ.get("FOCALOOP_LOGAN_RETRY_BASE_S", "2.0"))
-    rcs, wire_bytes = _run_once(aligner_name, aligner_bin)
+    rcs, wire_bytes = _run_once(aligner_name, aligner_bin, active_url)
+    if local_unitigs_path is None and len(rcs) == 5 and rcs[0] != 0:
+        http_code_r, _ = _parse_curl_status(curl_err)
+        if http_code_r in (301, 302, 303, 307, 308):
+            active_url = _resolve_logan_redirect_url(active_url)
+            rcs, wire_bytes = _run_once(aligner_name, aligner_bin, active_url)
     # Full-pipeline retry on transient S3/curl network errors AND HTTP 429/500/502/503/504 (L15)
     for retry_i in range(3):
         if local_unitigs_path is not None or len(rcs) != 5 or rcs[0] == 0:
@@ -461,7 +481,7 @@ def stream_logan_expression_run(
             )
             if wait_s > 0:
                 time.sleep(wait_s)
-            rcs, wire_bytes = _run_once(aligner_name, aligner_bin)
+            rcs, wire_bytes = _run_once(aligner_name, aligner_bin, active_url)
         else:
             break
 
@@ -856,8 +876,13 @@ def run_logan_expression_cohort(
                     if s_grp_acc is not None:
                         s_grp_acc[gid] = s_grp_acc.get(gid, 0.0) + tot_c
                     tgt = rep_target[gid]
-                    c_tids.append(tgt.target_id)
-                    c_asms.append(tgt.assembly_id)
+                    g_asm_set = {t_m.assembly_id for t_m in catalog.groups.get(gid, ()) if not t_m.is_decoy}
+                    if len(g_asm_set) > 1:
+                        c_tids.append(f"group:{gid}")
+                        c_asms.append("")
+                    else:
+                        c_tids.append(tgt.target_id)
+                        c_asms.append(tgt.assembly_id)
                     c_gids.append(tgt.gene_id)
                     c_grps.append(gid)
                     c_syms.append(tgt.symbol)
@@ -928,6 +953,17 @@ def run_logan_expression_cohort(
     symbols = {gid: grp_syms.get(gid, rep_target[gid].symbol) for gid in de_group_ids}
     gene_ids = {gid: rep_target[gid].gene_id for gid in de_group_ids}
     dna_prob = pd.Series(1.0, index=de_group_ids)
+    grp_asms = {gid: {tgt.assembly_id for tgt in ts if not tgt.is_decoy} for gid, ts in catalog.groups.items()}
+    logan_asm_counts: pd.DataFrame | None = None
+    if len(catalog.assemblies) > 1 and samples:
+        a_lab = sorted(catalog.assemblies)
+        logan_asm_counts = pd.DataFrame(0.0, index=pd.Index(samples, name="sample"), columns=pd.Index(a_lab, name="assembly_id"))
+        for gid in de_group_ids:
+            gasms = grp_asms.get(gid, set())
+            if len(gasms) == 1:
+                only_asm = next(iter(gasms))
+                if only_asm in logan_asm_counts.columns:
+                    logan_asm_counts[only_asm] = logan_asm_counts[only_asm] + counts_mat.loc[gid, samples]
 
     de_raw = de_with_uncertainty(
         counts_mat.T,
@@ -940,6 +976,8 @@ def run_logan_expression_cohort(
         gene_ids=gene_ids,
         iteration=1,
         present_in_all_strains=catalog.present_in_all_strains,
+        asm_counts=logan_asm_counts,
+        group_asms=grp_asms,
     )
 
     zoom_candidates: set[str] = set()

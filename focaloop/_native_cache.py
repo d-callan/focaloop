@@ -2,7 +2,7 @@
 
 Provides:
   1. Portable-by-default ISA selection (``FOCALOOP_PORTABLE_ISA != "0"`` -> SSE4.2+POPCNT on x86-64,
-     baseline ARMv8-A on aarch64/arm64; ``-march=native`` only when ``FOCALOOP_PORTABLE_ISA=0``).
+     baseline ARMv8-A on aarch64/arm64, and ``-march=native`` only when ``FOCALOOP_PORTABLE_ISA=0``).
   2. Automatic prebuilt lookup in ``sys.prefix / "share" / "focaloop" / "native_cache"`` (so
      ``make install-native`` works out of the box without environment variables) and read-only
      container caches (``/opt/focaloop/native_cache``) without crashing on unreadable directories.
@@ -15,6 +15,7 @@ Provides:
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import os
@@ -27,11 +28,55 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import Iterable, Mapping, Sequence
+from typing import Iterable, Iterator, Mapping, Sequence
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore[assignment]
 
 _COMPILE_LOCK = threading.Lock()
 _INITIAL_TMPDIR = os.environ.get("TMPDIR", "").strip()
 _CONTAINER_CACHE_ROOTS = (Path("/opt/focaloop"),)
+
+
+@contextlib.contextmanager
+def locked_cache_file(
+    lock_path: str | Path,
+    *,
+    shared: bool = False,
+    mode: int = 0o600,
+) -> Iterator[None]:
+    """Acquire a process-safe ``fcntl.flock`` advisory lock on ``lock_path`` (refusing symlinks)."""
+    if fcntl is None:
+        yield
+        return
+    lp = Path(lock_path)
+    flags = os.O_RDWR | os.O_CREAT
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow:
+        flags |= nofollow
+    fd: int | None = None
+    try:
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(lp), flags, mode)
+    except OSError:
+        fd = None
+    if fd is None:
+        yield
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def _effective_tempdir() -> str:
@@ -123,13 +168,33 @@ def pick_c_compiler(env: Mapping[str, str] | None = None) -> list[str]:
 
 
 def prebuilt_search_dirs(extra_dirs: Iterable[str | Path | None] = ()) -> list[Path]:
-    """Return ordered prebuilt native cache directories (checking ``sys.prefix`` and container cache)."""
-    raw_cands: list[str | Path | None] = [
+    """Return ordered prebuilt native cache directories (checking ``sys.prefix`` before baked container defaults)."""
+    env_cands = [
         os.environ.get("FOCALOOP_NATIVE_CACHE"),
         os.environ.get("FOCALOOP_NATIVE_DIR"),
         os.environ.get("FOCALOOP_BIN_CACHE"),
+    ]
+    explicit_non_container: list[Path] = []
+    container_env: list[Path] = []
+    for item in env_cands:
+        if not item or not str(item).strip():
+            continue
+        p = Path(str(item).strip())
+        try:
+            rp = p.resolve()
+        except OSError:
+            rp = p
+        if _is_under_container_root(rp):
+            container_env.append(p)
+        else:
+            explicit_non_container.append(p)
+
+    raw_cands: list[str | Path | None] = [
+        *explicit_non_container,
         Path(sys.prefix) / "share" / "focaloop" / "native_cache",
-        Path("/opt/focaloop/native_cache"),
+        Path(sys.prefix) / "share" / "focaloop" / "native",
+        *container_env,
+        *(croot / "native_cache" for croot in _CONTAINER_CACHE_ROOTS),
         *extra_dirs,
     ]
     out: list[Path] = []
@@ -224,7 +289,7 @@ def has_artifact_stamp(artifact: Path) -> bool:
 
 
 def verify_artifact_stamp(artifact: Path, expected_sha256: str | None) -> bool:
-    """Verify SHA-256 stamp sidecar if present; returns False on mismatch or symlinked stamp."""
+    """Verify SHA-256 stamp sidecar if present, returning False on mismatch or symlinked stamp."""
     if not expected_sha256:
         return True
     exp = expected_sha256.strip().lower()
@@ -249,6 +314,70 @@ def verify_artifact_stamp(artifact: Path, expected_sha256: str | None) -> bool:
     return True
 
 
+def _is_explicit_build_dir(path: Path) -> bool:
+    """Return True if ``path`` matches the active ``FOCALOOP_BUILD_NATIVE_DIR`` container/prefix build directory."""
+    raw = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
+    if not raw:
+        return False
+    try:
+        cand_b = Path(raw)
+        if cand_b.is_symlink() or path.is_symlink():
+            return False
+        if path == cand_b:
+            return True
+        if path.exists() and cand_b.exists():
+            return path.resolve() == cand_b.resolve()
+    except OSError:
+        return False
+    return False
+
+
+def _ensure_build_dir(path: Path) -> Path:
+    """Create or validate ``FOCALOOP_BUILD_NATIVE_DIR`` allowing ``0755`` or ``0700`` when owned by builder or root."""
+    euid = os.geteuid()
+    uid = os.getuid()
+    allowed_uids = {euid, uid, 0}
+    try:
+        lst = path.lstat()
+        existed = True
+    except FileNotFoundError:
+        existed = False
+        lst = None
+
+    if existed and lst is not None:
+        if stat.S_ISLNK(lst.st_mode) or not stat.S_ISDIR(lst.st_mode):
+            raise PermissionError(f"Refusing symlinked or non-directory native build path: {path}")
+        if lst.st_uid not in allowed_uids:
+            raise PermissionError(
+                f"Refusing native build directory {path} owned by uid={lst.st_uid} (allowed={sorted(allowed_uids)})"
+            )
+        if (lst.st_mode & 0o002) != 0:
+            raise PermissionError(
+                f"Refusing world-writable native build directory {path} with mode {oct(lst.st_mode & 0o777)}"
+            )
+        if (lst.st_mode & 0o020) != 0:
+            raise PermissionError(
+                f"Refusing group-writable native build directory {path} with mode {oct(lst.st_mode & 0o777)}"
+            )
+        return path
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.mkdir(mode=0o755, exist_ok=True)
+    lst = path.lstat()
+    if stat.S_ISLNK(lst.st_mode) or not stat.S_ISDIR(lst.st_mode):
+        raise PermissionError(f"Invalid native build directory (not a real directory): {path}")
+    if lst.st_uid not in allowed_uids:
+        raise PermissionError(
+            f"Refusing native build directory {path} owned by uid={lst.st_uid} (allowed={sorted(allowed_uids)})"
+        )
+    if (lst.st_mode & 0o022) != 0:
+        os.chmod(path, 0o755)
+        lst = path.lstat()
+    if (lst.st_mode & 0o022) != 0:
+        raise PermissionError(f"Could not remove group/world write bits on native build directory: {path}")
+    return path
+
+
 def verify_safe_artifact(
     path: str | Path,
     *,
@@ -268,31 +397,34 @@ def verify_safe_artifact(
     egid = os.getegid()
 
     if require_per_user_mode:
+        in_build_dir = _is_explicit_build_dir(p.parent)
+        allowed_owners = (euid, uid, 0) if in_build_dir else (euid, uid)
+        disallowed_mode = 0o022 if in_build_dir else 0o077
         if stat.S_ISLNK(lst.st_mode):
             raise PermissionError(f"Refusing symlinked native artifact in runtime cache: {p}")
         if not stat.S_ISREG(lst.st_mode):
             raise PermissionError(f"Native artifact is not a regular file: {p}")
         if lst.st_nlink > 1:
             raise PermissionError(f"Refusing hardlinked native artifact in runtime cache: {p}")
-        if lst.st_uid not in (euid, uid):
+        if lst.st_uid not in allowed_owners:
             raise PermissionError(
                 f"Refusing native artifact {p} owned by uid={lst.st_uid} (expected uid={euid})"
             )
-        if (lst.st_mode & 0o077) != 0:
+        if (lst.st_mode & disallowed_mode) != 0:
             raise PermissionError(
-                f"Refusing native artifact {p} with group/world permissions {oct(lst.st_mode & 0o777)} (expected 0700/0600)"
+                f"Refusing native artifact {p} with permissions {oct(lst.st_mode & 0o777)}"
             )
         parent = p.parent
         plst = parent.lstat()
         if stat.S_ISLNK(plst.st_mode) or not stat.S_ISDIR(plst.st_mode):
             raise PermissionError(f"Refusing non-directory or symlinked runtime cache parent: {parent}")
-        if plst.st_uid not in (euid, uid):
+        if plst.st_uid not in allowed_owners:
             raise PermissionError(
                 f"Refusing runtime cache directory {parent} owned by uid={plst.st_uid} (expected uid={euid})"
             )
-        if (plst.st_mode & 0o077) != 0:
+        if (plst.st_mode & disallowed_mode) != 0:
             raise PermissionError(
-                f"Refusing runtime cache directory {parent} with mode {oct(plst.st_mode & 0o777)} (expected 0700)"
+                f"Refusing runtime cache directory {parent} with mode {oct(plst.st_mode & 0o777)}"
             )
     else:
         resolved = p.resolve()
@@ -336,8 +468,11 @@ def _ensure_private_dir(path: Path) -> Path:
 
     Refuses symlinks, foreign owners, pre-existing world-writable directories (``0777``),
     and non-empty group-writable directories before any ``chmod`` so planted binaries in
-    ``/tmp`` can never be laundered into a trusted cache.
+    ``/tmp`` can never be laundered into a trusted cache. When ``path`` matches
+    ``FOCALOOP_BUILD_NATIVE_DIR``, delegates to ``_ensure_build_dir`` (allowing ``0755``).
     """
+    if _is_explicit_build_dir(path):
+        return _ensure_build_dir(path)
     euid = os.geteuid()
     uid = os.getuid()
     try:
@@ -407,10 +542,24 @@ def resolve_user_cache_dir(
     env_vars: Sequence[str] = (),
 ) -> Path:
     """Resolve and verify a per-user ``0700`` runtime compile cache directory without touching ``~/``."""
-    for ev in ("FOCALOOP_BUILD_NATIVE_DIR", *env_vars):
+    bval = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
+    if bval:
+        return _ensure_build_dir(Path(bval))
+
+    for ev in env_vars:
         val = os.environ.get(ev, "").strip()
-        if val:
-            return _ensure_private_dir(Path(val))
+        if not val:
+            continue
+        cand_p = Path(val)
+        try:
+            rp = cand_p.resolve()
+        except OSError:
+            rp = cand_p
+        # Skip baked read-only container prebuilt caches (e.g. /opt/focaloop/native_cache owned by mambauser)
+        # so non-root container runs fall through cleanly to per-user XDG_CACHE_HOME / TMPDIR.
+        if _is_under_container_root(rp):
+            continue
+        return _ensure_private_dir(cand_p)
 
     xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
     if xdg:
@@ -430,10 +579,21 @@ def candidate_user_cache_dirs(
     """Return ordered per-user ``0700`` runtime cache candidates with ``noexec`` fallback (never ``site-packages``)."""
     euid = os.geteuid()
     cands: list[Path] = []
-    for ev in ("FOCALOOP_BUILD_NATIVE_DIR", *env_vars):
+    bval = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
+    if bval:
+        cands.append(Path(bval))
+    for ev in env_vars:
         val = os.environ.get(ev, "").strip()
-        if val:
-            cands.append(Path(val))
+        if not val:
+            continue
+        cand_p = Path(val)
+        try:
+            rp = cand_p.resolve()
+        except OSError:
+            rp = cand_p
+        if _is_under_container_root(rp):
+            continue
+        cands.append(cand_p)
 
     xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
     if xdg:
@@ -525,11 +685,7 @@ def find_prebuilt_artifact(
                     and not has_artifact_stamp(cand)
                 ):
                     resolved_parent = cand.resolve().parent
-                    if (
-                        not _is_under_sys_prefix(resolved_parent)
-                        and not _is_under_container_root(resolved_parent)
-                        and os.access(resolved_parent, os.W_OK)
-                    ):
+                    if not _is_under_container_root(resolved_parent):
                         if cand.stat().st_mtime < min_mtime:
                             continue
                 return cand
@@ -599,14 +755,19 @@ def ensure_compiled_artifact(
         if pre is not None:
             return pre
 
-    cache_dir = resolve_user_cache_dir(cache_subdir, env_vars=cache_env_vars)
-    out_path = cache_dir / hashed_name
+    is_build_dir = bool(explicit_build)
+    cache_dir = _ensure_build_dir(Path(explicit_build)) if is_build_dir else resolve_user_cache_dir(cache_subdir, env_vars=cache_env_vars)
+    target_name = prebuilt_names[0] if (is_build_dir and portable and not extra_cflags and prebuilt_names) else hashed_name
+    out_path = cache_dir / target_name
     if not force and (out_path.exists() or out_path.is_symlink()):
-        return verify_safe_artifact(out_path, require_per_user_mode=True, require_exec=not shared, expected_sha256=key)
+        return verify_safe_artifact(out_path, require_per_user_mode=not is_build_dir, require_exec=not shared, expected_sha256=key)
 
-    with _COMPILE_LOCK:
+    with _COMPILE_LOCK, locked_cache_file(
+        cache_dir / f".{target_name}.lock",
+        mode=0o644 if is_build_dir else 0o600,
+    ):
         if not force and (out_path.exists() or out_path.is_symlink()):
-            return verify_safe_artifact(out_path, require_per_user_mode=True, require_exec=not shared, expected_sha256=key)
+            return verify_safe_artifact(out_path, require_per_user_mode=not is_build_dir, require_exec=not shared, expected_sha256=key)
 
         cc_cmd = pick_c_compiler()
         inc_args: list[str] = []
@@ -650,12 +811,12 @@ def ensure_compiled_artifact(
                 ]
                 res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
                 if res.returncode == 0 and tmp_out.is_file() and not tmp_out.is_symlink():
-                    os.chmod(tmp_out, 0o700)
+                    os.chmod(tmp_out, 0o755 if is_build_dir else 0o700)
                     os.replace(tmp_out, out_path)
-                    write_artifact_stamp(out_path, key, per_user_only=True)
+                    write_artifact_stamp(out_path, key, per_user_only=not is_build_dir)
                     return verify_safe_artifact(
                         out_path,
-                        require_per_user_mode=True,
+                        require_per_user_mode=not is_build_dir,
                         require_exec=not shared,
                         expected_sha256=key,
                     )
@@ -665,6 +826,48 @@ def ensure_compiled_artifact(
             if tmp_c is not None:
                 tmp_c.unlink(missing_ok=True)
             tmp_out.unlink(missing_ok=True)
+
+
+def stamp_prebuilt_directory(
+    target_dir: str | Path,
+    stamp_source_dir: str | Path = "/opt/focaloop/native_cache",
+) -> int:
+    """Propagate verified sidecar ``.sha256`` stamps across byte-identical prebuilt container/prefix artifacts."""
+    tdir = Path(target_dir)
+    sdir = Path(stamp_source_dir)
+    if not tdir.is_dir():
+        return 0
+    written = 0
+    for item in sorted(tdir.iterdir()):
+        if item.name.startswith(".") or item.name.endswith(".sha256") or not item.is_file() or item.is_symlink():
+            continue
+        if has_artifact_stamp(item):
+            for sp in stamp_sidecar_paths(item):
+                if sp.is_file() and not sp.is_symlink():
+                    content = sp.read_text(encoding="ascii").strip()
+                    pub_sp = item.parent / f"{item.name}.sha256"
+                    if content and not pub_sp.exists():
+                        pub_sp.write_text(f"{content}\n", encoding="ascii")
+                        os.chmod(pub_sp, 0o644)
+                        written += 1
+            continue
+        if sdir.is_dir() and sdir.resolve() != tdir.resolve():
+            src_art = sdir / item.name
+            if not src_art.is_file() or src_art.is_symlink():
+                continue
+            if hashlib.sha256(src_art.read_bytes()).digest() != hashlib.sha256(item.read_bytes()).digest():
+                continue
+            for cand_sp in (sdir / f".{item.name}.sha256", sdir / f"{item.name}.sha256"):
+                if cand_sp.is_file() and not cand_sp.is_symlink():
+                    digest = cand_sp.read_text(encoding="ascii").strip()
+                    if digest:
+                        write_artifact_stamp(item, digest, per_user_only=False)
+                        pub_sp = item.parent / f"{item.name}.sha256"
+                        pub_sp.write_text(f"{digest}\n", encoding="ascii")
+                        os.chmod(pub_sp, 0o644)
+                        written += 1
+                        break
+    return written
 
 
 def load_verified_cdll(

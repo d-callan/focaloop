@@ -132,6 +132,8 @@ class Target:
     product: str = ""
     exons: list[tuple[int, int]] = field(default_factory=list)
     _seq_len: int = 0
+    _cds_seq: str = ""
+    _has_cds: bool = False
 
     def __post_init__(self) -> None:
         if self._seq_len <= 0 and self.seq:
@@ -140,6 +142,10 @@ class Target:
     @property
     def length(self) -> int:
         return len(self.seq) if self.seq else self._seq_len
+
+    @property
+    def coding_seq(self) -> str:
+        return self._cds_seq if self._cds_seq else self.seq
 
     @property
     def is_decoy(self) -> bool:
@@ -184,7 +190,12 @@ def _gene_id_from(attrs: dict[str, str], id_attr: tuple[str, ...]) -> str:
     return ""
 
 
-_GENE_CONTAINER_FTYPES = frozenset({"gene", "ncRNA_gene", "pseudogene"})
+_GENE_CONTAINER_FTYPES = frozenset({"gene", "protein_coding_gene", "ncRNA_gene", "pseudogene"})
+_SPECIFIC_NCRNA_FTYPES = frozenset({
+    "rRNA", "tRNA", "snoRNA", "snRNA", "SRP_RNA", "RNase_P_RNA", "tmRNA",
+    "miRNA", "lnc_RNA", "lncRNA", "scRNA", "piRNA", "ribozyme", "antisense_RNA",
+    "vault_RNA", "Y_RNA",
+})
 _NON_GENE_FTYPES = frozenset({
     "region", "chromosome", "supercontig", "scaffold", "contig", "biological_region",
     "repeat_region", "cDNA_match", "match", "EST_match", "protein_match", "STS", "gap",
@@ -215,19 +226,28 @@ def _extract_biotype(attrs: dict[str, str], ftype: str, parent_biotype: str = ""
     if explicit:
         if is_pseudo and "pseudogene" not in explicit.lower() and explicit.lower() in ("protein_coding", "mrna"):
             return "pseudogene"
-        return explicit
+        return "lncRNA" if explicit == "lnc_RNA" else explicit
     if is_pseudo:
         if "rrna" in fl or "rrna" in pl:
             return "rRNA_pseudogene"
         if "trna" in fl or "trna" in pl:
             return "tRNA_pseudogene"
+        if "snorna" in fl or "snorna" in pl:
+            return "snoRNA_pseudogene"
+        if "snrna" in fl or "snrna" in pl:
+            return "snRNA_pseudogene"
         return "pseudogene"
+    if ftype in _SPECIFIC_NCRNA_FTYPES:
+        if not parent_biotype or pl in ("ncrna", "ncrna_gene", "non_coding", "rna", "protein_coding"):
+            return "lncRNA" if ftype == "lnc_RNA" else ftype
     if parent_biotype:
-        return parent_biotype
+        return "lncRNA" if parent_biotype == "lnc_RNA" else parent_biotype
     if ftype == "ncRNA_gene":
         return "ncRNA"
+    if ftype == "protein_coding_gene":
+        return "protein_coding"
     if ftype not in ("gene", "mRNA", "transcript", "CDS", "exon"):
-        return ftype
+        return "lncRNA" if ftype == "lnc_RNA" else ftype
     return "protein_coding"
 
 
@@ -240,20 +260,139 @@ _PROK_NONCODING_FTYPES = ("rRNA", "tRNA", "tmRNA", "ncRNA", "lnc_RNA", "miRNA", 
 _PROK_PRODUCT_FTYPES = ("CDS", "transcript", "exon", "mRNA", "pseudogenic_transcript", "rRNA", "tRNA", "tmRNA", "ncRNA", "lnc_RNA", "miRNA", "snoRNA", "snRNA", "SRP_RNA", "RNase_P_RNA")
 
 
+def _is_origin_wrap_pair(s0: int, e0: int, s1: int, e1: int, ctg_len: int) -> bool:
+    if ctg_len < 200:
+        return False
+    lo_s, lo_e = (s0, e0) if s0 <= s1 else (s1, e1)
+    hi_s, hi_e = (s1, e1) if s0 <= s1 else (s0, e0)
+    return (
+        lo_s <= 50
+        and hi_e >= max(1, ctg_len - 50)
+        and hi_s > lo_e + 50
+        and (hi_s - lo_e) > min(5_000, ctg_len // 3)
+    )
+
+
+def _extract_prok_locus_seq(
+    ctg: str,
+    s_span: int,
+    e_span: int,
+    segs: list[tuple[int, int]],
+    ex_by_tx: dict[str, list[tuple[int, int]]],
+) -> tuple[str, int, int, list[tuple[int, int]]]:
+    ctg_len = len(ctg)
+    single_ex_span: tuple[int, int] | None = None
+    if ex_by_tx:
+        # Pick the longest distinct transcript exon chain rather than concatenating alternative TSS transcripts
+        best_chain: list[tuple[int, int]] = []
+        best_bp = -1
+        for raw_chain in ex_by_tx.values():
+            srt = sorted(set(raw_chain))
+            merged_c: list[tuple[int, int]] = []
+            for a, b in srt:
+                if merged_c and a <= merged_c[-1][1] + 1:
+                    merged_c[-1] = (merged_c[-1][0], max(merged_c[-1][1], b))
+                else:
+                    merged_c.append((a, b))
+            bp = sum(
+                (min(ctg_len, b) - max(0, a - 1)) if b <= ctg_len else ((ctg_len - max(0, a - 1)) + min(ctg_len, b - ctg_len))
+                for a, b in merged_c
+            )
+            if bp > best_bp:
+                best_bp = bp
+                best_chain = merged_c
+        if len(best_chain) >= 2:
+            if len(best_chain) == 2 and _is_origin_wrap_pair(
+                best_chain[0][0], best_chain[0][1], best_chain[1][0], best_chain[1][1], ctg_len
+            ):
+                ordered = [best_chain[1], best_chain[0]]
+            else:
+                ordered = best_chain
+            pieces_ex: list[str] = []
+            norm_ex: list[tuple[int, int]] = []
+            for a, b in ordered:
+                if b > ctg_len and ctg_len > 0:
+                    wrap_e = min(ctg_len, b - ctg_len)
+                    pieces_ex.append(ctg[max(0, a - 1) : ctg_len] + ctg[:wrap_e])
+                    norm_ex.extend([(a, ctg_len), (1, wrap_e)])
+                else:
+                    pieces_ex.append(ctg[max(0, a - 1) : min(ctg_len, b)])
+                    norm_ex.append((a, min(ctg_len, b)))
+            raw = "".join(pieces_ex)
+            return raw, norm_ex[0][0], norm_ex[-1][1], norm_ex
+        if len(best_chain) == 1:
+            single_ex_span = best_chain[0]
+            s_span, e_span = best_chain[0]
+
+    uniq_segs = sorted(set(segs)) if segs else [(s_span, e_span)]
+    if len(uniq_segs) == 1:
+        a, b = uniq_segs[0]
+        if single_ex_span is not None:
+            ex_a, ex_b = single_ex_span
+            if not _is_origin_wrap_pair(a, b, ex_a, ex_b, ctg_len):
+                a, b = min(a, ex_a), max(b, ex_b)
+        elif (
+            s_span > 0
+            and e_span <= ctg_len
+            and b <= ctg_len
+            and s_span <= a
+            and b <= e_span
+            and (e_span - s_span) - (b - a) <= 10_000
+        ):
+            a, b = s_span, e_span
+        if b > ctg_len and ctg_len > 0:
+            wrap_end = min(ctg_len, b - ctg_len)
+            raw = ctg[max(0, a - 1) : ctg_len] + ctg[:wrap_end]
+            return raw, a, min(b, ctg_len + wrap_end), [(a, ctg_len), (1, wrap_end)]
+        return ctg[max(0, a - 1) : min(ctg_len, b)], a, min(ctg_len, b), []
+
+    if len(uniq_segs) == 2 and _is_origin_wrap_pair(
+        uniq_segs[0][0], uniq_segs[0][1], uniq_segs[1][0], uniq_segs[1][1], ctg_len
+    ):
+        tail_seg, head_seg = uniq_segs[1], uniq_segs[0]
+        raw = ctg[max(0, tail_seg[0] - 1) : min(ctg_len, tail_seg[1])] + ctg[max(0, head_seg[0] - 1) : min(ctg_len, head_seg[1])]
+        return raw, tail_seg[0], head_seg[1], [tail_seg, head_seg]
+
+    # Programmed frameshift or multi-segment prokaryotic CDS within the same local locus
+    merged_s: list[tuple[int, int]] = []
+    for a, b in uniq_segs:
+        if merged_s and a <= merged_s[-1][1] + 1:
+            merged_s[-1] = (merged_s[-1][0], max(merged_s[-1][1], b))
+        else:
+            merged_s.append((a, b))
+    if len(merged_s) >= 2:
+        raw = "".join(ctg[max(0, a - 1) : min(ctg_len, b)] for a, b in merged_s)
+        return raw, merged_s[0][0], merged_s[-1][1], merged_s
+    a0, b0 = merged_s[0]
+    return ctg[max(0, a0 - 1) : min(ctg_len, b0)], a0, min(ctg_len, b0), []
+
+
 def build_prokaryotic_targets(spec: AssemblySpec, genome: dict[str, str] | None = None) -> list[Target]:
-    """One target per annotated gene (CDS/rRNA/tRNA/pseudogene/...): strand-oriented, splicing intron-bearing tRNAs."""
+    """One target per annotated prokaryotic locus (splicing intron-bearing tRNAs and origin-wrapping CDS)."""
     if genome is None:
         genome = load_fasta(spec.fasta)
     feats = list(iter_features(spec.annotation))
     genes: dict[str, Feature] = {}
     gene_span: dict[str, tuple[int, int]] = {}
-    exon_ivs_by_gid: dict[str, list[tuple[int, int]]] = {}
+    locus_meta: dict[str, tuple[str, str, int, int]] = {}
+    cds_segs_by_gid: dict[str, list[tuple[int, int]]] = {}
+    exon_ivs_by_tx: dict[str, dict[str, list[tuple[int, int]]]] = {}
+    locus_group_keys: dict[str, set[str]] = {}
+    gid_variants: dict[str, list[str]] = {}
     products: dict[str, str] = {}
     child_ftype: dict[str, str] = {}
     child_biotype: dict[str, str] = {}
     child_pseudo: set[str] = set()
     raw_id_to_gid: dict[str, str] = {}
     parent_of: dict[str, str] = {}
+
+    def _alloc_unique_gid(base: str) -> str:
+        if base not in locus_meta and base not in genes:
+            return base
+        k_dup = 2
+        while f"{base}_dup{k_dup}" in locus_meta or f"{base}_dup{k_dup}" in genes:
+            k_dup += 1
+        return f"{base}_dup{k_dup}"
 
     for f in feats:
         if f.ftype in _NON_GENE_FTYPES:
@@ -264,17 +403,45 @@ def build_prokaryotic_targets(spec: AssemblySpec, genome: dict[str, str] | None 
             if p0:
                 parent_of[fid] = p0
         if f.ftype in _GENE_CONTAINER_FTYPES:
-            gid = _gene_id_from(f.attrs, spec.id_attr)
-            if not gid:
+            base_gid = _gene_id_from(f.attrs, spec.id_attr)
+            if not base_gid:
                 continue
+            if spec.only_genes is not None and base_gid not in spec.only_genes:
+                continue
+            ctg_len = len(genome.get(f.contig, ""))
+            chosen_gid = ""
+            for cand_g in gid_variants.get(base_gid, []):
+                if cand_g not in locus_meta:
+                    continue
+                c_ctg, c_str, s0, e0 = locus_meta[cand_g]
+                same_id = bool(fid and fid in locus_group_keys.get(cand_g, set()))
+                if same_id or (
+                    c_ctg == f.contig
+                    and c_str == f.strand
+                    and (
+                        (max(s0, f.start) - min(e0, f.end) <= 5_000)
+                        or _is_origin_wrap_pair(s0, e0, f.start, f.end, ctg_len)
+                    )
+                ):
+                    chosen_gid = cand_g
+                    break
+            if not chosen_gid:
+                chosen_gid = _alloc_unique_gid(base_gid)
+                gid_variants.setdefault(base_gid, []).append(chosen_gid)
+                genes[chosen_gid] = f
+                gene_span[chosen_gid] = (f.start, f.end)
+                locus_meta[chosen_gid] = (f.contig, f.strand, f.start, f.end)
+            else:
+                s0, e0 = gene_span[chosen_gid]
+                new_s, new_e = (min(s0, f.start), max(e0, f.end))
+                gene_span[chosen_gid] = (new_s, new_e)
+                locus_meta[chosen_gid] = (f.contig, f.strand, new_s, new_e)
             if fid:
-                raw_id_to_gid[fid] = gid
-            raw_id_to_gid[gid] = gid
-            if spec.only_genes is None or gid in spec.only_genes:
-                genes[gid] = f
-                gene_span[gid] = (f.start, f.end)
+                raw_id_to_gid[fid] = chosen_gid
+                locus_group_keys.setdefault(chosen_gid, set()).add(fid)
+            raw_id_to_gid.setdefault(base_gid, chosen_gid)
 
-    def _resolve_prok_gid(feat: Feature) -> str:
+    def _resolve_prok_gid(feat: Feature) -> tuple[str, bool]:
         cur = feat.attrs.get("Parent", "").split(",")[0].strip()
         seen_p: set[str] = set()
         last_anc = ""
@@ -282,24 +449,56 @@ def build_prokaryotic_targets(spec: AssemblySpec, genome: dict[str, str] | None 
             seen_p.add(cur)
             last_anc = cur
             if cur in raw_id_to_gid:
-                return raw_id_to_gid[cur]
+                return raw_id_to_gid[cur], True
             stripped = _strip_feature_prefix(cur)
-            if stripped in genes:
-                return stripped
+            if stripped in locus_meta or stripped in genes:
+                return stripped, True
             cur = parent_of.get(cur, "")
         gid_direct = _gene_id_from(feat.attrs, spec.id_attr)
         if gid_direct:
-            return gid_direct
-        return _strip_feature_prefix(last_anc) if last_anc else ""
+            return gid_direct, False
+        return (_strip_feature_prefix(last_anc) if last_anc else ""), False
 
     for f in feats:
         if f.ftype in _GENE_CONTAINER_FTYPES or f.ftype in _NON_GENE_FTYPES:
             continue
-        gid = _resolve_prok_gid(f)
-        if not gid:
+        base_gid, via_parent = _resolve_prok_gid(f)
+        if not base_gid:
             continue
-        if spec.only_genes is not None and gid not in spec.only_genes:
+        if spec.only_genes is not None and base_gid not in spec.only_genes:
             continue
+        fid = f.attrs.get("ID", "").strip()
+        p_raw = f.attrs.get("Parent", "").split(",")[0].strip()
+        tx_id_attr = f.attrs.get("transcript_id", "").strip()
+        grp_tokens = {tok for tok in (fid, p_raw, tx_id_attr) if tok}
+        ctg_len = len(genome.get(f.contig, ""))
+
+        if via_parent and base_gid in locus_meta:
+            gid = base_gid
+        else:
+            gid = ""
+            for cand_g in gid_variants.get(base_gid, [base_gid] if base_gid in locus_meta else []):
+                if cand_g not in locus_meta:
+                    continue
+                c_ctg, c_str, s0, e0 = locus_meta[cand_g]
+                shared_tok = bool(grp_tokens & locus_group_keys.get(cand_g, set()))
+                if c_ctg == f.contig and c_str == f.strand:
+                    if shared_tok or (max(s0, f.start) - min(e0, f.end) <= 5_000) or _is_origin_wrap_pair(
+                        s0, e0, f.start, f.end, ctg_len
+                    ):
+                        gid = cand_g
+                        break
+            if not gid:
+                gid = _alloc_unique_gid(base_gid)
+                gid_variants.setdefault(base_gid, []).append(gid)
+                locus_meta[gid] = (f.contig, f.strand, f.start, f.end)
+
+        locus_group_keys.setdefault(gid, set()).update(grp_tokens)
+        if fid:
+            raw_id_to_gid.setdefault(fid, gid)
+        if tx_id_attr:
+            raw_id_to_gid.setdefault(tx_id_attr, gid)
+        raw_id_to_gid.setdefault(base_gid, gid)
         if f.attrs.get("pseudo", "").strip().lower() == "true" or "pseudogene" in f.ftype.lower() or "pseudogenic" in f.ftype.lower():
             child_pseudo.add(gid)
         cbt = (
@@ -317,17 +516,26 @@ def build_prokaryotic_targets(spec: AssemblySpec, genome: dict[str, str] | None 
         if f.ftype in _PROK_NONCODING_FTYPES and gid not in child_ftype:
             child_ftype[gid] = f.ftype
         if f.ftype == "exon":
-            exon_ivs_by_gid.setdefault(gid, []).append((f.start, f.end))
+            tx_k = tx_id_attr or p_raw or fid or gid
+            exon_ivs_by_tx.setdefault(gid, {}).setdefault(tx_k, []).append((f.start, f.end))
         if f.ftype in _PROK_TARGET_FTYPES or f.ftype == "exon":
+            if f.ftype in _PROK_TARGET_FTYPES:
+                cds_segs_by_gid.setdefault(gid, []).append((f.start, f.end))
             if gid not in genes:
                 genes[gid] = f
                 gene_span[gid] = (f.start, f.end)
-                if "ID" in f.attrs:
-                    raw_id_to_gid[f.attrs["ID"]] = gid
-                raw_id_to_gid[gid] = gid
-            elif gid in gene_span and genes[gid].ftype not in _GENE_CONTAINER_FTYPES and f.contig == genes[gid].contig:
-                s0, e0 = gene_span[gid]
-                gene_span[gid] = (min(s0, f.start), max(e0, f.end))
+                c_ctg0, c_str0, ls0, le0 = locus_meta.get(gid, (f.contig, f.strand, f.start, f.end))
+                if not _is_origin_wrap_pair(ls0, le0, f.start, f.end, ctg_len):
+                    locus_meta[gid] = (c_ctg0, c_str0, min(ls0, f.start), max(le0, f.end))
+            else:
+                if genes[gid].ftype == "exon" and f.ftype in _PROK_TARGET_FTYPES:
+                    genes[gid] = f
+                if gid in gene_span and genes[gid].ftype not in _GENE_CONTAINER_FTYPES and f.contig == genes[gid].contig:
+                    s0, e0 = gene_span[gid]
+                    if not _is_origin_wrap_pair(s0, e0, f.start, f.end, ctg_len):
+                        new_s, new_e = min(s0, f.start), max(e0, f.end)
+                        gene_span[gid] = (new_s, new_e)
+                        locus_meta[gid] = (f.contig, f.strand, new_s, new_e)
 
     out: list[Target] = []
     for gid, f in genes.items():
@@ -335,24 +543,31 @@ def build_prokaryotic_targets(spec: AssemblySpec, genome: dict[str, str] | None 
         if not ctg:
             continue
         s_span, e_span = gene_span.get(gid, (f.start, f.end))
-        ex_ivs = sorted(set(exon_ivs_by_gid.get(gid, [])))
-        if len(ex_ivs) >= 2:
-            raw = "".join(ctg[max(0, a - 1):b] for a, b in ex_ivs)
-            s_span, e_span = ex_ivs[0][0], ex_ivs[-1][1]
-            used_exons = ex_ivs
-        else:
-            raw = ctg[max(0, s_span - 1):e_span]
-            used_exons = []
+        cds_segs_g = cds_segs_by_gid.get(gid, [])
+        raw, s_span, e_span, used_exons = _extract_prok_locus_seq(
+            ctg,
+            s_span,
+            e_span,
+            cds_segs_g,
+            exon_ivs_by_tx.get(gid, {}),
+        )
         if not raw:
             continue
         seq = revcomp(raw) if f.strand == "-" else raw
+        cds_only_seq = ""
+        has_cds_flag = bool(cds_segs_g)
+        if cds_segs_g:
+            raw_cds, _, _, _ = _extract_prok_locus_seq(ctg, s_span, e_span, cds_segs_g, {})
+            if raw_cds and len(raw_cds) != len(raw):
+                cds_only_seq = revcomp(raw_cds) if f.strand == "-" else raw_cds
         p_bt = child_biotype.get(gid, "")
         if not p_bt and gid in child_ftype:
             p_bt = child_ftype[gid]
         attrs_merged = dict(f.attrs)
         if gid in child_pseudo:
             attrs_merged["pseudo"] = "true"
-        biotype = _extract_biotype(attrs_merged, f.ftype, parent_biotype=p_bt)
+        eff_ftype = child_ftype.get(gid, f.ftype) if f.ftype in _GENE_CONTAINER_FTYPES else f.ftype
+        biotype = _extract_biotype(attrs_merged, eff_ftype, parent_biotype=p_bt)
         sym = (
             spec.symbol_overrides.get(gid)
             or f.attrs.get("gene")
@@ -364,6 +579,7 @@ def build_prokaryotic_targets(spec: AssemblySpec, genome: dict[str, str] | None 
             target_id=f"{spec.assembly_id}|{gid}", assembly_id=spec.assembly_id, gene_id=gid, transcript_id=gid,
             group_id="", symbol=sym, biotype=biotype, contig=f.contig, start_1b=s_span, end_1b=e_span,
             strand=f.strand, seq=seq, product=products.get(gid, ""), exons=used_exons,
+            _cds_seq=cds_only_seq, _has_cds=has_cds_flag,
         ))
     return out
 
@@ -438,12 +654,17 @@ def build_intergenic_decoys(
 # Spliced eukaryotic mode
 # ---------------------------------------------------------------------------
 
-def _tx_keys(attrs: dict[str, str]) -> list[str]:
-    if attrs.get("transcript_id"):
-        return [attrs["transcript_id"]]
+def _tx_keys(attrs: dict[str, str], alias_map: dict[str, str] | None = None) -> list[str]:
+    # In GFF3, Parent links exon and CDS rows unambiguously to the parent mRNA/ncRNA ID
     parent = attrs.get("Parent", "")
     if parent:
-        return [p.strip() for p in parent.split(",") if p.strip()]
+        ps = [p.strip() for p in parent.split(",") if p.strip()]
+        if ps:
+            return [alias_map.get(p, p) if alias_map else p for p in ps]
+    if attrs.get("transcript_id"):
+        tid = attrs["transcript_id"].strip()
+        if tid:
+            return [alias_map.get(tid, tid) if alias_map else tid]
     return []
 
 
@@ -457,7 +678,7 @@ def build_spliced_transcripts(
     min_exon_total: int = 30,
     genome: dict[str, str] | None = None,
 ) -> list[Target]:
-    """Mature spliced cDNA for every transcript (exon chains when present, per-gene spliced CDS fallback)."""
+    """Mature spliced cDNA for every transcript (exon chains when present, per-transcript CDS fallback)."""
     if genome is None:
         genome = load_fasta(spec.fasta)
     feats = list(iter_features(spec.annotation))
@@ -469,6 +690,8 @@ def build_spliced_transcripts(
     tx_ftype: dict[str, str] = {}
     tx_attrs: dict[str, dict[str, str]] = {}
     tx_sym: dict[str, str] = {}
+    tx_alias_to_canon: dict[str, str] = {}
+    tx_display_id: dict[str, str] = {}
     gene_sym: dict[str, str] = {}
     gene_biotype: dict[str, str] = {}
     gene_pseudo: set[str] = set()
@@ -506,16 +729,21 @@ def build_spliced_transcripts(
         elif f.ftype not in ("exon", "CDS") and fid:
             tx_ftype[fid] = f.ftype
             tx_attrs[fid] = a
+            tx_alias_to_canon[fid] = fid
+            tid_attr = a.get("transcript_id", "").strip()
+            if tid_attr:
+                tx_alias_to_canon.setdefault(tid_attr, fid)
+                tx_display_id[fid] = tid_attr
             tsym = a.get("gene") or a.get("gene_name") or a.get("Name") or ""
-            if tsym and tsym != fid and not tsym.startswith(("transcript:", "rna:")):
+            if tsym and tsym != fid and not tsym.startswith(("transcript:", "rna:", "rna-")):
                 tx_sym[fid] = tsym
             if f.ftype in _PROK_NONCODING_FTYPES or "pseudogen" in f.ftype.lower():
                 standalone_loci.setdefault(fid, f)
 
     def _resolve_gid_from_raw(raw_tk: str) -> str:
-        cur = raw_tk
+        cur = tx_alias_to_canon.get(raw_tk, raw_tk)
         seen_c: set[str] = set()
-        last_id = raw_tk
+        last_id = cur
         while cur and cur not in seen_c:
             seen_c.add(cur)
             last_id = cur
@@ -530,6 +758,11 @@ def build_spliced_transcripts(
             cur = nxt
         return _strip_feature_prefix(last_id)
 
+    for fid_tx, attrs_tx in tx_attrs.items():
+        gid_tx = attrs_tx.get("gene_id", "").strip() or _resolve_gid_from_raw(fid_tx)
+        if gid_tx:
+            tx_gene[fid_tx] = _strip_feature_prefix(gid_tx)
+
     for f in feats:
         if f.ftype in _NON_GENE_FTYPES or f.ftype in _GENE_CONTAINER_FTYPES:
             continue
@@ -539,7 +772,7 @@ def build_spliced_transcripts(
             if rg:
                 gene_product.setdefault(rg, a["product"])
         elif f.ftype == "exon":
-            tks = _tx_keys(a)
+            tks = _tx_keys(a, tx_alias_to_canon)
             if not tks and a.get("gene_id"):
                 tks = [a["gene_id"]]
             if not tks:
@@ -557,16 +790,20 @@ def build_spliced_transcripts(
                 tx_strand.setdefault(tk, f.strand)
                 if gid:
                     tx_gene[tk] = gid
+                elif tk not in tx_gene:
+                    rg_ex = _resolve_gid_from_raw(tk)
+                    if rg_ex:
+                        tx_gene[tk] = _strip_feature_prefix(rg_ex)
                 if tk not in tx_attrs:
                     tx_attrs[tk] = a
                 else:
                     tx_attrs[tk] = {**a, **tx_attrs[tk]}
         elif f.ftype == "CDS":
-            tks = _tx_keys(a)
+            tks = _tx_keys(a, tx_alias_to_canon)
             if not tks:
                 ck = a.get("gene_id") or a.get("locus_tag") or a.get("ID") or ""
                 if ck:
-                    tks = [ck]
+                    tks = [tx_alias_to_canon.get(ck, ck)]
             gid = a.get("gene_id") or ""
             if gid and "gene_name" in a and gid not in gene_sym:
                 gene_sym[gid] = spec.symbol_overrides.get(gid) or a["gene_name"]
@@ -586,6 +823,10 @@ def build_spliced_transcripts(
                 tx_strand.setdefault(tk, f.strand)
                 if gid:
                     tx_gene.setdefault(tk, gid)
+                elif tk not in tx_gene:
+                    rg_cds = _resolve_gid_from_raw(tk)
+                    if rg_cds:
+                        tx_gene.setdefault(tk, _strip_feature_prefix(rg_cds))
                 if tk not in tx_attrs:
                     tx_attrs[tk] = a
 
@@ -637,7 +878,9 @@ def build_spliced_transcripts(
             continue
         if strand == "-":
             cdna = revcomp(cdna)
-        tid = _strip_feature_prefix(tk)
+        tid = tx_display_id.get(tk) or _strip_feature_prefix(tk)
+        if tid.startswith("rna-") and len(tid) > 4:
+            tid = tid[4:]
         safe_tid = tid.replace("|", "_").replace(" ", "_")
         full_tid = f"{spec.assembly_id}|{safe_tid}"
         if full_tid in seen_target_ids:
@@ -655,11 +898,23 @@ def build_spliced_transcripts(
         biotype = _extract_biotype(ta, tx_ftype.get(tk, "mRNA"), parent_biotype=p_bt)
         sym = spec.symbol_overrides.get(gid) or gene_sym.get(gid) or tx_sym.get(tk) or gid
         prod = gene_product.get(gid) or gene_product.get(parent_of.get(tk, ""), "")
+        raw_cds_ivs = cds_ivs.get(tk)
+        has_cds_flag = bool(raw_cds_ivs)
+        cds_only_seq = ""
+        if raw_cds_ivs:
+            civs_s = sorted(set(raw_cds_ivs))
+            if civs_s != ivs:
+                c_pieces = [ctg_seq[max(0, s - 1):e] for s, e in civs_s]
+                c_seq = "".join(c_pieces)
+                if strand == "-":
+                    c_seq = revcomp(c_seq)
+                if c_seq and len(c_seq) != len(cdna):
+                    cds_only_seq = c_seq
         out.append(Target(
             target_id=full_tid, assembly_id=spec.assembly_id, gene_id=gid, transcript_id=safe_tid,
             group_id="", symbol=sym, biotype=biotype,
             contig=ctg_name, start_1b=ivs[0][0], end_1b=ivs[-1][1], strand=strand, seq=cdna,
-            product=prod, exons=ivs,
+            product=prod, exons=ivs, _cds_seq=cds_only_seq, _has_cds=has_cds_flag,
         ))
     return out
 
@@ -906,14 +1161,20 @@ def build_window_targets(
 # ---------------------------------------------------------------------------
 
 def _gene_representatives(targets: list[Target]) -> dict[str, Target]:
-    """Longest non-decoy target per (assembly, gene)."""
+    """Longest coding (then longest total) non-decoy target per (assembly, gene)."""
     rep: dict[str, Target] = {}
     for t in targets:
         if t.is_decoy or t.biotype == "window":
             continue
         key = f"{t.assembly_id}|{t.gene_id}"
-        if key not in rep or t.length > rep[key].length:
+        if key not in rep:
             rep[key] = t
+        else:
+            cur = rep[key]
+            t_cds_len = len(t.coding_seq) if t._has_cds else 0
+            c_cds_len = len(cur.coding_seq) if cur._has_cds else 0
+            if (t_cds_len, t.length) > (c_cds_len, cur.length):
+                rep[key] = t
     return rep
 
 
@@ -921,43 +1182,90 @@ def _rbh_pairs(
     a: list[Target],
     b: list[Target],
     tmp_dir: Path,
-    min_frac: float = 0.5,
-    min_ident: float = 0.70,
-) -> dict[str, str]:
-    """Reciprocal best hits a.gene -> b.gene by libminimap2 asm20 alignment of representatives."""
+    min_frac: float = 0.70,
+    min_ident: float = 0.85,
+    *,
+    return_metrics: bool = False,
+) -> dict[str, str] | tuple[dict[str, str], dict[str, tuple[float, float]]]:
+    """Reciprocal best hits a.gene -> b.gene over coding sequence (or UTR-tolerant span when CDS is unannotated)."""
     if not a or not b:
-        return {}
+        return ({}, {}) if return_metrics else {}
     import mappy
+
+    exact_pairs: dict[str, str] = {}
+    exact_metrics: dict[str, tuple[float, float]] = {}
+    b_by_cseq: dict[str, list[str]] = {}
+    for tb in b:
+        cseq_b = tb.coding_seq
+        if cseq_b:
+            b_by_cseq.setdefault(cseq_b, []).append(tb.gene_id)
+    claimed_b_exact: set[str] = set()
+    rem_a: list[Target] = []
+    for ta in a:
+        cseq_a = ta.coding_seq
+        cands_b = b_by_cseq.get(cseq_a)
+        hit_b = next((gb for gb in cands_b if gb not in claimed_b_exact), None) if cands_b else None
+        if hit_b is not None:
+            exact_pairs[ta.gene_id] = hit_b
+            exact_metrics[ta.gene_id] = (1.0, 1.0)
+            claimed_b_exact.add(hit_b)
+        else:
+            rem_a.append(ta)
+
+    rem_b = [tb for tb in b if tb.gene_id not in claimed_b_exact]
+    if not rem_a or not rem_b:
+        return (exact_pairs, exact_metrics) if return_metrics else exact_pairs
 
     tmp_dir.mkdir(parents=True, exist_ok=True)
     fa_a = tmp_dir / "_rbh_a.fna"
     fa_b = tmp_dir / "_rbh_b.fna"
-    write_fasta(fa_a, ((t.gene_id, t.seq) for t in a))
-    write_fasta(fa_b, ((t.gene_id, t.seq) for t in b))
+    write_fasta(fa_a, ((t.gene_id, t.coding_seq) for t in rem_a))
+    write_fasta(fa_b, ((t.gene_id, t.coding_seq) for t in rem_b))
     idx_b = mappy.Aligner(str(fa_b), preset="asm20")
     idx_a = mappy.Aligner(str(fa_a), preset="asm20")
+    has_cds_a = {t.gene_id: bool(t._has_cds) for t in rem_a}
+    has_cds_b = {t.gene_id: bool(t._has_cds) for t in rem_b}
 
-    def best(idx, recs):
-        out: dict[str, tuple[str, int]] = {}
+    def best(idx, recs: list[Target], ref_has_cds: dict[str, bool]) -> dict[str, tuple[str, int, float, float]]:
+        out: dict[str, tuple[str, int, float, float]] = {}
         for t in recs:
-            bc, bm = "", 0
-            for h in idx.map(t.seq):
-                if (
-                    h.strand == 1
-                    and h.mlen > bm
-                    and h.blen >= min_frac * min(len(t.seq), h.ctg_len)
-                    and h.mlen >= min_ident * max(1, h.blen)
-                ):
-                    bc, bm = h.ctg, h.mlen
+            bc, bm, b_id, b_cov = "", 0, 0.0, 0.0
+            q_seq = t.coding_seq
+            q_len = max(1, len(q_seq))
+            for h in idx.map(q_seq):
+                if h.strand != 1 or h.mlen <= bm:
+                    continue
+                r_len = max(1, h.ctg_len)
+                q_cov = float(h.q_en - h.q_st) / float(q_len)
+                r_cov = float(h.r_en - h.r_st) / float(r_len)
+                ident = float(h.mlen) / float(max(1, h.blen))
+                if ident < min_ident:
+                    continue
+                both_cds = bool(t._has_cds and ref_has_cds.get(h.ctg, False))
+                cov_ok = q_cov >= min_frac and r_cov >= min_frac
+                eff_cov = min(q_cov, r_cov)
+                if not cov_ok and not both_cds:
+                    shorter_len = min(q_len, r_len)
+                    shorter_cov = float(min(h.q_en - h.q_st, h.r_en - h.r_st)) / float(shorter_len)
+                    longer_cov = min(q_cov, r_cov)
+                    if shorter_len >= 450 and shorter_cov >= 0.85 and longer_cov >= 0.25 and ident >= max(min_ident, 0.90):
+                        cov_ok = True
+                        eff_cov = shorter_cov
+                if cov_ok:
+                    bc, bm, b_id, b_cov = h.ctg, h.mlen, ident, eff_cov
             if bc:
-                out[t.gene_id] = (bc, bm)
+                out[t.gene_id] = (bc, bm, b_id, b_cov)
         return out
 
-    a2b = best(idx_b, a)
-    b2a = best(idx_a, b)
+    a2b = best(idx_b, rem_a, has_cds_b)
+    b2a = best(idx_a, rem_b, has_cds_a)
     fa_a.unlink(missing_ok=True)
     fa_b.unlink(missing_ok=True)
-    return {ga: gb for ga, (gb, _) in a2b.items() if b2a.get(gb, ("", 0))[0] == ga}
+    for ga, (gb, _, gid_f, gcov_f) in a2b.items():
+        if b2a.get(gb, ("", 0, 0.0, 0.0))[0] == ga:
+            exact_pairs[ga] = gb
+            exact_metrics[ga] = (gid_f, gcov_f)
+    return (exact_pairs, exact_metrics) if return_metrics else exact_pairs
 
 
 def link_orthologs(
@@ -1045,14 +1353,23 @@ def link_orthologs(
             remaining.append(t)
 
         avail_prim = [t for t in prim if t.gene_id not in claimed_prim_in_asm]
+        rbh_idents: list[float] = []
+        rbh_covs: list[float] = []
         if remaining and avail_prim:
-            pairs = _rbh_pairs(remaining, avail_prim, tmp_dir)
+            pairs_res = _rbh_pairs(remaining, avail_prim, tmp_dir, return_metrics=True)
+            assert isinstance(pairs_res, tuple)
+            pairs, pair_metrics = pairs_res
             for ga, gp in pairs.items():
                 if gp in claimed_prim_in_asm:
                     continue
                 gene_to_group[f"{asm}|{ga}"] = f"OG_{gp}"
                 claimed_prim_in_asm.add(gp)
                 st["linked_rbh"] += 1
+                id_v, cov_v = pair_metrics.get(ga, (1.0, 1.0))
+                rbh_idents.append(id_v)
+                rbh_covs.append(cov_v)
+        st["mean_rbh_identity"] = round(float(np.mean(rbh_idents)), 4) if rbh_idents else None
+        st["mean_rbh_coverage"] = round(float(np.mean(rbh_covs)), 4) if rbh_covs else None
 
         still_unlinked = [t for t in others if f"{asm}|{t.gene_id}" not in gene_to_group]
         unlinked_by_asm[asm] = still_unlinked
@@ -1095,6 +1412,8 @@ def link_orthologs(
                         end_1b=acc_clusters[ci]["rep"].length,
                         strand="+",
                         seq=acc_clusters[ci]["rep"].seq,
+                        _cds_seq=acc_clusters[ci]["rep"]._cds_seq,
+                        _has_cds=acc_clusters[ci]["rep"]._has_cds,
                     )
                     for ci in avail_c_indices
                 ]

@@ -184,6 +184,19 @@ def _glcore_pre_dirs() -> tuple[str | None, ...]:
     )
 
 
+class _PrivateCacheError(PermissionError, RuntimeError):
+    """Raised when a runtime native cache directory violates ownership, mode, or symlink checks."""
+
+
+def _ensure_private_cache_dir(path: str | Path) -> Path:
+    from .._native_cache import _ensure_private_dir
+
+    try:
+        return _ensure_private_dir(Path(path))
+    except PermissionError as exc:
+        raise _PrivateCacheError(str(exc)) from exc
+
+
 def _portable_isa_enabled() -> bool:
     from .._native_cache import use_portable_isa
     return use_portable_isa()
@@ -191,11 +204,21 @@ def _portable_isa_enabled() -> bool:
 
 def build_glcore(force: bool = False) -> Path:
     """Compile glcore into an owner-verified per-user cached binary (portable ISA unless FOCALOOP_PORTABLE_ISA=0)."""
-    from .._native_cache import ensure_compiled_artifact, verify_safe_artifact
+    from .._native_cache import _is_under_container_root, ensure_compiled_artifact, verify_safe_artifact
 
     env_bin = os.environ.get("GLCORE_BIN")
     if env_bin and not force and Path(env_bin).exists():
         return verify_safe_artifact(Path(env_bin), require_per_user_mode=False, require_exec=True)
+
+    env_cache = os.environ.get("FOCALOOP_NATIVE_CACHE")
+    if env_cache and force:
+        cand_env = Path(env_cache)
+        try:
+            rp_env = cand_env.resolve()
+        except OSError:
+            rp_env = cand_env
+        if not _is_under_container_root(rp_env):
+            _ensure_private_cache_dir(cand_env / "geneloop_native")
 
     return ensure_compiled_artifact(
         "glcore",

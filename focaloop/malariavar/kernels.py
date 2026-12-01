@@ -149,8 +149,16 @@ def _stem_len(buf, s, e):
     w = s
     while w < e and buf[w] != 32 and buf[w] != 9:
         w += 1
-    if w - s >= 2 and (buf[w - 2] == 46 or buf[w - 2] == 47) and (buf[w - 1] == 48 or buf[w - 1] == 49 or buf[w - 1] == 50):
+    if w - s >= 2 and buf[w - 2] == 47 and (buf[w - 1] == 48 or buf[w - 1] == 49 or buf[w - 1] == 50):
         return (w - 2) - s
+    if w - s >= 4 and buf[w - 2] == 46 and (buf[w - 1] == 48 or buf[w - 1] == 49 or buf[w - 1] == 50):
+        has_sep = False
+        for k in range(s, w - 2):
+            if buf[k] == 46 or buf[k] == 58:
+                has_sep = True
+                break
+        if has_sep:
+            return (w - 2) - s
     j = w - 1
     while j > s and buf[j] != 46 and buf[j] != 47:
         j -= 1
@@ -614,16 +622,30 @@ def sam_block(buf, n, names, name_off, coff, boff, ref, counts, delc, insc, binb
         same_chr = f_e[6] - f_s[6] == 1 and buf[f_s[6]] == 61
         pn = _atoi(buf, f_s[7], f_e[7]) if same_chr else 0
         tlen = _atoi(buf, f_s[8], f_e[8])
-        # 4-way set-associative 64-bit coordinate + template-span + orientation PCR/optical duplicate filter
-        if n_dbuckets > 0 and paired and same_chr and tlen != 0 and mapq >= minmapq and (flag & 2) != 0:
-            left_p = np.uint64((pos if tlen > 0 else pn) & 0xFFFFFFFF)
+        # 4-way set-associative 64-bit canonicalized fragment PCR/optical duplicate filter (F1R2 == F2R1)
+        if n_dbuckets > 0 and paired and same_chr and tlen != 0 and pn >= 1 and mapq >= minmapq and (flag & 2) != 0 and (flag & 8) == 0:
+            rev1 = np.uint64(1) if (flag & 0x10) != 0 else np.uint64(0)
+            rev2 = np.uint64(1) if (flag & 0x20) != 0 else np.uint64(0)
+            if pos != pn:
+                self_is_lo = pos < pn
+            elif rev1 != rev2:
+                self_is_lo = rev1 < rev2
+            else:
+                self_is_lo = tlen > 0
+            pos_lo = np.uint64((pos if self_is_lo else pn) & 0xFFFFFFFF)
+            pos_hi = np.uint64((pn if self_is_lo else pos) & 0xFFFFFFFF)
+            rev_lo = rev1 if self_is_lo else rev2
+            rev_hi = rev2 if self_is_lo else rev1
+            tid_u = np.uint64(c & 0xFFFFFFFF)
             span_u = np.uint64(abs(tlen) & 0xFFFFFFFF)
-            orient_u = np.uint64(flag & 0xF0)
-            side_u = (
-                np.uint64(0x9E3779B97F4A7C15) if tlen > 0 else np.uint64(0xBF58476D1CE4E5B9)
-            ) ^ (orient_u * np.uint64(0x94D049BB133111EB))
-            dk = (mix64(mix64(np.uint64(c & 0xFFFFFFFF) ^ side_u) ^ mix64((left_p << np.uint64(32)) | span_u))
-                  | np.uint64(1))
+            end_lo = mix64((tid_u << np.uint64(32)) | pos_lo) ^ (
+                np.uint64(0x9E3779B97F4A7C15) if rev_lo != 0 else np.uint64(0x243F6A8885A308D3)
+            )
+            end_hi = mix64((tid_u << np.uint64(32)) | pos_hi) ^ (
+                np.uint64(0xBF58476D1CE4E5B9) if rev_hi != 0 else np.uint64(0x6A09E667F3BCC908)
+            )
+            meta_u = mix64((span_u << np.uint64(2)) | (np.uint64(2) if self_is_lo else np.uint64(1)))
+            dk = mix64(end_lo ^ mix64(end_hi ^ meta_u)) | np.uint64(1)
             dbase = int((mix64(dk) & dmask) << np.uint64(2))
             if (
                 dedup_tab[dbase] == dk

@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
 
+from . import __version__
 from .hooks import coalesce_residual_spans, is_holdout_block
 
 __all__ = [
@@ -50,6 +51,8 @@ __all__ = [
     "s3_odp_url",
     "xsra_argv",
     "XsraSource",
+    "XsraMateSource",
+    "split_xsra_paired",
     "open_source",
     "coalesce_residual_spans",
     "is_holdout_block",
@@ -57,7 +60,73 @@ __all__ = [
 
 TIERS = ("cram_range", "s3_odp_spot", "ena_https_range", "local_file")
 ACC_RE = re.compile(r"^(SRR|ERR|DRR)\d{6,}$")
-USER_AGENT = "focaloop/0.5.0 (HTTP 206 range streamer)"
+USER_AGENT = f"focaloop/{__version__} (HTTP 206 range streamer)"
+_REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
+def _open_verified_url(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    method: str = "GET",
+    timeout: float = 60.0,
+    max_redirects: int = 5,
+    disallow_loopback: bool = False,
+    allow_private: bool | None = None,
+):
+    """Open an HTTP(S) URL while validating every redirect hop against SSRF rules."""
+    from .runners_expression import _check_remote_url_ssrf
+
+    cur_url = str(url).strip()
+    init_netloc = (urllib.parse.urlsplit(cur_url).netloc or "").strip().lower()
+    force_no_loopback = bool(disallow_loopback or os.environ.get("FOCALOOP_DISALLOW_LOOPBACK", "").strip() == "1")
+    eff_allow_private = (
+        (os.environ.get("FOCALOOP_ALLOW_PRIVATE_URLS", "").strip() == "1" and not force_no_loopback)
+        if allow_private is None
+        else bool(allow_private)
+    )
+    req_headers = dict(headers or {})
+    req_headers.setdefault("User-Agent", USER_AGENT)
+    cur_method = method
+
+    for hop in range(max_redirects + 1):
+        cur_netloc = (urllib.parse.urlsplit(cur_url).netloc or "").strip().lower()
+        hop_no_loopback = force_no_loopback or (hop > 0 and cur_netloc != init_netloc)
+        _check_remote_url_ssrf(
+            cur_url,
+            field_name="url",
+            disallow_loopback=hop_no_loopback,
+            allow_private=(eff_allow_private and hop == 0),
+            strict_allowlist=force_no_loopback,
+        )
+        req = urllib.request.Request(cur_url, headers=req_headers, method=cur_method)
+        try:
+            return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code in _REDIRECT_CODES:
+                loc = (exc.headers.get("Location") or "").strip() if exc.headers is not None else ""
+                try:
+                    exc.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                if not loc:
+                    raise RuntimeError(f"HTTP {exc.code} redirect without Location header from {cur_url}") from exc
+                if hop >= max_redirects:
+                    raise ValueError(f"Exceeded maximum HTTP redirects ({max_redirects}) fetching {url}") from exc
+                cur_url = urllib.parse.urljoin(cur_url, loc)
+                if exc.code == 303 and cur_method not in ("GET", "HEAD"):
+                    cur_method = "GET"
+                continue
+            raise
+    raise ValueError(f"Exceeded maximum HTTP redirects ({max_redirects}) fetching {url}")
 
 
 @dataclass(frozen=True)
@@ -97,9 +166,8 @@ def resolve_ena_fastq_urls(acc: str, timeout: float = 15.0) -> list[tuple[str, i
         }
     )
     url = f"https://www.ebi.ac.uk/ena/portal/api/filereport?{params}"
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _open_verified_url(url, timeout=timeout) as r:
             if r.status != 200:
                 return []
             txt = r.read().decode("utf-8", errors="replace")
@@ -144,8 +212,8 @@ def s3_odp_url(acc: str) -> str:
 
 
 def xsra_argv(acc: str, binary: str = "xsra") -> list[str]:
-    """``xsra dump -Q -P https <RUN>``: full-quality SRA only (never SRA-lite), HTTPS provider, FASTQ to stdout."""
-    return [binary, "dump", "-Q", "-P", "https", acc]
+    """``xsra dump -Q --skip-technical -P https <RUN>``: full-quality biological SRA reads over HTTPS to stdout."""
+    return [binary, "dump", "-Q", "--skip-technical", "-P", "https", acc]
 
 
 def resolve_tiers(acc: str, layout: str = "PE", cram_url: str | None = None) -> list[TierPlan]:
@@ -171,11 +239,23 @@ class ByteSource:
     def estimated_total_bytes(self) -> int | None:
         return self.total_bytes
 
+    @property
+    def pct_archive_is_estimated(self) -> bool:
+        return False
+
     def pct_of_archive(self, consumed_bytes: int) -> float:
         est = self.estimated_total_bytes
         if est is None or est <= 0:
             return float("nan")
         return min(100.0, 100.0 * float(consumed_bytes) / float(est))
+
+    def pct_of_archive_label(self, consumed_bytes: int) -> str:
+        pct = self.pct_of_archive(consumed_bytes)
+        if pct != pct:
+            return "unknown (estimated)"
+        if self.pct_archive_is_estimated:
+            return f"{pct:.2f}% (estimated)"
+        return f"{pct:.2f}%"
 
     def read_range(self, start: int, end_exclusive: int) -> bytes:  # pragma: no cover - interface
         raise NotImplementedError
@@ -211,14 +291,27 @@ class HttpRangeSource(ByteSource):
         timeout: float = 60.0,
         retries: int = 3,
         backoff_base: float = 0.2,
+        disallow_loopback: bool = False,
     ) -> None:
         self.url = url
         self.tier = tier
         self.timeout = timeout
         self.retries = max(1, int(retries))
         self.backoff_base = float(backoff_base)
+        self.disallow_loopback = bool(disallow_loopback)
         self.bytes_read = 0
         self.requests_made = 0
+        from .runners_expression import _check_remote_url_ssrf
+
+        force_no_lb = bool(self.disallow_loopback or os.environ.get("FOCALOOP_DISALLOW_LOOPBACK", "").strip() == "1")
+        allow_priv = os.environ.get("FOCALOOP_ALLOW_PRIVATE_URLS", "").strip() == "1" and not force_no_lb
+        _check_remote_url_ssrf(
+            self.url,
+            field_name="url",
+            disallow_loopback=force_no_lb,
+            allow_private=allow_priv,
+            strict_allowlist=force_no_lb,
+        )
         if total_bytes is not None:
             if int(total_bytes) <= 0:
                 raise ValueError(f"HttpRangeSource requires positive total_bytes for {url}, got {total_bytes}")
@@ -229,9 +322,13 @@ class HttpRangeSource(ByteSource):
                 raise RuntimeError(f"Missing or zero remote byte length for {url} (got {self.total_bytes})")
 
     def _probe_size(self) -> int:
-        req = urllib.request.Request(self.url, headers={"Range": "bytes=0-0", "User-Agent": USER_AGENT})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with _open_verified_url(
+                self.url,
+                headers={"Range": "bytes=0-0"},
+                timeout=self.timeout,
+                disallow_loopback=self.disallow_loopback,
+            ) as r:
                 status = getattr(r, "status", 200)
                 if status == 206:
                     cr = (r.headers.get("Content-Range") or "").strip()
@@ -261,11 +358,12 @@ class HttpRangeSource(ByteSource):
         last: Exception | None = None
         for attempt in range(self.retries):
             try:
-                req = urllib.request.Request(
+                with _open_verified_url(
                     self.url,
-                    headers={"Range": f"bytes={start}-{end_exclusive - 1}", "User-Agent": USER_AGENT},
-                )
-                with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                    headers={"Range": f"bytes={start}-{end_exclusive - 1}"},
+                    timeout=self.timeout,
+                    disallow_loopback=self.disallow_loopback,
+                ) as r:
                     status = getattr(r, "status", 200)
                     if status == 200:
                         raise RuntimeError(
@@ -280,6 +378,8 @@ class HttpRangeSource(ByteSource):
                 self.requests_made += 1
                 self.bytes_read += len(data)
                 return data
+            except ValueError:
+                raise
             except urllib.error.HTTPError as exc:
                 if 400 <= exc.code < 500 and exc.code != 429:
                     raise RuntimeError(f"HTTP {exc.code} fatal client error for {self.url}: {exc}") from exc
@@ -340,9 +440,8 @@ class XsraSource(ByteSource):
     def _probe_odp_size(self, timeout: float = 4.0) -> int | None:
         if os.environ.get("FOCALOOP_OFFLINE", "").strip() == "1":
             return None
-        req = urllib.request.Request(self.url, method="HEAD", headers={"User-Agent": USER_AGENT})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with _open_verified_url(self.url, method="HEAD", timeout=timeout, disallow_loopback=True) as r:
                 if getattr(r, "status", 200) == 200:
                     cl = (r.headers.get("Content-Length") or "").strip()
                     if cl.isdigit() and int(cl) > 0:
@@ -350,6 +449,29 @@ class XsraSource(ByteSource):
         except Exception:  # noqa: BLE001
             return None
         return None
+
+    @property
+    def pct_archive_is_estimated(self) -> bool:
+        return self.total_bytes == self.UNKNOWN
+
+    @property
+    def is_interleaved_paired(self) -> bool:
+        lines = self._buf.split(b"\n", 17)
+        if len(lines) < 8:
+            return False
+        h0 = lines[0].rstrip(b"\r")
+        h1 = lines[4].rstrip(b"\r")
+        if not _pair_headers_match(h0, h1):
+            return False
+        # Require a second consecutive spot pair when >=4 records exist so single-end
+        # runs named @run.1, @run.2, @run.3, @run.4 are never misclassified as paired.
+        if len(lines) >= 16 and lines[8].startswith(b"@") and lines[12].startswith(b"@"):
+            return _pair_headers_match(lines[8].rstrip(b"\r"), lines[12].rstrip(b"\r"))
+        t0 = h0[1:].split()[0].decode("ascii", "replace")
+        t1 = h1[1:].split()[0].decode("ascii", "replace")
+        if t0 == t1 or (t0.endswith("/1") and t1.endswith("/2") and t0[:-2] == t0[:-2] and t0[:-2] == t1[:-2]):
+            return True
+        return t0.count(".") >= 2 and t1.count(".") >= 2
 
     @property
     def estimated_total_bytes(self) -> int | None:
@@ -405,6 +527,143 @@ class XsraSource(ByteSource):
             proc.kill()
 
 
+def _pair_headers_match(ha: bytes, hb: bytes) -> bool:
+    """Return True when FASTQ headers ``ha`` and ``hb`` represent mates 1 and 2 of the same spot.
+
+    Supports both 0-based ``xsra`` segment IDs (``@SRR123.1.0`` + ``@SRR123.1.1``) and 1-based
+    conventions (``@SRR123.1.1`` + ``@SRR123.1.2``, ``@read/1`` + ``@read/2``, Casava ``1:...`` + ``2:...``,
+    or identical read stems).
+    """
+    if not (ha.startswith(b"@") and hb.startswith(b"@")):
+        return False
+    pa = ha[1:].rstrip(b"\r\n").split(None, 1)
+    pb = hb[1:].rstrip(b"\r\n").split(None, 1)
+    if not pa or not pb:
+        return False
+    ta = pa[0].decode("ascii", "replace")
+    tb = pb[0].decode("ascii", "replace")
+    ca = pa[1].decode("ascii", "replace") if len(pa) > 1 else ""
+    cb = pb[1].decode("ascii", "replace") if len(pb) > 1 else ""
+    if ta == tb:
+        if ca and cb and ca[:2] in ("1:", "2:") and cb[:2] in ("1:", "2:"):
+            return ca.startswith("1:") and cb.startswith("2:")
+        return True
+    if ta.endswith("/1") and tb.endswith("/2") and ta[:-2] == tb[:-2]:
+        return True
+    if "." in ta and "." in tb:
+        sa, sfx_a = ta.rsplit(".", 1)
+        sb, sfx_b = tb.rsplit(".", 1)
+        if sa == sb and (sfx_a, sfx_b) in (("0", "1"), ("1", "2")):
+            return True
+    return False
+
+
+class _XsraPairDemuxer:
+    """Demultiplexes an interleaved paired-end XsraSource into header-verified R1 and R2 byte queues."""
+
+    def __init__(self, source: XsraSource, chunk_bytes: int = 1 << 16) -> None:
+        self.source = source
+        self.chunk_bytes = max(4096, int(chunk_bytes))
+        self._raw_pos = 0
+        self._rem = b""
+        self._pending: tuple[bytes, bytes] | None = None
+        self.skipped_unpaired_mates = 0
+        self._eof = False
+        self.q: list[bytearray] = [bytearray(), bytearray()]
+
+    def pump_until(self, mate: int, needed: int) -> None:
+        while len(self.q[mate]) < needed and not self._eof:
+            chunk = self.source.read_range(self._raw_pos, self._raw_pos + self.chunk_bytes)
+            self._raw_pos += len(chunk)
+            if not chunk or self.source.total_bytes != self.source.UNKNOWN:
+                if self._raw_pos >= self.source.total_bytes:
+                    self._eof = True
+            buf = self._rem + chunk
+            lines = buf.split(b"\n")
+            if self._eof:
+                while lines and lines[-1] in (b"", b"\r"):
+                    lines.pop()
+                n_rec = len(lines) // 4
+                self._rem = b""
+            else:
+                n_rec = (len(lines) - 1) // 4
+                self._rem = b"\n".join(lines[n_rec * 4 :])
+            for r_i in range(n_rec):
+                base = r_i * 4
+                hdr_line = lines[base].rstrip(b"\r")
+                rec_bytes = b"\n".join(lines[base : base + 4]) + b"\n"
+                if self._pending is None:
+                    self._pending = (hdr_line, rec_bytes)
+                else:
+                    prev_hdr, prev_bytes = self._pending
+                    if _pair_headers_match(prev_hdr, hdr_line):
+                        self.q[0].extend(prev_bytes)
+                        self.q[1].extend(rec_bytes)
+                        self._pending = None
+                    else:
+                        self.skipped_unpaired_mates += 1
+                        self._pending = (hdr_line, rec_bytes)
+            if not chunk:
+                self._eof = True
+            if self._eof and self._pending is not None:
+                self.skipped_unpaired_mates += 1
+                self._pending = None
+
+
+class XsraMateSource(ByteSource):
+    """Single mate view (R1 or R2) over a demultiplexed paired-end XsraSource."""
+
+    tier = "s3_odp_spot"
+    UNKNOWN = XsraSource.UNKNOWN
+
+    def __init__(self, demux: _XsraPairDemuxer, mate: int) -> None:
+        self._demux = demux
+        self.mate = int(mate)
+        self.bytes_read = 0
+        self.total_bytes = self.UNKNOWN
+        self._pos = 0
+
+    @property
+    def pct_archive_is_estimated(self) -> bool:
+        return self.total_bytes == self.UNKNOWN
+
+    @property
+    def estimated_total_bytes(self) -> int | None:
+        if self.total_bytes != self.UNKNOWN:
+            return self.total_bytes
+        est_both = self._demux.source.estimated_total_bytes
+        if est_both is not None and est_both > 0:
+            return max(self.bytes_read + 1, est_both // 2)
+        return None
+
+    def read_range(self, start: int, end_exclusive: int) -> bytes:
+        if start != self._pos:
+            raise ValueError(f"XsraMateSource is sequential: asked for {start}, stream is at {self._pos}")
+        want = max(0, end_exclusive - start)
+        self._demux.pump_until(self.mate, want)
+        q = self._demux.q[self.mate]
+        take = min(want, len(q))
+        data = bytes(q[:take])
+        del q[:take]
+        if len(data) < want and self._demux._eof and len(q) == 0:
+            self.total_bytes = self._pos + len(data)
+        self._pos += len(data)
+        self.bytes_read += len(data)
+        return data
+
+    def close(self) -> None:
+        self._demux.source.close()
+
+
+def split_xsra_paired(source: XsraSource) -> list[ByteSource]:
+    """Split an interleaved paired-end XsraSource into synchronized ``[R1, R2]`` ByteSource views."""
+    if not source.is_interleaved_paired:
+        source.close()
+        raise RuntimeError(f"xsra stream for {source.acc} is single-end, cannot split as paired-end (layout='PE')")
+    demux = _XsraPairDemuxer(source)
+    return [XsraMateSource(demux, 0), XsraMateSource(demux, 1)]
+
+
 def open_source(ref: str | Path, layout: str = "auto", xsra: str | None = "xsra") -> list[ByteSource]:
     """Local path -> LocalFileSource, http(s) URL -> HttpRangeSource, accession -> Tier 2 ``xsra`` or Tier 3 ENA 206."""
     s = str(ref)
@@ -414,14 +673,37 @@ def open_source(ref: str | Path, layout: str = "auto", xsra: str | None = "xsra"
     if p.exists():
         return [LocalFileSource(p)]
     if ACC_RE.match(s):
+        norm_layout = str(layout or "auto").strip().upper()
         binary = shutil.which(xsra) if xsra else None
+
+        if norm_layout == "PE":
+            # Never return a single unsplit interleaved stream for paired-end runs.
+            # Prefer paired ENA HTTPS 206 URLs first and fall back to paired xsra mate demultiplexing.
+            resolved = resolve_ena_fastq_urls(s)
+            if len(resolved) == 2:
+                return [HttpRangeSource(u, tier="ena_https_range", total_bytes=sz) for u, sz in resolved]
+            if len(resolved) == 1:
+                raise RuntimeError(
+                    f"Run {s} resolved to a single-end ENA archive ({resolved[0][0]}), cannot open with layout='PE'"
+                )
+            pe_urls = ena_fastq_urls(s, "PE")
+            try:
+                return [HttpRangeSource(u, tier="ena_https_range") for u in pe_urls]
+            except RuntimeError:
+                if binary:
+                    xs_pe = XsraSource(s, binary, probe_odp=True)
+                    return split_xsra_paired(xs_pe)
+                raise
+
         if binary:
             try:
-                return [XsraSource(s, binary, probe_odp=True)]
+                xs_src = XsraSource(s, binary, probe_odp=True)
+                if norm_layout == "AUTO" and xs_src.is_interleaved_paired:
+                    return split_xsra_paired(xs_src)
+                return [xs_src]
             except (OSError, RuntimeError):
                 pass  # fall through to ENA
 
-        norm_layout = str(layout or "auto").strip().upper()
         if norm_layout == "AUTO":
             resolved = resolve_ena_fastq_urls(s)
             if resolved:

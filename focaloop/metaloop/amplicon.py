@@ -26,7 +26,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-from typing import Any
+from typing import Any, Sequence
 import uuid
 import warnings
 import zipfile
@@ -190,53 +190,235 @@ def _revcomp_py(s: str) -> str:
     return s.translate(_DNA_COMP)[::-1]
 
 
-def _canonical_kmers_set(seq: str, k: int = 13) -> set[str]:
-    su = seq.upper().replace("U", "T")
-    rc = _revcomp_py(su)
-    n = len(su)
+_BASE_LUT = np.full(256, -1, dtype=np.int8)
+for _ch, _val in ((b"A", 0), (b"C", 1), (b"G", 2), (b"T", 3), (b"U", 3), (b"a", 0), (b"c", 1), (b"g", 2), (b"t", 3), (b"u", 3)):
+    _BASE_LUT[_ch[0]] = _val
+
+
+def _canonical_minimizer_sketch(
+    seq: str,
+    k: int = 11,
+    w: int = 5,
+    *,
+    stride: int | None = None,
+    hpc: bool = True,
+) -> np.ndarray:
+    """Encode homopolymer-compressed canonical (k, w) windowed minimizers into a sorted unique uint64 array."""
+    raw = np.frombuffer(seq.encode("ascii", errors="ignore"), dtype=np.uint8)
+    if raw.size < k:
+        return np.empty(0, dtype=np.uint64)
+    b = _BASE_LUT[raw]
+    b_valid = b[b >= 0]
+    if hpc and b_valid.size > 1:
+        keep = np.empty(b_valid.size, dtype=bool)
+        keep[0] = True
+        keep[1:] = b_valid[1:] != b_valid[:-1]
+        b_seq = b_valid[keep]
+    else:
+        b_seq = b_valid
+    n = int(b_seq.size)
     if n < k:
-        return set()
-    out: set[str] = set()
-    for i in range(0, n - k + 1, 2):
-        f_k = su[i : i + k]
-        if "N" in f_k:
+        return np.empty(0, dtype=np.uint64)
+
+    n_km = n - k + 1
+    idx = np.arange(n_km, dtype=np.int64)
+    fk = np.zeros(n_km, dtype=np.uint64)
+    rk = np.zeros(n_km, dtype=np.uint64)
+    for j in range(k):
+        ub = b_seq[idx + j].astype(np.uint64)
+        fk = (fk << np.uint64(2)) | ub
+        rk = rk | ((np.uint64(3) - ub) << np.uint64(2 * j))
+    ck = np.minimum(fk, rk)
+
+    eff_w = max(1, int(stride if stride is not None else w))
+    if eff_w <= 1:
+        return np.unique(ck)
+
+    # Bijective 64-bit SplitMix64 hash so minimizer selection has zero lexicographic poly-A bias
+    h = ck ^ (ck >> np.uint64(30))
+    h = h * np.uint64(0xBF58476D1CE4E5B9)
+    h = h ^ (h >> np.uint64(27))
+    h = h * np.uint64(0x94D049BB133111EB)
+    h = h ^ (h >> np.uint64(31))
+
+    if n_km <= eff_w:
+        return np.array([ck[int(np.argmin(h))]], dtype=np.uint64)
+
+    n_win = n_km - eff_w + 1
+    win_h = np.lib.stride_tricks.sliding_window_view(h, eff_w)
+    min_off = np.argmin(win_h, axis=1)
+    sel_idx = np.arange(n_win, dtype=np.int64) + min_off
+    return np.unique(ck[sel_idx])
+
+
+def _sketch_overlap(a: np.ndarray, b: np.ndarray) -> float:
+    if a.size == 0 or b.size == 0:
+        return 0.0
+    inter = int(np.intersect1d(a, b, assume_unique=True).size)
+    return inter / float(max(1, min(int(a.size), int(b.size))))
+
+
+def _build_unique_kmer_index(ref: str, k: int = 9) -> dict[str, int]:
+    """Index unique k-mers in ref -> 0-based position for sub-millisecond anchored ONT alignment."""
+    n = len(ref)
+    if n < k:
+        return {}
+    seen: dict[str, int] = {}
+    dup: set[str] = set()
+    for p in range(n - k + 1):
+        km = ref[p : p + k]
+        if km in dup:
             continue
-        r_k = rc[n - i - k : n - i]
-        out.add(f_k if f_k <= r_k else r_k)
-    return out
+        if km in seen:
+            del seen[km]
+            dup.add(km)
+        else:
+            seen[km] = p
+    return seen
 
 
-def _polish_ont_cluster(reads_q: list[tuple[str, str]], max_align_reads: int = 64) -> str:
-    """Compute Phred-weighted column + indel consensus across noisy ONT long-read amplicons."""
-    if not reads_q:
-        return ""
-    if len(reads_q) == 1:
-        return reads_q[0][0]
+def _anchored_ont_opcodes(
+    ref: str,
+    qry: str,
+    ref_idx: dict[str, int] | None = None,
+    k: int = 9,
+) -> list[tuple[str, int, int, int, int]]:
+    """Compute exact collinear alignment opcodes by DP-chaining unique k-mer anchors and running DP on inter-anchor gaps."""
+    lr = len(ref)
+    lq = len(qry)
+    if lr < 120 or lq < 120:
+        return difflib.SequenceMatcher(None, ref, qry, autojunk=False).get_opcodes()
+    if ref_idx is None:
+        ref_idx = _build_unique_kmer_index(ref, k=k)
+    max_diag_drift = max(120, int(0.14 * max(lr, lq)))
+    raw_hits: list[tuple[int, int]] = []
+    end_j = lq - k
+    j = 0
+    while j <= end_j:
+        i = ref_idx.get(qry[j : j + k], -1)
+        if i >= 0 and abs(i - j) <= max_diag_drift:
+            raw_hits.append((i, j))
+            j += max(1, k // 2)
+        else:
+            j += 1
 
-    lens = np.array([len(s) for s, _ in reads_q], dtype=float)
-    med_l = float(np.median(lens))
-    scored = []
-    for idx_r, (sq, ql) in enumerate(reads_q):
-        mq = sum(max(2, ord(c) - 33) for c in ql) / float(max(1, len(ql)))
-        len_pen = abs(len(sq) - med_l) / max(100.0, med_l)
-        scored.append((mq - 12.0 * len_pen, idx_r))
-    scored.sort(reverse=True)
-    backbone = reads_q[scored[0][1]][0]
+    anchors: list[tuple[int, int]] = []
+    if len(raw_hits) >= 3:
+        if len(raw_hits) > 450:
+            step_h = max(1, len(raw_hits) // 450)
+            raw_hits = raw_hits[::step_h]
+        m_h = len(raw_hits)
+        dp_sc = [k] * m_h
+        dp_prv = [-1] * m_h
+        best_end = 0
+        for u in range(m_h):
+            iu, ju = raw_hits[u]
+            lo_v = max(0, u - 28)
+            for v in range(u - 1, lo_v - 1, -1):
+                iv, jv = raw_hits[v]
+                di = iu - iv
+                dj = ju - jv
+                if di < k or dj < k:
+                    continue
+                drift = abs(di - dj)
+                span_max = max(di, dj)
+                if drift > max(28, int(0.25 * span_max)):
+                    continue
+                cand = dp_sc[v] + k - (drift >> 1)
+                if cand > dp_sc[u]:
+                    dp_sc[u] = cand
+                    dp_prv[u] = v
+            if dp_sc[u] > dp_sc[best_end]:
+                best_end = u
+        cur = best_end
+        while cur >= 0:
+            anchors.append(raw_hits[cur])
+            cur = dp_prv[cur]
+        anchors.reverse()
+
+    if len(anchors) < 3:
+        return difflib.SequenceMatcher(None, ref, qry, autojunk=False).get_opcodes()
+
+    ops: list[tuple[str, int, int, int, int]] = []
+
+    def _emit_gap(gi1: int, gi2: int, gj1: int, gj2: int) -> None:
+        if gi1 == gi2 and gj1 == gj2:
+            return
+        if gi1 == gi2:
+            ops.append(("insert", gi1, gi1, gj1, gj2))
+            return
+        if gj1 == gj2:
+            ops.append(("delete", gi1, gi2, gj1, gj1))
+            return
+        if (gi2 - gi1) == (gj2 - gj1):
+            if ref[gi1:gi2] == qry[gj1:gj2]:
+                ops.append(("equal", gi1, gi2, gj1, gj2))
+            else:
+                ops.append(("replace", gi1, gi2, gj1, gj2))
+            return
+        for t_g, a1, a2, b1, b2 in difflib.SequenceMatcher(
+            None, ref[gi1:gi2], qry[gj1:gj2], autojunk=False
+        ).get_opcodes():
+            ops.append((t_g, gi1 + a1, gi1 + a2, gj1 + b1, gj1 + b2))
+
+    ci = 0
+    cj = 0
+    for ai, aj in anchors:
+        _emit_gap(ci, ai, cj, aj)
+        ops.append(("equal", ai, ai + k, aj, aj + k))
+        ci = ai + k
+        cj = aj + k
+    _emit_gap(ci, lr, cj, lq)
+    return ops
+
+
+def _fast_ont_seq_identity(a: str, b: str, a_idx: dict[str, int] | None = None) -> float:
+    """Compute pairwise nucleotide identity 2*M / (len(a)+len(b)) via anchored gap alignment."""
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    matches = 0
+    for tag, i1, i2, j1, j2 in _anchored_ont_opcodes(a, b, ref_idx=a_idx):
+        if tag == "equal":
+            matches += i2 - i1
+        elif tag == "replace":
+            cl = min(i2 - i1, j2 - j1)
+            sa = a[i1 : i1 + cl]
+            sb = b[j1 : j1 + cl]
+            for ca, cb in zip(sa, sb):
+                if ca == cb:
+                    matches += 1
+    return (2.0 * matches) / float(len(a) + len(b))
+
+
+def _polish_against_backbone(backbone: str, subset_reads_q: list[tuple[str, str]]) -> str:
+    """Single Phred-weighted column + left-normalized homopolymer indel consensus pass against backbone."""
     L = len(backbone)
-
+    if L == 0:
+        return ""
+    bb_idx = _build_unique_kmer_index(backbone, k=9)
     base_map = {"A": 0, "C": 1, "G": 2, "T": 3}
     col_w = np.zeros((L, 5), dtype=float)  # A, C, G, T, del
     ins_votes: dict[int, dict[str, float]] = {}
 
-    subset_indices = [idx_r for _, idx_r in scored[:max_align_reads]]
+    def _record_ins(pos_b: int, ins_s: str, ins_w: float) -> None:
+        if not ins_s:
+            return
+        # Left-normalize homopolymer insertions so votes across a homopolymer run never split
+        if len(set(ins_s)) == 1:
+            ch = ins_s[0]
+            while pos_b > 0 and backbone[pos_b - 1] == ch:
+                pos_b -= 1
+        bucket = ins_votes.setdefault(pos_b, {})
+        bucket[ins_s] = bucket.get(ins_s, 0.0) + ins_w
+
     tot_read_w = 0.0
-    for idx_r in subset_indices:
-        sq, ql = reads_q[idx_r]
+    for sq, ql in subset_reads_q:
         q_arr = [max(2, min(40, ord(c) - 33)) for c in ql]
         mean_w = float(np.mean(q_arr)) if q_arr else 15.0
         tot_read_w += mean_w
-        sm = difflib.SequenceMatcher(None, backbone, sq, autojunk=False)
-        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        for tag, i1, i2, j1, j2 in _anchored_ont_opcodes(backbone, sq, ref_idx=bb_idx):
             if tag == "equal":
                 for off in range(i2 - i1):
                     bi = base_map.get(sq[j1 + off], -1)
@@ -255,32 +437,217 @@ def _polish_ont_cluster(reads_q: list[tuple[str, str]], max_align_reads: int = 6
                 if span_q > common_l:
                     ins_s = sq[j1 + common_l : j2]
                     ins_w = float(np.mean(q_arr[j1 + common_l : j2]))
-                    bucket = ins_votes.setdefault(i2, {})
-                    bucket[ins_s] = bucket.get(ins_s, 0.0) + ins_w
+                    _record_ins(i2, ins_s, ins_w)
             elif tag == "delete":
                 for pos in range(i1, i2):
                     col_w[pos, 4] += mean_w
             elif tag == "insert":
                 ins_s = sq[j1:j2]
                 ins_w = float(np.mean(q_arr[j1:j2])) if j2 > j1 else mean_w
-                bucket = ins_votes.setdefault(i1, {})
-                bucket[ins_s] = bucket.get(ins_s, 0.0) + ins_w
+                _record_ins(i1, ins_s, ins_w)
 
     bases = "ACGT"
     out_chars: list[str] = []
     for pos in range(L):
         if pos in ins_votes:
-            best_ins, best_iw = max(ins_votes[pos].items(), key=lambda kv: kv[1])
-            if best_iw > 0.50 * tot_read_w:
+            best_ins, best_iw = max(ins_votes[pos].items(), key=lambda kv: (round(kv[1], 6), kv[0]))
+            if best_iw > 0.48 * tot_read_w:
                 out_chars.append(best_ins)
         acgt_sum = float(col_w[pos, :4].sum())
         if acgt_sum >= col_w[pos, 4] and acgt_sum > 0.0:
             out_chars.append(bases[int(np.argmax(col_w[pos, :4]))])
     if L in ins_votes:
-        best_ins, best_iw = max(ins_votes[L].items(), key=lambda kv: kv[1])
-        if best_iw > 0.50 * tot_read_w:
+        best_ins, best_iw = max(ins_votes[L].items(), key=lambda kv: (round(kv[1], 6), kv[0]))
+        if best_iw > 0.48 * tot_read_w:
             out_chars.append(best_ins)
     return "".join(out_chars)
+
+
+def _polish_ont_cluster(reads_q: list[tuple[str, str]], max_align_reads: int = 64) -> str:
+    """Two-pass iterative Phred-weighted column + indel consensus across noisy ONT long-read amplicons."""
+    if not reads_q:
+        return ""
+    if len(reads_q) == 1:
+        return reads_q[0][0]
+
+    lens = np.array([len(s) for s, _ in reads_q], dtype=float)
+    med_l = float(np.median(lens))
+    scored: list[tuple[float, bytes, int]] = []
+    for idx_r, (sq, ql) in enumerate(reads_q):
+        mq = sum(max(2, ord(c) - 33) for c in ql) / float(max(1, len(ql)))
+        len_pen = abs(len(sq) - med_l) / max(100.0, med_l)
+        tie_h = hashlib.blake2b(sq.encode("ascii", errors="ignore"), digest_size=8).digest()
+        scored.append((round(mq - 12.0 * len_pen, 6), tie_h, idx_r))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    subset_reads = [reads_q[idx_r] for _, _, idx_r in scored[:max_align_reads]]
+    backbone = subset_reads[0][0]
+    pass1 = _polish_against_backbone(backbone, subset_reads)
+    if not pass1 or pass1 == backbone or len(subset_reads) < 3:
+        return pass1 or backbone
+    pass2 = _polish_against_backbone(pass1, subset_reads)
+    return pass2 or pass1
+
+
+def _is_homopolymer_flank(backbone: str, pos: int, base_char: str) -> bool:
+    """Return True when pos sits inside or adjacent to a >=3-base homopolymer run of base_char."""
+    n = len(backbone)
+    lo = max(0, pos - 3)
+    hi = min(n, pos + 4)
+    window = backbone[lo:hi]
+    return (base_char * 3) in window
+
+
+def _split_ont_cluster_by_linked_snps(
+    reads_q: list[tuple[str, str]],
+    min_abundance: int,
+    depth: int = 0,
+) -> list[tuple[str, int]]:
+    """Iteratively split coarse ONT clusters when >=1% co-segregating multi-site SNPs indicate distinct congeneric templates."""
+    cons = _polish_ont_cluster(reads_q)
+    if not cons:
+        return []
+    n_reads = len(reads_q)
+    min_child = max(int(min_abundance), 4)
+    L = len(cons)
+    if depth >= 3 or n_reads < 2 * min_child or L < 200:
+        return [(cons, n_reads)]
+
+    # Sample up to 160 reads uniformly via sequence hash so input file sorting never biases subsampling
+    order_idx = sorted(
+        range(n_reads),
+        key=lambda i: hashlib.blake2b(reads_q[i][0].encode("ascii", errors="ignore"), digest_size=8).digest(),
+    )
+    sub_idx = order_idx[: min(n_reads, 160)]
+    m_sub = len(sub_idx)
+    base_map = {"A": 0, "C": 1, "G": 2, "T": 3}
+    bases_str = "ACGT"
+    allele_mat = np.full((m_sub, L), -1, dtype=np.int8)
+    cons_idx = _build_unique_kmer_index(cons, k=9)
+
+    for r_row, orig_i in enumerate(sub_idx):
+        sq = reads_q[orig_i][0]
+        for tag, i1, i2, j1, j2 in _anchored_ont_opcodes(cons, sq, ref_idx=cons_idx):
+            if tag == "equal":
+                for off in range(i2 - i1):
+                    allele_mat[r_row, i1 + off] = base_map.get(sq[j1 + off], -1)
+            elif tag == "replace" and (i2 - i1) == (j2 - j1):
+                for off in range(i2 - i1):
+                    allele_mat[r_row, i1 + off] = base_map.get(sq[j1 + off], -1)
+
+    cand_cols: list[tuple[int, int, int]] = []
+    for pos in range(L):
+        col = allele_mat[:, pos]
+        valid = col[col >= 0]
+        n_cov = int(valid.size)
+        if n_cov < max(8, int(0.50 * m_sub)):
+            continue
+        cnts = np.bincount(valid, minlength=4)
+        order_b = np.argsort(-cnts)
+        b1, b2 = int(order_b[0]), int(order_b[1])
+        c2 = int(cnts[b2])
+        if c2 < max(3, int(0.10 * n_cov)):
+            continue
+        if _is_homopolymer_flank(cons, pos, bases_str[b1]) or _is_homopolymer_flank(cons, pos, bases_str[b2]):
+            continue
+        pval = float(stats.binomtest(c2, n_cov, p=0.035, alternative="greater").pvalue)
+        if pval < 2e-3:
+            cand_cols.append((pos, b1, b2))
+
+    min_coseg = max(5, int(0.006 * L))
+    if len(cand_cols) < min_coseg:
+        return [(cons, n_reads)]
+
+    n_sites = len(cand_cols)
+    Z = np.zeros((m_sub, n_sites), dtype=np.float64)
+    for s_i, (pos, b1, b2) in enumerate(cand_cols):
+        col = allele_mat[:, pos]
+        Z[col == b2, s_i] = 1.0
+        Z[col == b1, s_i] = -1.0
+
+    Z_centered = Z - Z.mean(axis=0, keepdims=True)
+    _, _, vt = np.linalg.svd(Z_centered, full_matrices=False)
+    proj = Z_centered @ vt[0]
+    grp = (proj > 0.0).astype(np.int8)
+    for _ in range(3):
+        if int((grp == 0).sum()) < 2 or int((grp == 1).sum()) < 2:
+            break
+        mu0 = Z[grp == 0].mean(axis=0)
+        mu1 = Z[grp == 1].mean(axis=0)
+        d0 = np.sum((Z - mu0) ** 2, axis=1)
+        d1 = np.sum((Z - mu1) ** 2, axis=1)
+        grp = (d1 < d0).astype(np.int8)
+
+    n0 = int((grp == 0).sum())
+    n1 = int((grp == 1).sum())
+    if n0 < min_child or n1 < min_child:
+        return [(cons, n_reads)]
+
+    coseg = 0
+    for s_i in range(n_sites):
+        col_z = Z[:, s_i]
+        m0 = col_z[grp == 0]
+        m1 = col_z[grp == 1]
+        obs0 = m0[m0 != 0.0]
+        obs1 = m1[m1 != 0.0]
+        if obs0.size >= 3 and obs1.size >= 3:
+            f0 = float((obs0 > 0.0).mean())
+            f1 = float((obs1 > 0.0).mean())
+            if abs(f1 - f0) >= 0.50:
+                coseg += 1
+
+    if coseg < min_coseg:
+        return [(cons, n_reads)]
+
+    seed0 = [reads_q[sub_idx[r]] for r in range(m_sub) if grp[r] == 0]
+    seed1 = [reads_q[sub_idx[r]] for r in range(m_sub) if grp[r] == 1]
+    cons0 = _polish_ont_cluster(seed0)
+    cons1 = _polish_ont_cluster(seed1)
+    if not cons0 or not cons1:
+        return [(cons, n_reads)]
+    c0_idx = _build_unique_kmer_index(cons0, k=9)
+    if _fast_ont_seq_identity(cons0, cons1, a_idx=c0_idx) > 0.993:
+        return [(cons, n_reads)]
+    if cons1 < cons0:
+        cons0, cons1 = cons1, cons0
+        c0_idx = _build_unique_kmer_index(cons0, k=9)
+    c1_idx = _build_unique_kmer_index(cons1, k=9)
+
+    # Assign all reads to the closer polished template via discriminating 13-mers with anchored identity tie-breaker
+    km0 = {cons0[p : p + 13] for p in range(max(0, len(cons0) - 12))}
+    km1 = {cons1[p : p + 13] for p in range(max(0, len(cons1) - 12))}
+    only0 = km0 - km1
+    only1 = km1 - km0
+
+    child0: list[tuple[str, str]] = []
+    child1: list[tuple[str, str]] = []
+    for sq, ql in reads_q:
+        h0 = 0
+        h1 = 0
+        for p in range(0, max(0, len(sq) - 12), 2):
+            km = sq[p : p + 13]
+            if km in only0:
+                h0 += 1
+            elif km in only1:
+                h1 += 1
+        if h0 > h1:
+            child0.append((sq, ql))
+        elif h1 > h0:
+            child1.append((sq, ql))
+        else:
+            s0 = _fast_ont_seq_identity(cons0, sq, a_idx=c0_idx)
+            s1 = _fast_ont_seq_identity(cons1, sq, a_idx=c1_idx)
+            if s0 >= s1:
+                child0.append((sq, ql))
+            else:
+                child1.append((sq, ql))
+
+    if len(child0) < min_child or len(child1) < min_child:
+        return [(cons, n_reads)]
+
+    return (
+        _split_ont_cluster_by_linked_snps(child0, min_abundance=min_abundance, depth=depth + 1)
+        + _split_ont_cluster_by_linked_snps(child1, min_abundance=min_abundance, depth=depth + 1)
+    )
 
 
 def _probe_filtered_chemistry(filt_fq: Path, max_probe: int = 250) -> tuple[float, float]:
@@ -306,7 +673,7 @@ def _probe_filtered_chemistry(filt_fq: Path, max_probe: int = 250) -> tuple[floa
 
 
 def _denoise_ont_long_read_fastq(filt_fq: Path, min_abundance: int = 2) -> tuple[pd.DataFrame, int, int]:
-    """Cluster and consensus-polish ONT long-read amplicons (median_len >= 600 bp, mean_phred < 22)."""
+    """Cluster and consensus-polish ONT long-read amplicons via HPC (k=11, w=5) windowed minimizers."""
     reads_q: list[tuple[str, str]] = []
     with open_text_any(filt_fq) as fh:
         cur_s = ""
@@ -323,48 +690,98 @@ def _denoise_ont_long_read_fastq(filt_fq: Path, min_abundance: int = 2) -> tuple
     if n_tot == 0:
         return pd.DataFrame(columns=["sequence", "abundance", "is_chimera"]), 0, 0
 
-    ksets = [_canonical_kmers_set(s, k=13) for s, _ in reads_q]
+    sketches = [_canonical_minimizer_sketch(s, k=11, w=5) for s, _ in reads_q]
     n_probe = min(n_tot, 400)
-    step = max(1, n_tot // n_probe)
-    probe_idx = list(range(0, n_tot, step))[:n_probe]
+    # Sample probe indices uniformly via sequence hash rather than file position
+    probe_order = sorted(
+        range(n_tot),
+        key=lambda i: hashlib.blake2b(reads_q[i][0].encode("ascii", errors="ignore"), digest_size=8).digest(),
+    )
+    probe_idx = probe_order[:n_probe]
 
     # Estimate neighborhood density so true biological templates seed centroids before outlier reads
     densities = np.zeros(len(probe_idx), dtype=int)
     for a_i, r_a in enumerate(probe_idx):
-        ka = ksets[r_a]
-        if not ka:
+        ka = sketches[r_a]
+        if ka.size == 0:
             continue
         for b_i in range(a_i + 1, len(probe_idx)):
-            kb = ksets[probe_idx[b_i]]
-            if not kb:
+            kb = sketches[probe_idx[b_i]]
+            if kb.size == 0:
                 continue
-            ov = len(ka & kb) / float(max(1, min(len(ka), len(kb))))
-            if ov >= 0.30:
+            if _sketch_overlap(ka, kb) >= 0.25:
                 densities[a_i] += 1
                 densities[b_i] += 1
 
-    seed_order = [probe_idx[i] for i in np.argsort(-densities)]
-    centroid_ksets: list[set[str]] = []
-    for r_i in seed_order:
-        kr = ksets[r_i]
-        if not kr:
-            continue
-        if any(len(kr & ck) / float(max(1, min(len(kr), len(ck)))) >= 0.30 for ck in centroid_ksets):
-            continue
-        centroid_ksets.append(kr)
-        if len(centroid_ksets) >= 128:
-            break
-    if not centroid_ksets:
-        centroid_ksets.append(ksets[0])
+    seed_order = [
+        probe_idx[i]
+        for i in sorted(
+            range(len(probe_idx)),
+            key=lambda i: (-int(densities[i]), reads_q[probe_idx[i]][0]),
+        )
+        if int(densities[i]) >= 1
+    ]
+    if not seed_order:
+        seed_order = [
+            probe_idx[i]
+            for i in sorted(
+                range(len(probe_idx)),
+                key=lambda i: (-int(densities[i]), reads_q[probe_idx[i]][0]),
+            )
+        ]
 
-    clusters: list[list[tuple[str, str]]] = [[] for _ in centroid_ksets]
-    for (sq, ql), kr in zip(reads_q, ksets):
-        if not kr:
+    centroid_sketches: list[np.ndarray] = []
+    for r_i in seed_order:
+        kr = sketches[r_i]
+        if kr.size == 0:
+            continue
+        if any(_sketch_overlap(kr, ck) >= 0.28 for ck in centroid_sketches):
+            continue
+        centroid_sketches.append(kr)
+        if len(centroid_sketches) >= 128:
+            break
+    if not centroid_sketches:
+        centroid_sketches.append(sketches[0])
+
+    # Round 1: assign reads to noisy medoid centroids, then polish initial cluster consensuses
+    clusters_r1: list[list[tuple[str, str]]] = [[] for _ in centroid_sketches]
+    for (sq, ql), kr in zip(reads_q, sketches):
+        if kr.size == 0:
             continue
         best_c = -1
-        best_sim = 0.22
-        for c_i, ck in enumerate(centroid_ksets):
-            sim = len(kr & ck) / float(max(1, min(len(kr), len(ck))))
+        best_sim = 0.16
+        for c_i, ck in enumerate(centroid_sketches):
+            sim = _sketch_overlap(kr, ck)
+            if sim > best_sim:
+                best_sim = sim
+                best_c = c_i
+        if best_c >= 0:
+            clusters_r1[best_c].append((sq, ql))
+
+    refined_sketches: list[np.ndarray] = []
+    for cl in clusters_r1:
+        if len(cl) < max(2, min_abundance // 2):
+            continue
+        pre_cons = _polish_ont_cluster(cl, max_align_reads=32)
+        if not pre_cons:
+            continue
+        pk = _canonical_minimizer_sketch(pre_cons, k=11, w=5)
+        if pk.size == 0:
+            continue
+        if any(_sketch_overlap(pk, rk) >= 0.85 for rk in refined_sketches):
+            continue
+        refined_sketches.append(pk)
+
+    active_sketches = refined_sketches if refined_sketches else centroid_sketches
+    clusters: list[list[tuple[str, str]]] = [[] for _ in active_sketches]
+    min_assign_sim = 0.20 if refined_sketches else 0.16
+    for (sq, ql), kr in zip(reads_q, sketches):
+        if kr.size == 0:
+            continue
+        best_c = -1
+        best_sim = min_assign_sim
+        for c_i, ck in enumerate(active_sketches):
+            sim = _sketch_overlap(kr, ck)
             if sim > best_sim:
                 best_sim = sim
                 best_c = c_i
@@ -375,29 +792,116 @@ def _denoise_ont_long_read_fastq(filt_fq: Path, min_abundance: int = 2) -> tuple
     for cl in clusters:
         if len(cl) < min_abundance:
             continue
-        cons = _polish_ont_cluster(cl)
-        if cons:
-            polished.append((cons, len(cl)))
+        for sub_cons, sub_cnt in _split_ont_cluster_by_linked_snps(cl, min_abundance=min_abundance):
+            if sub_cons and sub_cnt >= min_abundance:
+                polished.append((sub_cons, sub_cnt))
     polished.sort(key=lambda kv: (-kv[1], kv[0]))
 
-    # Merge any polished centroids within >= 98.5% sequence identity
+    # Merge polished centroids only when pairwise alignment identity is >= 99.3% (preserving 1-2% congeneric species)
     merged: list[list[Any]] = []
     for sq, cnt in polished:
+        sq_sk = _canonical_minimizer_sketch(sq, k=11, w=5)
         matched_m = None
         for m_entry in merged:
             ref_s = m_entry[0]
-            if abs(len(sq) - len(ref_s)) <= 0.04 * max(len(sq), len(ref_s)):
-                if difflib.SequenceMatcher(None, ref_s, sq, autojunk=False).ratio() >= 0.985:
-                    matched_m = m_entry
-                    break
+            if abs(len(sq) - len(ref_s)) <= 0.03 * max(len(sq), len(ref_s)):
+                if _sketch_overlap(sq_sk, m_entry[2]) >= 0.70:
+                    if _fast_ont_seq_identity(ref_s, sq, a_idx=m_entry[3]) >= 0.993:
+                        matched_m = m_entry
+                        break
         if matched_m is not None:
             matched_m[1] += cnt
         else:
-            merged.append([sq, cnt])
+            merged.append([sq, cnt, sq_sk, _build_unique_kmer_index(sq, k=9)])
 
     rows = [{"sequence": m[0], "abundance": int(m[1]), "is_chimera": 0} for m in merged]
     tot_assigned = sum(r["abundance"] for r in rows)
     return pd.DataFrame(rows, columns=["sequence", "abundance", "is_chimera"]), tot_assigned, tot_assigned
+
+
+def filter_amplicon_sample_to_fastq(
+    sample: SampleReadInput,
+    out_filt_fq: Path,
+    *,
+    trim_left_f: int = 0,
+    trim_left_r: int = 0,
+    trunc_len_f: int = 0,
+    trunc_len_r: int = 0,
+    min_len: int = 40,
+    max_ee_f: float = 2.0,
+    max_ee_r: float = 2.0,
+    trunc_q: int = 2,
+    min_overlap: int = 12,
+    max_mismatch_frac: float = 0.08,
+    chemistry: str = "auto",
+    fwd_primer: str = "",
+    rev_primer: str = "",
+) -> tuple[dict[str, int], bool]:
+    """Filter/merge a single amplicon sample (or wave delta) to out_filt_fq and return (stats_dict, is_ont_sample)."""
+    lib, _ = load_meta_core()
+    out_filt_fq.parent.mkdir(parents=True, exist_ok=True)
+    force_ont = str(chemistry or "").strip().lower() in ("ont", "ont_hq", "ont_legacy")
+    if not sample.r1.is_file() or sample.r1.stat().st_size == 0:
+        return {"input": 0, "filtered": 0, "merged": 0}, force_ont
+
+    eff_trunc_q = 0 if force_ont else int(trunc_q)
+    eff_ee_f = -0.12 if force_ont else float(max_ee_f)
+    fcfg = MetaFilterConfigC(
+        trim_left_f=int(trim_left_f),
+        trim_left_r=int(trim_left_r),
+        trunc_len_f=int(trunc_len_f),
+        trunc_len_r=int(trunc_len_r),
+        min_len=int(min_len),
+        max_n=0,
+        max_ee_f=eff_ee_f,
+        max_ee_r=float(max_ee_r),
+        trunc_q=eff_trunc_q,
+        min_overlap=int(min_overlap),
+        max_mismatch_frac=float(max_mismatch_frac),
+        fwd_primer=fwd_primer.encode("ascii") if fwd_primer else None,
+        rev_primer=rev_primer.encode("ascii") if rev_primer else None,
+    )
+    fst = MetaFilterStatsC()
+    is_pe = sample.r2 is not None and sample.r2.is_file()
+    if is_pe:
+        rc = lib.meta_filter_and_merge_pe(
+            str(sample.r1).encode("utf-8"),
+            str(sample.r2).encode("utf-8"),
+            str(out_filt_fq).encode("utf-8"),
+            ctypes.byref(fcfg),
+            ctypes.byref(fst),
+        )
+    else:
+        rc = lib.meta_filter_se(
+            str(sample.r1).encode("utf-8"),
+            str(out_filt_fq).encode("utf-8"),
+            ctypes.byref(fcfg),
+            ctypes.byref(fst),
+        )
+        if rc == 0 and not force_ont and int(fst.input_reads) >= 20 and int(fst.filtered_reads) < int(fst.input_reads) // 5:
+            med_raw, mq_raw = _probe_filtered_chemistry(sample.r1, max_probe=100)
+            if med_raw >= 600.0 and mq_raw < 22.0:
+                fcfg.trunc_q = 0
+                fcfg.max_ee_f = -0.12
+                rc = lib.meta_filter_se(
+                    str(sample.r1).encode("utf-8"),
+                    str(out_filt_fq).encode("utf-8"),
+                    ctypes.byref(fcfg),
+                    ctypes.byref(fst),
+                )
+    if rc != 0:
+        raise RuntimeError(f"Amplicon read filtering or paired-end check failed on sample {sample.sample_id}")
+
+    is_ont_sample = force_ont
+    if not is_pe and not is_ont_sample and out_filt_fq.is_file() and int(fst.merged_reads) > 0:
+        med_l, mq_l = _probe_filtered_chemistry(out_filt_fq, max_probe=200)
+        if med_l >= 600.0 and mq_l < 22.0:
+            is_ont_sample = True
+    return {
+        "input": int(fst.input_reads),
+        "filtered": int(fst.filtered_reads),
+        "merged": int(fst.merged_reads),
+    }, is_ont_sample
 
 
 def denoise_amplicon_cohort(
@@ -421,6 +925,7 @@ def denoise_amplicon_cohort(
     min_abundance: int = 2,
     use_md5_ids: bool = False,
     threads: int = 4,
+    prebuilt_filtered: dict[str, tuple[Path, dict[str, int], bool]] | None = None,
 ) -> tuple[FeatureTableBundle, pd.DataFrame]:
     """Run C99 filtering, quality-aware PE merging, DADA2-style ASV inference (or ONT consensus clustering), and chimera removal."""
     lib, _ = load_meta_core()
@@ -431,75 +936,56 @@ def denoise_amplicon_cohort(
         idx, s = idx_and_sample
         sdir = work_dir / f"asv_{idx}_{sanitize_identifier(s.sample_id)}"
         sdir.mkdir(parents=True, exist_ok=True)
-        filt_fq = sdir / "filtered.fastq.gz"
         asv_tsv = sdir / "asvs.tsv"
 
-        if not s.r1.is_file() or s.r1.stat().st_size == 0:
-            empty_df = pd.DataFrame(columns=["sequence", "abundance", "is_chimera"])
-            return s.sample_id, empty_df, {
-                "sample_id": s.sample_id, "input": 0, "filtered": 0, "denoised": 0,
-                "denoisedF": 0, "denoisedR": 0, "merged": 0, "nonchim": 0,
-            }, False
-
-        eff_trunc_q = 0 if force_ont else int(trunc_q)
-        eff_ee_f = -0.12 if force_ont else float(max_ee_f)
-        fcfg = MetaFilterConfigC(
-            trim_left_f=int(trim_left_f),
-            trim_left_r=int(trim_left_r),
-            trunc_len_f=int(trunc_len_f),
-            trunc_len_r=int(trunc_len_r),
-            min_len=int(min_len),
-            max_n=0,
-            max_ee_f=eff_ee_f,
-            max_ee_r=float(max_ee_r),
-            trunc_q=eff_trunc_q,
-            min_overlap=int(min_overlap),
-            max_mismatch_frac=float(max_mismatch_frac),
-            fwd_primer=fwd_primer.encode("ascii") if fwd_primer else None,
-            rev_primer=rev_primer.encode("ascii") if rev_primer else None,
-        )
-        fst = MetaFilterStatsC()
-        is_pe = s.r2 is not None and s.r2.is_file()
-        if is_pe:
-            rc = lib.meta_filter_and_merge_pe(
-                str(s.r1).encode("utf-8"),
-                str(s.r2).encode("utf-8"),
-                str(filt_fq).encode("utf-8"),
-                ctypes.byref(fcfg),
-                ctypes.byref(fst),
-            )
+        pre_entry = prebuilt_filtered.get(s.sample_id) if prebuilt_filtered is not None else None
+        keep_filt = pre_entry is not None
+        if pre_entry is not None:
+            filt_fq, fstats_d, pre_ont = pre_entry
+            in_cnt = int(fstats_d.get("input", 0))
+            fl_cnt = int(fstats_d.get("filtered", 0))
+            mg_cnt = int(fstats_d.get("merged", 0))
+            if mg_cnt == 0 or not filt_fq.is_file() or filt_fq.stat().st_size == 0:
+                empty_df = pd.DataFrame(columns=["sequence", "abundance", "is_chimera"])
+                return s.sample_id, empty_df, {
+                    "sample_id": s.sample_id, "input": in_cnt, "filtered": fl_cnt, "denoised": 0,
+                    "denoisedF": 0, "denoisedR": 0, "merged": mg_cnt, "nonchim": 0,
+                }, bool(pre_ont or force_ont)
+            is_ont_sample = bool(pre_ont or force_ont)
         else:
-            rc = lib.meta_filter_se(
-                str(s.r1).encode("utf-8"),
-                str(filt_fq).encode("utf-8"),
-                ctypes.byref(fcfg),
-                ctypes.byref(fst),
+            filt_fq = sdir / "filtered.fastq.gz"
+            if not s.r1.is_file() or s.r1.stat().st_size == 0:
+                empty_df = pd.DataFrame(columns=["sequence", "abundance", "is_chimera"])
+                return s.sample_id, empty_df, {
+                    "sample_id": s.sample_id, "input": 0, "filtered": 0, "denoised": 0,
+                    "denoisedF": 0, "denoisedR": 0, "merged": 0, "nonchim": 0,
+                }, False
+            fstats_d, is_ont_sample = filter_amplicon_sample_to_fastq(
+                s,
+                filt_fq,
+                trim_left_f=trim_left_f,
+                trim_left_r=trim_left_r,
+                trunc_len_f=trunc_len_f,
+                trunc_len_r=trunc_len_r,
+                min_len=min_len,
+                max_ee_f=max_ee_f,
+                max_ee_r=max_ee_r,
+                trunc_q=trunc_q,
+                min_overlap=min_overlap,
+                max_mismatch_frac=max_mismatch_frac,
+                chemistry=chemistry,
+                fwd_primer=fwd_primer,
+                rev_primer=rev_primer,
             )
-            # If trunc_q=2 truncated Q10-Q21 ONT long reads before filter_single_read saw full length, retry with trunc_q=0!
-            if rc == 0 and not force_ont and int(fst.input_reads) >= 20 and int(fst.filtered_reads) < int(fst.input_reads) // 5:
-                med_raw, mq_raw = _probe_filtered_chemistry(s.r1, max_probe=100)
-                if med_raw >= 600.0 and mq_raw < 22.0:
-                    fcfg.trunc_q = 0
-                    fcfg.max_ee_f = -0.12
-                    rc = lib.meta_filter_se(
-                        str(s.r1).encode("utf-8"),
-                        str(filt_fq).encode("utf-8"),
-                        ctypes.byref(fcfg),
-                        ctypes.byref(fst),
-                    )
-        if rc != 0:
-            raise RuntimeError(f"Amplicon read filtering or paired-end check failed on sample {s.sample_id}")
+            in_cnt = int(fstats_d["input"])
+            fl_cnt = int(fstats_d["filtered"])
+            mg_cnt = int(fstats_d["merged"])
 
-        eff_min_abund = 1 if int(fst.merged_reads) < 100 else int(min_abundance)
-        is_ont_sample = force_ont
-        if not is_pe and not is_ont_sample and filt_fq.is_file() and int(fst.merged_reads) > 0:
-            med_l, mq_l = _probe_filtered_chemistry(filt_fq, max_probe=200)
-            if med_l >= 600.0 and mq_l < 22.0:
-                is_ont_sample = True
-
+        eff_min_abund = 1 if mg_cnt < 100 else int(min_abundance)
         if is_ont_sample:
             df, den_val, nc_val = _denoise_ont_long_read_fastq(filt_fq, min_abundance=max(2, eff_min_abund))
-            filt_fq.unlink(missing_ok=True)
+            if not keep_filt:
+                filt_fq.unlink(missing_ok=True)
         else:
             dcfg = MetaDenoiseConfigC(
                 omega_a=float(omega_a),
@@ -523,16 +1009,17 @@ def denoise_amplicon_cohort(
             )
             if rc_d != 0:
                 raise RuntimeError(f"ASV denoising failed on sample {s.sample_id}")
-            filt_fq.unlink(missing_ok=True)
+            if not keep_filt:
+                filt_fq.unlink(missing_ok=True)
             df = pd.read_csv(asv_tsv, sep="\t") if asv_tsv.is_file() else pd.DataFrame(columns=["sequence", "abundance", "is_chimera"])
             den_val = int(den_r.value)
             nc_val = int(nc_r.value)
 
         st_row = {
             "sample_id": s.sample_id,
-            "input": int(fst.input_reads),
-            "filtered": int(fst.filtered_reads),
-            "merged": int(fst.merged_reads),
+            "input": in_cnt,
+            "filtered": fl_cnt,
+            "merged": mg_cnt,
             "denoised": int(den_val),
             "denoisedF": int(den_val),
             "denoisedR": int(den_val),
@@ -555,25 +1042,26 @@ def denoise_amplicon_cohort(
                 any_ont = True
 
     if any_ont and len(samples) > 1:
-        # Harmonize ONT polished consensus sequences across samples at >= 98.5% identity
+        # Harmonize ONT polished consensus sequences across samples at >= 99.3% identity
         raw_tot: dict[str, int] = {}
         for df in sample_asvs.values():
             for row in df.itertuples(index=False):
                 sq = str(row.sequence)
                 raw_tot[sq] = raw_tot.get(sq, 0) + int(row.abundance)
-        reps: list[str] = []
+        reps: list[tuple[str, np.ndarray, dict[str, int]]] = []
         seq_remap: dict[str, str] = {}
         for sq, _ in sorted(raw_tot.items(), key=lambda kv: (-kv[1], kv[0])):
+            sq_sk = _canonical_minimizer_sketch(sq, k=11, w=5)
             hit_rep = None
-            for rp in reps:
-                if abs(len(sq) - len(rp)) <= 0.04 * max(len(sq), len(rp)):
-                    if difflib.SequenceMatcher(None, rp, sq, autojunk=False).ratio() >= 0.985:
+            for rp, rp_sk, rp_idx in reps:
+                if abs(len(sq) - len(rp)) <= 0.03 * max(len(sq), len(rp)):
+                    if _sketch_overlap(sq_sk, rp_sk) >= 0.70 and _fast_ont_seq_identity(rp, sq, a_idx=rp_idx) >= 0.993:
                         hit_rep = rp
                         break
             if hit_rep is not None:
                 seq_remap[sq] = hit_rep
             else:
-                reps.append(sq)
+                reps.append((sq, sq_sk, _build_unique_kmer_index(sq, k=9)))
                 seq_remap[sq] = sq
         for sid, df in list(sample_asvs.items()):
             if not df.empty:
@@ -652,7 +1140,7 @@ def quantify_holdout_reads_on_asvs(
     seq_to_row = {asv_sequences[fid]: i for i, fid in enumerate(fids)}
     seed_k = 17
     seed_index: dict[str, list[int]] = {}
-    long_ksets: list[set[int]] = []
+    long_sketches: list[np.ndarray] = []
     for i, fid in enumerate(fids):
         sq = asv_sequences[fid]
         if len(sq) >= seed_k:
@@ -660,7 +1148,7 @@ def quantify_holdout_reads_on_asvs(
             for off in {0, span // 4, span // 2, (3 * span) // 4, span}:
                 seed_index.setdefault(sq[off : off + seed_k], []).append(i)
         if is_long_asv:
-            long_ksets.append(_canonical_kmers_set(sq, 15))
+            long_sketches.append(_canonical_minimizer_sketch(sq, k=11, w=5))
 
     eff_ee_f = -0.12 if (is_long_asv and max_ee_f <= 5.0) else float(max_ee_f)
     eff_ee_r = -0.12 if (is_long_asv and max_ee_r <= 5.0) else float(max_ee_r)
@@ -715,20 +1203,19 @@ def quantify_holdout_reads_on_asvs(
                     r_i = seq_to_row.get(sq)
                     if r_i is not None:
                         mat[r_i, j] += 1
-                    elif is_long_asv and len(sq) >= 400 and long_ksets:
-                        ks = _canonical_kmers_set(sq, 15)
-                        if ks:
+                    elif is_long_asv and len(sq) >= 400 and long_sketches:
+                        ks = _canonical_minimizer_sketch(sq, k=11, w=5)
+                        if ks.size > 0:
                             best_i = -1
                             best_sim = 0.0
-                            denom_q = float(len(ks))
-                            for ci, ref_ks in enumerate(long_ksets):
-                                if not ref_ks:
+                            for ci, ref_ks in enumerate(long_sketches):
+                                if ref_ks.size == 0:
                                     continue
-                                sim = len(ks & ref_ks) / min(denom_q, float(len(ref_ks)))
+                                sim = _sketch_overlap(ks, ref_ks)
                                 if sim > best_sim:
                                     best_sim = sim
                                     best_i = ci
-                            if best_i >= 0 and best_sim >= 0.45:
+                            if best_i >= 0 and best_sim >= 0.32:
                                 mat[best_i, j] += 1
                     elif len(sq) >= seed_k:
                         cands: set[int] = set()
@@ -1183,15 +1670,46 @@ def compute_diversity_suite(
 ) -> dict[str, Any]:
     """Compute alpha (Shannon, Pielou, Observed, Faith's PD) and beta (Bray-Curtis, Jaccard, Aitchison, UniFrac) diversity."""
     mat_df = counts_df.copy()
-    if sampling_depth is not None and sampling_depth > 0:
-        keep_cols = [c for c in mat_df.columns if mat_df[c].sum() >= sampling_depth]
+    eff_depth: int | None = None
+    if sampling_depth is not None:
+        req_d = int(sampling_depth)
+        if req_d == 0:
+            col_depths = [
+                int(np.maximum(np.rint(mat_df[c].to_numpy(dtype=float)), 0).sum())
+                for c in mat_df.columns
+            ]
+            ge_1k = [d for d in col_depths if d >= 1000]
+            if ge_1k:
+                eff_depth = min(ge_1k)
+            else:
+                gt_0 = [d for d in col_depths if d > 0]
+                eff_depth = min(gt_0) if gt_0 else None
+        elif req_d > 0:
+            eff_depth = req_d
+
+    dropped_samples: list[str] = []
+    if eff_depth is not None and eff_depth > 0:
+        keep_cols = [
+            c
+            for c in mat_df.columns
+            if int(np.maximum(np.rint(mat_df[c].to_numpy(dtype=float)), 0).sum()) >= eff_depth
+        ]
         if keep_cols:
+            keep_set = set(keep_cols)
+            dropped_samples = [str(c) for c in mat_df.columns if c not in keep_set]
+            if dropped_samples:
+                warnings.warn(
+                    f"Rarefaction at depth {int(eff_depth)} excluded {len(dropped_samples)} low-depth sample(s): "
+                    + ", ".join(dropped_samples[:10]),
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
             rng = np.random.default_rng(seed)
             rare = np.zeros((mat_df.shape[0], len(keep_cols)), dtype=float)
             for j, c in enumerate(keep_cols):
                 vec = np.maximum(np.rint(mat_df[c].to_numpy(dtype=float)), 0).astype(np.int64)
                 # O(G) memory multivariate hypergeometric subsampling without replacement
-                rare[:, j] = rng.multivariate_hypergeometric(vec, int(sampling_depth))
+                rare[:, j] = rng.multivariate_hypergeometric(vec, int(eff_depth))
             mat_df = pd.DataFrame(rare, index=mat_df.index, columns=keep_cols)
 
     samples = list(mat_df.columns)
@@ -1289,21 +1807,60 @@ def compute_diversity_suite(
     if w_unifrac is not None:
         beta["weighted_unifrac"] = pd.DataFrame(w_unifrac, index=samples, columns=samples)
 
-    return {"alpha": alpha_df, "beta": beta, "rarefied_counts": mat_df}
+    return {
+        "alpha": alpha_df,
+        "beta": beta,
+        "rarefied_counts": mat_df,
+        "effective_sampling_depth": int(eff_depth) if eff_depth is not None else 0,
+        "rarefaction_depth": int(eff_depth) if eff_depth is not None else None,
+        "dropped_samples": dropped_samples,
+    }
 
 
-def permanova_test(dist_df: pd.DataFrame, groups: pd.Series, n_perm: int = 499, seed: int = 42) -> dict[str, float]:
-    """Non-parametric Anderson (2001) PERMANOVA pseudo-F test on a symmetric distance matrix."""
+def permanova_test(
+    dist_df: pd.DataFrame,
+    groups: pd.Series,
+    n_perm: int = 499,
+    seed: int = 42,
+    strata: pd.Series | Sequence[Any] | None = None,
+) -> dict[str, Any]:
+    """Non-parametric Anderson (2001) PERMANOVA pseudo-F test with optional subject/block strata."""
     common = [s for s in dist_df.index if s in groups.index and str(groups.loc[s]).strip() not in ("", "NA", "nan", "None")]
     if len(common) < 4:
-        return {"pseudo_f": 0.0, "r2": 0.0, "pvalue": 1.0, "n_samples": len(common)}
+        return {"pseudo_f": 0.0, "r2": 0.0, "pvalue": 1.0, "n_samples": len(common), "permutation_scheme": "unrestricted"}
     D = dist_df.loc[common, common].to_numpy(dtype=float)
     labels = groups.loc[common].astype(str).to_numpy()
     uniq_g = np.unique(labels)
     k = len(uniq_g)
     N = len(common)
     if k < 2 or k >= N:
-        return {"pseudo_f": 0.0, "r2": 0.0, "pvalue": 1.0, "n_samples": N}
+        return {"pseudo_f": 0.0, "r2": 0.0, "pvalue": 1.0, "n_samples": N, "permutation_scheme": "unrestricted"}
+
+    blocks: list[np.ndarray] = []
+    perm_scheme = "unrestricted"
+    varies_within_stratum = False
+    if strata is not None:
+        if isinstance(strata, pd.Series):
+            s_aligned = strata.reindex(common)
+        else:
+            s_seq = list(strata)
+            if len(s_seq) == len(dist_df.index):
+                s_aligned = pd.Series(s_seq, index=dist_df.index).reindex(common)
+            elif len(s_seq) == len(groups.index):
+                s_aligned = pd.Series(s_seq, index=groups.index).reindex(common)
+            elif len(s_seq) == N:
+                s_aligned = pd.Series(s_seq, index=common)
+            else:
+                s_aligned = None
+        if s_aligned is not None:
+            s_vals = [str(v).strip() if pd.notna(v) else "" for v in s_aligned.tolist()]
+            if all(v not in ("", "NA", "nan", "None") for v in s_vals):
+                uniq_s = list(dict.fromkeys(s_vals))
+                if 1 < len(uniq_s) < N:
+                    s_arr = np.asarray(s_vals, dtype=object)
+                    blocks = [np.where(s_arr == sv)[0] for sv in uniq_s]
+                    varies_within_stratum = any(len(np.unique(labels[blk])) > 1 for blk in blocks)
+                    perm_scheme = "within_strata" if varies_within_stratum else "between_strata_blocks"
 
     D2 = D ** 2
     ss_tot = float(D2.sum()) / (2.0 * N)
@@ -1322,17 +1879,44 @@ def permanova_test(dist_df: pd.DataFrame, groups: pd.Series, n_perm: int = 499, 
     obs_f = (ss_a / max(1, k - 1)) / denom if denom > 1e-12 else 0.0
     r2 = (ss_a / ss_tot) if ss_tot > 1e-12 else 0.0
 
+    if perm_scheme == "between_strata_blocks" and len(blocks) < 4:
+        return {
+            "pseudo_f": round(obs_f, 5),
+            "r2": round(r2, 5),
+            "pvalue": 1.0,
+            "n_samples": N,
+            "permutation_scheme": perm_scheme,
+        }
+
     rng = np.random.default_rng(seed)
     ge = 0
+    subj_labels = np.array([labels[blk[0]] for blk in blocks], dtype=labels.dtype) if blocks else np.empty(0, dtype=labels.dtype)
     for _ in range(n_perm):
-        pl = rng.permutation(labels)
+        if perm_scheme == "within_strata":
+            pl = labels.copy()
+            for blk in blocks:
+                if blk.size > 1:
+                    pl[blk] = rng.permutation(labels[blk])
+        elif perm_scheme == "between_strata_blocks":
+            pl = labels.copy()
+            p_subj = rng.permutation(subj_labels)
+            for blk, slbl in zip(blocks, p_subj):
+                pl[blk] = slbl
+        else:
+            pl = rng.permutation(labels)
         pw = _calc_ssw(pl)
         pa = max(0.0, ss_tot - pw)
         pf = (pa / max(1, k - 1)) / (pw / max(1, N - k)) if pw > 1e-12 else 0.0
         if pf >= obs_f - 1e-12:
             ge += 1
     pval = float((ge + 1) / (n_perm + 1))
-    return {"pseudo_f": round(obs_f, 5), "r2": round(r2, 5), "pvalue": round(pval, 6), "n_samples": N}
+    return {
+        "pseudo_f": round(obs_f, 5),
+        "r2": round(r2, 5),
+        "pvalue": round(pval, 6),
+        "n_samples": N,
+        "permutation_scheme": perm_scheme,
+    }
 
 
 # ---------------------------------------------------------------------------

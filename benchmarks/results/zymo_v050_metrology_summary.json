@@ -116,7 +116,8 @@
               "Klebsiella": 0.044
             }
           }
-        }
+        },
+        "genus_recall_of_8": 3
       }
     },
     "J6b_D6300_Shotgun_and_MAG": {

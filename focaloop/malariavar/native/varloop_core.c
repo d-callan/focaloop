@@ -555,13 +555,28 @@ int vl_fastq_sieve_paired(
  * ============================================================================ */
 
 typedef struct {
-    uint32_t counts[VL_PAGE_BP][4];
-    uint32_t rev_counts[VL_PAGE_BP][4];
-    uint32_t delc[VL_PAGE_BP];
-    uint32_t clipc[VL_PAGE_BP];
+    uint16_t off;      /* 0..65535 within page */
+    uint16_t rc3[3];   /* reverse counts for the 3 non-ref bases, slot empty when all three are zero */
+} vl_rev_slot_t;
+
+typedef struct {
+    uint16_t counts[VL_PAGE_BP][4];
+    uint16_t rev_tot[VL_PAGE_BP];
+    uint16_t delc[VL_PAGE_BP];
+    uint16_t clipc[VL_PAGE_BP];
     uint32_t uncap_dp[VL_BIN16_PER_PAGE];
     uint16_t cap_cnt[VL_BIN64_PER_PAGE];
+    vl_rev_slot_t *rev_tab;
+    uint32_t rev_cap;
+    uint32_t rev_used;
 } vl_page_t;
+
+typedef struct {
+    int32_t pos0;      /* -1 = empty */
+    uint8_t kind;      /* 0..3: counts[b], 4: rev_tot, 5..7: rev_nonref[k], 8: delc, 9: clipc */
+    uint8_t pad[3];
+    uint32_t extra;    /* exact count above 65535 */
+} vl_ovf_slot_t;
 
 typedef struct {
     int32_t ctg;       /* -1 = empty slot */
@@ -607,6 +622,11 @@ typedef struct {
     size_t seq_pool_used;
     size_t seq_pool_cap;
     int reads_sorted;
+
+    /* Lazy overflow hash table for ultra-deep (>65535x) counter cells */
+    vl_ovf_slot_t *ovf_tab;
+    size_t ovf_cap;
+    size_t ovf_used;
 } vl_contig_t;
 
 #define VL_QUEUE_CAP 24
@@ -796,6 +816,129 @@ static inline vl_page_t *get_or_alloc_page(vl_contig_t *ctg, int32_t pidx) {
     ctg->pages[pidx] = pg;
     ctg->n_pages_alloc++;
     return pg;
+}
+
+static void ctg_ovf_rehash(vl_contig_t *ctg) {
+    size_t old_cap = ctg->ovf_cap;
+    vl_ovf_slot_t *old = ctg->ovf_tab;
+    size_t new_cap = old_cap == 0 ? 256U : (old_cap * 2U);
+    vl_ovf_slot_t *nw = (vl_ovf_slot_t *)xmalloc(new_cap * sizeof(vl_ovf_slot_t));
+    for (size_t i = 0; i < new_cap; i++) nw[i].pos0 = -1;
+    size_t mask = new_cap - 1U;
+    for (size_t i = 0; i < old_cap; i++) {
+        if (old[i].pos0 < 0) continue;
+        uint64_t hk = mix64(((uint64_t)(uint32_t)old[i].pos0 << 4) ^ (uint64_t)old[i].kind);
+        size_t s = (size_t)hk & mask;
+        while (nw[s].pos0 >= 0) s = (s + 1U) & mask;
+        nw[s] = old[i];
+    }
+    free(old);
+    ctg->ovf_tab = nw;
+    ctg->ovf_cap = new_cap;
+}
+
+static void ctg_ovf_inc(vl_contig_t *ctg, int32_t pos0, uint8_t kind) {
+    if (ctg->ovf_cap == 0 || ctg->ovf_used * 10U >= ctg->ovf_cap * 7U) {
+        ctg_ovf_rehash(ctg);
+    }
+    size_t mask = ctg->ovf_cap - 1U;
+    uint64_t hk = mix64(((uint64_t)(uint32_t)pos0 << 4) ^ (uint64_t)kind);
+    size_t s = (size_t)hk & mask;
+    for (;;) {
+        vl_ovf_slot_t *sl = &ctg->ovf_tab[s];
+        if (sl->pos0 < 0) {
+            sl->pos0 = pos0;
+            sl->kind = kind;
+            sl->pad[0] = sl->pad[1] = sl->pad[2] = 0;
+            sl->extra = 1U;
+            ctg->ovf_used++;
+            return;
+        }
+        if (sl->pos0 == pos0 && sl->kind == kind) {
+            if (sl->extra < (0xFFFFFFFFU - 65535U)) sl->extra++;
+            return;
+        }
+        s = (s + 1U) & mask;
+    }
+}
+
+static inline uint32_t ctg_ovf_get(const vl_contig_t *ctg, int32_t pos0, uint8_t kind) {
+    if (ctg->ovf_tab == NULL || ctg->ovf_cap == 0) return 0U;
+    size_t mask = ctg->ovf_cap - 1U;
+    uint64_t hk = mix64(((uint64_t)(uint32_t)pos0 << 4) ^ (uint64_t)kind);
+    size_t s = (size_t)hk & mask;
+    for (;;) {
+        const vl_ovf_slot_t *sl = &ctg->ovf_tab[s];
+        if (sl->pos0 < 0) return 0U;
+        if (sl->pos0 == pos0 && sl->kind == kind) return sl->extra;
+        s = (s + 1U) & mask;
+    }
+}
+
+static inline uint32_t read_u16_ovf(const vl_contig_t *ctg, int32_t pos0, uint8_t kind, uint16_t v16) {
+    if (__builtin_expect(v16 < 0xFFFFU || ctg->ovf_tab == NULL, 1)) return (uint32_t)v16;
+    uint64_t tot = 65535ULL + (uint64_t)ctg_ovf_get(ctg, pos0, kind);
+    return tot > 0xFFFFFFFFULL ? 0xFFFFFFFFU : (uint32_t)tot;
+}
+
+static inline void inc_u16_ovf(vl_contig_t *ctg, int32_t pos0, uint8_t kind, uint16_t *cell) {
+    if (__builtin_expect(*cell < 0xFFFFU, 1)) {
+        (*cell)++;
+    } else {
+        ctg_ovf_inc(ctg, pos0, kind);
+    }
+}
+
+static void pg_rev_rehash(vl_page_t *pg) {
+    uint32_t old_cap = pg->rev_cap;
+    vl_rev_slot_t *old = pg->rev_tab;
+    uint32_t new_cap = old_cap == 0U ? 64U : (old_cap * 2U);
+    vl_rev_slot_t *nw = (vl_rev_slot_t *)xcalloc(new_cap, sizeof(vl_rev_slot_t));
+    uint32_t mask = new_cap - 1U;
+    for (uint32_t i = 0; i < old_cap; i++) {
+        if ((old[i].rc3[0] | old[i].rc3[1] | old[i].rc3[2]) == 0U) continue;
+        uint32_t s = (uint32_t)mix64((uint64_t)old[i].off) & mask;
+        while ((nw[s].rc3[0] | nw[s].rc3[1] | nw[s].rc3[2]) != 0U) s = (s + 1U) & mask;
+        nw[s] = old[i];
+    }
+    free(old);
+    pg->rev_tab = nw;
+    pg->rev_cap = new_cap;
+}
+
+static inline void pg_rev_nonref_inc(vl_contig_t *ctg, vl_page_t *pg, int32_t pos0, uint16_t off, int k_nr) {
+    if (pg->rev_cap == 0U || (uint64_t)pg->rev_used * 10ULL >= (uint64_t)pg->rev_cap * 7ULL) {
+        pg_rev_rehash(pg);
+    }
+    uint32_t mask = pg->rev_cap - 1U;
+    uint32_t s = (uint32_t)mix64((uint64_t)off) & mask;
+    for (;;) {
+        vl_rev_slot_t *sl = &pg->rev_tab[s];
+        uint16_t occ = sl->rc3[0] | sl->rc3[1] | sl->rc3[2];
+        if (occ == 0U) {
+            sl->off = off;
+            sl->rc3[k_nr] = 1U;
+            pg->rev_used++;
+            return;
+        }
+        if (sl->off == off) {
+            inc_u16_ovf(ctg, pos0, (uint8_t)(5 + k_nr), &sl->rc3[k_nr]);
+            return;
+        }
+        s = (s + 1U) & mask;
+    }
+}
+
+static inline const vl_rev_slot_t *pg_rev_nonref_find(const vl_page_t *pg, uint16_t off) {
+    if (pg->rev_tab == NULL || pg->rev_cap == 0U) return NULL;
+    uint32_t mask = pg->rev_cap - 1U;
+    uint32_t s = (uint32_t)mix64((uint64_t)off) & mask;
+    for (;;) {
+        const vl_rev_slot_t *sl = &pg->rev_tab[s];
+        if ((sl->rc3[0] | sl->rc3[1] | sl->rc3[2]) == 0U) return NULL;
+        if (sl->off == off) return sl;
+        s = (s + 1U) & mask;
+    }
 }
 
 static inline int overlaps_zoom_ctg(const vl_contig_t *ctg, int32_t s0, int32_t e0) {
@@ -1105,17 +1248,39 @@ static void shard_process_line(vl_shard_t *sh, const uint8_t *line, size_t len,
 
     int paired = (flag & 1) != 0;
     int same_spot = (sh->prev_spot == spot);
-    int same_chr = ((f_e[6] - f_s[6] == 1) && f_s[6][0] == '=');
-    int32_t pn1 = same_chr ? (int32_t)parse_i64(f_s[7], f_e[7]) : 0;
+    int rnext_len = (int)(f_e[6] - f_s[6]);
+    int same_chr = (rnext_len == 1 && f_s[6][0] == '=');
+    int32_t tid2 = same_chr ? c : ((rnext_len == 1 && f_s[6][0] == '*') ? -1 : lookup_contig(acc, f_s[6], rnext_len));
+    if (tid2 == c) same_chr = 1;
+    int32_t pn1 = (tid2 >= 0) ? (int32_t)parse_i64(f_s[7], f_e[7]) : 0;
     int32_t tlen = (int32_t)parse_i64(f_s[8], f_e[8]);
 
-    /* 4-way set-associative 64-bit template + orientation PCR/optical duplicate table */
-    if (sh->dedup_tab != NULL && paired && same_chr && tlen != 0 && mapq >= acc->min_mapq && (flag & 2) != 0) {
-        uint64_t left_p = (uint64_t)(uint32_t)(tlen > 0 ? pos1 : pn1);
-        uint64_t span_u = (uint64_t)(uint32_t)(tlen < 0 ? -(int64_t)tlen : (int64_t)tlen);
-        uint64_t orient_u = (uint64_t)(flag & 0xF0);
-        uint64_t side_u = ((tlen > 0) ? 0x9e3779b97f4a7c15ULL : 0xbf58476d1ce4e5b9ULL) ^ (orient_u * 0x94d049bb133111ebULL);
-        uint64_t dk = mix64(mix64((uint64_t)(uint32_t)c ^ side_u) ^ mix64((left_p << 32) | span_u)) | 1ULL;
+    /* 4-way set-associative 64-bit canonicalized fragment PCR/optical duplicate table */
+    if (sh->dedup_tab != NULL && paired && (flag & 8) == 0 && tid2 >= 0 && pn1 >= 1 &&
+        mapq >= acc->min_mapq && (!same_chr || ((flag & 2) != 0 && tlen != 0))) {
+        uint32_t rev1 = (flag & 0x10) ? 1U : 0U;
+        uint32_t rev2 = (flag & 0x20) ? 1U : 0U;
+        int self_is_lo;
+        if (c != tid2) {
+            self_is_lo = (c < tid2);
+        } else if (pos1 != pn1) {
+            self_is_lo = (pos1 < pn1);
+        } else if (rev1 != rev2) {
+            self_is_lo = (rev1 < rev2);
+        } else {
+            self_is_lo = (tlen > 0);
+        }
+        uint32_t tid_lo = (uint32_t)(self_is_lo ? c : tid2);
+        uint32_t pos_lo = (uint32_t)(self_is_lo ? pos1 : pn1);
+        uint32_t rev_lo = self_is_lo ? rev1 : rev2;
+        uint32_t tid_hi = (uint32_t)(self_is_lo ? tid2 : c);
+        uint32_t pos_hi = (uint32_t)(self_is_lo ? pn1 : pos1);
+        uint32_t rev_hi = self_is_lo ? rev2 : rev1;
+        uint64_t span_u = same_chr ? (uint64_t)(uint32_t)(tlen < 0 ? -(int64_t)tlen : (int64_t)tlen) : 0ULL;
+        uint64_t end_lo = mix64(((uint64_t)tid_lo << 32) | (uint64_t)pos_lo) ^ (rev_lo ? 0x9e3779b97f4a7c15ULL : 0x243f6a8885a308d3ULL);
+        uint64_t end_hi = mix64(((uint64_t)tid_hi << 32) | (uint64_t)pos_hi) ^ (rev_hi ? 0xbf58476d1ce4e5b9ULL : 0x6a09e667f3bcc908ULL);
+        uint64_t meta_u = mix64((span_u << 2) | (uint64_t)(self_is_lo ? 2U : 1U));
+        uint64_t dk = mix64(end_lo ^ mix64(end_hi ^ meta_u)) | 1ULL;
         uint64_t bkt = mix64(dk) & sh->dedup_mask;
         uint64_t *ways = &sh->dedup_tab[bkt * VL_DEDUP_WAYS];
         if (ways[0] == dk || ways[1] == dk || ways[2] == dk || ways[3] == dk) {
@@ -1263,14 +1428,14 @@ static void shard_process_line(vl_shard_t *sh, const uint8_t *line, size_t len,
     if (lead_clip >= 5 && lead_clip < qlen && qual_s[lead_clip] - 33 >= acc->min_bq) {
         if (!(pos0 >= ov_a && pos0 < ov_b)) {
             vl_page_t *pg = get_or_alloc_page(ctg, pos0 >> VL_PAGE_BITS);
-            if (pg && pg->clipc[pos0 & VL_PAGE_MASK] < 0xFFFFFFFFU) pg->clipc[pos0 & VL_PAGE_MASK]++;
+            if (pg) inc_u16_ovf(ctg, pos0, 9U, &pg->clipc[pos0 & VL_PAGE_MASK]);
         }
     }
     if (trail_clip >= 5 && qlen - trail_clip - 1 >= 0 && qual_s[qlen - trail_clip - 1] - 33 >= acc->min_bq && end0 > pos0) {
         int32_t bp = end0 - 1;
         if (!(bp >= ov_a && bp < ov_b)) {
             vl_page_t *pg = get_or_alloc_page(ctg, bp >> VL_PAGE_BITS);
-            if (pg && pg->clipc[bp & VL_PAGE_MASK] < 0xFFFFFFFFU) pg->clipc[bp & VL_PAGE_MASK]++;
+            if (pg) inc_u16_ovf(ctg, bp, 9U, &pg->clipc[bp & VL_PAGE_MASK]);
         }
     }
 
@@ -1300,11 +1465,12 @@ static void shard_process_line(vl_shard_t *sh, const uint8_t *line, size_t len,
     int32_t tc_lim = qlen - trail_clip - (trail_clip > 0 ? acc->flt_clip_flank : 0);
     if (tc_lim < ind_hi) ind_hi = tc_lim;
 
-    /* Walk CIGAR and accumulate bases & indels */
+    /* Walk CIGAR and accumulate bases and indels */
     int32_t qi = 0;
     int32_t cp = pos0;
     int32_t counted = 0;
     int is_rev = (flag & 0x10) != 0;
+    const uint8_t *ctg_rseq = acc->ref_seq + ctg->ref_off;
     num = 0;
     vl_page_t *cur_pg = NULL;
     int32_t cur_pidx = -1;
@@ -1323,11 +1489,16 @@ static void shard_process_line(vl_shard_t *sh, const uint8_t *line, size_t len,
                     int32_t pidx = pos >> VL_PAGE_BITS;
                     if (pidx != cur_pidx) { cur_pidx = pidx; cur_pg = get_or_alloc_page(ctg, pidx); }
                     if (cur_pg) {
-                        uint32_t *cell = &cur_pg->counts[pos & VL_PAGE_MASK][b];
-                        if (*cell < 0xFFFFFFFFU) (*cell)++;
+                        uint16_t off16 = (uint16_t)(pos & VL_PAGE_MASK);
+                        inc_u16_ovf(ctg, pos, b, &cur_pg->counts[off16][b]);
                         if (is_rev) {
-                            uint32_t *rcell = &cur_pg->rev_counts[pos & VL_PAGE_MASK][b];
-                            if (*rcell < 0xFFFFFFFFU) (*rcell)++;
+                            inc_u16_ovf(ctg, pos, 4U, &cur_pg->rev_tot[off16]);
+                            uint8_t rb = ctg_rseq[pos];
+                            uint8_t eff_rb = (rb < 4U) ? rb : 0U;
+                            if (b != eff_rb) {
+                                int k_nr = (b < eff_rb) ? (int)b : (int)(b - 1U);
+                                pg_rev_nonref_inc(ctg, cur_pg, pos, off16, k_nr);
+                            }
                         }
                         counted++;
                     }
@@ -1371,8 +1542,8 @@ static void shard_process_line(vl_shard_t *sh, const uint8_t *line, size_t len,
                     int32_t dpos = cp + t;
                     int32_t pidx = dpos >> VL_PAGE_BITS;
                     if (pidx != cur_pidx) { cur_pidx = pidx; cur_pg = get_or_alloc_page(ctg, pidx); }
-                    if (cur_pg && cur_pg->delc[dpos & VL_PAGE_MASK] < 0xFFFFFFFFU) {
-                        cur_pg->delc[dpos & VL_PAGE_MASK]++;
+                    if (cur_pg) {
+                        inc_u16_ovf(ctg, dpos, 8U, &cur_pg->delc[dpos & VL_PAGE_MASK]);
                     }
                 }
                 if (ctg->page_allowed == NULL || ctg->page_allowed[cp >> VL_PAGE_BITS]) {
@@ -1776,8 +1947,17 @@ void vl_acc_get_summary(const vl_acc_t *acc, int64_t *out_stats, int64_t *out_cc
 
     int64_t page_bytes = 0, read_bytes = 0, ind_bytes = 0;
     for (int32_t c = 0; c < acc->n_contigs; c++) {
-        page_bytes += acc->contigs[c].n_pages_alloc * (int64_t)sizeof(vl_page_t);
-        read_bytes += (int64_t)(acc->contigs[c].n_reads * sizeof(vl_cap_read_t) + acc->contigs[c].seq_pool_used);
+        const vl_contig_t *ctg = &acc->contigs[c];
+        page_bytes += ctg->n_pages_alloc * (int64_t)sizeof(vl_page_t);
+        page_bytes += (int64_t)(ctg->ovf_cap * sizeof(vl_ovf_slot_t));
+        if (ctg->pages) {
+            for (int32_t p = 0; p < ctg->n_pages; p++) {
+                if (ctg->pages[p]) {
+                    page_bytes += (int64_t)ctg->pages[p]->rev_cap * (int64_t)sizeof(vl_rev_slot_t);
+                }
+            }
+        }
+        read_bytes += (int64_t)(ctg->n_reads * sizeof(vl_cap_read_t) + ctg->seq_pool_used);
     }
     for (int s = 0; s < acc->n_shards; s++) {
         ind_bytes += (int64_t)(acc->shards[s].ind_cap * sizeof(vl_indel_slot_t) + acc->shards[s].ins_pool_used);
@@ -1787,6 +1967,10 @@ void vl_acc_get_summary(const vl_acc_t *acc, int64_t *out_stats, int64_t *out_cc
         out_mem_bytes[1] = read_bytes;
         out_mem_bytes[2] = ind_bytes;
     }
+}
+
+int64_t vl_acc_page_sizeof(void) {
+    return (int64_t)sizeof(vl_page_t);
 }
 
 static inline int32_t vl_observed_mean_rlen(const vl_acc_t *acc) {
@@ -1833,12 +2017,19 @@ int64_t vl_acc_count_contig_candidates(const vl_acc_t *acc, int32_t ctg_id, int3
         int32_t lim = (int32_t)(ctg->length - base_pos);
         if (lim > VL_PAGE_BP) lim = VL_PAGE_BP;
         for (int32_t off = 0; off < lim; off++) {
-            uint8_t rb = rseq[base_pos + off];
+            int32_t pos0 = base_pos + off;
+            uint8_t rb = rseq[pos0];
             if (rb > 3) continue;
-            const uint32_t *cnt = pg->counts[off];
-            uint64_t tot = (uint64_t)cnt[0] + (uint64_t)cnt[1] + (uint64_t)cnt[2] + (uint64_t)cnt[3];
-            uint64_t nonref = tot - (uint64_t)cnt[rb];
-            if (nonref >= min_alt_u || (min_clip > 0 && pg->clipc[off] >= min_clip_u)) {
+            const uint16_t *cnt16 = pg->counts[off];
+            uint32_t c0 = read_u16_ovf(ctg, pos0, 0U, cnt16[0]);
+            uint32_t c1 = read_u16_ovf(ctg, pos0, 1U, cnt16[1]);
+            uint32_t c2 = read_u16_ovf(ctg, pos0, 2U, cnt16[2]);
+            uint32_t c3 = read_u16_ovf(ctg, pos0, 3U, cnt16[3]);
+            uint32_t crb = (rb == 0U) ? c0 : ((rb == 1U) ? c1 : ((rb == 2U) ? c2 : c3));
+            uint64_t tot = (uint64_t)c0 + (uint64_t)c1 + (uint64_t)c2 + (uint64_t)c3;
+            uint64_t nonref = tot - (uint64_t)crb;
+            uint32_t clip_v = (min_clip > 0) ? read_u16_ovf(ctg, pos0, 9U, pg->clipc[off]) : 0U;
+            if (nonref >= min_alt_u || (min_clip > 0 && clip_v >= min_clip_u)) {
                 n_cand++;
             }
         }
@@ -1873,19 +2064,26 @@ int64_t vl_acc_extract_contig_candidates(
         int32_t lim = (int32_t)(ctg->length - base_pos);
         if (lim > VL_PAGE_BP) lim = VL_PAGE_BP;
         for (int32_t off = 0; off < lim; off++) {
-            uint8_t rb = rseq[base_pos + off];
+            int32_t pos0 = base_pos + off;
+            uint8_t rb = rseq[pos0];
             if (rb > 3) continue;
-            const uint32_t *cnt = pg->counts[off];
-            uint64_t tot = (uint64_t)cnt[0] + (uint64_t)cnt[1] + (uint64_t)cnt[2] + (uint64_t)cnt[3];
-            uint64_t nonref = tot - (uint64_t)cnt[rb];
-            if (nonref >= min_alt_u || (min_clip > 0 && pg->clipc[off] >= min_clip_u)) {
-                out_pos0[k] = base_pos + off;
-                out_counts4[4 * k + 0] = cnt[0];
-                out_counts4[4 * k + 1] = cnt[1];
-                out_counts4[4 * k + 2] = cnt[2];
-                out_counts4[4 * k + 3] = cnt[3];
-                out_delc[k] = pg->delc[off];
-                out_clipc[k] = pg->clipc[off];
+            const uint16_t *cnt16 = pg->counts[off];
+            uint32_t c0 = read_u16_ovf(ctg, pos0, 0U, cnt16[0]);
+            uint32_t c1 = read_u16_ovf(ctg, pos0, 1U, cnt16[1]);
+            uint32_t c2 = read_u16_ovf(ctg, pos0, 2U, cnt16[2]);
+            uint32_t c3 = read_u16_ovf(ctg, pos0, 3U, cnt16[3]);
+            uint32_t crb = (rb == 0U) ? c0 : ((rb == 1U) ? c1 : ((rb == 2U) ? c2 : c3));
+            uint64_t tot = (uint64_t)c0 + (uint64_t)c1 + (uint64_t)c2 + (uint64_t)c3;
+            uint64_t nonref = tot - (uint64_t)crb;
+            uint32_t clip_v = read_u16_ovf(ctg, pos0, 9U, pg->clipc[off]);
+            if (nonref >= min_alt_u || (min_clip > 0 && clip_v >= min_clip_u)) {
+                out_pos0[k] = pos0;
+                out_counts4[4 * k + 0] = c0;
+                out_counts4[4 * k + 1] = c1;
+                out_counts4[4 * k + 2] = c2;
+                out_counts4[4 * k + 3] = c3;
+                out_delc[k] = read_u16_ovf(ctg, pos0, 8U, pg->delc[off]);
+                out_clipc[k] = clip_v;
                 {
                     uint64_t ru = (uint64_t)pg->uncap_dp[off >> 4];
                     uint64_t su = ru > 0ULL ? (ru * (uint64_t)obs_L + (uint64_t)(denom >> 1)) / (uint64_t)denom : 0ULL;
@@ -1911,6 +2109,7 @@ void vl_acc_query_strand_counts(
         return;
     }
     const vl_contig_t *ctg = &acc->contigs[ctg_id];
+    const uint8_t *rseq = acc->ref_seq + ctg->ref_off;
     for (int64_t i = 0; i < n; i++) {
         int32_t p0 = pos0[i];
         if (p0 < 0 || p0 >= ctg->length) {
@@ -1928,11 +2127,27 @@ void vl_acc_query_strand_counts(
             out_rev_counts4[4 * i + 3] = 0U;
             continue;
         }
-        const uint32_t *rc = pg->rev_counts[p0 & VL_PAGE_MASK];
-        out_rev_counts4[4 * i + 0] = rc[0];
-        out_rev_counts4[4 * i + 1] = rc[1];
-        out_rev_counts4[4 * i + 2] = rc[2];
-        out_rev_counts4[4 * i + 3] = rc[3];
+        int off = p0 & VL_PAGE_MASK;
+        uint8_t rb = rseq[p0];
+        uint8_t eff_rb = (rb < 4U) ? rb : 0U;
+        uint32_t rtot = read_u16_ovf(ctg, p0, 4U, pg->rev_tot[off]);
+        const vl_rev_slot_t *sl = (rtot > 0U) ? pg_rev_nonref_find(pg, (uint16_t)off) : NULL;
+        uint32_t rc_out[4] = {0U, 0U, 0U, 0U};
+        uint64_t sum_nr = 0ULL;
+        if (sl != NULL) {
+            for (uint8_t b = 0; b < 4U; b++) {
+                if (b == eff_rb) continue;
+                int k_nr = (b < eff_rb) ? (int)b : (int)(b - 1U);
+                uint32_t v = read_u16_ovf(ctg, p0, (uint8_t)(5 + k_nr), sl->rc3[k_nr]);
+                rc_out[b] = v;
+                sum_nr += (uint64_t)v;
+            }
+        }
+        rc_out[eff_rb] = ((uint64_t)rtot > sum_nr) ? (uint32_t)((uint64_t)rtot - sum_nr) : 0U;
+        out_rev_counts4[4 * i + 0] = rc_out[0];
+        out_rev_counts4[4 * i + 1] = rc_out[1];
+        out_rev_counts4[4 * i + 2] = rc_out[2];
+        out_rev_counts4[4 * i + 3] = rc_out[3];
     }
 }
 
@@ -1961,9 +2176,12 @@ void vl_acc_query_positions(
             continue;
         }
         int off = p0 & VL_PAGE_MASK;
-        const uint32_t *cnt = pg->counts[off];
-        uint64_t dc = (uint64_t)pg->delc[off];
-        uint64_t dp_u = (uint64_t)cnt[0] + (uint64_t)cnt[1] + (uint64_t)cnt[2] + (uint64_t)cnt[3] + dc;
+        const uint16_t *cnt16 = pg->counts[off];
+        uint64_t dc = (uint64_t)read_u16_ovf(ctg, p0, 8U, pg->delc[off]);
+        uint64_t dp_u = (uint64_t)read_u16_ovf(ctg, p0, 0U, cnt16[0]) +
+                        (uint64_t)read_u16_ovf(ctg, p0, 1U, cnt16[1]) +
+                        (uint64_t)read_u16_ovf(ctg, p0, 2U, cnt16[2]) +
+                        (uint64_t)read_u16_ovf(ctg, p0, 3U, cnt16[3]) + dc;
         out_dp[i] = dp_u > (uint64_t)INT32_MAX ? INT32_MAX : (int32_t)dp_u;
         out_delc[i] = dc > (uint64_t)INT32_MAX ? INT32_MAX : (int32_t)dc;
         {
@@ -2134,11 +2352,15 @@ void vl_acc_free_contig(vl_acc_t *acc, int32_t ctg_id) {
     vl_contig_t *ctg = &acc->contigs[ctg_id];
     if (ctg->pages) {
         for (int32_t p = 0; p < ctg->n_pages; p++) {
-            free(ctg->pages[p]);
-            ctg->pages[p] = NULL;
+            if (ctg->pages[p]) {
+                free(ctg->pages[p]->rev_tab);
+                free(ctg->pages[p]);
+                ctg->pages[p] = NULL;
+            }
         }
         ctg->n_pages_alloc = 0;
     }
+    free(ctg->ovf_tab); ctg->ovf_tab = NULL; ctg->ovf_cap = ctg->ovf_used = 0;
     free(ctg->reads); ctg->reads = NULL; ctg->n_reads = ctg->cap_reads = 0;
     free(ctg->seq_pool); ctg->seq_pool = NULL; ctg->seq_pool_used = ctg->seq_pool_cap = 0;
 }
@@ -2332,9 +2554,13 @@ int64_t vl_acc_extract_callable_runs(
             lim = (int32_t)(ctg->length - page_base);
         }
         for (int32_t off = 0; off < lim; off++) {
-            uint64_t dp = (uint64_t)pg->counts[off][0] + (uint64_t)pg->counts[off][1] +
-                          (uint64_t)pg->counts[off][2] + (uint64_t)pg->counts[off][3] +
-                          (uint64_t)pg->delc[off];
+            int32_t pos0 = page_base + off;
+            const uint16_t *cnt16 = pg->counts[off];
+            uint64_t dp = (uint64_t)read_u16_ovf(ctg, pos0, 0U, cnt16[0]) +
+                          (uint64_t)read_u16_ovf(ctg, pos0, 1U, cnt16[1]) +
+                          (uint64_t)read_u16_ovf(ctg, pos0, 2U, cnt16[2]) +
+                          (uint64_t)read_u16_ovf(ctg, pos0, 3U, cnt16[3]) +
+                          (uint64_t)read_u16_ovf(ctg, pos0, 8U, pg->delc[off]);
             if (dp >= (uint64_t)min_dp) {
                 if (!in_run) {
                     run_s = page_base + off;
@@ -2380,9 +2606,13 @@ int32_t vl_acc_extract_page_dp(
             int32_t lim = VL_PAGE_BP;
             if ((int64_t)page_base + lim > ctg->length) lim = (int32_t)(ctg->length - page_base);
             for (int32_t off = 0; off < lim; off++) {
-                uint64_t d = (uint64_t)pg->counts[off][0] + (uint64_t)pg->counts[off][1] +
-                             (uint64_t)pg->counts[off][2] + (uint64_t)pg->counts[off][3] +
-                             (uint64_t)pg->delc[off];
+                int32_t pos0 = page_base + off;
+                const uint16_t *cnt16 = pg->counts[off];
+                uint64_t d = (uint64_t)read_u16_ovf(ctg, pos0, 0U, cnt16[0]) +
+                             (uint64_t)read_u16_ovf(ctg, pos0, 1U, cnt16[1]) +
+                             (uint64_t)read_u16_ovf(ctg, pos0, 2U, cnt16[2]) +
+                             (uint64_t)read_u16_ovf(ctg, pos0, 3U, cnt16[3]) +
+                             (uint64_t)read_u16_ovf(ctg, pos0, 8U, pg->delc[off]);
                 dst[off] = d > 0xFFFFFFFFULL ? 0xFFFFFFFFU : (uint32_t)d;
             }
             if (lim < VL_PAGE_BP) memset(dst + lim, 0, (size_t)(VL_PAGE_BP - lim) * sizeof(uint32_t));

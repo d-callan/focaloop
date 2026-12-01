@@ -1,0 +1,61 @@
+##gff-version 3
+##sequence-region AMR_blaNDM_1 1 813
+AMR_blaNDM_1	RefSeq	gene	1	813	.	+	.	ID=gene-blaNDM_1;Name=blaNDM-1;gene=blaNDM-1;locus_tag=blaNDM_1;gene_biotype=protein_coding
+AMR_blaNDM_1	RefSeq	mRNA	1	813	.	+	.	ID=rna-blaNDM_1;Parent=gene-blaNDM_1;transcript_id=tx-blaNDM_1;locus_tag=blaNDM_1;gene=blaNDM-1;product=Subclass B1 metallo-beta-lactamase NDM-1
+AMR_blaNDM_1	RefSeq	exon	1	813	.	+	.	ID=exon-blaNDM_1;Parent=rna-blaNDM_1;transcript_id=tx-blaNDM_1;locus_tag=blaNDM_1;gene=blaNDM-1
+AMR_blaNDM_1	RefSeq	CDS	1	813	.	+	0	ID=cds-blaNDM_1;Parent=rna-blaNDM_1;locus_tag=blaNDM_1;gene=blaNDM-1;product=Subclass B1 metallo-beta-lactamase NDM-1
+##sequence-region AMR_blaKPC_2 1 882
+AMR_blaKPC_2	RefSeq	gene	1	882	.	+	.	ID=gene-blaKPC_2;Name=blaKPC-2;gene=blaKPC-2;locus_tag=blaKPC_2;gene_biotype=protein_coding
+AMR_blaKPC_2	RefSeq	mRNA	1	882	.	+	.	ID=rna-blaKPC_2;Parent=gene-blaKPC_2;transcript_id=tx-blaKPC_2;locus_tag=blaKPC_2;gene=blaKPC-2;product=Carbapenem-hydrolyzing class A beta-lactamase KPC-2
+AMR_blaKPC_2	RefSeq	exon	1	882	.	+	.	ID=exon-blaKPC_2;Parent=rna-blaKPC_2;transcript_id=tx-blaKPC_2;locus_tag=blaKPC_2;gene=blaKPC-2
+AMR_blaKPC_2	RefSeq	CDS	1	882	.	+	0	ID=cds-blaKPC_2;Parent=rna-blaKPC_2;locus_tag=blaKPC_2;gene=blaKPC-2;product=Carbapenem-hydrolyzing class A beta-lactamase KPC-2
+##sequence-region AMR_blaCTX_M_15 1 876
+AMR_blaCTX_M_15	RefSeq	gene	1	876	.	+	.	ID=gene-blaCTX_M_15;Name=blaCTX-M-15;gene=blaCTX-M-15;locus_tag=blaCTX_M_15;gene_biotype=protein_coding
+AMR_blaCTX_M_15	RefSeq	mRNA	1	876	.	+	.	ID=rna-blaCTX_M_15;Parent=gene-blaCTX_M_15;transcript_id=tx-blaCTX_M_15;locus_tag=blaCTX_M_15;gene=blaCTX-M-15;product=Extended-spectrum class A beta-lactamase CTX-M-15
+AMR_blaCTX_M_15	RefSeq	exon	1	876	.	+	.	ID=exon-blaCTX_M_15;Parent=rna-blaCTX_M_15;transcript_id=tx-blaCTX_M_15;locus_tag=blaCTX_M_15;gene=blaCTX-M-15
+AMR_blaCTX_M_15	RefSeq	CDS	1	876	.	+	0	ID=cds-blaCTX_M_15;Parent=rna-blaCTX_M_15;locus_tag=blaCTX_M_15;gene=blaCTX-M-15;product=Extended-spectrum class A beta-lactamase CTX-M-15
+##sequence-region AMR_blaTEM_1B 1 861
+AMR_blaTEM_1B	RefSeq	gene	1	861	.	+	.	ID=gene-blaTEM_1B;Name=blaTEM-1;gene=blaTEM-1;locus_tag=blaTEM_1B;gene_biotype=protein_coding
+AMR_blaTEM_1B	RefSeq	mRNA	1	861	.	+	.	ID=rna-blaTEM_1B;Parent=gene-blaTEM_1B;transcript_id=tx-blaTEM_1B;locus_tag=blaTEM_1B;gene=blaTEM-1;product=Broad-spectrum class A beta-lactamase TEM-1
+AMR_blaTEM_1B	RefSeq	exon	1	861	.	+	.	ID=exon-blaTEM_1B;Parent=rna-blaTEM_1B;transcript_id=tx-blaTEM_1B;locus_tag=blaTEM_1B;gene=blaTEM-1
+AMR_blaTEM_1B	RefSeq	CDS	1	861	.	+	0	ID=cds-blaTEM_1B;Parent=rna-blaTEM_1B;locus_tag=blaTEM_1B;gene=blaTEM-1;product=Broad-spectrum class A beta-lactamase TEM-1
+##sequence-region AMR_blaCMY_2 1 1146
+AMR_blaCMY_2	RefSeq	gene	1	1146	.	+	.	ID=gene-blaCMY_2;Name=blaCMY-2;gene=blaCMY-2;locus_tag=blaCMY_2;gene_biotype=protein_coding
+AMR_blaCMY_2	RefSeq	mRNA	1	1146	.	+	.	ID=rna-blaCMY_2;Parent=gene-blaCMY_2;transcript_id=tx-blaCMY_2;locus_tag=blaCMY_2;gene=blaCMY-2;product=CMY-2 family class C beta-lactamase
+AMR_blaCMY_2	RefSeq	exon	1	1146	.	+	.	ID=exon-blaCMY_2;Parent=rna-blaCMY_2;transcript_id=tx-blaCMY_2;locus_tag=blaCMY_2;gene=blaCMY-2
+AMR_blaCMY_2	RefSeq	CDS	1	1146	.	+	0	ID=cds-blaCMY_2;Parent=rna-blaCMY_2;locus_tag=blaCMY_2;gene=blaCMY-2;product=CMY-2 family class C beta-lactamase
+##sequence-region AMR_blaOXA_1 1 831
+AMR_blaOXA_1	RefSeq	gene	1	831	.	+	.	ID=gene-blaOXA_1;Name=blaOXA-1;gene=blaOXA-1;locus_tag=blaOXA_1;gene_biotype=protein_coding
+AMR_blaOXA_1	RefSeq	mRNA	1	831	.	+	.	ID=rna-blaOXA_1;Parent=gene-blaOXA_1;transcript_id=tx-blaOXA_1;locus_tag=blaOXA_1;gene=blaOXA-1;product=OXA-1 family class D beta-lactamase
+AMR_blaOXA_1	RefSeq	exon	1	831	.	+	.	ID=exon-blaOXA_1;Parent=rna-blaOXA_1;transcript_id=tx-blaOXA_1;locus_tag=blaOXA_1;gene=blaOXA-1
+AMR_blaOXA_1	RefSeq	CDS	1	831	.	+	0	ID=cds-blaOXA_1;Parent=rna-blaOXA_1;locus_tag=blaOXA_1;gene=blaOXA-1;product=OXA-1 family class D beta-lactamase
+##sequence-region AMR_blaOXA_48 1 798
+AMR_blaOXA_48	RefSeq	gene	1	798	.	+	.	ID=gene-blaOXA_48;Name=blaOXA-48;gene=blaOXA-48;locus_tag=blaOXA_48;gene_biotype=protein_coding
+AMR_blaOXA_48	RefSeq	mRNA	1	798	.	+	.	ID=rna-blaOXA_48;Parent=gene-blaOXA_48;transcript_id=tx-blaOXA_48;locus_tag=blaOXA_48;gene=blaOXA-48;product=Carbapenem-hydrolyzing class D beta-lactamase OXA-48
+AMR_blaOXA_48	RefSeq	exon	1	798	.	+	.	ID=exon-blaOXA_48;Parent=rna-blaOXA_48;transcript_id=tx-blaOXA_48;locus_tag=blaOXA_48;gene=blaOXA-48
+AMR_blaOXA_48	RefSeq	CDS	1	798	.	+	0	ID=cds-blaOXA_48;Parent=rna-blaOXA_48;locus_tag=blaOXA_48;gene=blaOXA-48;product=Carbapenem-hydrolyzing class D beta-lactamase OXA-48
+##sequence-region AMR_blaOXA_23 1 822
+AMR_blaOXA_23	RefSeq	gene	1	822	.	+	.	ID=gene-blaOXA_23;Name=blaOXA-23;gene=blaOXA-23;locus_tag=blaOXA_23;gene_biotype=protein_coding
+AMR_blaOXA_23	RefSeq	mRNA	1	822	.	+	.	ID=rna-blaOXA_23;Parent=gene-blaOXA_23;transcript_id=tx-blaOXA_23;locus_tag=blaOXA_23;gene=blaOXA-23;product=Carbapenem-hydrolyzing class D beta-lactamase OXA-23
+AMR_blaOXA_23	RefSeq	exon	1	822	.	+	.	ID=exon-blaOXA_23;Parent=rna-blaOXA_23;transcript_id=tx-blaOXA_23;locus_tag=blaOXA_23;gene=blaOXA-23
+AMR_blaOXA_23	RefSeq	CDS	1	822	.	+	0	ID=cds-blaOXA_23;Parent=rna-blaOXA_23;locus_tag=blaOXA_23;gene=blaOXA-23;product=Carbapenem-hydrolyzing class D beta-lactamase OXA-23
+##sequence-region AMR_blaIMP_1 1 741
+AMR_blaIMP_1	RefSeq	gene	1	741	.	+	.	ID=gene-blaIMP_1;Name=blaIMP-1;gene=blaIMP-1;locus_tag=blaIMP_1;gene_biotype=protein_coding
+AMR_blaIMP_1	RefSeq	mRNA	1	741	.	+	.	ID=rna-blaIMP_1;Parent=gene-blaIMP_1;transcript_id=tx-blaIMP_1;locus_tag=blaIMP_1;gene=blaIMP-1;product=Subclass B1 metallo-beta-lactamase IMP-1
+AMR_blaIMP_1	RefSeq	exon	1	741	.	+	.	ID=exon-blaIMP_1;Parent=rna-blaIMP_1;transcript_id=tx-blaIMP_1;locus_tag=blaIMP_1;gene=blaIMP-1
+AMR_blaIMP_1	RefSeq	CDS	1	741	.	+	0	ID=cds-blaIMP_1;Parent=rna-blaIMP_1;locus_tag=blaIMP_1;gene=blaIMP-1;product=Subclass B1 metallo-beta-lactamase IMP-1
+##sequence-region AMR_blaVIM_1 1 801
+AMR_blaVIM_1	RefSeq	gene	1	801	.	+	.	ID=gene-blaVIM_1;Name=blaVIM-1;gene=blaVIM-1;locus_tag=blaVIM_1;gene_biotype=protein_coding
+AMR_blaVIM_1	RefSeq	mRNA	1	801	.	+	.	ID=rna-blaVIM_1;Parent=gene-blaVIM_1;transcript_id=tx-blaVIM_1;locus_tag=blaVIM_1;gene=blaVIM-1;product=Subclass B1 metallo-beta-lactamase VIM-1
+AMR_blaVIM_1	RefSeq	exon	1	801	.	+	.	ID=exon-blaVIM_1;Parent=rna-blaVIM_1;transcript_id=tx-blaVIM_1;locus_tag=blaVIM_1;gene=blaVIM-1
+AMR_blaVIM_1	RefSeq	CDS	1	801	.	+	0	ID=cds-blaVIM_1;Parent=rna-blaVIM_1;locus_tag=blaVIM_1;gene=blaVIM-1;product=Subclass B1 metallo-beta-lactamase VIM-1
+##sequence-region AMR_aac6_Ib 1 555
+AMR_aac6_Ib	RefSeq	gene	1	555	.	+	.	ID=gene-aac6_Ib;Name=aac(6')-Ib;gene=aac(6')-Ib;locus_tag=aac6_Ib;gene_biotype=protein_coding
+AMR_aac6_Ib	RefSeq	mRNA	1	555	.	+	.	ID=rna-aac6_Ib;Parent=gene-aac6_Ib;transcript_id=tx-aac6_Ib;locus_tag=aac6_Ib;gene=aac(6')-Ib;product=Aminoglycoside N-acetyltransferase AAC(6')-Ib
+AMR_aac6_Ib	RefSeq	exon	1	555	.	+	.	ID=exon-aac6_Ib;Parent=rna-aac6_Ib;transcript_id=tx-aac6_Ib;locus_tag=aac6_Ib;gene=aac(6')-Ib
+AMR_aac6_Ib	RefSeq	CDS	1	555	.	+	0	ID=cds-aac6_Ib;Parent=rna-aac6_Ib;locus_tag=aac6_Ib;gene=aac(6')-Ib;product=Aminoglycoside N-acetyltransferase AAC(6')-Ib
+##sequence-region AMR_mecA 1 2007
+AMR_mecA	RefSeq	gene	1	2007	.	+	.	ID=gene-mecA;Name=mecA;gene=mecA;locus_tag=mecA;gene_biotype=protein_coding
+AMR_mecA	RefSeq	mRNA	1	2007	.	+	.	ID=rna-mecA;Parent=gene-mecA;transcript_id=tx-mecA;locus_tag=mecA;gene=mecA;product=Methicillin-resistant PBP2a transpeptidase MecA
+AMR_mecA	RefSeq	exon	1	2007	.	+	.	ID=exon-mecA;Parent=rna-mecA;transcript_id=tx-mecA;locus_tag=mecA;gene=mecA
+AMR_mecA	RefSeq	CDS	1	2007	.	+	0	ID=cds-mecA;Parent=rna-mecA;locus_tag=mecA;gene=mecA;product=Methicillin-resistant PBP2a transpeptidase MecA

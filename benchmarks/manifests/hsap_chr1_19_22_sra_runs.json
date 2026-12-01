@@ -1,0 +1,22 @@
+{
+  "species": "Homo sapiens",
+  "taxid": 9606,
+  "refseq_assembly": "GCF_000001405.40",
+  "chromosomes": {
+    "chr1": "NC_000001.11",
+    "chr19": "NC_000019.10",
+    "chr22": "NC_000022.11"
+  },
+  "rnaseq_sra_runs": [
+    "ERR315331",
+    "ERR315338",
+    "ERR315341",
+    "ERR315352",
+    "ERR315383",
+    "ERR315391",
+    "ERR315402",
+    "ERR315414",
+    "ERR315455",
+    "ERR315477"
+  ]
+}

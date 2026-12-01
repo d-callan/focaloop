@@ -1,0 +1,855 @@
+{
+  "history_id": "7936dbabcf723958",
+  "phase2a_pa14_crispri_170": {
+    "telemetry": {
+      "galaxy_runtime_sec": 426.0,
+      "tool_elapsed_sec": 410.81,
+      "stop_reason": "LOGAN_UNITIGS_COMPLETE (11.3x wire reduction)",
+      "winning_kernel": "logan+bwa-mem2",
+      "bytes_streamed": 2873387774,
+      "total_archive_bytes": 32377623302,
+      "byte_fraction": 0.0887,
+      "logan_mode": "logan_only",
+      "strand_mode": "unstranded (Logan k=31 unitigs)",
+      "iterations": 1
+    },
+    "n_samples_quantified": 170,
+    "median_mapped_equiv_per_sample": 400861.2,
+    "min_mapped_equiv_per_sample": 61882.4,
+    "n_matched_published_samples": 170,
+    "n_bridged_genes": 5212,
+    "sample_parity": {
+      "median_pearson_log1p": 0.8886,
+      "min_pearson_log1p": 0.8387,
+      "max_pearson_log1p": 0.9248,
+      "median_spearman": 0.9103,
+      "min_spearman": 0.8683
+    },
+    "active_guides_recovered": "11/13",
+    "active_guides_rank1_depletion": 0,
+    "active_guides_top5_depletion": 4,
+    "inactive_guides_sig_kd": 0,
+    "across_18_targets_lfc_pearson": 0.9047,
+    "median_genomewide_lfc_pearson_active13": 0.8438,
+    "median_sig_lfc_pearson_active13": 0.9733,
+    "guide_contrasts_ara0p5": [
+      {
+        "strain": "CRISPRi-murA",
+        "target_gene": "murA",
+        "pa14_old_locus": "PA14_57810",
+        "refseq_locus": "PA14_RS23565",
+        "paper_role": "active_ref",
+        "source": "primary_expressionloop",
+        "total_sig_degs": 31,
+        "target_baseMean": 125.9,
+        "target_log2FC": -2.79,
+        "target_padj": 4.044e-19,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 3,
+        "target_down_padj_rank": 1,
+        "published_target_log2FC": -3.2319,
+        "published_target_modz": -7.361,
+        "pearson_lfc_all_expressed": 0.8466,
+        "pearson_lfc_sig_degs": 0.9828,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-lpxC",
+        "target_gene": "lpxC",
+        "pa14_old_locus": "PA14_57260",
+        "refseq_locus": "PA14_RS23345",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 174,
+        "target_baseMean": 540.6,
+        "target_log2FC": -4.195,
+        "target_padj": 7.365e-60,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 4,
+        "target_down_padj_rank": 1,
+        "published_target_log2FC": -4.8473,
+        "published_target_modz": -6.004,
+        "pearson_lfc_all_expressed": 0.8445,
+        "pearson_lfc_sig_degs": 0.9824,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-mreB",
+        "target_gene": "mreB",
+        "pa14_old_locus": "PA14_58150",
+        "refseq_locus": "PA14_RS23720",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 129,
+        "target_baseMean": 102.0,
+        "target_log2FC": -3.5558,
+        "target_padj": 2.099e-15,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 2,
+        "target_down_padj_rank": 1,
+        "published_target_log2FC": -3.5188,
+        "published_target_modz": -3.823,
+        "pearson_lfc_all_expressed": 0.8432,
+        "pearson_lfc_sig_degs": 0.9671,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-lptD-2",
+        "target_gene": "lptD",
+        "pa14_old_locus": "PA14_07770",
+        "refseq_locus": "PA14_RS03105",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 20,
+        "target_baseMean": 304.7,
+        "target_log2FC": -1.1806,
+        "target_padj": 2.308e-05,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 111,
+        "target_down_padj_rank": 3,
+        "published_target_log2FC": -3.2248,
+        "published_target_modz": -6.003,
+        "pearson_lfc_all_expressed": 0.8122,
+        "pearson_lfc_sig_degs": 0.9282,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-parC",
+        "target_gene": "parC",
+        "pa14_old_locus": "PA14_65605",
+        "refseq_locus": "PA14_RS26800",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 73,
+        "target_baseMean": 64.9,
+        "target_log2FC": -1.8194,
+        "target_padj": 0.04285,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 54,
+        "target_down_padj_rank": 11,
+        "published_target_log2FC": -2.7725,
+        "published_target_modz": -3.558,
+        "pearson_lfc_all_expressed": 0.8834,
+        "pearson_lfc_sig_degs": 0.9836,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-leuS",
+        "target_gene": "leuS",
+        "pa14_old_locus": "PA14_12230",
+        "refseq_locus": "PA14_RS04955",
+        "paper_role": "active_nonref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 10,
+        "target_baseMean": 150.1,
+        "target_log2FC": -2.4349,
+        "target_padj": 3.292e-10,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 4,
+        "target_down_padj_rank": 1,
+        "published_target_log2FC": -2.3034,
+        "published_target_modz": -5.468,
+        "pearson_lfc_all_expressed": 0.8247,
+        "pearson_lfc_sig_degs": 0.9966,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-lptA",
+        "target_gene": "lptA",
+        "pa14_old_locus": "PA14_57920",
+        "refseq_locus": "PA14_RS23615",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 242,
+        "target_baseMean": 56.4,
+        "target_log2FC": -1.122,
+        "target_padj": 0.03176,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 194,
+        "target_down_padj_rank": 88,
+        "published_target_log2FC": -1.9555,
+        "published_target_modz": -4.315,
+        "pearson_lfc_all_expressed": 0.8745,
+        "pearson_lfc_sig_degs": 0.9733,
+        "sign_agreement_sig": 0.9913
+      },
+      {
+        "strain": "CRISPRi-dxr",
+        "target_gene": "dxr_ispC",
+        "pa14_old_locus": "PA14_17130",
+        "refseq_locus": "PA14_RS06875",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 6,
+        "target_baseMean": 38.4,
+        "target_log2FC": -0.9096,
+        "target_padj": 0.8713,
+        "target_significant_kd": false,
+        "target_depletion_lfc_rank": 182,
+        "target_down_padj_rank": 161,
+        "published_target_log2FC": -1.6769,
+        "published_target_modz": -2.673,
+        "pearson_lfc_all_expressed": 0.8438,
+        "pearson_lfc_sig_degs": 0.9759,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-gyrB",
+        "target_gene": "gyrB",
+        "pa14_old_locus": "PA14_00050",
+        "refseq_locus": "PA14_RS00020",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 75,
+        "target_baseMean": 229.8,
+        "target_log2FC": -1.4689,
+        "target_padj": 8.139e-07,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 77,
+        "target_down_padj_rank": 1,
+        "published_target_log2FC": -1.6758,
+        "published_target_modz": -5.537,
+        "pearson_lfc_all_expressed": 0.8059,
+        "pearson_lfc_sig_degs": 0.966,
+        "sign_agreement_sig": 0.9863
+      },
+      {
+        "strain": "CRISPRi-pbpA",
+        "target_gene": "pbpA_mrdA",
+        "pa14_old_locus": "PA14_12060",
+        "refseq_locus": "PA14_RS04875",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 93,
+        "target_baseMean": 52.3,
+        "target_log2FC": -1.6061,
+        "target_padj": 0.01859,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 28,
+        "target_down_padj_rank": 36,
+        "published_target_log2FC": -1.6779,
+        "published_target_modz": -2.764,
+        "pearson_lfc_all_expressed": 0.8207,
+        "pearson_lfc_sig_degs": 0.9367,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-rpsL",
+        "target_gene": "rpsL",
+        "pa14_old_locus": "PA14_08790",
+        "refseq_locus": "PA14_RS03555",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 287,
+        "target_baseMean": 213.1,
+        "target_log2FC": -1.773,
+        "target_padj": 2.551e-15,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 56,
+        "target_down_padj_rank": 4,
+        "published_target_log2FC": -1.6076,
+        "published_target_modz": -3.84,
+        "pearson_lfc_all_expressed": 0.795,
+        "pearson_lfc_sig_degs": 0.9474,
+        "sign_agreement_sig": 0.97
+      },
+      {
+        "strain": "CRISPRi-rplJ",
+        "target_gene": "rplJ",
+        "pa14_old_locus": "PA14_08740",
+        "refseq_locus": "PA14_RS03535",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 279,
+        "target_baseMean": 375.7,
+        "target_log2FC": -0.6031,
+        "target_padj": 0.03343,
+        "target_significant_kd": true,
+        "target_depletion_lfc_rank": 810,
+        "target_down_padj_rank": 63,
+        "published_target_log2FC": -0.9209,
+        "published_target_modz": -4.012,
+        "pearson_lfc_all_expressed": 0.9044,
+        "pearson_lfc_sig_degs": 0.977,
+        "sign_agreement_sig": 0.9847
+      },
+      {
+        "strain": "CRISPRi-gyrA",
+        "target_gene": "gyrA",
+        "pa14_old_locus": "PA14_23260",
+        "refseq_locus": "PA14_RS09415",
+        "paper_role": "active_ref",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 168,
+        "target_baseMean": 237.2,
+        "target_log2FC": -0.6066,
+        "target_padj": 0.06473,
+        "target_significant_kd": false,
+        "target_depletion_lfc_rank": 760,
+        "target_down_padj_rank": 125,
+        "published_target_log2FC": -0.6061,
+        "published_target_modz": -3.037,
+        "pearson_lfc_all_expressed": 0.8557,
+        "pearson_lfc_sig_degs": 0.9546,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-lptE",
+        "target_gene": "lptE",
+        "pa14_old_locus": "PA14_12210",
+        "refseq_locus": "PA14_RS04950",
+        "paper_role": "no_kd_paper",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 2,
+        "target_baseMean": 32.6,
+        "target_log2FC": -1.5276,
+        "target_padj": 0.9999,
+        "target_significant_kd": false,
+        "target_depletion_lfc_rank": 19,
+        "target_down_padj_rank": 3,
+        "published_target_log2FC": -1.3917,
+        "published_target_modz": -1.175,
+        "pearson_lfc_all_expressed": 0.7908,
+        "pearson_lfc_sig_degs": null,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-dhfR",
+        "target_gene": "dhfR_folA",
+        "pa14_old_locus": "PA14_04580",
+        "refseq_locus": "PA14_RS01860",
+        "paper_role": "excluded_weak",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 55,
+        "target_baseMean": 4.3,
+        "target_log2FC": -0.4981,
+        "target_padj": 0.9497,
+        "target_significant_kd": false,
+        "target_depletion_lfc_rank": null,
+        "target_down_padj_rank": 2025,
+        "published_target_log2FC": -1.9918,
+        "published_target_modz": -0.776,
+        "pearson_lfc_all_expressed": 0.8257,
+        "pearson_lfc_sig_degs": 0.9761,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-gyrA-2",
+        "target_gene": "gyrA",
+        "pa14_old_locus": "PA14_23260",
+        "refseq_locus": "PA14_RS09415",
+        "paper_role": "inactive_guide",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 14,
+        "target_baseMean": 237.2,
+        "target_log2FC": 0.277,
+        "target_padj": 0.9932,
+        "target_significant_kd": false,
+        "target_depletion_lfc_rank": 2301,
+        "target_down_padj_rank": null,
+        "published_target_log2FC": 0.2697,
+        "published_target_modz": -0.025,
+        "pearson_lfc_all_expressed": 0.816,
+        "pearson_lfc_sig_degs": 0.9395,
+        "sign_agreement_sig": 1.0
+      },
+      {
+        "strain": "CRISPRi-rpoB",
+        "target_gene": "rpoB",
+        "pa14_old_locus": "PA14_08760",
+        "refseq_locus": "PA14_RS03545",
+        "paper_role": "no_kd_paper",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 309,
+        "target_baseMean": 1212.2,
+        "target_log2FC": 0.2144,
+        "target_padj": 0.3468,
+        "target_significant_kd": false,
+        "target_depletion_lfc_rank": 2092,
+        "target_down_padj_rank": null,
+        "published_target_log2FC": 0.1253,
+        "published_target_modz": -0.362,
+        "pearson_lfc_all_expressed": 0.8804,
+        "pearson_lfc_sig_degs": 0.9688,
+        "sign_agreement_sig": 0.9894
+      },
+      {
+        "strain": "CRISPRi-ssb",
+        "target_gene": "ssb",
+        "pa14_old_locus": "PA14_09200",
+        "refseq_locus": "PA14_RS03735",
+        "paper_role": "no_kd_paper",
+        "source": "warm_query_subset_ara0p5",
+        "total_sig_degs": 91,
+        "target_baseMean": 37.7,
+        "target_log2FC": 0.888,
+        "target_padj": 0.3117,
+        "target_significant_kd": false,
+        "target_depletion_lfc_rank": 2974,
+        "target_down_padj_rank": null,
+        "published_target_log2FC": 0.8957,
+        "published_target_modz": 2.215,
+        "pearson_lfc_all_expressed": 0.8251,
+        "pearson_lfc_sig_degs": 0.9861,
+        "sign_agreement_sig": 1.0
+      }
+    ],
+    "negative_controls_and_dose_titration": {
+      "negctrl_C26_ara0p5_vs_ara0": {
+        "sig_degs": 25,
+        "essential_targets_depleted_gt0p5_lfc": []
+      },
+      "negctrl_C26_ara0p125_vs_ara0": {
+        "sig_degs": 2,
+        "essential_targets_depleted_gt0p5_lfc": []
+      },
+      "dose0p125_murA_vs_C26": {
+        "sig_degs": 14,
+        "essential_targets_depleted_gt0p5_lfc": [
+          "PA14_RS23565"
+        ],
+        "target_log2FC": -2.5409,
+        "target_padj": 5.473e-21
+      },
+      "dose0p125_lpxC_vs_C26": {
+        "sig_degs": 137,
+        "essential_targets_depleted_gt0p5_lfc": [
+          "PA14_RS23345",
+          "PA14_RS03555",
+          "PA14_RS03535"
+        ],
+        "target_log2FC": -3.6341,
+        "target_padj": 7.942e-39
+      }
+    }
+  },
+  "phase2b_ec_cip_32bp_head_to_head": {
+    "logan": {
+      "cohort_id": "Ec_Cip_32bp_Logan",
+      "galaxy_runtime_sec": 71.0,
+      "tool_elapsed_sec": 54.99,
+      "stop_reason": "LOGAN_UNITIGS_COMPLETE (26.9x wire reduction)",
+      "winning_kernel": "logan+bwa-mem2",
+      "bytes_streamed": 133315195,
+      "total_archive_bytes": 3590471291,
+      "byte_fraction": 0.0371,
+      "xsra_holdout_ledger_present": false,
+      "holdout_counts_present": false,
+      "median_mapped_reads_per_sample": 70052.1,
+      "median_non_rrna_reads_per_sample": 3390.8,
+      "rrna_read_fraction": 0.8874,
+      "expressed_b_locus_bins": {
+        "(0, 1000]": 165,
+        "(1000, 2000]": 106,
+        "(2000, 3000]": 162,
+        "(3000, 4000]": 270,
+        "(4000, 4700]": 117
+      },
+      "min_mapped_reads_per_sample": 32896.2,
+      "max_mapped_reads_per_sample": 107912.8,
+      "genes_tested_streamed_ge20": 123,
+      "S_30m_sig_degs": 0,
+      "S_60m_sig_degs": 0,
+      "S_10m_sig_degs": 0,
+      "R_30m_neg_ctrl_sig_degs": 0,
+      "t0_sanity_sig_degs": 0,
+      "sos_genes_30m": {
+        "recA": {
+          "gene_id": "b2699",
+          "baseMean": 9.5,
+          "log2FC_30m": 6.298,
+          "padj_30m": 0.99
+        },
+        "lexA": {
+          "gene_id": "b4043",
+          "baseMean": 1.2,
+          "log2FC_30m": 2.839,
+          "padj_30m": 0.99
+        },
+        "sulA": {
+          "gene_id": "b0958",
+          "baseMean": 1.1,
+          "log2FC_30m": 5.465,
+          "padj_30m": 0.99
+        },
+        "uvrA": {
+          "gene_id": "b4058",
+          "baseMean": 1.2,
+          "log2FC_30m": 6.092,
+          "padj_30m": 0.99
+        },
+        "uvrB": {
+          "gene_id": "b0779",
+          "baseMean": 0.3,
+          "log2FC_30m": 4.464,
+          "padj_30m": 0.99
+        },
+        "dinB": {
+          "gene_id": "b0231",
+          "baseMean": 0.1,
+          "log2FC_30m": 2.746,
+          "padj_30m": 0.99
+        },
+        "dinI": {
+          "gene_id": "b1061",
+          "baseMean": 0.2,
+          "log2FC_30m": 3.19,
+          "padj_30m": 0.99
+        },
+        "recN": {
+          "gene_id": "b2616",
+          "baseMean": 0.8,
+          "log2FC_30m": 5.614,
+          "padj_30m": 0.99
+        },
+        "umuD": {
+          "gene_id": "APECO1_RS27410",
+          "baseMean": 0.0,
+          "log2FC_30m": null,
+          "padj_30m": null
+        },
+        "tisB": {
+          "gene_id": "b4618",
+          "baseMean": 0.0,
+          "log2FC_30m": null,
+          "padj_30m": null
+        }
+      },
+      "expressed_amr_genes": {},
+      "stderr_tail": "..\n[focaloop-expressionloop] Logan probe: 32/32 runs available on logan-pub/u/ (133.3 MB total compressed unitigs)\n[focaloop-expressionloop] Building bwa-mem2 transcriptome index (9.6 MB)...\n[focaloop-expressionloop] bwa-mem2 index ready in 4.5s\n[focaloop-expressionloop] Streaming 32 Logan unitig archives with bwa-mem2 (10 worker(s) x 2 threads)...\n[focaloop-expressionloop] Logan ExpressionLoop finished in 46.4s: 133.32 MB streamed (26.9x wire reduction vs raw FASTQ)\nfocaloop expressionloop: winner=logan+bwa-mem2 pct_streamed=3.71% stop=LOGAN_UNITIGS_COMPLETE (26.9x wire reduction) wall=55.0s\n"
+    },
+    "raw_xsra": {
+      "cohort_id": "Ec_Cip_32bp_Raw",
+      "galaxy_runtime_sec": 1074.0,
+      "tool_elapsed_sec": 1055.58,
+      "stop_reason": "max_bytes_pct_cap",
+      "winning_kernel": "bwa_spa",
+      "bytes_streamed": 463188025,
+      "total_archive_bytes": 3590471291,
+      "byte_fraction": 0.129,
+      "xsra_holdout_ledger_present": false,
+      "holdout_counts_present": false,
+      "median_mapped_reads_per_sample": 526739.6,
+      "median_non_rrna_reads_per_sample": 54186.4,
+      "rrna_read_fraction": 0.8684,
+      "expressed_b_locus_bins": {
+        "(0, 1000]": 183,
+        "(1000, 2000]": 5,
+        "(2000, 3000]": 96,
+        "(3000, 4000]": 96,
+        "(4000, 4700]": 23
+      },
+      "min_mapped_reads_per_sample": 439401.3,
+      "max_mapped_reads_per_sample": 545170.5,
+      "genes_tested_streamed_ge20": 313,
+      "S_30m_sig_degs": 0,
+      "S_60m_sig_degs": 0,
+      "S_10m_sig_degs": 0,
+      "R_30m_neg_ctrl_sig_degs": 0,
+      "t0_sanity_sig_degs": 0,
+      "sos_genes_30m": {
+        "recA": {
+          "gene_id": "b2699",
+          "baseMean": 2937.5,
+          "log2FC_30m": 1.584,
+          "padj_30m": 1.0
+        },
+        "lexA": {
+          "gene_id": "b4043",
+          "baseMean": 0.1,
+          "log2FC_30m": null,
+          "padj_30m": null
+        },
+        "sulA": {
+          "gene_id": "b0958",
+          "baseMean": 0.0,
+          "log2FC_30m": null,
+          "padj_30m": null
+        },
+        "uvrA": {
+          "gene_id": "b4058",
+          "baseMean": 0.0,
+          "log2FC_30m": null,
+          "padj_30m": null
+        },
+        "uvrB": {
+          "gene_id": "b0779",
+          "baseMean": 0.0,
+          "log2FC_30m": null,
+          "padj_30m": null
+        },
+        "dinB": {
+          "gene_id": "b0231",
+          "baseMean": 0.0,
+          "log2FC_30m": -0.0,
+          "padj_30m": 1.0
+        },
+        "dinI": {
+          "gene_id": "b1061",
+          "baseMean": 0.0,
+          "log2FC_30m": null,
+          "padj_30m": null
+        },
+        "recN": {
+          "gene_id": "b2616",
+          "baseMean": 440.4,
+          "log2FC_30m": 1.68,
+          "padj_30m": 1.0
+        },
+        "umuD": {
+          "gene_id": "APECO1_RS27410",
+          "baseMean": 0.0,
+          "log2FC_30m": null,
+          "padj_30m": null
+        },
+        "tisB": {
+          "gene_id": "b4618",
+          "baseMean": 0.0,
+          "log2FC_30m": null,
+          "padj_30m": null
+        }
+      },
+      "expressed_amr_genes": {},
+      "stderr_tail": "48%) reads=680,154 mapped=665,278 expressed=163 DEG=34 median|dLFC|=nan p90|dLFC|=nan median_tech_var=0.229 floors_met=False [67.0s] \n[focaloop-expressionloop]   [iter 2]     430.9 MB (12.00%) reads=17,087,605 mapped=16,988,643 expressed=284 DEG=0 median|dLFC|=0.1592 p90|dLFC|=16.0972 median_tech_var=0.031 floors_met=False [774.6s] max_bytes_pct_cap\n[focaloop-expressionloop]   [zoom:include] 6012 target genes, filter=6,538,361 31-mers, scanned 1,284,427 reads (32.3 MB), kept 120,315, mapped 120,309\nfocaloop expressionloop: winner=bwa_spa pct_streamed=12.90% stop=max_bytes_pct_cap wall=1055.6s\n"
+    },
+    "head_to_head_concordance": {
+      "n_genes_both_expressed": 14,
+      "pearson_lfc_expressed": 0.7035,
+      "spearman_lfc_expressed": 0.8549,
+      "n_sig_union_30m": 0,
+      "n_sig_intersection_30m": 0,
+      "pearson_lfc_sig_union": null,
+      "sign_agreement_sig_intersection": null,
+      "median_per_sample_spearman_32_runs": 0.2624
+    }
+  },
+  "phase2b_wave2_clinical_cohorts": [
+    {
+      "cohort_id": "Kp_Mero",
+      "species": "Klebsiella pneumoniae",
+      "drug": "Mero",
+      "n_runs_analyzed": 39,
+      "n_total_runs_study": 40,
+      "dropped_empty_stubs": 1,
+      "logan_gb": 1.706,
+      "raw_gb": 27.525,
+      "wire_reduction_x": 16.13,
+      "galaxy_runtime_sec": 240.0,
+      "tool_elapsed_sec": 224.23,
+      "median_mapped_equiv_per_sample": 2976356.2,
+      "S_peak_60m_sig_degs": 403,
+      "S_early_30m_sig_degs": 26,
+      "R_peak_60m_neg_ctrl_sig_degs": 0,
+      "t0_sanity_sig_degs": 0,
+      "growth_drift_60m_vs_0m_sig_degs": 222,
+      "constitutive_R0_vs_S0_sig_degs": 81,
+      "hallmark_markers_S_peak": {
+        "recA": {
+          "gene_id": "KPHS_41020",
+          "log2FC_S_peak": -0.022,
+          "padj_S_peak": 1.0
+        },
+        "lexA": {
+          "gene_id": "KPHS_02660",
+          "log2FC_S_peak": -0.392,
+          "padj_S_peak": 0.8514
+        },
+        "uvrA": {
+          "gene_id": "KPHS_02820",
+          "log2FC_S_peak": 0.083,
+          "padj_S_peak": 0.9987
+        },
+        "cpxP": {
+          "gene_id": "KPHS_00730",
+          "log2FC_S_peak": 2.704,
+          "padj_S_peak": 0.001708
+        },
+        "degP": {
+          "gene_id": "KPHS_09100",
+          "log2FC_S_peak": 2.897,
+          "padj_S_peak": 0.01513
+        },
+        "blaKPC-2": {
+          "gene_id": "KPHS_p200360",
+          "log2FC_S_peak": -1.158,
+          "padj_S_peak": 0.8516
+        }
+      },
+      "expressed_amr_genes": {
+        "blaKPC-2": {
+          "R_mean_counts": 4710.6,
+          "S_mean_counts": 5.9,
+          "bridged_loci": "Kp_HS11286:KPHS_p200360",
+          "R0_vs_S0_log2FC": 13.797,
+          "R0_vs_S0_padj": 0.0004778
+        },
+        "blaTEM-1": {
+          "R_mean_counts": 718.5,
+          "S_mean_counts": 302.3,
+          "bridged_loci": "Kp_HS11286:KPHS_p300840",
+          "R0_vs_S0_log2FC": 15.032,
+          "R0_vs_S0_padj": 0.5702
+        },
+        "blaCTX-M-15": {
+          "R_mean_counts": 0.0,
+          "S_mean_counts": 4480.5,
+          "bridged_loci": "",
+          "R0_vs_S0_log2FC": 0.874,
+          "R0_vs_S0_padj": 0.9988
+        },
+        "blaOXA-1": {
+          "R_mean_counts": 0.0,
+          "S_mean_counts": 1420.7,
+          "bridged_loci": "",
+          "R0_vs_S0_log2FC": 0.346,
+          "R0_vs_S0_padj": 0.9989
+        },
+        "aac(6')-Ib": {
+          "R_mean_counts": 10509.7,
+          "S_mean_counts": 471.4,
+          "bridged_loci": "",
+          "R0_vs_S0_log2FC": 12.461,
+          "R0_vs_S0_padj": 6.369e-06
+        }
+      }
+    },
+    {
+      "cohort_id": "Kp_Gent",
+      "species": "Klebsiella pneumoniae",
+      "drug": "Gent",
+      "n_runs_analyzed": 30,
+      "n_total_runs_study": 32,
+      "dropped_empty_stubs": 2,
+      "logan_gb": 1.074,
+      "raw_gb": 18.24,
+      "wire_reduction_x": 16.98,
+      "galaxy_runtime_sec": 160.0,
+      "tool_elapsed_sec": 142.84,
+      "median_mapped_equiv_per_sample": 2523167.9,
+      "S_peak_60m_sig_degs": 2421,
+      "S_early_30m_sig_degs": 1559,
+      "R_peak_60m_neg_ctrl_sig_degs": 0,
+      "t0_sanity_sig_degs": 0,
+      "growth_drift_60m_vs_0m_sig_degs": 1748,
+      "constitutive_R0_vs_S0_sig_degs": 19,
+      "hallmark_markers_S_peak": {
+        "ibpA": {
+          "gene_id": "KPHS_52640",
+          "log2FC_S_peak": 4.752,
+          "padj_S_peak": 0.0004982
+        },
+        "ibpB": {
+          "gene_id": "KPHS_52630",
+          "log2FC_S_peak": 5.4,
+          "padj_S_peak": 0.002371
+        },
+        "htpX": {
+          "gene_id": "KPHS_33610",
+          "log2FC_S_peak": 3.913,
+          "padj_S_peak": 1.432e-18
+        },
+        "soxS": {
+          "gene_id": "KPHS_03020",
+          "log2FC_S_peak": 6.081,
+          "padj_S_peak": 1.018e-19
+        },
+        "marA": {
+          "gene_id": "KPHS_25470",
+          "log2FC_S_peak": 4.004,
+          "padj_S_peak": 2.891e-11
+        }
+      },
+      "expressed_amr_genes": {
+        "blaTEM-1": {
+          "R_mean_counts": 382.7,
+          "S_mean_counts": 0.4,
+          "bridged_loci": "Kp_HS11286:KPHS_p300840",
+          "R0_vs_S0_log2FC": 10.809,
+          "R0_vs_S0_padj": 0.03439
+        },
+        "blaCTX-M-15": {
+          "R_mean_counts": 5485.1,
+          "S_mean_counts": 3.1,
+          "bridged_loci": "",
+          "R0_vs_S0_log2FC": 13.089,
+          "R0_vs_S0_padj": 0.1546
+        },
+        "blaOXA-1": {
+          "R_mean_counts": 1300.5,
+          "S_mean_counts": 0.9,
+          "bridged_loci": "",
+          "R0_vs_S0_log2FC": 28.445,
+          "R0_vs_S0_padj": 0.999
+        },
+        "aac(6')-Ib": {
+          "R_mean_counts": 2386.2,
+          "S_mean_counts": 3.1,
+          "bridged_loci": "",
+          "R0_vs_S0_log2FC": 12.189,
+          "R0_vs_S0_padj": 1.403e-10
+        }
+      }
+    },
+    {
+      "cohort_id": "Sa_Levo",
+      "species": "Staphylococcus aureus",
+      "drug": "Levo",
+      "n_runs_analyzed": 39,
+      "n_total_runs_study": 40,
+      "dropped_empty_stubs": 1,
+      "logan_gb": 1.644,
+      "raw_gb": 36.07,
+      "wire_reduction_x": 21.94,
+      "galaxy_runtime_sec": 161.0,
+      "tool_elapsed_sec": 144.86,
+      "median_mapped_equiv_per_sample": 3487084.4,
+      "S_peak_60m_sig_degs": 489,
+      "S_early_30m_sig_degs": 128,
+      "R_peak_60m_neg_ctrl_sig_degs": 0,
+      "t0_sanity_sig_degs": 0,
+      "growth_drift_60m_vs_0m_sig_degs": 400,
+      "constitutive_R0_vs_S0_sig_degs": 59,
+      "hallmark_markers_S_peak": {
+        "recA": {
+          "gene_id": "SA_RS06375",
+          "log2FC_S_peak": 3.273,
+          "padj_S_peak": 6.452e-92
+        },
+        "lexA": {
+          "gene_id": "SA_RS06675",
+          "log2FC_S_peak": 2.65,
+          "padj_S_peak": 7.445e-17
+        },
+        "uvrA": {
+          "gene_id": "SA_RS04065",
+          "log2FC_S_peak": 2.849,
+          "padj_S_peak": 7.044e-67
+        },
+        "uvrB": {
+          "gene_id": "SA_RS04060",
+          "log2FC_S_peak": 3.31,
+          "padj_S_peak": 8.172e-60
+        },
+        "gyrA": {
+          "gene_id": "SA_RS00170",
+          "log2FC_S_peak": 0.284,
+          "padj_S_peak": 0.2485
+        },
+        "mecA": {
+          "gene_id": "SA_RS04855",
+          "log2FC_S_peak": 0.322,
+          "padj_S_peak": 0.6474
+        }
+      },
+      "expressed_amr_genes": {
+        "mecA": {
+          "R_mean_counts": 2088.7,
+          "S_mean_counts": 1912.6,
+          "bridged_loci": "Sa_N315:SA_RS00335",
+          "R0_vs_S0_log2FC": 12.62,
+          "R0_vs_S0_padj": 0.9205
+        }
+      }
+    }
+  ]
+}

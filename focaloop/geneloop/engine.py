@@ -49,7 +49,7 @@ from .locus_zoom import (
     rescue_microexons_from_bam,
 )
 from .seed import LOCKED, UNSETTLED
-from .sequtil import Genome, max_open_orf_aa
+from .sequtil import Genome, max_open_orf_aa, orf_status
 from .sieve_syncmer import LocusSaturationState, OpenSyncmerDepletionSieve, build_glcore
 from .stream import (
     LocalFastqStream,
@@ -339,6 +339,12 @@ class GateRun:
         self.log = StageLog(self.dir / "stages.jsonl")
         self.lp = loop or LoopParams()
         self.sp = synth or SynthParams()
+        if not self.sp.clade:
+            g_clade = str(self.gate.get("clade") or "").strip().lower()
+            if not g_clade and "fungi" in str(self.gate.get("tiberius_model_cfg") or "").lower():
+                g_clade = "fungi"
+            if g_clade:
+                self.sp.clade = g_clade
         self.nic = NicCounter()
         self._genome: Genome | None = None
         self._scout_streams: dict[str, RunStream] = {}
@@ -1342,6 +1348,7 @@ class GateRun:
                     outs=self.lp.miniprot_outs,
                     outn=self.lp.miniprot_outn,
                     cpuset=mp_cpus,
+                    clade=self.sp.clade,
                 )
                 fut_mp.result()
                 fut_hb.result()
@@ -1352,6 +1359,7 @@ class GateRun:
                 max_shard_bp=self.lp.miniprot_max_shard_bp,
                 outs=self.lp.miniprot_outs,
                 outn=self.lp.miniprot_outn,
+                clade=self.sp.clade,
             )
         plen = seedmod.protein_lengths(prot)
         hits = seedmod.read_miniprot(sd / "miniprot.gff3", plen)
@@ -1669,6 +1677,7 @@ class GateRun:
                 max_shard_bp=self.lp.miniprot_max_shard_bp,
                 outs=self.lp.miniprot_outs,
                 outn=self.lp.miniprot_outn,
+                clade=self.sp.clade,
             )
             part_p = sd / "partition.pkl"
             if not part_p.exists():
@@ -1676,21 +1685,94 @@ class GateRun:
                 plen = seedmod.protein_lengths(prot) if Path(str(prot) + ".fai").exists() and prot.stat().st_size > 0 else {}
                 hits = seedmod.read_miniprot(sd / "miniprot.gff3", plen) if (sd / "miniprot.gff3").exists() else []
                 safe_loci, _sh, unsettled_hits = seedmod.safe_lock_miniprot_loci(hits, self.genome)
-                other_loci = seedmod.partition_loci([], unsettled_hits, self.genome)
+                orf_seed_txs: list[Transcript] = []
+                orf_fast_stats = {"n_orfs": 0, "n_seeded": 0}
+                if bool(self.lp.orphan_orf_scout):
+                    meta_p_fast = self.dir / "genome" / "genome_meta.json"
+                    org_fast: set[str] = set()
+                    if meta_p_fast.exists():
+                        try:
+                            org_fast = set(json.loads(meta_p_fast.read_text()).get("organelle_contigs", []))
+                        except (OSError, ValueError, TypeError):
+                            org_fast = set()
+                    excl_fast: dict[str, list[tuple[int, int]]] = {}
+                    for h_ex in hits:
+                        excl_fast.setdefault(h_ex.contig, []).append((h_ex.start, h_ex.end))
+                    orfs_fast = orfscout_mod.scan_orphan_orfs(
+                        self.genome,
+                        excluded_by_contig=excl_fast,
+                        organelle_contigs=org_fast,
+                        min_orf_bp=720,
+                        threads=self.lp.threads,
+                    )
+                    for idx_o, o_cand in enumerate(orfs_fast, 1):
+                        orf_bp = int(o_cand.end) - int(o_cand.start)
+                        if (
+                            orf_bp < 720
+                            or float(o_cand.soft_n_frac) > 0.12
+                            or float(o_cand.dinuc_entropy) < 3.35
+                            or float(o_cand.frac_lowcopy_syncmers) < 0.75
+                        ):
+                            continue
+                        seq_o = self.genome.spliced(o_cand.contig, o_cand.strand, [(int(o_cand.start), int(o_cand.end))]).upper()
+                        if not orf_status(seq_o)["valid"]:
+                            continue
+                        body_o = seq_o[3:-3]
+                        n_cod_o = max(1, len(body_o) // 3)
+                        p0_s, p1_s, p2_s = body_o[0::3], body_o[1::3], body_o[2::3]
+                        pos0_pur = (p0_s.count("A") + p0_s.count("G")) / float(n_cod_o)
+                        pos1_pur = (p1_s.count("A") + p1_s.count("G")) / float(n_cod_o)
+                        gc_all_o = (body_o.count("G") + body_o.count("C")) / float(max(1, len(body_o)))
+                        gc1_o = (p1_s.count("G") + p1_s.count("C")) / float(n_cod_o)
+                        fickett_contrast = sum(
+                            max(p0_s.count(b), p1_s.count(b), p2_s.count(b))
+                            - min(p0_s.count(b), p1_s.count(b), p2_s.count(b))
+                            for b in "ACGT"
+                        ) / float(n_cod_o)
+                        chi2_frame = 0.0
+                        for b_ch in "ACGT":
+                            exp_b = max(body_o.count(b_ch) / 3.0, 1.0)
+                            for sub_p in (p0_s, p1_s, p2_s):
+                                diff_b = float(sub_p.count(b_ch)) - exp_b
+                                chi2_frame += (diff_b * diff_b) / exp_b
+                        shifted_stops = sum(
+                            1
+                            for f_off in (1, 2)
+                            for k_st in range(f_off, len(body_o) - 2, 3)
+                            if body_o[k_st : k_st + 3] in ("TAA", "TAG", "TGA")
+                        )
+                        if (
+                            chi2_frame < 45.0
+                            or pos0_pur < 0.54
+                            or (pos0_pur - pos1_pur) < 0.06
+                            or fickett_contrast < 0.28
+                            or (gc_all_o >= 0.55 and gc1_o >= max(0.53, gc_all_o - 0.03))
+                            or shifted_stops < max(4, n_cod_o // 40)
+                        ):
+                            continue
+                        orf_seed_txs.append(
+                            Transcript(
+                                tid=f"ORF_SCOUT_{idx_o:06d}",
+                                gid=f"ORF_SCOUT_G{idx_o:06d}",
+                                contig=o_cand.contig,
+                                strand=o_cand.strand,
+                                exons=[(int(o_cand.start), int(o_cand.end))],
+                                cds=[(int(o_cand.start), int(o_cand.end))],
+                                source="orf_scout",
+                                attrs={
+                                    "orf_scout": "1",
+                                    "dinuc_entropy": f"{float(o_cand.dinuc_entropy):.4f}",
+                                    "lowcopy_frac": f"{float(o_cand.frac_lowcopy_syncmers):.4f}",
+                                },
+                            )
+                        )
+                    orf_fast_stats = {"n_orfs": len(orfs_fast), "n_seeded": len(orf_seed_txs)}
+                    (sd / "orf_scout.done.json").write_text(json.dumps(orf_fast_stats, indent=1))
+                other_loci = seedmod.partition_loci(orf_seed_txs, unsettled_hits, self.genome)
                 loci = sorted(safe_loci + other_loci, key=lambda l: (l.contig, l.start, l.end))
                 for i_l, loc in enumerate(loci, 1):
                     loc.locus_id = f"L{i_l:06d}"
                 summ = seedmod.partition_summary(loci)
-                orf_fast_stats = {"n_orfs": 0}
-                if bool(self.lp.orphan_orf_scout):
-                    excl_fast: dict[str, list[tuple[int, int]]] = {}
-                    for loc in loci:
-                        excl_fast.setdefault(loc.contig, []).append((loc.start, loc.end))
-                    orfs_fast = orfscout_mod.scan_orphan_orfs(
-                        self.genome, excluded_by_contig=excl_fast, threads=self.lp.threads
-                    )
-                    orf_fast_stats = {"n_orfs": len(orfs_fast)}
-                    (sd / "orf_scout.done.json").write_text(json.dumps(orf_fast_stats, indent=1))
                 summ.update(
                     n_tiberius=0, n_hit_chains=len(hits),
                     tiberius_run="evidence_only", seed_mode="fast_evidence",
@@ -1699,7 +1781,7 @@ class GateRun:
                     orf_scout=orf_fast_stats,
                 )
                 with open(part_p, "wb") as fh:
-                    pickle.dump({"tiberius": [], "hits": hits, "loci": loci, "summary": summ}, fh)
+                    pickle.dump({"tiberius": orf_seed_txs, "hits": hits, "loci": loci, "summary": summ}, fh)
                 (sd / "partition.json").write_text(json.dumps(summ, indent=1))
                 self.log.append(StageRecord(name="partition", wall_seconds=time.time() - t0, extra=summ))
             part_summ = json.loads((sd / "partition.json").read_text())
@@ -1737,9 +1819,9 @@ class GateRun:
         tib_gtf = sd / f"tiberius_{prod_tag}.gtf"
         prot = self._seed_protein_path()
         if self.lp.seed_mode == "full":
-            seedmod.run_miniprot(self.genome_fa, prot, sd, self.log, threads=self.lp.threads)
+            seedmod.run_miniprot(self.genome_fa, prot, sd, self.log, threads=self.lp.threads, clade=self.sp.clade)
         else:
-            seedmod.run_targeted_miniprot(self.genome_fa, prot, tib_gtf, sd, self.log, threads=self.lp.threads)
+            seedmod.run_targeted_miniprot(self.genome_fa, prot, tib_gtf, sd, self.log, threads=self.lp.threads, clade=self.sp.clade)
         part_p = sd / "partition.pkl"
         if not part_p.exists():
             t0 = time.time()
@@ -1926,7 +2008,10 @@ class GateRun:
                 threads=self.lp.threads,
             )
             write_gff3(res.models, out)
-            write_gff3(_tiberius_models(s["tiberius"]), ad / "tiberius_standalone.gff3")
+            real_tib_standalone = [
+                t_st for t_st in s["tiberius"] if t_st.source != "orf_scout" and t_st.attrs.get("orf_scout") != "1"
+            ]
+            write_gff3(_tiberius_models(real_tib_standalone), ad / "tiberius_standalone.gff3")
             rec = StageRecord(name="synth_armA", wall_seconds=time.time() - t0, cpu_user=self_cpu() - c0, extra=res.stats)
             self.log.append(rec)
         return {"gff3": str(out)}
@@ -2181,7 +2266,11 @@ class GateRun:
                 is_cross, cross_meta = detect_cross_species_rna(
                     self.gate, logan_runs, cache_dir=self.dir / "sra_meta"
                 )
-                mm2_flags = ["-ax", "splice", "-k14"] if is_cross else ["-ax", "splice"]
+                is_fungi_c = str(self.sp.clade or "").strip().lower() == "fungi"
+                if is_fungi_c:
+                    mm2_flags = ["-ax", "splice:hq", "-G", "3000", "-k14"] if is_cross else ["-ax", "splice:hq", "-G", "3000"]
+                else:
+                    mm2_flags = ["-ax", "splice", "-k14"] if is_cross else ["-ax", "splice"]
                 logan_dir = cd / "logan"
                 logan_tmp = cd / "logan_tmp"
                 # #58: ALWAYS write Logan alignments to logan/logan_contigs.bam; never overwrite state/capped_short.bam!
@@ -2694,7 +2783,7 @@ class GateRun:
                 _, _, u, s_ = run_cmd(["stringtie", "-l", "STLOG", "-p", str(lp.threads), "-o", str(logan_raw_gtf), str(merged)])
                 post_cpu += u + s_
                 tx_logan = read_models(logan_raw_gtf, fmt="gtf")
-                if len(logan_runs) >= LOGAN_WIDE_COHORT_MIN_RUNS:
+                if len(logan_runs) >= LOGAN_WIDE_COHORT_MIN_RUNS or str(self.sp.clade or "").strip().lower() == "fungi":
                     safe_mp_ref = build_safe_locked_miniprot_ref_models(s)
                     tx_logan, v3_tx_split_stats = split_safe_ortholog_chimeras(tx_logan, safe_mp_ref)
                     _write_gtf_transcripts(tx_logan, gtf)
@@ -2714,7 +2803,7 @@ class GateRun:
                 post_cpu += u1 + s1 + u2 + s2
                 tx_logan = read_models(logan_raw_gtf, fmt="gtf")
                 tx_fb = read_models(fb_raw_gtf, fmt="gtf")
-                if len(logan_runs) >= LOGAN_WIDE_COHORT_MIN_RUNS:
+                if len(logan_runs) >= LOGAN_WIDE_COHORT_MIN_RUNS or str(self.sp.clade or "").strip().lower() == "fungi":
                     safe_mp_ref = build_safe_locked_miniprot_ref_models(s)
                     tx_logan, v3_tx_split_stats = split_safe_ortholog_chimeras(tx_logan, safe_mp_ref)
                 rna_tx_short = list(tx_logan) + list(tx_fb)
@@ -2829,7 +2918,7 @@ class GateRun:
             "post_cpu_s": post_cpu,
             "py_post_cpu_s": post["py_cpu_s"],
             "zoom_wall_s": post["zoom_wall_s"],
-            "synth_wall_s": synth_wall if "synth_wall" in locals() else post["synth_wall_s"],
+            "synth_wall_s": post["synth_wall_s"],
             "state_wall_s": post["state_wall_s"],
             "synth_stats": post["synth_stats"],
             "synth_stats_nozoom": post["synth_stats_nozoom"],
@@ -2855,7 +2944,19 @@ class GateRun:
 
 
     def _load_seed_zoom_windows(self, org_set: set[str]) -> list[tuple[str, int, int]]:
+        if getattr(self, "_skip_tiberius", False):
+            return []
         sd = self.dir / "seed"
+        part_j = sd / "partition.json"
+        if part_j.exists():
+            try:
+                pj = json.loads(part_j.read_text())
+                if isinstance(pj, dict) and (
+                    pj.get("seed_mode") == "fast_evidence" or pj.get("tiberius_run") == "evidence_only"
+                ):
+                    return []
+            except (OSError, ValueError, TypeError):
+                pass
         zw_p = sd / "zoom_windows.json"
         if zw_p.exists():
             try:

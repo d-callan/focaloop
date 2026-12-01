@@ -1,0 +1,2 @@
+#value	dbkey	name	path
+mini_ref	mini_ref	Mini Reference Genome	${__HERE__}/../expressionloop/ref_primary.fa

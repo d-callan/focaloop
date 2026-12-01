@@ -1,0 +1,44 @@
+{
+  "history_id": "bbd44e69cb8906b5d6d6ec54e64c54ec",
+  "smoke_hda": "f9cad7b01a4721356733c920c23e143f",
+  "full_hda": "f9cad7b01a4721355b9f2fc706e3b1cb",
+  "smoke_job_id": "bbd44e69cb8906b590a20691b64ef6f1",
+  "smoke_outputs": [
+    [
+      "Focaloop VariationLoop on dataset 1: Variant calls (VCF)",
+      "f9cad7b01a472135f0d676b4a93b33f3"
+    ],
+    [
+      "Focaloop VariationLoop on dataset 1: Variant summary table (TSV)",
+      "f9cad7b01a472135e018354d0b505961"
+    ],
+    [
+      "Focaloop VariationLoop on dataset 1: HTML report",
+      "f9cad7b01a47213557d14d5c981f2551"
+    ],
+    [
+      "Focaloop VariationLoop on dataset 1: State bundle (.focaloop.tar.zst)",
+      "f9cad7b01a472135d88be1d739bb436e"
+    ]
+  ],
+  "tool_id": "toolshed.g2.bx.psu.edu/repos/nekrut/focaloop_variationloop/focaloop_variationloop/0.4.0+galaxy0",
+  "full_job_id": "bbd44e69cb8906b5f82366df797ad02b",
+  "full_outputs": [
+    [
+      "Focaloop VariationLoop on dataset 2: Variant calls (VCF)",
+      "f9cad7b01a472135944e0331076da73b"
+    ],
+    [
+      "Focaloop VariationLoop on dataset 2: Variant summary table (TSV)",
+      "f9cad7b01a472135a9c26f02915b4345"
+    ],
+    [
+      "Focaloop VariationLoop on dataset 2: HTML report",
+      "f9cad7b01a47213560d6fbfe6c2f35dd"
+    ],
+    [
+      "Focaloop VariationLoop on dataset 2: State bundle (.focaloop.tar.zst)",
+      "f9cad7b01a472135a3bb1e903c154f91"
+    ]
+  ]
+}

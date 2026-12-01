@@ -1,0 +1,231 @@
+{
+  "campaign": "GeneLoop_ceae485_vs_NCBI_EGAPx_1.0.1_Human_GRCh38_chr1_19_22_SameNode",
+  "historical_commit": "ceae485 (standalone geneloop-vgp prototype prior to unified repo merge)",
+  "hardware": "Same 32-vCPU / 125 GiB x86_64 node (single-node controlled benchmark)",
+  "contigs": [
+    "NC_000001.11",
+    "NC_000019.10",
+    "NC_000022.11"
+  ],
+  "total_reference_mbp": 358.9,
+  "n_sra_rnaseq_runs": 10,
+  "geneloop_ceae485": {
+    "wall_hours": 2.02,
+    "cpu_hours": 22.48,
+    "wire_download_gb": 4.91,
+    "work_plus_output_disk_gb": 1.41,
+    "cds_locus_f1_pct": 82.32,
+    "cds_base_f1_pct": 92.45
+  },
+  "ncbi_egapx_1_0_1": {
+    "wall_hours": 7.98,
+    "cpu_hours": 102.77,
+    "wire_download_gb": 148.71,
+    "work_plus_output_disk_gb": 113.0,
+    "cds_locus_f1_pct": 84.57,
+    "cds_base_f1_pct": 91.12,
+    "gffcompare_eval": {
+      "name": "egapx_stock",
+      "n_transcripts": 14572,
+      "n_genes": 5818,
+      "all": {
+        "base": {
+          "sn": 52.7,
+          "pr": 79.9,
+          "f1": 63.51
+        },
+        "exon": {
+          "sn": 62.6,
+          "pr": 76.7,
+          "f1": 68.94
+        },
+        "intron": {
+          "sn": 70.1,
+          "pr": 87.8,
+          "f1": 77.96
+        },
+        "intron_chain": {
+          "sn": 25.6,
+          "pr": 54.5,
+          "f1": 34.84
+        },
+        "transcript": {
+          "sn": 24.6,
+          "pr": 51.9,
+          "f1": 33.38
+        },
+        "locus": {
+          "sn": 49.7,
+          "pr": 61.4,
+          "f1": 54.93
+        },
+        "missed_exons": [
+          12998,
+          63948
+        ],
+        "novel_exons": [
+          4773,
+          52905
+        ],
+        "missed_loci": [
+          2495,
+          7077
+        ],
+        "novel_loci": [
+          1107,
+          5744
+        ]
+      },
+      "mrna": {
+        "base": {
+          "sn": 66.3,
+          "pr": 73.4,
+          "f1": 69.67
+        },
+        "exon": {
+          "sn": 74.7,
+          "pr": 72.2,
+          "f1": 73.43
+        },
+        "intron": {
+          "sn": 79.4,
+          "pr": 82.9,
+          "f1": 81.11
+        },
+        "intron_chain": {
+          "sn": 31.0,
+          "pr": 52.0,
+          "f1": 38.84
+        },
+        "transcript": {
+          "sn": 31.1,
+          "pr": 49.4,
+          "f1": 38.17
+        },
+        "locus": {
+          "sn": 84.2,
+          "pr": 57.2,
+          "f1": 68.12
+        },
+        "missed_exons": [
+          4263,
+          50400
+        ],
+        "novel_exons": [
+          8445,
+          52905
+        ],
+        "missed_loci": [
+          106,
+          3903
+        ],
+        "novel_loci": [
+          1895,
+          5744
+        ]
+      },
+      "cds": {
+        "base": {
+          "sn": 95.4,
+          "pr": 87.2,
+          "f1": 91.12
+        },
+        "exon": {
+          "sn": 86.8,
+          "pr": 89.2,
+          "f1": 87.98
+        },
+        "intron": {
+          "sn": 87.5,
+          "pr": 91.0,
+          "f1": 89.22
+        },
+        "intron_chain": {
+          "sn": 43.1,
+          "pr": 57.4,
+          "f1": 49.23
+        },
+        "transcript": {
+          "sn": 44.2,
+          "pr": 55.8,
+          "f1": 49.33
+        },
+        "locus": {
+          "sn": 92.5,
+          "pr": 77.9,
+          "f1": 84.57
+        },
+        "missed_exons": [
+          2229,
+          43948
+        ],
+        "novel_exons": [
+          3734,
+          42658
+        ],
+        "missed_loci": [
+          153,
+          3962
+        ],
+        "novel_loci": [
+          887,
+          4695
+        ]
+      },
+      "stratified": {
+        "microexon": {
+          "truth_n": 328,
+          "found": 222,
+          "sn": 67.68,
+          "pred_n": 446,
+          "pred_correct": 222,
+          "pr": 49.78
+        },
+        "single_exon_coding": {
+          "truth_genes": 427,
+          "exact": 347,
+          "histone_truth": 15,
+          "histone_exact": 15,
+          "or_truth": 77,
+          "or_exact": 74,
+          "sn": 81.26
+        },
+        "single_exon_pseudogene": {
+          "truth_n": 548,
+          "overlapped_by_pred_cds": 169,
+          "fp_rate_pct": 30.84
+        },
+        "family_znf_krab": {
+          "truth_genes": 286,
+          "exact": 256,
+          "sn": 89.51
+        },
+        "family_olfactory_receptor": {
+          "truth_genes": 82,
+          "exact": 78,
+          "sn": 95.12
+        }
+      },
+      "busco": {
+        "S": 19.54,
+        "D": 0.78,
+        "F": 0.8,
+        "M": 78.88,
+        "C": 20.32
+      },
+      "silent_orphan_recall": {
+        "truth_silent_orphan_genes": 48,
+        "exact_cds_chain_hits": 7,
+        "exact_cds_chain_sn": 14.58,
+        "exon_ov50_hits": 8,
+        "exon_ov50_sn": 16.67
+      }
+    }
+  },
+  "ratios_egapx_over_geneloop": {
+    "work_plus_output_disk_fold": 80.14,
+    "wire_download_fold": 30.29,
+    "cpu_hours_fold": 4.57,
+    "wall_hours_fold": 3.95
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "q_calb": {
+    "job_id": "bbd44e69cb8906b5a9762ad30b4b8188",
+    "outs": {
+      "query_table": "f9cad7b01a472135a479b3246b72415c",
+      "verdict": "f9cad7b01a4721358cc499dc924a23e7",
+      "query_report": "f9cad7b01a472135270a39daf9ad9720",
+      "state_out": "f9cad7b01a472135443ad627190e0858"
+    }
+  },
+  "q_salm_2016": {
+    "job_id": "bbd44e69cb8906b524734c7e3cc39333",
+    "outs": {
+      "query_table": "f9cad7b01a4721353a4103c1b0b6539f",
+      "verdict": "f9cad7b01a472135406233b6164e025a",
+      "query_report": "f9cad7b01a47213500de3069480e03d6",
+      "state_out": "f9cad7b01a47213526b72a514329b6bb"
+    }
+  }
+}

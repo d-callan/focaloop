@@ -576,6 +576,18 @@ def test_manifest_run_ids_history_matching_and_dash_sanitization(tmp_path: Path)
 
 def test_streamer_cache_keys_gzip_corruption_mates_magic_and_range(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify #2, #4, #16, L8, L9, and L28 in streamer.py."""
+    import socket
+
+    real_gai = socket.getaddrinfo
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *a, **kw: (
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 0))]
+            if str(host).endswith("example.org")
+            else real_gai(host, port, *a, **kw)
+        ),
+    )
     # #2: Distinct cache filenames when two runs share identical URL basenames ('reads.fastq.gz')
     run_a = Run(
         "SRR_A", "sA", "control", "SE", "RNA-Seq", 100,
@@ -1330,7 +1342,19 @@ def test_design_validation_numeric_covariates_holdout_zoom_contract_and_cache_pe
         def close(self):
             pass
 
+    import socket
     import focaloop.runners_expression as re_mod
+
+    real_gai2 = socket.getaddrinfo
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *a, **kw: (
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 0))]
+            if str(host).endswith("example.org")
+            else real_gai2(host, port, *a, **kw)
+        ),
+    )
     monkeypatch.setattr(re_mod, "_ipv4_session", lambda: type("S", (), {"head": lambda *a, **k: _Fake404(), "get": lambda *a, **k: _Fake404()})())
     with pytest.raises(RuntimeError, match="404"):
         _head_content_length("https://example.org/missing.fq.gz", retries=1)

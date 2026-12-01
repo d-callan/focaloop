@@ -351,7 +351,7 @@ focaloop assemblyloop
                 <option value="strobealign_sp">strobealign independent-mate (-SP junction-split, low RAM)</option>
             </param>
             <param argument="--enable-gap-closing" type="boolean" truevalue="--enable-gap-closing" falsevalue="--disable-gap-closing" checked="false" label="Enable consensus-verified scaffold gap closing" help="When enabled alongside Ultra-Long ONT or supplemental long reads, streams reads against 31-mer gap-flank baits to bridge unresolved scaffold gaps."/>
-            <param name="emit_cobiont_fasta" type="boolean" truevalue="true" falsevalue="false" checked="false" label="Output separated microbial cobiont sequences (FASTA)" help="Export scaffolds classified as microbial cobionts by four-signal decontamination to a dedicated FASTA dataset."/>
+            <param name="emit_cobiont_fasta" type="boolean" truevalue="true" falsevalue="false" checked="false" label="Output separated microbial cobiont sequences (FASTA)" help="Export scaffolds separated as microbial cobionts to a dedicated FASTA dataset (uses a server-staged Kraken2 database for broad-spectrum microbial classification when configured, otherwise separates only scaffolds matching the bundled organelle and prokaryotic hallmark sketch while keeping composition-only outliers in the nuclear assembly as unverified warnings)."/>
         </section>
     </inputs>
     <outputs>
@@ -469,7 +469,7 @@ focaloop assemblyloop
 
 1. **Initial sequence sensor and Logan Trio fast-path:** Automatically filters SMRTbell internal-adapter chimeras, infers Hi-C restriction chemistry (`Arima v1/v2`, `DpnII/MboI`, `HindIII`, `Omni-C`), caps ultra-deep (`>50x`) long-read runs at `45x` via length-unbiased read-name hashing (preserving GC-rich microchromosomes), and builds Trio `yak` parental k-mer databases directly from public Logan `.unitigs.fa.zst` archives without downloading raw parental FASTQ files.
 2. **Zero-BAM progressive Hi-C scaffolding:** Streams `25M`-pair Hi-C waves into separate `Hap1` and `Hap2` indexes (avoiding homozygous `MAPQ=0` collapse) via a C99 `O(1)` SplitMix64 deduplicator (`asm_hic_core`), automatically scheduling dual or sequential aligners to fit `GALAXY_MEMORY_MB`, halting once `|delta auN|/auN < 0.2%` across two consecutive waves, and projecting scaffold-level pairs directly into `PretextMap`.
-3. **Microchromosome-safe four-signal decontamination:** Protects GC-rich vertebrate microchromosomes using nuclear *trans*-Hi-C contacts, spliced transcript introns, Compleasm BUSCO loci, and telomeric repeats before routing circularized mitogenomes or plastids (and optional separated microbial cobionts) to dedicated FASTA outputs.
+3. **Microchromosome-safe host protection and cobiont separation:** Protects GC-rich vertebrate microchromosomes using nuclear *trans*-Hi-C contacts, Compleasm BUSCO loci, and telomeric repeats (plus spliced transcript introns when transcript evidence is passed to the decontamination API). Circularized mitogenomes and plastids matching hallmark motifs or syncmer sketches are routed to the Organelle FASTA. When a server-staged Kraken2 database is configured (`FOCALOOP_KRAKEN2_DB`, `/opt`, or `/cvmfs`), confirmed microbial cobionts are separated to the optional Cobiont FASTA, whereas without an external Kraken2 database only bundled hallmark-sketch matches are separated and composition-only outliers remain in the nuclear assembly with an unverified warning (`WARN_UNVERIFIED_OUTLIER`).
 4. **Chromosome-to-chromosome reference alignability (optional):** When a cached, History, or NCBI reference assembly is supplied, aligns primary scaffolds with `FastGA` (or `minimap2` fallback) to quantify per-chromosome coverage, gap-compressed sequence identity, reference alignment identity (QV-scale), NGA50/LGA50, Spearman syntenic collinearity, intra-scaffold inversions, scaffold chromosomal purity, and inter-chromosomal chimeras alongside an embedded Oxford synteny dotplot. Standalone assemblies can also be evaluated post-hoc with **Focaloop ChromAlign**.
 5. **Actionable `.focaloop.tar.zst` warm state:** Supports zero-network-byte scaffold AGP curation (`agp:break`, `agp:invert`, `agp:join`) and cobiont rescue (`decon:rescue_host`, `decon:promote_cobiont`) in **Focaloop Query** (which exports the curated FASTA directly), plus opt-in consensus-verified Ultra-Long ONT gap closing on both haplotypes via `--enable-gap-closing` or `--resume-state` without re-running `hifiasm`.
     ]]></help>
@@ -477,10 +477,13 @@ focaloop assemblyloop
         <citation type="doi">10.1038/s41592-020-01056-5</citation>
         <citation type="doi">10.1093/bioinformatics/btac808</citation>
         <citation type="doi">10.1101/2024.07.30.605881</citation>
-        <citation type="doi">10.1093/bioinformatics/btad672</citation>
+        <citation type="doi">10.1093/bioinformatics/btad595</citation>
         <citation type="doi">10.1109/IPDPS.2019.00041</citation>
-        <citation type="doi">10.1186/s13059-022-02823-7</citation>
+        <citation type="doi">10.1186/s13059-022-02831-7</citation>
         <citation type="doi">10.1093/bioinformatics/bty191</citation>
         <citation type="doi">10.1093/bioinformatics/btad014</citation>
+        <citation type="doi">10.1093/bioadv/vbaf238</citation>
+        <citation type="doi">10.1371/journal.pcbi.1002195</citation>
+        <citation type="doi">10.1186/s13059-019-1891-0</citation>
     </expand>
 </tool>

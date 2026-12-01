@@ -1,0 +1,1840 @@
+{
+  "benchmark": "giab_hg002_grch38_phase3_full_3.10gb_35x_varloop_wgs",
+  "vm": "f2 (<LOCAL_WORK_ROOT>, 64 vCPU AMD EPYC-Milan, 245.76 GiB RAM, <LOCAL_WORK_ROOT>)",
+  "verified_r2_caller_sha256s": {
+    "varloop_giab.py": {
+      "sha256": "ac43017d2dc0c86c7ba5111b3eb91e40f4788a2e5c08676c944b8f48b3af98ec",
+      "expected_r2_sha256": "ac43017d2dc0c86c7ba5111b3eb91e40f4788a2e5c08676c944b8f48b3af98ec",
+      "exact_match": true
+    },
+    "native/varloop_core.c": {
+      "sha256": "ceb82a01608dedaf6d537ec8618c918bf5ce90c6623ad90230408a8da270e84d",
+      "expected_r2_sha256": "ceb82a01608dedaf6d537ec8618c918bf5ce90c6623ad90230408a8da270e84d",
+      "exact_match": true
+    },
+    "run_giab_small_gate.py": {
+      "sha256": "24ec003ec8064b5d533b509b2c4707b2a037a1cc09ab3db0815ccf2c8fabe804",
+      "expected_r2_sha256": "24ec003ec8064b5d533b509b2c4707b2a037a1cc09ab3db0815ccf2c8fabe804",
+      "exact_match": true
+    }
+  },
+  "execution_config": {
+    "target_regions": null,
+    "zoom_regions": null,
+    "p_sample": 1.0,
+    "map_threads": 52,
+    "n_shards": 8,
+    "dedup_bits": 24,
+    "call_workers": 4,
+    "cgroup_memory_max_gb": 100,
+    "dual_emission_same_pass": true
+  },
+  "host_memory_and_shm": {
+    "mem_total_bytes": 263885504512,
+    "mem_available_before_bytes": 159268253696,
+    "mem_available_after_bytes": 158578360320,
+    "dev_shm_free_before_bytes": 130460422144,
+    "dev_shm_free_after_bytes": 130336649216
+  },
+  "vcf_validation": {
+    "varloop_phase3_full": {
+      "bcftools_norm_check_ref": "PASS (0 REF mismatches, 0 empty alleles)",
+      "norm_stderr": "Lines   total/split/joined/realigned/mismatch_removed/dup_removed/skipped:\t4768484/0/0/20154/0/0/0\nRecords with case changed:\t0",
+      "unanchored_phased_records": 0,
+      "validation_wall_s": 15.18
+    },
+    "varloop_phase3_pileup_only": {
+      "bcftools_norm_check_ref": "PASS (0 REF mismatches, 0 empty alleles)",
+      "norm_stderr": "Lines   total/split/joined/realigned/mismatch_removed/dup_removed/skipped:\t4739547/0/0/0/0/0/0\nRecords with case changed:\t0",
+      "unanchored_phased_records": 0,
+      "validation_wall_s": 10.86
+    }
+  },
+  "evaluation_strata_beds": {
+    "heldout_autosomes_excl_chr20_and_cmrg": {
+      "out_bed": "<LOCAL_WORK_ROOT>/runs/phase3_wgs/phase3_heldout_autosomes.bed",
+      "total_v421_autosome_bp": 2542242843,
+      "heldout_autosome_bp": 2473613943,
+      "heldout_fraction": 0.973005,
+      "n_intervals": 467209,
+      "excluded_contigs": [
+        "chr20"
+      ],
+      "excluded_cmrg_pad_bp": 5000
+    },
+    "cmrg_outside_grc_false_dups": {
+      "cmrg_total_bp": 11663057,
+      "cmrg_outside_grc_exclusions_bp": 11663057,
+      "diff_bp": 0,
+      "identical_to_cmrg_all273": true
+    }
+  },
+  "telemetry": {
+    "sample": "HG002",
+    "mapper": "strobealign",
+    "map_threads": 52,
+    "n_shards": 8,
+    "dedup_bits": 24,
+    "p_sample": 1.0,
+    "zoom_assisted": false,
+    "order_mode": "flowcell",
+    "sam_records": 830032222,
+    "primary_mapped": 829467569,
+    "reads_counted": 682209608,
+    "bases_counted": 89757656556,
+    "pcr_dups_skipped": 67245144,
+    "pcr_dup_fraction": 0.08107,
+    "malformed_sam_rejected": 0,
+    "overlap_bases_skipped": 6230979447,
+    "informative_reads_captured": 80798855,
+    "acc_page_bytes": 35930703872,
+    "acc_read_buf_bytes": 25531706142,
+    "acc_indel_tab_bytes": 378066644,
+    "acc_total_bytes": 61840476658,
+    "n_variants": 4768484,
+    "n_snv": 3779587,
+    "n_indel": 988897,
+    "n_omnitig_assembled": 1232196,
+    "stream_wall_s": 1859.723,
+    "call_wall_s": 5493.713,
+    "total_wall_s": 7413.16,
+    "cpu_self_s": 2604.668,
+    "cpu_children_s": 68199.718,
+    "total_cpu_s": 70804.386,
+    "peak_rss_bytes": 320563068928,
+    "peak_proctree_rss_bytes": 320563068928,
+    "peak_self_rss_bytes": 67265818624,
+    "peak_scratch_bytes": 0,
+    "vcf_path": "<LOCAL_WORK_ROOT>/runs/phase3_wgs/varloop_phase3_full.vcf.gz",
+    "pileup_vcf_path": "<LOCAL_WORK_ROOT>/runs/phase3_wgs/varloop_phase3_pileup.vcf.gz",
+    "n_pileup_variants": 4739547,
+    "call_workers": 4,
+    "cgroup_dir": "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/run-p3397753-i3366272.scope",
+    "cgroup_kernel_memory_peak_bytes": 77478166528,
+    "cgroup_kernel_memory_current_at_exit_bytes": 8564183040,
+    "cgroup_kernel_memory_max_bytes": 107374182400,
+    "code_param_sha256": "ac33a6f7f433bdefabd8e4bdb45fa0219d761d77a5e0ca654b0f3da8ed475300",
+    "measured_subprocess_wall_s": 7424.416,
+    "cgroup_memory_max_gb_configured": 100,
+    "physical_memory_telemetry": {
+      "monitor_samples": 913,
+      "peak_cgroup_kernel_peak_bytes": 77478166528,
+      "peak_cgroup_sampled_current_bytes": 77414772736,
+      "peak_cgroup_stream_stage_bytes": 77414772736,
+      "peak_cgroup_call_stage_bytes": 68759224320,
+      "peak_proctree_pss_bytes": 76949556224,
+      "peak_proctree_pss_stream_stage_bytes": 76949556224,
+      "peak_proctree_pss_call_stage_bytes": 68167938048,
+      "peak_proctree_rss_cow_inflated_bytes": 320560709632,
+      "min_host_mem_available_bytes": 81743368192
+    },
+    "true_physical_peak_bytes": 77478166528,
+    "true_physical_peak_gib": 72.157
+  },
+  "vcfeval_scores": {
+    "varloop_phase3_full_zoom_none": {
+      "v4.2.1_heldout_autosomes_excl_chr20_cmrg_diploid_gt": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": false,
+        "eval_wall_s": 170.57,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 3730463,
+            "tp_call": 3744520,
+            "fp": 55535,
+            "fn": 93077,
+            "precision": 0.9854,
+            "recall": 0.9757,
+            "f1": 0.9805
+          },
+          "best_f1_threshold": {
+            "threshold": "2.000",
+            "tp_baseline": 3729840,
+            "tp_call": 3743891,
+            "fp": 54834,
+            "fn": 93700,
+            "precision": 0.9856,
+            "recall": 0.9755,
+            "f1": 0.9805
+          }
+        },
+        "snp": {
+          "tp_baseline": 3209232,
+          "tp_call": 3225184,
+          "fp": 35752,
+          "fn": 70445,
+          "precision": 0.989036,
+          "recall": 0.978521,
+          "f1": 0.98375
+        },
+        "indel": {
+          "tp_baseline": 521231,
+          "tp_call": 519336,
+          "fp": 19783,
+          "fn": 22632,
+          "precision": 0.963305,
+          "recall": 0.958387,
+          "f1": 0.960839
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "v4.2.1_heldout_autosomes_excl_chr20_cmrg_allele_match": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": true,
+        "eval_wall_s": 96.41,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 3748928,
+            "tp_call": 3770274,
+            "fp": 35763,
+            "fn": 75083,
+            "precision": 0.9906,
+            "recall": 0.9804,
+            "f1": 0.9855
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 3748928,
+            "tp_call": 3770274,
+            "fp": 35763,
+            "fn": 75083,
+            "precision": 0.9906,
+            "recall": 0.9804,
+            "f1": 0.9855
+          }
+        },
+        "snp": {
+          "tp_baseline": 3224422,
+          "tp_call": 3247850,
+          "fp": 18821,
+          "fn": 55437,
+          "precision": 0.994238,
+          "recall": 0.983098,
+          "f1": 0.988637
+        },
+        "indel": {
+          "tp_baseline": 524506,
+          "tp_call": 522424,
+          "fp": 16942,
+          "fn": 19646,
+          "precision": 0.968589,
+          "recall": 0.963896,
+          "f1": 0.966237
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "v4.2.1_full_autosomes_chr1_22_diploid_gt": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": false,
+        "eval_wall_s": 152.02,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 3830655,
+            "tp_call": 3845067,
+            "fp": 57136,
+            "fn": 95267,
+            "precision": 0.9854,
+            "recall": 0.9757,
+            "f1": 0.9805
+          },
+          "best_f1_threshold": {
+            "threshold": "2.000",
+            "tp_baseline": 3830019,
+            "tp_call": 3844425,
+            "fp": 56414,
+            "fn": 95903,
+            "precision": 0.9855,
+            "recall": 0.9756,
+            "f1": 0.9805
+          }
+        },
+        "snp": {
+          "tp_baseline": 3295271,
+          "tp_call": 3311634,
+          "fp": 36710,
+          "fn": 71995,
+          "precision": 0.989036,
+          "recall": 0.978619,
+          "f1": 0.9838
+        },
+        "indel": {
+          "tp_baseline": 535384,
+          "tp_call": 533433,
+          "fp": 20426,
+          "fn": 23272,
+          "precision": 0.963121,
+          "recall": 0.958343,
+          "f1": 0.960726
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "v4.2.1_full_autosomes_chr1_22_allele_match": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": true,
+        "eval_wall_s": 96.57,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 3849667,
+            "tp_call": 3871588,
+            "fp": 36707,
+            "fn": 76734,
+            "precision": 0.9906,
+            "recall": 0.9805,
+            "f1": 0.9855
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 3849667,
+            "tp_call": 3871588,
+            "fp": 36707,
+            "fn": 76734,
+            "precision": 0.9906,
+            "recall": 0.9805,
+            "f1": 0.9855
+          }
+        },
+        "snp": {
+          "tp_baseline": 3310828,
+          "tp_call": 3334900,
+          "fp": 19286,
+          "fn": 56622,
+          "precision": 0.99425,
+          "recall": 0.983185,
+          "f1": 0.988687
+        },
+        "indel": {
+          "tp_baseline": 538839,
+          "tp_call": 536688,
+          "fp": 17421,
+          "fn": 20112,
+          "precision": 0.96856,
+          "recall": 0.964018,
+          "f1": 0.966284
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "cmrg_v1.00_all273_diploid_gt": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": false,
+        "eval_wall_s": 96.66,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 19845,
+            "tp_call": 20193,
+            "fp": 1427,
+            "fn": 1628,
+            "precision": 0.934,
+            "recall": 0.9242,
+            "f1": 0.9291
+          },
+          "best_f1_threshold": {
+            "threshold": "6.000",
+            "tp_baseline": 19819,
+            "tp_call": 20168,
+            "fp": 1347,
+            "fn": 1654,
+            "precision": 0.9374,
+            "recall": 0.923,
+            "f1": 0.9301
+          }
+        },
+        "snp": {
+          "tp_baseline": 16425,
+          "tp_call": 16749,
+          "fp": 1056,
+          "fn": 1212,
+          "precision": 0.940691,
+          "recall": 0.931281,
+          "f1": 0.935962
+        },
+        "indel": {
+          "tp_baseline": 3420,
+          "tp_call": 3444,
+          "fp": 371,
+          "fn": 416,
+          "precision": 0.902752,
+          "recall": 0.891554,
+          "f1": 0.897118
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "cmrg_v1.00_all273_allele_match": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": true,
+        "eval_wall_s": 47.68,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 20079,
+            "tp_call": 20614,
+            "fp": 1150,
+            "fn": 1398,
+            "precision": 0.9472,
+            "recall": 0.9349,
+            "f1": 0.941
+          },
+          "best_f1_threshold": {
+            "threshold": "5.000",
+            "tp_baseline": 20050,
+            "tp_call": 20586,
+            "fp": 1092,
+            "fn": 1427,
+            "precision": 0.9496,
+            "recall": 0.9336,
+            "f1": 0.9415
+          }
+        },
+        "snp": {
+          "tp_baseline": 16576,
+          "tp_call": 17088,
+          "fp": 855,
+          "fn": 1063,
+          "precision": 0.952349,
+          "recall": 0.939736,
+          "f1": 0.946
+        },
+        "indel": {
+          "tp_baseline": 3503,
+          "tp_call": 3526,
+          "fp": 295,
+          "fn": 335,
+          "precision": 0.922795,
+          "recall": 0.912715,
+          "f1": 0.917727
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "cmrg_v1.00_outside_grc_false_dups_diploid_gt": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": false,
+        "eval_wall_s": 96.66,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 19845,
+            "tp_call": 20193,
+            "fp": 1427,
+            "fn": 1628,
+            "precision": 0.934,
+            "recall": 0.9242,
+            "f1": 0.9291
+          },
+          "best_f1_threshold": {
+            "threshold": "6.000",
+            "tp_baseline": 19819,
+            "tp_call": 20168,
+            "fp": 1347,
+            "fn": 1654,
+            "precision": 0.9374,
+            "recall": 0.923,
+            "f1": 0.9301
+          }
+        },
+        "snp": {
+          "tp_baseline": 16425,
+          "tp_call": 16749,
+          "fp": 1056,
+          "fn": 1212,
+          "precision": 0.940691,
+          "recall": 0.931281,
+          "f1": 0.935962
+        },
+        "indel": {
+          "tp_baseline": 3420,
+          "tp_call": 3444,
+          "fp": 371,
+          "fn": 416,
+          "precision": 0.902752,
+          "recall": 0.891554,
+          "f1": 0.897118
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+        "note": "Identical BED (diff_bp=0 vs GRC exclusions)"
+      },
+      "cmrg_v1.00_outside_grc_false_dups_allele_match": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": true,
+        "eval_wall_s": 47.68,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 20079,
+            "tp_call": 20614,
+            "fp": 1150,
+            "fn": 1398,
+            "precision": 0.9472,
+            "recall": 0.9349,
+            "f1": 0.941
+          },
+          "best_f1_threshold": {
+            "threshold": "5.000",
+            "tp_baseline": 20050,
+            "tp_call": 20586,
+            "fp": 1092,
+            "fn": 1427,
+            "precision": 0.9496,
+            "recall": 0.9336,
+            "f1": 0.9415
+          }
+        },
+        "snp": {
+          "tp_baseline": 16576,
+          "tp_call": 17088,
+          "fp": 855,
+          "fn": 1063,
+          "precision": 0.952349,
+          "recall": 0.939736,
+          "f1": 0.946
+        },
+        "indel": {
+          "tp_baseline": 3503,
+          "tp_call": 3526,
+          "fp": 295,
+          "fn": 335,
+          "precision": 0.922795,
+          "recall": 0.912715,
+          "f1": 0.917727
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+        "note": "Identical BED (diff_bp=0 vs GRC exclusions)"
+      }
+    },
+    "varloop_phase3_pileup_only_zoom_none": {
+      "v4.2.1_heldout_autosomes_excl_chr20_cmrg_diploid_gt": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": false,
+        "eval_wall_s": 97.11,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 3680746,
+            "tp_call": 3681927,
+            "fp": 51381,
+            "fn": 143265,
+            "precision": 0.9862,
+            "recall": 0.9625,
+            "f1": 0.9742
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 3680746,
+            "tp_call": 3681927,
+            "fp": 51381,
+            "fn": 143265,
+            "precision": 0.9862,
+            "recall": 0.9625,
+            "f1": 0.9742
+          }
+        },
+        "snp": {
+          "tp_baseline": 3221113,
+          "tp_call": 3221972,
+          "fp": 16577,
+          "fn": 58746,
+          "precision": 0.994881,
+          "recall": 0.982089,
+          "f1": 0.988444
+        },
+        "indel": {
+          "tp_baseline": 459633,
+          "tp_call": 459955,
+          "fp": 34804,
+          "fn": 84519,
+          "precision": 0.929655,
+          "recall": 0.844678,
+          "f1": 0.885131
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "v4.2.1_heldout_autosomes_excl_chr20_cmrg_allele_match": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": true,
+        "eval_wall_s": 93.53,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 3709122,
+            "tp_call": 3710747,
+            "fp": 22562,
+            "fn": 114889,
+            "precision": 0.994,
+            "recall": 0.97,
+            "f1": 0.9818
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 3709122,
+            "tp_call": 3710747,
+            "fp": 22562,
+            "fn": 114889,
+            "precision": 0.994,
+            "recall": 0.97,
+            "f1": 0.9818
+          }
+        },
+        "snp": {
+          "tp_baseline": 3225488,
+          "tp_call": 3226676,
+          "fp": 11873,
+          "fn": 54371,
+          "precision": 0.996334,
+          "recall": 0.983423,
+          "f1": 0.989836
+        },
+        "indel": {
+          "tp_baseline": 483634,
+          "tp_call": 484071,
+          "fp": 10689,
+          "fn": 60518,
+          "precision": 0.978396,
+          "recall": 0.888785,
+          "f1": 0.93144
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "v4.2.1_full_autosomes_chr1_22_diploid_gt": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": false,
+        "eval_wall_s": 102.44,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 3779512,
+            "tp_call": 3780757,
+            "fp": 52776,
+            "fn": 146889,
+            "precision": 0.9862,
+            "recall": 0.9626,
+            "f1": 0.9743
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 3779512,
+            "tp_call": 3780757,
+            "fp": 52776,
+            "fn": 146889,
+            "precision": 0.9862,
+            "recall": 0.9626,
+            "f1": 0.9743
+          }
+        },
+        "snp": {
+          "tp_baseline": 3307476,
+          "tp_call": 3308407,
+          "fp": 16998,
+          "fn": 59974,
+          "precision": 0.994888,
+          "recall": 0.98219,
+          "f1": 0.988498
+        },
+        "indel": {
+          "tp_baseline": 472036,
+          "tp_call": 472350,
+          "fp": 35778,
+          "fn": 86915,
+          "precision": 0.929589,
+          "recall": 0.844503,
+          "f1": 0.885006
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "v4.2.1_full_autosomes_chr1_22_allele_match": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": true,
+        "eval_wall_s": 90.45,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 3808693,
+            "tp_call": 3810394,
+            "fp": 23140,
+            "fn": 117708,
+            "precision": 0.994,
+            "recall": 0.97,
+            "f1": 0.9818
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 3808693,
+            "tp_call": 3810394,
+            "fp": 23140,
+            "fn": 117708,
+            "precision": 0.994,
+            "recall": 0.97,
+            "f1": 0.9818
+          }
+        },
+        "snp": {
+          "tp_baseline": 3311959,
+          "tp_call": 3313226,
+          "fp": 12179,
+          "fn": 55491,
+          "precision": 0.996338,
+          "recall": 0.983521,
+          "f1": 0.989888
+        },
+        "indel": {
+          "tp_baseline": 496734,
+          "tp_call": 497168,
+          "fp": 10961,
+          "fn": 62217,
+          "precision": 0.978429,
+          "recall": 0.88869,
+          "f1": 0.931403
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "cmrg_v1.00_all273_diploid_gt": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": false,
+        "eval_wall_s": 48.13,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 19285,
+            "tp_call": 19280,
+            "fp": 1089,
+            "fn": 2192,
+            "precision": 0.9465,
+            "recall": 0.8979,
+            "f1": 0.9216
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 19285,
+            "tp_call": 19280,
+            "fp": 1089,
+            "fn": 2192,
+            "precision": 0.9465,
+            "recall": 0.8979,
+            "f1": 0.9216
+          }
+        },
+        "snp": {
+          "tp_baseline": 16443,
+          "tp_call": 16402,
+          "fp": 667,
+          "fn": 1196,
+          "precision": 0.960923,
+          "recall": 0.932196,
+          "f1": 0.946342
+        },
+        "indel": {
+          "tp_baseline": 2842,
+          "tp_call": 2878,
+          "fp": 422,
+          "fn": 996,
+          "precision": 0.872121,
+          "recall": 0.74049,
+          "f1": 0.800933
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "cmrg_v1.00_all273_allele_match": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": true,
+        "eval_wall_s": 41.12,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 19661,
+            "tp_call": 19650,
+            "fp": 719,
+            "fn": 1816,
+            "precision": 0.9647,
+            "recall": 0.9154,
+            "f1": 0.9394
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 19661,
+            "tp_call": 19650,
+            "fp": 719,
+            "fn": 1816,
+            "precision": 0.9647,
+            "recall": 0.9154,
+            "f1": 0.9394
+          }
+        },
+        "snp": {
+          "tp_baseline": 16581,
+          "tp_call": 16522,
+          "fp": 547,
+          "fn": 1058,
+          "precision": 0.967954,
+          "recall": 0.940019,
+          "f1": 0.953782
+        },
+        "indel": {
+          "tp_baseline": 3080,
+          "tp_call": 3128,
+          "fp": 172,
+          "fn": 758,
+          "precision": 0.947879,
+          "recall": 0.802501,
+          "f1": 0.869153
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)"
+      },
+      "cmrg_v1.00_outside_grc_false_dups_diploid_gt": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": false,
+        "eval_wall_s": 48.13,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 19285,
+            "tp_call": 19280,
+            "fp": 1089,
+            "fn": 2192,
+            "precision": 0.9465,
+            "recall": 0.8979,
+            "f1": 0.9216
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 19285,
+            "tp_call": 19280,
+            "fp": 1089,
+            "fn": 2192,
+            "precision": 0.9465,
+            "recall": 0.8979,
+            "f1": 0.9216
+          }
+        },
+        "snp": {
+          "tp_baseline": 16443,
+          "tp_call": 16402,
+          "fp": 667,
+          "fn": 1196,
+          "precision": 0.960923,
+          "recall": 0.932196,
+          "f1": 0.946342
+        },
+        "indel": {
+          "tp_baseline": 2842,
+          "tp_call": 2878,
+          "fp": 422,
+          "fn": 996,
+          "precision": 0.872121,
+          "recall": 0.74049,
+          "f1": 0.800933
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+        "note": "Identical BED (diff_bp=0 vs GRC exclusions)"
+      },
+      "cmrg_v1.00_outside_grc_false_dups_allele_match": {
+        "decomposed": true,
+        "atomized": true,
+        "squash_ploidy": true,
+        "eval_wall_s": 41.12,
+        "overall": {
+          "all_calls": {
+            "threshold": "None",
+            "tp_baseline": 19661,
+            "tp_call": 19650,
+            "fp": 719,
+            "fn": 1816,
+            "precision": 0.9647,
+            "recall": 0.9154,
+            "f1": 0.9394
+          },
+          "best_f1_threshold": {
+            "threshold": "0.000",
+            "tp_baseline": 19661,
+            "tp_call": 19650,
+            "fp": 719,
+            "fn": 1816,
+            "precision": 0.9647,
+            "recall": 0.9154,
+            "f1": 0.9394
+          }
+        },
+        "snp": {
+          "tp_baseline": 16581,
+          "tp_call": 16522,
+          "fp": 547,
+          "fn": 1058,
+          "precision": 0.967954,
+          "recall": 0.940019,
+          "f1": 0.953782
+        },
+        "indel": {
+          "tp_baseline": 3080,
+          "tp_call": 3128,
+          "fp": 172,
+          "fn": 758,
+          "precision": 0.947879,
+          "recall": 0.802501,
+          "f1": 0.869153
+        },
+        "other_non_star": {
+          "tp_baseline": 0,
+          "tp_call": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "stratification_method": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+        "note": "Identical BED (diff_bp=0 vs GRC exclusions)"
+      }
+    }
+  },
+  "small_gate_re_stratified_r2_no_star": {
+    "bwa_mem2_bcftools_chr20_gt": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 82091,
+          "tp_call": 82105,
+          "fp": 1237,
+          "fn": 1235,
+          "precision": 0.9852,
+          "recall": 0.9852,
+          "f1": 0.9852
+        },
+        "best_f1_threshold": null
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 70959,
+        "tp_call": 71014,
+        "fp": 618,
+        "fn": 428,
+        "precision": 0.991373,
+        "recall": 0.994005,
+        "f1": 0.992687
+      },
+      "indel": {
+        "tp_baseline": 11132,
+        "tp_call": 11091,
+        "fp": 619,
+        "fn": 807,
+        "precision": 0.947139,
+        "recall": 0.932406,
+        "f1": 0.939715
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "bwa_mem2_bcftools_chr20_squash": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 82475,
+          "tp_call": 82492,
+          "fp": 850,
+          "fn": 851,
+          "precision": 0.9898,
+          "recall": 0.9898,
+          "f1": 0.9898
+        },
+        "best_f1_threshold": null
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 70980,
+        "tp_call": 71044,
+        "fp": 588,
+        "fn": 407,
+        "precision": 0.991791,
+        "recall": 0.994299,
+        "f1": 0.993043
+      },
+      "indel": {
+        "tp_baseline": 11495,
+        "tp_call": 11448,
+        "fp": 262,
+        "fn": 444,
+        "precision": 0.977626,
+        "recall": 0.962811,
+        "f1": 0.970162
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "bwa_mem2_bcftools_cmrg_gt": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 20030,
+          "tp_call": 20029,
+          "fp": 1537,
+          "fn": 1447,
+          "precision": 0.9287,
+          "recall": 0.9326,
+          "f1": 0.9307
+        },
+        "best_f1_threshold": null
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16822,
+        "tp_call": 16821,
+        "fp": 1134,
+        "fn": 817,
+        "precision": 0.936842,
+        "recall": 0.953682,
+        "f1": 0.945187
+      },
+      "indel": {
+        "tp_baseline": 3208,
+        "tp_call": 3208,
+        "fp": 403,
+        "fn": 630,
+        "precision": 0.888397,
+        "recall": 0.835852,
+        "f1": 0.861324
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "bwa_mem2_bcftools_cmrg_squash": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 20368,
+          "tp_call": 20366,
+          "fp": 1200,
+          "fn": 1109,
+          "precision": 0.9444,
+          "recall": 0.9484,
+          "f1": 0.9464
+        },
+        "best_f1_threshold": null
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16940,
+        "tp_call": 16938,
+        "fp": 1017,
+        "fn": 699,
+        "precision": 0.943358,
+        "recall": 0.960372,
+        "f1": 0.951789
+      },
+      "indel": {
+        "tp_baseline": 3428,
+        "tp_call": 3428,
+        "fp": 183,
+        "fn": 410,
+        "precision": 0.949322,
+        "recall": 0.893174,
+        "f1": 0.920392
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "crai273_cmrg_gt": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 20144,
+          "tp_call": 20483,
+          "fp": 1539,
+          "fn": 1329,
+          "precision": 0.9301,
+          "recall": 0.9381,
+          "f1": 0.9341
+        },
+        "best_f1_threshold": {
+          "threshold": "4.000",
+          "tp_baseline": 20134,
+          "tp_call": 20473,
+          "fp": 1515,
+          "fn": 1339,
+          "precision": 0.9311,
+          "recall": 0.9376,
+          "f1": 0.9344
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16690,
+        "tp_call": 17008,
+        "fp": 1220,
+        "fn": 947,
+        "precision": 0.93307,
+        "recall": 0.946306,
+        "f1": 0.939641
+      },
+      "indel": {
+        "tp_baseline": 3454,
+        "tp_call": 3475,
+        "fp": 319,
+        "fn": 382,
+        "precision": 0.91592,
+        "recall": 0.900417,
+        "f1": 0.908102
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "crai273_cmrg_squash": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 20410,
+          "tp_call": 20943,
+          "fp": 1201,
+          "fn": 1067,
+          "precision": 0.9458,
+          "recall": 0.9503,
+          "f1": 0.948
+        },
+        "best_f1_threshold": {
+          "threshold": "0.000",
+          "tp_baseline": 20410,
+          "tp_call": 20943,
+          "fp": 1201,
+          "fn": 1067,
+          "precision": 0.9458,
+          "recall": 0.9503,
+          "f1": 0.948
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16877,
+        "tp_call": 17394,
+        "fp": 952,
+        "fn": 762,
+        "precision": 0.948109,
+        "recall": 0.9568,
+        "f1": 0.952435
+      },
+      "indel": {
+        "tp_baseline": 3533,
+        "tp_call": 3549,
+        "fp": 249,
+        "fn": 305,
+        "precision": 0.934439,
+        "recall": 0.920532,
+        "f1": 0.927433
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_full_panel_assisted_chr20_gt": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 81659,
+          "tp_call": 81934,
+          "fp": 1208,
+          "fn": 1659,
+          "precision": 0.9855,
+          "recall": 0.9801,
+          "f1": 0.9828
+        },
+        "best_f1_threshold": {
+          "threshold": "2.000",
+          "tp_baseline": 81652,
+          "tp_call": 81927,
+          "fp": 1194,
+          "fn": 1666,
+          "precision": 0.9856,
+          "recall": 0.98,
+          "f1": 0.9828
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 70270,
+        "tp_call": 70587,
+        "fp": 683,
+        "fn": 1115,
+        "precision": 0.990417,
+        "recall": 0.98438,
+        "f1": 0.987389
+      },
+      "indel": {
+        "tp_baseline": 11389,
+        "tp_call": 11347,
+        "fp": 525,
+        "fn": 544,
+        "precision": 0.955778,
+        "recall": 0.954412,
+        "f1": 0.955095
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_full_panel_assisted_chr20_squash": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 82120,
+          "tp_call": 82566,
+          "fp": 674,
+          "fn": 1206,
+          "precision": 0.9919,
+          "recall": 0.9855,
+          "f1": 0.9887
+        },
+        "best_f1_threshold": {
+          "threshold": "0.000",
+          "tp_baseline": 82120,
+          "tp_call": 82566,
+          "fp": 674,
+          "fn": 1206,
+          "precision": 0.9919,
+          "recall": 0.9855,
+          "f1": 0.9887
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 70550,
+        "tp_call": 71050,
+        "fp": 315,
+        "fn": 837,
+        "precision": 0.995586,
+        "recall": 0.988275,
+        "f1": 0.991917
+      },
+      "indel": {
+        "tp_baseline": 11570,
+        "tp_call": 11516,
+        "fp": 359,
+        "fn": 369,
+        "precision": 0.969768,
+        "recall": 0.969093,
+        "f1": 0.969431
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_full_panel_assisted_cmrg_gt": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 19859,
+          "tp_call": 20206,
+          "fp": 1102,
+          "fn": 1614,
+          "precision": 0.9483,
+          "recall": 0.9248,
+          "f1": 0.9364
+        },
+        "best_f1_threshold": {
+          "threshold": "6.000",
+          "tp_baseline": 19844,
+          "tp_call": 20192,
+          "fp": 1065,
+          "fn": 1629,
+          "precision": 0.9499,
+          "recall": 0.9242,
+          "f1": 0.9368
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16398,
+        "tp_call": 16721,
+        "fp": 779,
+        "fn": 1239,
+        "precision": 0.955486,
+        "recall": 0.92975,
+        "f1": 0.942442
+      },
+      "indel": {
+        "tp_baseline": 3461,
+        "tp_call": 3485,
+        "fp": 323,
+        "fn": 375,
+        "precision": 0.915179,
+        "recall": 0.902242,
+        "f1": 0.908664
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_full_panel_assisted_cmrg_squash": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 19999,
+          "tp_call": 20537,
+          "fp": 893,
+          "fn": 1478,
+          "precision": 0.9583,
+          "recall": 0.9312,
+          "f1": 0.9446
+        },
+        "best_f1_threshold": {
+          "threshold": "0.000",
+          "tp_baseline": 19999,
+          "tp_call": 20537,
+          "fp": 893,
+          "fn": 1478,
+          "precision": 0.9583,
+          "recall": 0.9312,
+          "f1": 0.9446
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16486,
+        "tp_call": 17003,
+        "fp": 615,
+        "fn": 1153,
+        "precision": 0.965093,
+        "recall": 0.934633,
+        "f1": 0.949619
+      },
+      "indel": {
+        "tp_baseline": 3513,
+        "tp_call": 3534,
+        "fp": 278,
+        "fn": 325,
+        "precision": 0.927072,
+        "recall": 0.91532,
+        "f1": 0.921159
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_full_zoom_none_chr20_gt": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 81659,
+          "tp_call": 81934,
+          "fp": 1210,
+          "fn": 1659,
+          "precision": 0.9854,
+          "recall": 0.9801,
+          "f1": 0.9828
+        },
+        "best_f1_threshold": {
+          "threshold": "2.000",
+          "tp_baseline": 81652,
+          "tp_call": 81927,
+          "fp": 1197,
+          "fn": 1666,
+          "precision": 0.9856,
+          "recall": 0.98,
+          "f1": 0.9828
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 70269,
+        "tp_call": 70586,
+        "fp": 685,
+        "fn": 1116,
+        "precision": 0.990389,
+        "recall": 0.984366,
+        "f1": 0.987368
+      },
+      "indel": {
+        "tp_baseline": 11390,
+        "tp_call": 11348,
+        "fp": 525,
+        "fn": 543,
+        "precision": 0.955782,
+        "recall": 0.954496,
+        "f1": 0.955139
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_full_zoom_none_chr20_squash": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 82121,
+          "tp_call": 82567,
+          "fp": 675,
+          "fn": 1205,
+          "precision": 0.9919,
+          "recall": 0.9855,
+          "f1": 0.9887
+        },
+        "best_f1_threshold": {
+          "threshold": "0.000",
+          "tp_baseline": 82121,
+          "tp_call": 82567,
+          "fp": 675,
+          "fn": 1205,
+          "precision": 0.9919,
+          "recall": 0.9855,
+          "f1": 0.9887
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 70551,
+        "tp_call": 71051,
+        "fp": 315,
+        "fn": 836,
+        "precision": 0.995586,
+        "recall": 0.988289,
+        "f1": 0.991924
+      },
+      "indel": {
+        "tp_baseline": 11570,
+        "tp_call": 11516,
+        "fp": 360,
+        "fn": 369,
+        "precision": 0.969687,
+        "recall": 0.969093,
+        "f1": 0.96939
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_full_zoom_none_cmrg_gt": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 19848,
+          "tp_call": 20196,
+          "fp": 1403,
+          "fn": 1625,
+          "precision": 0.935,
+          "recall": 0.9243,
+          "f1": 0.9297
+        },
+        "best_f1_threshold": {
+          "threshold": "8.000",
+          "tp_baseline": 19784,
+          "tp_call": 20133,
+          "fp": 1321,
+          "fn": 1689,
+          "precision": 0.9384,
+          "recall": 0.9213,
+          "f1": 0.9298
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16428,
+        "tp_call": 16752,
+        "fp": 1043,
+        "fn": 1209,
+        "precision": 0.941388,
+        "recall": 0.931451,
+        "f1": 0.936393
+      },
+      "indel": {
+        "tp_baseline": 3420,
+        "tp_call": 3444,
+        "fp": 360,
+        "fn": 416,
+        "precision": 0.905363,
+        "recall": 0.891554,
+        "f1": 0.898405
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_full_zoom_none_cmrg_squash": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 20080,
+          "tp_call": 20615,
+          "fp": 1128,
+          "fn": 1397,
+          "precision": 0.9481,
+          "recall": 0.935,
+          "f1": 0.9415
+        },
+        "best_f1_threshold": {
+          "threshold": "0.000",
+          "tp_baseline": 20080,
+          "tp_call": 20615,
+          "fp": 1128,
+          "fn": 1397,
+          "precision": 0.9481,
+          "recall": 0.935,
+          "f1": 0.9415
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16578,
+        "tp_call": 17090,
+        "fp": 843,
+        "fn": 1061,
+        "precision": 0.952992,
+        "recall": 0.939849,
+        "f1": 0.946375
+      },
+      "indel": {
+        "tp_baseline": 3502,
+        "tp_call": 3525,
+        "fp": 285,
+        "fn": 336,
+        "precision": 0.925197,
+        "recall": 0.912454,
+        "f1": 0.918781
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_pileup_only_zoom_none_chr20_gt": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 80508,
+          "tp_call": 80562,
+          "fp": 1054,
+          "fn": 2818,
+          "precision": 0.9871,
+          "recall": 0.9662,
+          "f1": 0.9765
+        },
+        "best_f1_threshold": {
+          "threshold": "0.000",
+          "tp_baseline": 80508,
+          "tp_call": 80562,
+          "fp": 1054,
+          "fn": 2818,
+          "precision": 0.9871,
+          "recall": 0.9662,
+          "f1": 0.9765
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 70524,
+        "tp_call": 70576,
+        "fp": 263,
+        "fn": 863,
+        "precision": 0.996287,
+        "recall": 0.987911,
+        "f1": 0.992081
+      },
+      "indel": {
+        "tp_baseline": 9984,
+        "tp_call": 9986,
+        "fp": 791,
+        "fn": 1955,
+        "precision": 0.926603,
+        "recall": 0.836251,
+        "f1": 0.879112
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_pileup_only_zoom_none_chr20_squash": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 81161,
+          "tp_call": 81226,
+          "fp": 390,
+          "fn": 2165,
+          "precision": 0.9952,
+          "recall": 0.974,
+          "f1": 0.9845
+        },
+        "best_f1_threshold": {
+          "threshold": "0.000",
+          "tp_baseline": 81161,
+          "tp_call": 81226,
+          "fp": 390,
+          "fn": 2165,
+          "precision": 0.9952,
+          "recall": 0.974,
+          "f1": 0.9845
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 70598,
+        "tp_call": 70656,
+        "fp": 183,
+        "fn": 789,
+        "precision": 0.997417,
+        "recall": 0.988948,
+        "f1": 0.993164
+      },
+      "indel": {
+        "tp_baseline": 10563,
+        "tp_call": 10570,
+        "fp": 207,
+        "fn": 1376,
+        "precision": 0.980792,
+        "recall": 0.884747,
+        "f1": 0.930298
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_pileup_only_zoom_none_cmrg_gt": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 19273,
+          "tp_call": 19268,
+          "fp": 1083,
+          "fn": 2204,
+          "precision": 0.9468,
+          "recall": 0.8974,
+          "f1": 0.9214
+        },
+        "best_f1_threshold": {
+          "threshold": "0.000",
+          "tp_baseline": 19273,
+          "tp_call": 19268,
+          "fp": 1083,
+          "fn": 2204,
+          "precision": 0.9468,
+          "recall": 0.8974,
+          "f1": 0.9214
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16446,
+        "tp_call": 16404,
+        "fp": 657,
+        "fn": 1193,
+        "precision": 0.961491,
+        "recall": 0.932366,
+        "f1": 0.946704
+      },
+      "indel": {
+        "tp_baseline": 2827,
+        "tp_call": 2864,
+        "fp": 426,
+        "fn": 1011,
+        "precision": 0.870517,
+        "recall": 0.736582,
+        "f1": 0.797968
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "varloop_pileup_only_zoom_none_cmrg_squash": {
+      "overall": {
+        "all_calls": {
+          "threshold": "None",
+          "tp_baseline": 19650,
+          "tp_call": 19641,
+          "fp": 710,
+          "fn": 1827,
+          "precision": 0.9651,
+          "recall": 0.9149,
+          "f1": 0.9394
+        },
+        "best_f1_threshold": {
+          "threshold": "0.000",
+          "tp_baseline": 19650,
+          "tp_call": 19641,
+          "fp": 710,
+          "fn": 1827,
+          "precision": 0.9651,
+          "recall": 0.9149,
+          "f1": 0.9394
+        }
+      },
+      "stratification": "bcftools norm -m -any | ALT!='*' && GT='alt' (R2 section 4.1 spanning-deletion clean)",
+      "snp": {
+        "tp_baseline": 16578,
+        "tp_call": 16523,
+        "fp": 538,
+        "fn": 1061,
+        "precision": 0.968466,
+        "recall": 0.939849,
+        "f1": 0.953943
+      },
+      "indel": {
+        "tp_baseline": 3072,
+        "tp_call": 3118,
+        "fp": 172,
+        "fn": 766,
+        "precision": 0.94772,
+        "recall": 0.800417,
+        "f1": 0.867862
+      },
+      "other_non_star": {
+        "tp_baseline": 0,
+        "tp_call": 0,
+        "fp": 0,
+        "fn": 0
+      }
+    }
+  }
+}

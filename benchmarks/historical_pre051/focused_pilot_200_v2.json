@@ -1,0 +1,452 @@
+{
+  "cohort": "<bench_stage>/malariavar/focused_pilot_200_v2",
+  "n_manifest": 24409,
+  "n_done": 200,
+  "by_kind": {
+    "focused": 200
+  },
+  "drm": {
+    "all": {
+      "n_calls": 6767,
+      "n_compared": 6696,
+      "n_no_call": 71,
+      "concordance": 0.9922341696535245,
+      "concordance_major_allele": 0.9994026284348865,
+      "per_marker": {
+        "drm_crt_218_I": 1.0,
+        "drm_crt_220_A": 0.9888888888888889,
+        "drm_crt_271_Q": 0.9899497487437185,
+        "drm_crt_326_N": 0.9642857142857143,
+        "drm_crt_333_T": 0.9798994974874372,
+        "drm_crt_353_G": 1.0,
+        "drm_crt_356_I": 0.995,
+        "drm_crt_371_R": 0.98,
+        "drm_crt_72_C": 1.0,
+        "drm_crt_74_M": 0.99,
+        "drm_crt_75_N": 0.985,
+        "drm_crt_76_K": 0.99,
+        "drm_crt_93_T": 1.0,
+        "drm_crt_97_H": 1.0,
+        "drm_dhfr_108_S": 1.0,
+        "drm_dhfr_164_I": 0.995,
+        "drm_dhfr_16_N": 1.0,
+        "drm_dhfr_306_S": 0.9897959183673469,
+        "drm_dhfr_51_N": 0.995,
+        "drm_dhfr_59_C": 1.0,
+        "drm_dhps_436_S": 0.9899497487437185,
+        "drm_dhps_437_G": 0.9798994974874372,
+        "drm_dhps_540_K": 0.99,
+        "drm_dhps_581_A": 1.0,
+        "drm_dhps_613_A": 1.0,
+        "drm_exo_415_E": 0.995,
+        "drm_fd_193_D": 0.985,
+        "drm_kelch13_349_726_ns_changes": 0.9788359788359788,
+        "drm_mdr1_1034_S": 0.9946524064171123,
+        "drm_mdr1_1042_N": 1.0,
+        "drm_mdr1_1246_D": 1.0,
+        "drm_mdr1_184_Y": 0.9948979591836735,
+        "drm_mdr1_86_N": 0.9949494949494949,
+        "drm_mdr2_484_T": 0.98989898989899
+      }
+    },
+    "focused": {
+      "n_calls": 6767,
+      "n_compared": 6696,
+      "n_no_call": 71,
+      "concordance": 0.9922341696535245,
+      "concordance_major_allele": 0.9994026284348865,
+      "per_marker": {
+        "drm_crt_218_I": 1.0,
+        "drm_crt_220_A": 0.9888888888888889,
+        "drm_crt_271_Q": 0.9899497487437185,
+        "drm_crt_326_N": 0.9642857142857143,
+        "drm_crt_333_T": 0.9798994974874372,
+        "drm_crt_353_G": 1.0,
+        "drm_crt_356_I": 0.995,
+        "drm_crt_371_R": 0.98,
+        "drm_crt_72_C": 1.0,
+        "drm_crt_74_M": 0.99,
+        "drm_crt_75_N": 0.985,
+        "drm_crt_76_K": 0.99,
+        "drm_crt_93_T": 1.0,
+        "drm_crt_97_H": 1.0,
+        "drm_dhfr_108_S": 1.0,
+        "drm_dhfr_164_I": 0.995,
+        "drm_dhfr_16_N": 1.0,
+        "drm_dhfr_306_S": 0.9897959183673469,
+        "drm_dhfr_51_N": 0.995,
+        "drm_dhfr_59_C": 1.0,
+        "drm_dhps_436_S": 0.9899497487437185,
+        "drm_dhps_437_G": 0.9798994974874372,
+        "drm_dhps_540_K": 0.99,
+        "drm_dhps_581_A": 1.0,
+        "drm_dhps_613_A": 1.0,
+        "drm_exo_415_E": 0.995,
+        "drm_fd_193_D": 0.985,
+        "drm_kelch13_349_726_ns_changes": 0.9788359788359788,
+        "drm_mdr1_1034_S": 0.9946524064171123,
+        "drm_mdr1_1042_N": 1.0,
+        "drm_mdr1_1246_D": 1.0,
+        "drm_mdr1_184_Y": 0.9948979591836735,
+        "drm_mdr1_86_N": 0.9949494949494949,
+        "drm_mdr2_484_T": 0.98989898989899
+      }
+    }
+  },
+  "cnv": {
+    "all": {
+      "n_truth_called": 765,
+      "n_compared": 765,
+      "no_call": 0,
+      "tp": 90,
+      "tn": 650,
+      "fp": 21,
+      "fn": 4,
+      "concordance": 0.9673202614379085,
+      "sensitivity": 0.9574468085106383,
+      "specificity": 0.9687034277198212,
+      "per_locus": {
+        "crt": 0.9593908629441624,
+        "gch1": 0.9247311827956989,
+        "mdr1": 1.0,
+        "pm2_pm3": 0.9842105263157894
+      }
+    },
+    "all_gDNA": {
+      "n_truth_called": 482,
+      "n_compared": 482,
+      "no_call": 0,
+      "tp": 50,
+      "tn": 427,
+      "fp": 2,
+      "fn": 3,
+      "concordance": 0.9896265560165975,
+      "sensitivity": 0.9433962264150944,
+      "specificity": 0.9953379953379954,
+      "per_locus": {
+        "crt": 0.9916666666666667,
+        "gch1": 0.9666666666666667,
+        "mdr1": 1.0,
+        "pm2_pm3": 1.0
+      }
+    },
+    "all_sWGA": {
+      "n_truth_called": 283,
+      "n_compared": 283,
+      "no_call": 0,
+      "tp": 40,
+      "tn": 223,
+      "fp": 19,
+      "fn": 1,
+      "concordance": 0.9293286219081273,
+      "sensitivity": 0.975609756097561,
+      "specificity": 0.9214876033057852,
+      "per_locus": {
+        "crt": 0.9090909090909091,
+        "gch1": 0.8484848484848485,
+        "mdr1": 1.0,
+        "pm2_pm3": 0.9565217391304348
+      }
+    },
+    "focused": {
+      "n_truth_called": 765,
+      "n_compared": 765,
+      "no_call": 0,
+      "tp": 90,
+      "tn": 650,
+      "fp": 21,
+      "fn": 4,
+      "concordance": 0.9673202614379085,
+      "sensitivity": 0.9574468085106383,
+      "specificity": 0.9687034277198212,
+      "per_locus": {
+        "crt": 0.9593908629441624,
+        "gch1": 0.9247311827956989,
+        "mdr1": 1.0,
+        "pm2_pm3": 0.9842105263157894
+      }
+    },
+    "focused_gDNA": {
+      "n_truth_called": 482,
+      "n_compared": 482,
+      "no_call": 0,
+      "tp": 50,
+      "tn": 427,
+      "fp": 2,
+      "fn": 3,
+      "concordance": 0.9896265560165975,
+      "sensitivity": 0.9433962264150944,
+      "specificity": 0.9953379953379954,
+      "per_locus": {
+        "crt": 0.9916666666666667,
+        "gch1": 0.9666666666666667,
+        "mdr1": 1.0,
+        "pm2_pm3": 1.0
+      }
+    },
+    "focused_sWGA": {
+      "n_truth_called": 283,
+      "n_compared": 283,
+      "no_call": 0,
+      "tp": 40,
+      "tn": 223,
+      "fp": 19,
+      "fn": 1,
+      "concordance": 0.9293286219081273,
+      "sensitivity": 0.975609756097561,
+      "specificity": 0.9214876033057852,
+      "per_locus": {
+        "crt": 0.9090909090909091,
+        "gch1": 0.8484848484848485,
+        "mdr1": 1.0,
+        "pm2_pm3": 0.9565217391304348
+      }
+    }
+  },
+  "hrp": {
+    "all": {
+      "n_truth_called": 321,
+      "n_compared": 240,
+      "no_call": 81,
+      "tp": 37,
+      "tn": 202,
+      "fp": 1,
+      "fn": 0,
+      "concordance": 0.9958333333333333,
+      "sensitivity": 1.0,
+      "specificity": 0.9950738916256158,
+      "per_locus": {
+        "hrp2": 1.0,
+        "hrp3": 0.9916666666666667
+      }
+    },
+    "all_gDNA": {
+      "n_truth_called": 240,
+      "n_compared": 240,
+      "no_call": 0,
+      "tp": 37,
+      "tn": 202,
+      "fp": 1,
+      "fn": 0,
+      "concordance": 0.9958333333333333,
+      "sensitivity": 1.0,
+      "specificity": 0.9950738916256158,
+      "per_locus": {
+        "hrp2": 1.0,
+        "hrp3": 0.9916666666666667
+      }
+    },
+    "all_sWGA": {
+      "n_truth_called": 81,
+      "n_compared": 0,
+      "no_call": 81,
+      "tp": 0,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "concordance": 0.0,
+      "sensitivity": 0.0,
+      "specificity": 0.0,
+      "per_locus": {}
+    },
+    "focused": {
+      "n_truth_called": 321,
+      "n_compared": 240,
+      "no_call": 81,
+      "tp": 37,
+      "tn": 202,
+      "fp": 1,
+      "fn": 0,
+      "concordance": 0.9958333333333333,
+      "sensitivity": 1.0,
+      "specificity": 0.9950738916256158,
+      "per_locus": {
+        "hrp2": 1.0,
+        "hrp3": 0.9916666666666667
+      }
+    },
+    "focused_gDNA": {
+      "n_truth_called": 240,
+      "n_compared": 240,
+      "no_call": 0,
+      "tp": 37,
+      "tn": 202,
+      "fp": 1,
+      "fn": 0,
+      "concordance": 0.9958333333333333,
+      "sensitivity": 1.0,
+      "specificity": 0.9950738916256158,
+      "per_locus": {
+        "hrp2": 1.0,
+        "hrp3": 0.9916666666666667
+      }
+    },
+    "focused_sWGA": {
+      "n_truth_called": 81,
+      "n_compared": 0,
+      "no_call": 81,
+      "tp": 0,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0,
+      "concordance": 0.0,
+      "sensitivity": 0.0,
+      "specificity": 0.0,
+      "per_locus": {}
+    }
+  },
+  "fws": {
+    "all": {
+      "n": 200,
+      "pearson_r": 0.9347860647570883,
+      "mean_abs_diff": 0.03477683871229952,
+      "clonal_agreement": 0.935,
+      "n_no_fws": 0
+    },
+    "focused": {
+      "n": 200,
+      "pearson_r": 0.9347860647570883,
+      "mean_abs_diff": 0.03477683871229952,
+      "clonal_agreement": 0.935,
+      "n_no_fws": 0
+    }
+  },
+  "k13_validated": {
+    "all": {
+      "k13_C580Y": {
+        "n": 193,
+        "concordance": 0.9948186528497409,
+        "tp": 42,
+        "fn": 1,
+        "fp": 0
+      },
+      "k13_R539T": {
+        "n": 193,
+        "concordance": 1.0,
+        "tp": 12,
+        "fn": 0,
+        "fp": 0
+      }
+    },
+    "focused": {
+      "k13_C580Y": {
+        "n": 193,
+        "concordance": 0.9948186528497409,
+        "tp": 42,
+        "fn": 1,
+        "fp": 0
+      },
+      "k13_R539T": {
+        "n": 193,
+        "concordance": 1.0,
+        "tp": 12,
+        "fn": 0,
+        "fp": 0
+      }
+    }
+  },
+  "cost_focused": {
+    "n": 200,
+    "wire_bytes_total": 6478916821.0,
+    "wire_bytes_median": 32788566.0,
+    "cram_bytes_total": 385599982145.0,
+    "reduction_vs_cram": 59.51611863501033,
+    "cpu_s_median": 2.7826755000000007,
+    "cpu_s_total": 579.366275,
+    "fetch_s_median": 348.2772045135498,
+    "baseline_median_depth_median": 55.536,
+    "fws_missing": 0,
+    "runs": [
+      {
+        "cohort": "<bench_stage>/malariavar/focused_pilot_200_v2",
+        "n": 200,
+        "crashes": 0,
+        "wall_s": 2259.8052961826324,
+        "nic_rx_bytes": 14911224434,
+        "useful_bytes": 6478909221
+      }
+    ]
+  },
+  "warm": {
+    "samples": 200,
+    "sites": 17896,
+    "build_s": 1.0972485542297363,
+    "warm_bytes": 7424594
+  },
+  "queries": {
+    "wall_s": 0.6321024894714355,
+    "nic_rx_bytes": 2940506,
+    "network_syscalls": "% time     seconds  usecs/call     calls    errors syscall\n------ ----------- ----------- --------- --------- ----------------\n100.00    0.000001           1         1           socket\n  0.00    0.000000           0         1           bind\n------ ----------- ----------- --------- --------- ----------------\n100.00    0.000001           0         2           total",
+    "max_query_s": 0.024918079376220703,
+    "all_under_30s": true,
+    "load_s": 0.0702507495880127,
+    "per_query": {
+      "resistance and CNV prevalence by country x 3-year period": 0.024887800216674805,
+      "temporal kelch13 + plasmepsin 2/3 co-evolution (Greater Mekong)": 0.007701873779296875,
+      "hrp2 / hrp3 deletion prevalence (Horn of Africa, South America, all countries)": 0.0034990310668945312,
+      "regional F_WS transmission-intensity gradient": 0.0017521381378173828,
+      "drug-resistance marker and CNV prevalence by population": 0.00487828254699707,
+      "focused-site F_ST: eastern SE Asia vs West Africa": 0.024918079376220703,
+      "focused-site F_ST: East vs West Africa": 0.004864215850830078,
+      "polyclonal vs monoclonal contrast within populations": 0.005128622055053711
+    }
+  },
+  "eval_s": 1.8085870742797852,
+  "vs_whole_genome": {
+    "n": 196,
+    "codon_calls_both": 11676,
+    "codon_identity": 0.9979445015416238,
+    "codon_called_focused_only": 22,
+    "codon_called_wg_only": 25,
+    "k13_ns_identity": 0.9591836734693877,
+    "fws": {
+      "n": 196,
+      "pearson_r": 0.9688234179200619,
+      "mean_abs_diff": 0.027045376750887657,
+      "clonal_agreement": 0.9591836734693877
+    },
+    "cnv_hrp": {
+      "crt": {
+        "n": 196,
+        "identical": 189,
+        "focused_only_pos": 4,
+        "wg_only_pos": 3
+      },
+      "gch1": {
+        "n": 196,
+        "identical": 184,
+        "focused_only_pos": 7,
+        "wg_only_pos": 5
+      },
+      "hrp2": {
+        "n": 117,
+        "identical": 117,
+        "focused_only_pos": 0,
+        "wg_only_pos": 0
+      },
+      "hrp3": {
+        "n": 117,
+        "identical": 117,
+        "focused_only_pos": 0,
+        "wg_only_pos": 0
+      },
+      "mdr1": {
+        "n": 196,
+        "identical": 195,
+        "focused_only_pos": 0,
+        "wg_only_pos": 1
+      },
+      "pm2_pm3": {
+        "n": 196,
+        "identical": 189,
+        "focused_only_pos": 6,
+        "wg_only_pos": 1
+      }
+    },
+    "wire_bytes": {
+      "focused": 6347018176.0,
+      "whole_genome": 263149726629.0,
+      "reduction": 41.46037073346487
+    }
+  }
+}

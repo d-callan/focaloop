@@ -888,7 +888,7 @@ def test_stop_label_precedence_regime_pruning_logan_labels_and_biological_holdou
     assert "% skipped)" not in logan_html_txt
     assert "sieve" not in logan_html_txt.lower()
 
-    # 6e. Biological sample holdout on 4v4 cohort: holdout_kind == "biological_sample"
+    # 6e. Default 100% sample retention on 4v4, warning fallback when <6/arm, and 6v6 biological holdout
     sheet_4v4 = tmp_path / "cohort_4v4.tsv"
     rows_4v4 = ["sample_id\tcondition\trun_or_url"]
     for i, fp in enumerate([c1, c2, c1, c2], 1):
@@ -913,16 +913,71 @@ def test_stop_label_precedence_regime_pruning_logan_labels_and_biological_holdou
         state_dir=st_4v4,
         threads=2,
     )
-    assert meta_4v4["holdout_kind"] == "biological_sample"
-    assert meta_4v4["holdout_saved"] is True
-    disc_s = set(meta_4v4["loop_summary"]["discovery_samples"])
-    hold_s = set(meta_4v4["loop_summary"]["holdout_samples"])
-    assert len(disc_s) == 6
-    assert len(hold_s) == 2
-    assert disc_s.isdisjoint(hold_s)
+    assert meta_4v4["holdout_kind"] == "technical_split"
+    assert len(meta_4v4["loop_summary"]["discovery_samples"]) == 8
+    assert meta_4v4["loop_summary"]["holdout_samples"] == []
+    assert "tool_versions" in meta_4v4 and "annotation_source" in meta_4v4
 
-    tc_disc_s = set(pq.read_table(st_4v4 / "panexpr_state" / "target_counts.parquet", columns=["sample"]).column("sample").to_pylist())
-    tc_hold_s = set(pq.read_table(st_4v4 / "panexpr_state" / "target_counts_holdout.parquet", columns=["sample"]).column("sample").to_pylist())
+    with pytest.warns(UserWarning, match="fewer than 6"):
+        meta_4v4_warn = run_expressionloop_galaxy(
+            manifest_path=sheet_4v4,
+            ref_fasta=TEST_DATA / "ref_primary.fa",
+            ref_gtf=TEST_DATA / "ref_primary.gtf",
+            contrast="condition:treated:control",
+            source_mode="local_bytes",
+            logan_mode="off",
+            max_byte_fraction=1.0,
+            enable_bio_holdout=True,
+            kernel_names=["mappy"],
+            n_tournament_reads=500,
+            out_de=tmp_path / "de_4v4_w.tsv",
+            out_report=tmp_path / "rep_4v4_w.html",
+            state_dir=tmp_path / "st_4v4_w",
+            threads=2,
+        )
+    assert meta_4v4_warn["holdout_kind"] == "technical_split"
+    assert len(meta_4v4_warn["loop_summary"]["discovery_samples"]) == 8
+
+    sheet_6v6 = tmp_path / "cohort_6v6.tsv"
+    rows_6v6 = ["sample_id\tcondition\trun_or_url"]
+    for i, fp in enumerate([c1, c2, c1, c2, c1, c2], 1):
+        rows_6v6.append(f"ctrl_{i}\tcontrol\t{fp}")
+    for i, fp in enumerate([t1, t2, t1, t2, t1, t2], 1):
+        rows_6v6.append(f"trt_{i}\ttreated\t{fp}")
+    sheet_6v6.write_text("\n".join(rows_6v6) + "\n", encoding="utf-8")
+
+    st_6v6 = tmp_path / "st_6v6"
+    rep_6v6 = tmp_path / "rep_6v6.html"
+    meta_6v6 = run_expressionloop_galaxy(
+        manifest_path=sheet_6v6,
+        ref_fasta=TEST_DATA / "ref_primary.fa",
+        ref_gtf=TEST_DATA / "ref_primary.gtf",
+        contrast="condition:treated:control",
+        source_mode="local_bytes",
+        logan_mode="off",
+        max_byte_fraction=1.0,
+        enable_bio_holdout=True,
+        kernel_names=["mappy"],
+        n_tournament_reads=500,
+        out_de=tmp_path / "de_6v6.tsv",
+        out_report=rep_6v6,
+        state_dir=st_6v6,
+        threads=2,
+    )
+    assert meta_6v6["holdout_kind"] == "biological_sample"
+    assert meta_6v6["holdout_saved"] is True
+    disc_s = set(meta_6v6["loop_summary"]["discovery_samples"])
+    hold_s = set(meta_6v6["loop_summary"]["holdout_samples"])
+    assert len(disc_s) == 8
+    assert len(hold_s) == 4
+    assert disc_s.isdisjoint(hold_s)
+    rep_6v6_html = rep_6v6.read_text(encoding="utf-8")
+    assert "Biological Holdout Partition Active" in rep_6v6_html
+    for hs_id in hold_s:
+        assert hs_id in rep_6v6_html
+
+    tc_disc_s = set(pq.read_table(st_6v6 / "panexpr_state" / "target_counts.parquet", columns=["sample"]).column("sample").to_pylist())
+    tc_hold_s = set(pq.read_table(st_6v6 / "panexpr_state" / "target_counts_holdout.parquet", columns=["sample"]).column("sample").to_pylist())
     assert tc_disc_s == disc_s
     assert tc_hold_s == hold_s
 
@@ -1097,3 +1152,960 @@ def test_central_claim_adaptive_early_stop_concordance_and_null_fdr(tmp_path: Pa
     false_discoveries_a = deg_a & true_null_genes
     emp_fdr_a = len(false_discoveries_a) / float(max(1, len(deg_a)))
     assert emp_fdr_a <= 0.10, f"Expected empirical null FDR <= 0.10, got {emp_fdr_a:.4f} ({false_discoveries_a})"
+
+    # Matched-byte naive prefix vs adaptive + wrapper 12% default preset (a12)
+    de_a12_p = tmp_path / "de_a12.tsv"
+    rep_a12_p = tmp_path / "rep_a12.html"
+    meta_a12 = run_expressionloop_galaxy(
+        manifest_path=manifest_sim,
+        ref_fasta=ref_fa,
+        ref_gtf=ref_gtf,
+        contrast="condition:treated:control",
+        organism_mode="eukaryotic",
+        source_mode="local_bytes",
+        logan_mode="off",
+        max_byte_fraction=0.12,
+        v_tech_target=0.25,
+        delta_lfc_stop=0.05,
+        enable_zoom=True,
+        kernel_names=["mappy"],
+        n_tournament_reads=2_000,
+        out_de=de_a12_p,
+        out_report=rep_a12_p,
+        state_dir=tmp_path / "st_a12",
+        threads=4,
+    )
+    assert float(meta_a12["loop_summary"]["pct_archive_streamed"]) <= 13.5
+    df_a12 = pd.read_csv(de_a12_p, sep="\t").set_index("gene_id")
+    deg_a12 = set(df_a12.index[df_a12["padj"].fillna(1.0) < 0.05])
+    assert len(deg_a12 & (set(gene_names[:n_true_de]))) >= 15
+
+    # Exact matched-byte naive prefix baseline at adaptive total streamed fraction (zoom off)
+    adapt_total_frac = min(
+        1.0,
+        float(meta_adapt["loop_summary"]["bytes_streamed_total"])
+        / float(max(1, meta_adapt["loop_summary"]["total_archive_bytes"])),
+    )
+    de_naive_p = tmp_path / "de_matched_naive.tsv"
+    meta_naive = run_expressionloop_galaxy(
+        manifest_path=manifest_sim,
+        ref_fasta=ref_fa,
+        ref_gtf=ref_gtf,
+        contrast="condition:treated:control",
+        organism_mode="eukaryotic",
+        source_mode="local_bytes",
+        logan_mode="off",
+        max_byte_fraction=adapt_total_frac,
+        v_tech_target=0.0,
+        delta_lfc_stop=0.0,
+        min_mapped_per_sample=reads_per_sample,
+        enable_zoom=False,
+        kernel_names=["mappy"],
+        n_tournament_reads=2_000,
+        out_de=de_naive_p,
+        out_report=tmp_path / "rep_naive.html",
+        state_dir=tmp_path / "st_naive",
+        threads=4,
+    )
+    naive_bytes = int(meta_naive["loop_summary"]["bytes_streamed_total"])
+    adapt_bytes = int(meta_adapt["loop_summary"]["bytes_streamed_total"])
+    assert abs(naive_bytes - adapt_bytes) / float(max(1, adapt_bytes)) <= 0.05
+
+
+def test_r2_ws2_gff3_veupathdb_yeast_pydeseq04_struct_absence_zoom_and_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Round-2 catalog GFF3/VEuPathDB/prokaryotic/RBH, PyDESeq2 0.4.12, zoom, and structural_absence fixes."""
+    import pyarrow as pa
+    from focaloop import galaxy_runners
+    from focaloop.ops import run_query
+    from focaloop.panexpr.catalog import build_prokaryotic_targets, build_spliced_transcripts
+    from focaloop.panexpr.solver import refit_genes_with_depth_offsets, run_pydeseq2
+    from focaloop.panexpr.zoom import select_zoom_targets
+    from focaloop.reports import render_panexpr_report
+    from focaloop.runners_expression import (
+        _detect_organism_mode as _expr_detect_org,
+        _format_de_table,
+        _postprocess_panexpr_report_html,
+    )
+
+    rng = np.random.default_rng(20261201)
+    sep = ";"
+
+    # 1. PyDESeq2 0.4.12 shim: dispersions in varm['dispersions'] (absent from var) and size_factors in obsm
+    import pydeseq2.dds as dds_mod
+    import pydeseq2.ds as ds_mod
+
+    class _StubDDS0412:
+        def __init__(self, counts, metadata, design_factors=None, continuous_factors=None, refit_cooks=True, quiet=True, n_cpus=1):
+            self._counts = counts
+            self.obs = metadata.rename(columns=lambda c: c.replace("_", "-")).copy()
+            for col in (design_factors or []):
+                rc = col.replace("_", "-")
+                if rc in self.obs.columns:
+                    self.obs[rc] = self.obs[rc].astype(str).str.replace("_", "-", regex=False)
+            self.obs_names = counts.index
+            self.var_names = counts.columns
+            self.var = pd.DataFrame(index=counts.columns)
+            self.varm = {"dispersions": np.full(len(counts.columns), 0.08, dtype=np.float64)}
+            self.obsm = {"size_factors": np.ones(len(counts.index), dtype=np.float64)}
+
+        def deseq2(self):
+            return None
+
+    class _StubStats0412:
+        def __init__(self, dds, contrast, alpha=0.05, cooks_filter=True, independent_filter=True, quiet=True, n_cpus=1):
+            assert contrast[0] in dds.obs.columns
+            vals = set(dds.obs[contrast[0]].astype(str))
+            assert contrast[1] in vals and contrast[2] in vals
+            self.results_df = pd.DataFrame(
+                {
+                    "baseMean": np.full(len(dds.var_names), 100.0),
+                    "log2FoldChange": np.full(len(dds.var_names), 1.5),
+                    "lfcSE": np.full(len(dds.var_names), 0.25),
+                    "stat": np.full(len(dds.var_names), 6.0),
+                    "pvalue": np.full(len(dds.var_names), 1e-6),
+                    "padj": np.full(len(dds.var_names), 1e-5),
+                },
+                index=dds.var_names,
+            )
+
+        def summary(self):
+            return None
+
+    monkeypatch.setattr(dds_mod, "DeseqDataSet", _StubDDS0412)
+    monkeypatch.setattr(ds_mod, "DeseqStats", _StubStats0412)
+    cnt_04 = pd.DataFrame(
+        {"g1": [50, 55, 200, 210], "g2": [80, 75, 82, 79]},
+        index=["s1", "s2", "s3", "s4"],
+    )
+    meta_04 = pd.DataFrame(
+        {"sample_group": ["time_0", "time_0", "time_1", "time_1"], "age": [20.0, 25.0, 22.0, 24.0]},
+        index=["s1", "s2", "s3", "s4"],
+    )
+    res_04, disp_04, sf_04 = run_pydeseq2(cnt_04, meta_04, ["sample_group", "time_1", "time_0"], design="~sample_group + age")
+    monkeypatch.undo()
+    assert list(disp_04.index) == ["g1", "g2"]
+    assert np.allclose(disp_04.to_numpy(), 0.08)
+    assert len(res_04) == 2 and len(sf_04) == 4
+
+    # 2. NCBI RefSeq eukaryotic GFF3 (chr22 SEPTIN5 + lnc_RNA WASH7P): 1 target per mRNA, 0 twin split
+    chr22_seq = _rand_dna(rng, 4_000)
+    fa_rs = tmp_path / "chr22.fa"
+    gff_rs = tmp_path / "chr22.gff3"
+    fa_rs.write_text(f">NC_000022.11\n{chr22_seq}\n", encoding="utf-8")
+    gff_rs_lines = [
+        "##gff-version 3",
+        f"NC_000022.11\tBestRefSeq\tgene\t101\t1200\t.\t+\t.\tID=gene-SEPTIN5{sep}Name=SEPTIN5{sep}gene=SEPTIN5{sep}gene_biotype=protein_coding",
+        f"NC_000022.11\tBestRefSeq\tmRNA\t101\t1200\t.\t+\t.\tID=rna-NM_002688.6{sep}Parent=gene-SEPTIN5{sep}Name=NM_002688.6{sep}gene=SEPTIN5{sep}transcript_id=NM_002688.6",
+        f"NC_000022.11\tBestRefSeq\texon\t101\t500\t.\t+\t.\tID=exon-NM_002688.6-1{sep}Parent=rna-NM_002688.6{sep}gene=SEPTIN5{sep}transcript_id=NM_002688.6",
+        f"NC_000022.11\tBestRefSeq\texon\t801\t1200\t.\t+\t.\tID=exon-NM_002688.6-2{sep}Parent=rna-NM_002688.6{sep}gene=SEPTIN5{sep}transcript_id=NM_002688.6",
+        f"NC_000022.11\tBestRefSeq\tCDS\t151\t500\t.\t+\t0\tID=cds-NP_002679.2{sep}Parent=rna-NM_002688.6{sep}gene=SEPTIN5{sep}protein_id=NP_002679.2",
+        f"NC_000022.11\tBestRefSeq\tCDS\t801\t1100\t.\t+\t0\tID=cds-NP_002679.2{sep}Parent=rna-NM_002688.6{sep}gene=SEPTIN5{sep}protein_id=NP_002679.2",
+        f"NC_000022.11\tBestRefSeq\tgene\t2001\t3200\t.\t-\t.\tID=gene-WASH7P{sep}Name=WASH7P{sep}gene=WASH7P{sep}gene_biotype=lncRNA",
+        f"NC_000022.11\tBestRefSeq\tlnc_RNA\t2001\t3200\t.\t-\t.\tID=rna-NR_024540.1{sep}Parent=gene-WASH7P{sep}Name=NR_024540.1{sep}gene=WASH7P{sep}transcript_id=NR_024540.1",
+        f"NC_000022.11\tBestRefSeq\texon\t2001\t2400\t.\t-\t.\tID=exon-NR_024540.1-1{sep}Parent=rna-NR_024540.1{sep}transcript_id=NR_024540.1",
+        f"NC_000022.11\tBestRefSeq\texon\t2801\t3200\t.\t-\t.\tID=exon-NR_024540.1-2{sep}Parent=rna-NR_024540.1{sep}transcript_id=NR_024540.1",
+    ]
+    gff_rs.write_text("\n".join(gff_rs_lines) + "\n", encoding="utf-8")
+    rs_tgts = build_spliced_transcripts(AssemblySpec("grch38", fa_rs, gff_rs))
+    assert len(rs_tgts) == 2
+    by_sym = {t.symbol: t for t in rs_tgts}
+    assert set(by_sym) == {"SEPTIN5", "WASH7P"}
+    assert by_sym["SEPTIN5"].transcript_id == "NM_002688.6"
+    assert by_sym["SEPTIN5"].biotype == "protein_coding"
+    assert by_sym["SEPTIN5"].length == 800
+    assert by_sym["WASH7P"].gene_id == "gene-WASH7P"
+    assert by_sym["WASH7P"].biotype == "lncRNA"
+
+    # 3. VEuPathDB ncRNA_gene -> rRNA / tRNA / snoRNA + protein_coding_gene exclusion in gene_level_tables
+    veu_fa = tmp_path / "pf3d7.fa"
+    veu_gff = tmp_path / "pf3d7.gff3"
+    veu_fa.write_text(f">Pf3D7_05\n{_rand_dna(rng, 5_000)}\n", encoding="utf-8")
+    veu_lines = [
+        "##gff-version 3",
+        f"Pf3D7_05\tVEuPathDB\tprotein_coding_gene\t101\t1000\t.\t+\t.\tID=PF3D7_0500100{sep}Name=AMA1",
+        f"Pf3D7_05\tVEuPathDB\tmRNA\t101\t1000\t.\t+\t.\tID=PF3D7_0500100.1{sep}Parent=PF3D7_0500100",
+        f"Pf3D7_05\tVEuPathDB\texon\t101\t1000\t.\t+\t.\tID=ex_ama1{sep}Parent=PF3D7_0500100.1",
+        f"Pf3D7_05\tVEuPathDB\tCDS\t101\t1000\t.\t+\t0\tID=cds_ama1{sep}Parent=PF3D7_0500100.1",
+        f"Pf3D7_05\tVEuPathDB\tncRNA_gene\t1501\t2500\t.\t+\t.\tID=PF3D7_0532000{sep}Name=18S",
+        f"Pf3D7_05\tVEuPathDB\trRNA\t1501\t2500\t.\t+\t.\tID=PF3D7_0532000.1{sep}Parent=PF3D7_0532000",
+        f"Pf3D7_05\tVEuPathDB\texon\t1501\t2500\t.\t+\t.\tID=ex_rrna{sep}Parent=PF3D7_0532000.1",
+        f"Pf3D7_05\tVEuPathDB\tncRNA_gene\t2801\t2900\t.\t+\t.\tID=PF3D7_0532100",
+        f"Pf3D7_05\tVEuPathDB\ttRNA\t2801\t2900\t.\t+\t.\tID=PF3D7_0532100.1{sep}Parent=PF3D7_0532100",
+        f"Pf3D7_05\tVEuPathDB\texon\t2801\t2900\t.\t+\t.\tID=ex_trna{sep}Parent=PF3D7_0532100.1",
+        f"Pf3D7_05\tVEuPathDB\tncRNA_gene\t3201\t3400\t.\t+\t.\tID=PF3D7_0532200",
+        f"Pf3D7_05\tVEuPathDB\tsnoRNA\t3201\t3400\t.\t+\t.\tID=PF3D7_0532200.1{sep}Parent=PF3D7_0532200",
+        f"Pf3D7_05\tVEuPathDB\texon\t3201\t3400\t.\t+\t.\tID=ex_sno{sep}Parent=PF3D7_0532200.1",
+    ]
+    veu_gff.write_text("\n".join(veu_lines) + "\n", encoding="utf-8")
+    cat_veu = build_catalog([AssemblySpec("pf", veu_fa, veu_gff)], "eukaryotic", "pf", tmp_path / "cat_veu", decoys="none")
+    bt_by_gid = {t.gene_id: t.biotype for t in cat_veu.gene_targets}
+    assert bt_by_gid["PF3D7_0500100"] == "protein_coding"
+    assert bt_by_gid["PF3D7_0532000"] == "rRNA"
+    assert bt_by_gid["PF3D7_0532100"] == "tRNA"
+    assert bt_by_gid["PF3D7_0532200"] == "snoRNA"
+    assert cat_veu.group_symbols()["OG_PF3D7_0500100"] == "AMA1"
+    veu_rows = [
+        {
+            "run_id": "r1", "sample": "s1", "condition": "c", "target_id": t.target_id,
+            "assembly_id": "pf", "gene_id": t.gene_id, "group_id": t.group_id, "symbol": t.symbol,
+            "biotype": t.biotype, "length_bp": t.length, "unique_sense": 50.0, "unique_antisense": 0.0,
+            "effective_count": 50.0, "assignment_variance": 0.0, "group_assignment_variance": 0.0,
+            "wgs_dna_reads": 0.0, "dna_present_prob": 1.0,
+        }
+        for t in cat_veu.gene_targets
+    ]
+    from focaloop.panexpr.state import TARGET_COUNTS_SCHEMA
+
+    gl_veu = gene_level_tables(pa.Table.from_pylist(veu_rows, schema=TARGET_COUNTS_SCHEMA), cat_veu)
+    assert list(gl_veu["counts"].columns) == ["OG_PF3D7_0500100"]
+
+    # 4. Prokaryotic builder: distant insA copies (400 kb apart) split cleanly + circular origin-wrapping CDS
+    prok_ctg = _rand_dna(rng, 450_000)
+    prok_fa = tmp_path / "prok_450k.fa"
+    prok_gff = tmp_path / "prok_450k.gff3"
+    prok_fa.write_text(f">chr_circ\n{prok_ctg}\n", encoding="utf-8")
+    prok_gff.write_text(
+        "##gff-version 3\n"
+        f"chr_circ\tRefSeq\tCDS\t1001\t1900\t.\t+\t0\tID=cds_ins1{sep}Name=insA\n"
+        f"chr_circ\tRefSeq\tCDS\t410001\t410900\t.\t+\t0\tID=cds_ins2{sep}Name=insA\n"
+        f"chr_circ\tRefSeq\tCDS\t449601\t450300\t.\t+\t0\tID=cds_dnaA{sep}locus_tag=b0001{sep}Name=dnaA\n",
+        encoding="utf-8",
+    )
+    prok_tgts = build_prokaryotic_targets(AssemblySpec("ecoli", prok_fa, prok_gff))
+    assert len(prok_tgts) == 3
+    assert all(t.length <= 1_000 for t in prok_tgts)
+    dna_a = next(t for t in prok_tgts if t.gene_id == "b0001")
+    assert dna_a.length == 700
+    assert dna_a.seq == prok_ctg[449_600:450_000] + prok_ctg[:300]
+
+    # 5. RBH min_ident=0.85 + reciprocal coverage >=0.70 rejects 81% paralog while linking 90% true ortholog
+    rbh_p1 = _rand_dna(rng, 1_000)
+    rbh_p2 = _rand_dna(rng, 1_000)
+    rbh_b1_true = _mutate_dna(rng, rbh_p1, identity=0.90)
+    rbh_b2_para81 = _mutate_dna(rng, rbh_p2, identity=0.81)
+
+    def _spec_two(lbl: str, g_list: list[tuple[str, str]]) -> AssemblySpec:
+        fp = tmp_path / f"rbh_{lbl}.fa"
+        gp = tmp_path / f"rbh_{lbl}.gff3"
+        seq_parts = []
+        glines = ["##gff-version 3"]
+        off_p = 1
+        for gid_i, s_i in g_list:
+            pad = "ACGT" * 40
+            seq_parts.append(pad + s_i)
+            st_i = off_p + len(pad)
+            en_i = st_i + len(s_i) - 1
+            glines.append(f"{lbl}_c\ts\tgene\t{st_i}\t{en_i}\t.\t+\t.\tID={gid_i}")
+            glines.append(f"{lbl}_c\ts\tCDS\t{st_i}\t{en_i}\t.\t+\t0\tID=cds_{gid_i}{sep}Parent={gid_i}")
+            off_p = en_i + 1
+        fp.write_text(f">{lbl}_c\n{''.join(seq_parts)}\n", encoding="utf-8")
+        gp.write_text("\n".join(glines) + "\n", encoding="utf-8")
+        return AssemblySpec(lbl, fp, gp)
+
+    cat_rbh = build_catalog(
+        [
+            _spec_two("A", [("g_orth", rbh_p1), ("g_unclaimed", rbh_p2)]),
+            _spec_two("B", [("b_orth90", rbh_b1_true), ("b_para81", rbh_b2_para81)]),
+        ],
+        "prokaryotic",
+        "A",
+        tmp_path / "cat_rbh",
+        decoys="none",
+    )
+    assert {t.assembly_id for t in cat_rbh.groups["OG_g_orth"]} == {"A", "B"}
+    assert {t.assembly_id for t in cat_rbh.groups["OG_g_unclaimed"]} == {"A"}
+
+    # 6. S. cerevisiae sacCer3-like 4.5% spliced CDS GTF -> eukaryotic in BOTH runners, E. coli 0% -> prokaryotic
+    yeast_gtf = tmp_path / "saccer_4p5.gtf"
+    ecoli_gtf = tmp_path / "ecoli_0p0.gtf"
+    y_lines = []
+    e_lines = []
+    for gi in range(200):
+        q = '"'
+        e_lines.append(f"chr1\tsrc\texon\t{gi * 1000 + 1}\t{gi * 1000 + 600}\t.\t+\t.\tgene_id {q}E{gi}{q}{sep} transcript_id {q}ET{gi}{q}{sep}\n")
+        e_lines.append(f"chr1\tsrc\tCDS\t{gi * 1000 + 1}\t{gi * 1000 + 600}\t.\t+\t0\tgene_id {q}E{gi}{q}{sep} transcript_id {q}ET{gi}{q}{sep}\n")
+        if gi < 9:
+            y_lines.append(f"chr1\tsrc\tCDS\t{gi * 1000 + 1}\t{gi * 1000 + 250}\t.\t+\t0\tgene_id {q}Y{gi}{q}{sep} transcript_id {q}YT{gi}{q}{sep}\n")
+            y_lines.append(f"chr1\tsrc\tCDS\t{gi * 1000 + 450}\t{gi * 1000 + 800}\t.\t+\t0\tgene_id {q}Y{gi}{q}{sep} transcript_id {q}YT{gi}{q}{sep}\n")
+        else:
+            y_lines.append(f"chr1\tsrc\tCDS\t{gi * 1000 + 1}\t{gi * 1000 + 700}\t.\t+\t0\tgene_id {q}Y{gi}{q}{sep} transcript_id {q}YT{gi}{q}{sep}\n")
+    yeast_gtf.write_text("".join(y_lines), encoding="utf-8")
+    ecoli_gtf.write_text("".join(e_lines), encoding="utf-8")
+    assert _expr_detect_org(yeast_gtf, "auto") == "eukaryotic"
+    assert galaxy_runners._detect_organism_mode(yeast_gtf, "auto") == "eukaryotic"
+    assert _expr_detect_org(ecoli_gtf, "auto") == "prokaryotic"
+    assert galaxy_runners._detect_organism_mode(ecoli_gtf, "auto") == "prokaryotic"
+
+    # 7. 2-strain catalog when ALL samples are Strain A: induced Strain-A accessory gene is called DE (not structural_absence)
+    #    and primary DE agrees 100% with run_query
+    core_a = [_rand_dna(rng, 900) for _ in range(18)]
+    core_b = [_mutate_dna(rng, s, identity=0.97) for s in core_a]
+    acc_a_ind = _rand_dna(rng, 900)
+    acc_b_only = _rand_dna(rng, 900)
+    sp_a = _spec_two("A", [(f"g_{i:02d}", core_a[i]) for i in range(18)] + [("g_ind_A", acc_a_ind)])
+    sp_b = _spec_two("B", [(f"gb_{i:02d}", core_b[i]) for i in range(18)] + [("gb_only", acc_b_only)])
+    fq_2s_dir = tmp_path / "fq_2s"
+    fq_2s_dir.mkdir()
+    qual_2s = "I" * 100
+    mf_2s_rows = ["sample_id\tcondition\trun_or_url"]
+    for cond_2s, n_ind in (("control", 0), ("treated", 260)):
+        for r_i in range(1, 4):
+            sid_2s = f"sa_{cond_2s}_{r_i}"
+            fqp_2s = fq_2s_dir / f"{sid_2s}.fastq"
+            recs_2s = []
+            for gi, cseq in enumerate(core_a):
+                n_r = 90 + (gi % 5) * 4 + r_i * 2
+                for k_i in range(n_r):
+                    pos_i = int(rng.integers(0, len(cseq) - 100))
+                    recs_2s.append(f"@{sid_2s}_c{gi}_{k_i}\n{cseq[pos_i:pos_i + 100]}\n+\n{qual_2s}\n")
+            for k_i in range(n_ind):
+                pos_i = int(rng.integers(0, len(acc_a_ind) - 100))
+                recs_2s.append(f"@{sid_2s}_ind_{k_i}\n{acc_a_ind[pos_i:pos_i + 100]}\n+\n{qual_2s}\n")
+            rng.shuffle(recs_2s)
+            fqp_2s.write_text("".join(recs_2s), encoding="utf-8")
+            mf_2s_rows.append(f"{sid_2s}\t{cond_2s}\t{fqp_2s}")
+    mf_2s = tmp_path / "mf_2s.tsv"
+    mf_2s.write_text("\n".join(mf_2s_rows) + "\n", encoding="utf-8")
+    st_2s = tmp_path / "st_2s"
+    de_2s_p = tmp_path / "de_2s.tsv"
+    run_expressionloop_galaxy(
+        manifest_path=mf_2s,
+        ref_fasta=sp_a.fasta,
+        ref_gtf=sp_a.annotation,
+        secondary_fasta=sp_b.fasta,
+        secondary_gtf=sp_b.annotation,
+        primary_label="A",
+        secondary_label="B",
+        contrast="condition:treated:control",
+        organism_mode="prokaryotic",
+        source_mode="local_bytes",
+        logan_mode="off",
+        max_byte_fraction=1.0,
+        enable_zoom=False,
+        kernel_names=["mappy"],
+        n_tournament_reads=500,
+        out_de=de_2s_p,
+        out_report=tmp_path / "rep_2s.html",
+        state_dir=st_2s,
+        threads=2,
+    )
+    df_2s = pd.read_csv(de_2s_p, sep="\t").set_index("gene_id")
+    assert df_2s.loc["g_ind_A", "status"] == "DE"
+    assert float(df_2s.loc["g_ind_A", "padj"]) < 0.01
+    assert df_2s.loc["gb_only", "status"] == "structural_absence"
+
+    q_2s_p = tmp_path / "q_2s.tsv"
+    run_query(st_2s, "condition:treated:control", "human", q_2s_p, tmp_path / "v_2s.json")
+    df_q2s = pd.read_csv(q_2s_p, sep="\t").set_index("gene_id")
+    assert df_q2s.loc["g_ind_A", "status"] == "DE"
+    assert df_q2s.loc["gb_only", "status"] == "structural_absence"
+    assert "se_source" in df_q2s.columns and "present_in_all_strains" in df_q2s.columns
+
+    # 8. select_zoom_targets & refit_genes_with_depth_offsets preserve cooks_outlier & structural_absence,
+    #    and converged_at_budget_cap marks converged=False in DE TSV + emits HTML banner
+    de_pre_z = pd.DataFrame(
+        {
+            "iteration": [2, 2, 2, 2],
+            "group_id": ["G_COOK", "G_SABS", "G_BORD", "G_NORM"],
+            "gene_id": ["G_COOK", "G_SABS", "G_BORD", "G_NORM"],
+            "symbol": ["G_COOK", "G_SABS", "G_BORD", "G_NORM"],
+            "dna_present_prob": [1.0, 1.0, 1.0, 1.0],
+            "streamed_reads": [25.0, 10.0, 20.0, 300.0],
+            "base_mean": [12.0, 5.0, 10.0, 150.0],
+            "log2fc": [4.0, np.nan, 1.2, 0.05],
+            "lfc_se_deseq2": [0.5, np.nan, 0.5, 0.1],
+            "var_placement_ambiguity": [0.0, 0.0, 0.0, 0.0],
+            "lfc_se_total": [0.5, np.nan, 0.5, 0.1],
+            "ci95_low": [3.0, np.nan, 0.2, -0.15],
+            "ci95_high": [5.0, np.nan, 2.2, 0.25],
+            "pvalue": [np.nan, np.nan, 0.02, 0.80],
+            "padj": [np.nan, np.nan, 0.06, 0.90],
+            "tech_var_fraction": [0.2, np.nan, 0.3, 0.05],
+            "demand_score": [0.0, 0.0, 1.0, 0.0],
+            "se_source": ["pydeseq2", "", "pydeseq2", "pydeseq2"],
+            "present_in_all_strains": [True, False, True, True],
+            "status": ["cooks_outlier", "structural_absence", "non_DE", "non_DE"],
+        }
+    )
+    z_tgts, _ = select_zoom_targets(de_pre_z)
+    assert z_tgts == ["G_BORD"]
+    s_idx_z = ["s1", "s2", "s3", "s4"]
+    z_cnt = pd.DataFrame(
+        {
+            "G_COOK": [5, 5, 500, 5],
+            "G_SABS": [0, 0, 80, 90],
+            "G_BORD": [10, 12, 65, 70],
+            "G_NORM": [150, 145, 152, 148],
+        },
+        index=s_idx_z,
+        dtype=float,
+    )
+    z_meta = pd.DataFrame({"condition": ["control", "control", "treated", "treated"]}, index=s_idx_z)
+    refit_df = refit_genes_with_depth_offsets(
+        de_pre_z,
+        z_cnt,
+        z_meta,
+        ["condition", "treated", "control"],
+        ["G_COOK", "G_SABS", "G_BORD"],
+        z_cnt,
+        pd.Series(1.0, index=s_idx_z),
+    ).set_index("group_id")
+    assert refit_df.loc["G_COOK", "status"] == "cooks_outlier"
+    assert pd.isna(refit_df.loc["G_COOK", "padj"])
+    assert refit_df.loc["G_SABS", "status"] == "structural_absence"
+    assert pd.isna(refit_df.loc["G_SABS", "padj"])
+    assert refit_df.loc["G_BORD", "status"] in ("DE_after_zoom", "non_DE_after_zoom")
+
+    cap_conv_html = tmp_path / "cap_conv.html"
+    ls_cap_conv = {
+        "source_mode": "http_range",
+        "strand_mode": "reverse",
+        "tournament_reads": 500,
+        "tournament_seconds": 0.1,
+        "winner": "mappy",
+        "iterations": 3,
+        "stop_reason": "converged_at_budget_cap",
+        "converged": False,
+        "floors_met": True,
+        "total_archive_bytes": 1_000_000,
+        "bytes_streamed_global": 120_000,
+        "bytes_streamed_zoom": 0,
+        "bytes_streamed_total": 120_000,
+        "pct_archive_streamed": 12.0,
+        "wall_seconds": 0.5,
+        "assembly_prior": {"p": 1.0},
+        "telemetry": [],
+    }
+    de_cap_conv = _format_de_table(de_pre_z, {}, stop_reason="converged_at_budget_cap", converged=False)
+    assert (~de_cap_conv["converged"]).all()
+    render_panexpr_report(
+        cap_conv_html,
+        contrast_str="condition: treated vs control",
+        winner="mappy",
+        scoreboard=[],
+        per_sample_rows=[],
+        catalog_summary={"primary_assembly": "p", "n_targets": 4, "n_groups": 4},
+        loop_summary=ls_cap_conv,
+        de_df=de_cap_conv,
+    )
+    _postprocess_panexpr_report_html(cap_conv_html, ls_cap_conv)
+    assert "Reading Budget Cap Notice" in cap_conv_html.read_text(encoding="utf-8")
+
+
+def test_r3_extra_ref_sv_zero_arm_logan_parity_utr_rbh_and_gffread_gtf(tmp_path: Path) -> None:
+    """Verify Round-3 extra-reference DE, strain-specific zero-arm SV/deletion structural_absence, Logan+Query parity, UTR RBH, and gffread GTFs."""
+    import json
+    from focaloop.archive import pack_state
+    from focaloop.ops import run_query
+    from focaloop.panexpr.catalog import AssemblySpec, build_catalog, build_intergenic_decoys, build_prokaryotic_targets
+    from focaloop.panexpr.logan_expr import run_logan_expression_cohort
+    from focaloop.panexpr.manifest import FastqFile, Run, StudyManifest
+    from focaloop.panexpr.reports import postprocess_panexpr_report_html
+    from focaloop.reports import render_panexpr_report
+    from focaloop.runners_expression import _init_empty_ledger, run_expressionloop_galaxy
+    from focaloop.state import FocaloopStateStore
+
+    rng = np.random.default_rng(20261203)
+
+    def _write_prok_spec(prefix: str, lbl: str, genes_list: list[tuple[str, str]]) -> AssemblySpec:
+        fp = tmp_path / f"{prefix}_{lbl}.fa"
+        gp = tmp_path / f"{prefix}_{lbl}.gff3"
+        parts = []
+        lines_g = ["##gff-version 3"]
+        cur_p = 1
+        for gid_x, seq_x in genes_list:
+            spacer = "ACGT" * 45
+            parts.append(spacer + seq_x)
+            s_i = cur_p + len(spacer)
+            e_i = s_i + len(seq_x) - 1
+            lines_g.append(f"{lbl}_ctg\tsrc\tgene\t{s_i}\t{e_i}\t.\t+\t.\tID={gid_x}")
+            lines_g.append(f"{lbl}_ctg\tsrc\tCDS\t{s_i}\t{e_i}\t.\t+\t0\tID=cds_{gid_x};Parent={gid_x}")
+            cur_p = e_i + 1
+        parts.append("ACGT" * 45)
+        fp.write_text(f">{lbl}_ctg\n{''.join(parts)}\n", encoding="utf-8")
+        gp.write_text("\n".join(lines_g) + "\n", encoding="utf-8")
+        return AssemblySpec(lbl, fp, gp)
+
+    # 1. Host (98% reads) + co-infecting pathogen at ~1.3% reads (p0 induced 8x, p1 repressed to 0)
+    #    + prophage induced 0.3% -> 15% + resident AMR plasmid (repA constitutive, tetA 0 -> 220)
+    #    + completely absent plasmid in control (blaNDM, sul1: 0 in control, 180 in treated)
+    host_genes = [(f"host_{i:02d}", _rand_dna(rng, 800)) for i in range(25)]
+    path_genes = [(f"path_{i}", _rand_dna(rng, 800)) for i in range(6)]
+    phage_genes = [(f"phage_{i}", _rand_dna(rng, 800)) for i in range(4)]
+    res_plasmid_genes = [("repA", _rand_dna(rng, 800)), ("tetA", _rand_dna(rng, 800))]
+    abs_plasmid_genes = [("blaNDM", _rand_dna(rng, 800)), ("sul1", _rand_dna(rng, 800))]
+
+    sp_host = _write_prok_spec("dual", "host", host_genes)
+    sp_path = _write_prok_spec("dual", "pathogen", path_genes)
+    sp_phage = _write_prok_spec("dual", "prophage", phage_genes)
+    sp_res_pl = _write_prok_spec("dual", "res_plasmid", res_plasmid_genes)
+    sp_abs_pl = _write_prok_spec("dual", "abs_plasmid", abs_plasmid_genes)
+
+    fq_dual_dir = tmp_path / "fq_dual"
+    fq_dual_dir.mkdir()
+    qual100 = "I" * 100
+    mf_dual_rows = ["sample_id\tcondition\trun_or_url"]
+    for cond_d in ("control", "treated"):
+        for r_idx in range(1, 4):
+            sid_d = f"dual_{cond_d}_{r_idx}"
+            fqp_d = fq_dual_dir / f"{sid_d}.fastq"
+            recs_d: list[str] = []
+
+            def _emit(tag: str, seq_src: str, n_cnt: int) -> None:
+                for k_c in range(n_cnt):
+                    st_p = int(rng.integers(0, len(seq_src) - 100))
+                    recs_d.append(f"@{sid_d}_{tag}_{k_c}\n{seq_src[st_p : st_p + 100]}\n+\n{qual100}\n")
+
+            # ~10,000 host reads/sample so pathogen (~130 reads) is ~1.3% of library
+            for g_nm, g_sq in host_genes:
+                _emit(g_nm, g_sq, int(rng.poisson(400)))
+            # Co-infecting pathogen (~1.3% of reads): path_0 induced 8x, path_1 repressed to 0, path_2..5 basal ~22 reads
+            for idx_p, (g_nm, g_sq) in enumerate(path_genes):
+                if idx_p == 0:
+                    n_p = int(rng.poisson(180 if cond_d == "treated" else 22))
+                elif idx_p == 1:
+                    n_p = 0 if cond_d == "treated" else int(rng.poisson(95))
+                else:
+                    n_p = int(rng.poisson(22))
+                _emit(g_nm, g_sq, n_p)
+            # Prophage: leaky basal ~9 reads/gene in control (~0.35% total) -> ~450 reads/gene in treated (~15% total)
+            for g_nm, g_sq in phage_genes:
+                _emit(g_nm, g_sq, int(rng.poisson(450 if cond_d == "treated" else 9)))
+            # Resident plasmid: repA constitutive ~35 reads in both arms, tetA 0 -> 220
+            _emit("repA", res_plasmid_genes[0][1], int(rng.poisson(35)))
+            _emit("tetA", res_plasmid_genes[1][1], int(rng.poisson(220)) if cond_d == "treated" else 0)
+            # Absent plasmid in control: 0 reads on ALL genes in control, 180 reads in treated
+            if cond_d == "treated":
+                for g_nm, g_sq in abs_plasmid_genes:
+                    _emit(g_nm, g_sq, int(rng.poisson(180)))
+
+            rng.shuffle(recs_d)
+            fqp_d.write_text("".join(recs_d), encoding="utf-8")
+            mf_dual_rows.append(f"{sid_d}\t{cond_d}\t{fqp_d}")
+
+    mf_dual = tmp_path / "mf_dual.tsv"
+    mf_dual.write_text("\n".join(mf_dual_rows) + "\n", encoding="utf-8")
+    de_dual_p = tmp_path / "de_dual.tsv"
+    run_expressionloop_galaxy(
+        manifest_path=mf_dual,
+        ref_fasta=sp_host.fasta,
+        ref_gtf=sp_host.annotation,
+        secondary_fasta=sp_path.fasta,
+        secondary_gtf=sp_path.annotation,
+        primary_label="host",
+        secondary_label="pathogen",
+        extra_references=[
+            {"fasta": str(sp_phage.fasta), "gtf": str(sp_phage.annotation), "label": "prophage"},
+            {"fasta": str(sp_res_pl.fasta), "gtf": str(sp_res_pl.annotation), "label": "res_plasmid"},
+            {"fasta": str(sp_abs_pl.fasta), "gtf": str(sp_abs_pl.annotation), "label": "abs_plasmid"},
+        ],
+        contrast="condition:treated:control",
+        organism_mode="prokaryotic",
+        source_mode="local_bytes",
+        logan_mode="off",
+        max_byte_fraction=1.0,
+        enable_zoom=False,
+        kernel_names=["mappy"],
+        n_tournament_reads=500,
+        out_de=de_dual_p,
+        out_report=tmp_path / "rep_dual.html",
+        state_dir=tmp_path / "st_dual",
+        threads=2,
+    )
+    df_dual = pd.read_csv(de_dual_p, sep="\t").set_index("gene_id")
+    assert df_dual.loc["path_0", "status"] == "DE" and float(df_dual.loc["path_0", "padj"]) < 1e-4
+    assert df_dual.loc["path_1", "status"] == "DE" and float(df_dual.loc["path_1", "padj"]) < 1e-4
+    for gi_ph in range(4):
+        assert df_dual.loc[f"phage_{gi_ph}", "status"] == "DE"
+    assert df_dual.loc["tetA", "status"] == "DE" and float(df_dual.loc["tetA", "padj"]) < 1e-4
+    assert df_dual.loc["repA", "status"] == "non_DE"
+    assert df_dual.loc["blaNDM", "status"] == "structural_absence" and pd.isna(df_dual.loc["blaNDM", "padj"])
+    assert df_dual.loc["sul1", "status"] == "structural_absence" and pd.isna(df_dual.loc["sul1", "padj"])
+
+    # 2. Cross-strain zero-arm unlinked genes + SV fusion cross-mapping + isogenic 0%-SNP deletion + Logan/Query parity
+    sv_cores_a = [_rand_dna(rng, 1000) for _ in range(16)]
+    sv_cores_b = [_mutate_dna(rng, s, identity=0.97) for s in sv_cores_a]
+    seq_aonly = _rand_dna(rng, 1000)
+    seq_full_ref = _rand_dna(rng, 1000)
+    seq_trunc_b = _mutate_dna(rng, seq_full_ref[:400], identity=0.96)
+    # SV fusion: Strain A has split genes F1 (900 bp) and F2 (900 bp) while Strain B carries a 900-bp fusion chimera
+    # (450 bp from F1 + 450 bp from F2, <70% coverage of either F1 or F2 -> unlinked!) plus 8 B-specific genes
+    seq_f1 = _rand_dna(rng, 900)
+    seq_f2 = _rand_dna(rng, 900)
+    seq_b_fusion = seq_f1[:450] + seq_f2[450:]
+    b_extras = [(f"b_acc_{j}", _rand_dna(rng, 900)) for j in range(8)]
+
+    sp_sv_a = _write_prok_spec(
+        "sv",
+        "StrainA",
+        [(f"coreA_{i:02d}", sv_cores_a[i]) for i in range(16)]
+        + [("AONLY", seq_aonly), ("FULL_ORF", seq_full_ref), ("F1", seq_f1), ("F2", seq_f2)],
+    )
+    sp_sv_b = _write_prok_spec(
+        "sv",
+        "StrainB",
+        [(f"coreB_{i:02d}", sv_cores_b[i]) for i in range(16)]
+        + [("TRUNC_ORF", seq_trunc_b), ("B_FUSION", seq_b_fusion)]
+        + b_extras,
+    )
+
+    fq_sv_dir = tmp_path / "fq_sv"
+    fq_sv_dir.mkdir()
+    unitig_dir = tmp_path / "logan_u"
+    unitig_dir.mkdir()
+    local_u_map: dict[str, Path] = {}
+    logan_runs: list[Run] = []
+    mf_sv_rows = ["sample_id\tcondition\trun_or_url"]
+
+    a_all_seqs = sv_cores_a + [seq_aonly, seq_full_ref, seq_f1, seq_f2]
+    b_all_seqs = sv_cores_b + [seq_trunc_b, seq_b_fusion] + [sq for _, sq in b_extras]
+
+    for cond_sv, seq_pool in (("strainA", a_all_seqs), ("strainB", b_all_seqs)):
+        for rep_k in range(1, 4):
+            sid_sv = f"{cond_sv}_{rep_k}"
+            acc_sv = f"SRR770{1 if cond_sv == 'strainA' else 2}0{rep_k}"
+            fqp_sv = fq_sv_dir / f"{sid_sv}.fastq"
+            recs_sv: list[str] = []
+            u_lines: list[str] = []
+            for s_idx, g_sq in enumerate(seq_pool):
+                n_r = int(rng.poisson(180))
+                for r_i in range(n_r):
+                    st_i = int(rng.integers(0, len(g_sq) - 100))
+                    recs_sv.append(f"@{sid_sv}_{s_idx}_{r_i}\n{g_sq[st_i : st_i + 100]}\n+\n{qual100}\n")
+                ka_val = max(2.0, float(n_r) * 70.0 / max(1, len(g_sq) - 30))
+                u_lines.append(f">{s_idx} ka:f:{ka_val:.2f}\n{g_sq}\n")
+            rng.shuffle(recs_sv)
+            fqp_sv.write_text("".join(recs_sv), encoding="utf-8")
+            mf_sv_rows.append(f"{sid_sv}\t{cond_sv}\t{fqp_sv}")
+            upath = unitig_dir / f"{acc_sv}.unitigs.fa"
+            upath.write_text("".join(u_lines), encoding="utf-8")
+            local_u_map[acc_sv] = upath
+            logan_runs.append(
+                Run(
+                    acc_sv,
+                    sid_sv,
+                    cond_sv,
+                    "SE",
+                    "RNA-Seq",
+                    len(recs_sv),
+                    (FastqFile(str(fqp_sv), fqp_sv.stat().st_size, local_path=str(fqp_sv)),),
+                    extra={"_ena_meta": {"kmers_per_frag": 70.0, "fastq_bytes": fqp_sv.stat().st_size}},
+                )
+            )
+
+    mf_sv = tmp_path / "mf_sv.tsv"
+    mf_sv.write_text("\n".join(mf_sv_rows) + "\n", encoding="utf-8")
+    de_sv_p = tmp_path / "de_sv.tsv"
+    run_expressionloop_galaxy(
+        manifest_path=mf_sv,
+        ref_fasta=sp_sv_a.fasta,
+        ref_gtf=sp_sv_a.annotation,
+        secondary_fasta=sp_sv_b.fasta,
+        secondary_gtf=sp_sv_b.annotation,
+        primary_label="StrainA",
+        secondary_label="StrainB",
+        contrast="condition:strainB:strainA",
+        organism_mode="prokaryotic",
+        source_mode="local_bytes",
+        logan_mode="off",
+        max_byte_fraction=1.0,
+        enable_zoom=False,
+        kernel_names=["mappy"],
+        n_tournament_reads=500,
+        out_de=de_sv_p,
+        out_report=tmp_path / "rep_sv.html",
+        state_dir=tmp_path / "st_sv",
+        threads=2,
+    )
+    df_sv = pd.read_csv(de_sv_p, sep="\t").set_index("gene_id")
+    for sabs_gene in ("AONLY", "FULL_ORF", "TRUNC_ORF", "F1", "F2", "B_FUSION"):
+        assert df_sv.loc[sabs_gene, "status"] == "structural_absence", f"{sabs_gene} -> {df_sv.loc[sabs_gene].to_dict()}"
+        assert pd.isna(df_sv.loc[sabs_gene, "padj"])
+    assert int((df_sv["status"] == "DE").sum()) == 0
+
+    # Verify Logan primary DE AND warm Query on the Logan state bundle agree 100% on structural_absence!
+    st_logan = tmp_path / "st_logan_sv"
+    cat_sv = build_catalog([sp_sv_a, sp_sv_b], "prokaryotic", "StrainA", tmp_path / "cat_sv_logan", decoys="none")
+    cat_sv.save(st_logan / "catalog")
+    sm_logan = pd.DataFrame(
+        [{"run_id": r.run_id, "sample": r.sample, "condition": r.condition} for r in logan_runs]
+    )
+    sm_logan.to_parquet(st_logan / "sample_metadata.parquet", index=False)
+    logan_res = run_logan_expression_cohort(
+        manifest=StudyManifest("sv_logan", "sv", logan_runs),
+        catalog=cat_sv,
+        gtf_path=sp_sv_a.annotation,
+        sample_meta_df=sm_logan,
+        contrast_list=["condition", "strainB", "strainA"],
+        design="~condition",
+        work_dir=tmp_path / "w_logan_sv",
+        pan_state_dir=st_logan / "panexpr_state",
+        threads=2,
+        local_unitig_map=local_u_map,
+    )
+    de_logan = logan_res["de_raw"].set_index("gene_id")
+    for sabs_gene in ("AONLY", "FULL_ORF", "TRUNC_ORF"):
+        assert de_logan.loc[sabs_gene, "status"] == "structural_absence"
+
+    fstore_lg = FocaloopStateStore(st_logan)
+    _init_empty_ledger(fstore_lg, alpha_budget=0.05)
+    (st_logan / "focaloop_state.json").write_text(
+        json.dumps(
+            {
+                "engine": "panexpr",
+                "blueprint_id": "panexpr",
+                "primary_contrast": ["condition", "strainB", "strainA"],
+                "design": "~condition",
+                "organism_mode": "prokaryotic",
+                "length_offsets": True,
+                "holdout_kind": "non_inferential",
+            }
+        ),
+        encoding="utf-8",
+    )
+    lg_arc = pack_state(st_logan, tmp_path / "logan_sv.tar.zst")
+    q_lg_tsv = tmp_path / "q_lg.tsv"
+    run_query(lg_arc, "condition:strainB:strainA", "human", q_lg_tsv, tmp_path / "v_lg.json")
+    df_q_lg = pd.read_csv(q_lg_tsv, sep="\t").set_index("gene_id")
+    for gid_chk in de_logan.index:
+        assert df_q_lg.loc[gid_chk, "status"] == de_logan.loc[gid_chk, "status"]
+
+    # Isogenic 0%-SNP single-gene deletion (StrainA = identical cores + ISO_DEL, StrainB = identical cores)
+    iso_cores = [_rand_dna(rng, 850) for _ in range(12)]
+    iso_del_seq = _rand_dna(rng, 850)
+    sp_iso_a = _write_prok_spec("iso", "WT", [(f"ic_{i:02d}", iso_cores[i]) for i in range(12)] + [("ISO_DEL", iso_del_seq)])
+    sp_iso_b = _write_prok_spec("iso", "KO", [(f"icb_{i:02d}", iso_cores[i]) for i in range(12)])
+    fq_iso_dir = tmp_path / "fq_iso"
+    fq_iso_dir.mkdir()
+    mf_iso_rows = ["sample_id\tcondition\trun_or_url"]
+    for cond_iso, pool_iso in (("wt", iso_cores + [iso_del_seq]), ("ko", iso_cores)):
+        for r_k in range(1, 4):
+            sid_iso = f"{cond_iso}_{r_k}"
+            fqp_iso = fq_iso_dir / f"{sid_iso}.fastq"
+            recs_iso = []
+            for gi_x, sq_x in enumerate(pool_iso):
+                for k_i in range(int(rng.poisson(150))):
+                    st_x = int(rng.integers(0, len(sq_x) - 100))
+                    recs_iso.append(f"@{sid_iso}_{gi_x}_{k_i}\n{sq_x[st_x : st_x + 100]}\n+\n{qual100}\n")
+            rng.shuffle(recs_iso)
+            fqp_iso.write_text("".join(recs_iso), encoding="utf-8")
+            mf_iso_rows.append(f"{sid_iso}\t{cond_iso}\t{fqp_iso}")
+    mf_iso = tmp_path / "mf_iso.tsv"
+    mf_iso.write_text("\n".join(mf_iso_rows) + "\n", encoding="utf-8")
+    de_iso_p = tmp_path / "de_iso.tsv"
+    run_expressionloop_galaxy(
+        manifest_path=mf_iso,
+        ref_fasta=sp_iso_a.fasta,
+        ref_gtf=sp_iso_a.annotation,
+        secondary_fasta=sp_iso_b.fasta,
+        secondary_gtf=sp_iso_b.annotation,
+        primary_label="WT",
+        secondary_label="KO",
+        contrast="condition:ko:wt",
+        organism_mode="prokaryotic",
+        source_mode="local_bytes",
+        logan_mode="off",
+        max_byte_fraction=1.0,
+        enable_zoom=False,
+        kernel_names=["mappy"],
+        n_tournament_reads=400,
+        out_de=de_iso_p,
+        out_report=tmp_path / "rep_iso.html",
+        state_dir=tmp_path / "st_iso",
+        threads=2,
+    )
+    df_iso = pd.read_csv(de_iso_p, sep="\t").set_index("gene_id")
+    assert df_iso.loc["ISO_DEL", "status"] == "structural_absence"
+    assert pd.isna(df_iso.loc["ISO_DEL", "padj"])
+
+    # 3. UTR-asymmetric P. vivax-style spliced ortholog linking (2850 bp cDNA with UTRs vs 1140 bp CDS-only at 96% id)
+    #    while rejecting a 180-bp shared-domain chimera between 1500-bp non-orthologous CDSs
+    pvp_fa_parts: list[str] = []
+    pvw_fa_parts: list[str] = []
+    pvp_gff = ["##gff-version 3"]
+    pvw_gff = ["##gff-version 3"]
+    off_p01 = 1
+    off_w1 = 1
+    intron_seq = "GT" + _rand_dna(rng, 146) + "AG"
+
+    for gi in range(10):
+        utr5 = _rand_dna(rng, 900)
+        cds_ex1 = _rand_dna(rng, 570)
+        cds_ex2 = _rand_dna(rng, 570)
+        utr3 = _rand_dna(rng, 810)
+        w1_ex1 = _mutate_dna(rng, cds_ex1, identity=0.96)
+        w1_ex2 = _mutate_dna(rng, cds_ex2, identity=0.96)
+
+        pad_a = "ACGT" * 50
+        loc_a = utr5 + cds_ex1 + intron_seq + cds_ex2 + utr3
+        pvp_fa_parts.append(pad_a + loc_a)
+        gs_a = off_p01 + len(pad_a)
+        ex1_s, ex1_e = gs_a, gs_a + len(utr5) + len(cds_ex1) - 1
+        cds1_s, cds1_e = gs_a + len(utr5), ex1_e
+        ex2_s = ex1_e + len(intron_seq) + 1
+        cds2_s, cds2_e = ex2_s, ex2_s + len(cds_ex2) - 1
+        ex2_e = cds2_e + len(utr3)
+        pvp_gff.extend([
+            f"PvP01_01\tPlasmoDB\tgene\t{ex1_s}\t{ex2_e}\t.\t+\t.\tID=PVP01_{gi:02d}",
+            f"PvP01_01\tPlasmoDB\tmRNA\t{ex1_s}\t{ex2_e}\t.\t+\t.\tID=PVP01_{gi:02d}.1;Parent=PVP01_{gi:02d}",
+            f"PvP01_01\tPlasmoDB\texon\t{ex1_s}\t{ex1_e}\t.\t+\t.\tParent=PVP01_{gi:02d}.1",
+            f"PvP01_01\tPlasmoDB\texon\t{ex2_s}\t{ex2_e}\t.\t+\t.\tParent=PVP01_{gi:02d}.1",
+            f"PvP01_01\tPlasmoDB\tCDS\t{cds1_s}\t{cds1_e}\t.\t+\t0\tParent=PVP01_{gi:02d}.1",
+            f"PvP01_01\tPlasmoDB\tCDS\t{cds2_s}\t{cds2_e}\t.\t+\t0\tParent=PVP01_{gi:02d}.1",
+        ])
+        off_p01 = ex2_e + 1
+
+        pad_b = "TGCA" * 50
+        loc_b = w1_ex1 + intron_seq + w1_ex2
+        pvw_fa_parts.append(pad_b + loc_b)
+        gs_b = off_w1 + len(pad_b)
+        b_ex1_s, b_ex1_e = gs_b, gs_b + len(w1_ex1) - 1
+        b_ex2_s = b_ex1_e + len(intron_seq) + 1
+        b_ex2_e = b_ex2_s + len(w1_ex2) - 1
+        pvw_gff.extend([
+            f"PvW1_01\tPlasmoDB\tgene\t{b_ex1_s}\t{b_ex2_e}\t.\t+\t.\tID=PVW1_{gi:02d}",
+            f"PvW1_01\tPlasmoDB\tmRNA\t{b_ex1_s}\t{b_ex2_e}\t.\t+\t.\tID=PVW1_{gi:02d}.1;Parent=PVW1_{gi:02d}",
+            f"PvW1_01\tPlasmoDB\texon\t{b_ex1_s}\t{b_ex1_e}\t.\t+\t.\tParent=PVW1_{gi:02d}.1",
+            f"PvW1_01\tPlasmoDB\texon\t{b_ex2_s}\t{b_ex2_e}\t.\t+\t.\tParent=PVW1_{gi:02d}.1",
+            f"PvW1_01\tPlasmoDB\tCDS\t{b_ex1_s}\t{b_ex1_e}\t.\t+\t0\tParent=PVW1_{gi:02d}.1",
+            f"PvW1_01\tPlasmoDB\tCDS\t{b_ex2_s}\t{b_ex2_e}\t.\t+\t0\tParent=PVW1_{gi:02d}.1",
+        ])
+        off_w1 = b_ex2_e + 1
+
+    # Add a 180-bp shared-domain chimera between 1500-bp non-orthologous CDSs (MUST NOT link!)
+    shared_dom = _rand_dna(rng, 180)
+    chim_a = _rand_dna(rng, 660) + shared_dom + _rand_dna(rng, 660)
+    chim_b = _rand_dna(rng, 660) + shared_dom + _rand_dna(rng, 660)
+    pvp_fa_parts.append("ACGT" * 50 + chim_a)
+    ca_s = off_p01 + 200
+    ca_e = ca_s + len(chim_a) - 1
+    pvp_gff.extend([
+        f"PvP01_01\tPlasmoDB\tgene\t{ca_s}\t{ca_e}\t.\t+\t.\tID=PVP01_CHIM",
+        f"PvP01_01\tPlasmoDB\tmRNA\t{ca_s}\t{ca_e}\t.\t+\t.\tID=PVP01_CHIM.1;Parent=PVP01_CHIM",
+        f"PvP01_01\tPlasmoDB\texon\t{ca_s}\t{ca_e}\t.\t+\t.\tParent=PVP01_CHIM.1",
+        f"PvP01_01\tPlasmoDB\tCDS\t{ca_s}\t{ca_e}\t.\t+\t0\tParent=PVP01_CHIM.1",
+    ])
+    pvw_fa_parts.append("TGCA" * 50 + chim_b)
+    cb_s = off_w1 + 200
+    cb_e = cb_s + len(chim_b) - 1
+    pvw_gff.extend([
+        f"PvW1_01\tPlasmoDB\tgene\t{cb_s}\t{cb_e}\t.\t+\t.\tID=PVW1_CHIM",
+        f"PvW1_01\tPlasmoDB\tmRNA\t{cb_s}\t{cb_e}\t.\t+\t.\tID=PVW1_CHIM.1;Parent=PVW1_CHIM",
+        f"PvW1_01\tPlasmoDB\texon\t{cb_s}\t{cb_e}\t.\t+\t.\tParent=PVW1_CHIM.1",
+        f"PvW1_01\tPlasmoDB\tCDS\t{cb_s}\t{cb_e}\t.\t+\t0\tParent=PVW1_CHIM.1",
+    ])
+
+    pvp_fa_p = tmp_path / "pvp01.fa"
+    pvp_gff_p = tmp_path / "pvp01.gff3"
+    pvw_fa_p = tmp_path / "pvw1.fa"
+    pvw_gff_p = tmp_path / "pvw1.gff3"
+    pvp_fa_p.write_text(">PvP01_01\n" + "".join(pvp_fa_parts) + "\n", encoding="utf-8")
+    pvp_gff_p.write_text("\n".join(pvp_gff) + "\n", encoding="utf-8")
+    pvw_fa_p.write_text(">PvW1_01\n" + "".join(pvw_fa_parts) + "\n", encoding="utf-8")
+    pvw_gff_p.write_text("\n".join(pvw_gff) + "\n", encoding="utf-8")
+
+    cat_pv = build_catalog(
+        [AssemblySpec("PvP01", pvp_fa_p, pvp_gff_p), AssemblySpec("PvW1", pvw_fa_p, pvw_gff_p)],
+        "eukaryotic",
+        "PvP01",
+        tmp_path / "cat_pv",
+        decoys="none",
+    )
+    for gi in range(10):
+        assert {t.assembly_id for t in cat_pv.groups[f"OG_PVP01_{gi:02d}"]} == {"PvP01", "PvW1"}
+    assert {t.assembly_id for t in cat_pv.groups["OG_PVP01_CHIM"]} == {"PvP01"}
+    assert cat_pv.link_stats["PvW1"]["linked_rbh"] == 10
+    assert cat_pv.link_stats["PvW1"]["mean_rbh_identity"] >= 0.94
+
+    # 4. gffread -T prokaryotic GTF & GFF3 without gene rows + single-exon UTR span + 3 kb plasmid origin wrap + max_iterations banner
+    gffread_fa = tmp_path / "gffread.fa"
+    gffread_gtf = tmp_path / "gffread.gtf"
+    gffread_gff3 = tmp_path / "gffread.gff3"
+    ctg_gr = _rand_dna(rng, 45_000)
+    gffread_fa.write_text(f">chr1\n{ctg_gr}\n", encoding="utf-8")
+    gtf_gr_lines: list[str] = []
+    gff3_gr_lines: list[str] = ["##gff-version 3"]
+    q = '"'
+    for gi in range(20):
+        ex_s = 1000 + gi * 2000
+        ex_e = ex_s + 1299
+        cds_s = ex_s + 200
+        cds_e = ex_e - 200
+        gtf_gr_lines.extend([
+            f"chr1\tgffread\ttranscript\t{ex_s}\t{ex_e}\t.\t+\t.\ttranscript_id {q}g{gi}.t1{q}; gene_id {q}g{gi}{q};\n",
+            f"chr1\tgffread\texon\t{ex_s}\t{ex_e}\t.\t+\t.\ttranscript_id {q}g{gi}.t1{q}; gene_id {q}g{gi}{q};\n",
+            f"chr1\tgffread\tCDS\t{cds_s}\t{cds_e}\t.\t+\t0\ttranscript_id {q}g{gi}.t1{q}; gene_id {q}g{gi}{q};\n",
+        ])
+        gff3_gr_lines.extend([
+            f"chr1\tgffread\tmRNA\t{ex_s}\t{ex_e}\t.\t+\t.\tID=g{gi}.t1;Name=g{gi}",
+            f"chr1\tgffread\texon\t{ex_s}\t{ex_e}\t.\t+\t.\tParent=g{gi}.t1",
+            f"chr1\tgffread\tCDS\t{cds_s}\t{cds_e}\t.\t+\t0\tParent=g{gi}.t1",
+        ])
+    gffread_gtf.write_text("".join(gtf_gr_lines), encoding="utf-8")
+    gffread_gff3.write_text("\n".join(gff3_gr_lines) + "\n", encoding="utf-8")
+
+    cat_gtf = build_catalog([AssemblySpec("P", gffread_fa, gffread_gtf)], "prokaryotic", "P", tmp_path / "cat_gr_gtf")
+    cat_gff3 = build_catalog([AssemblySpec("P", gffread_fa, gffread_gff3)], "prokaryotic", "P", tmp_path / "cat_gr_gff3")
+    assert len(cat_gtf.gene_targets) == 20
+    assert len(cat_gff3.gene_targets) == 20
+    # Single-exon gene g0 keeps full 1300-bp exon+UTR span (1000..2299) and decoys never overlap UTRs
+    g0_tgt = next(t for t in cat_gtf.gene_targets if t.gene_id == "g0")
+    assert g0_tgt.length == 1300 and g0_tgt.start_1b == 1000 and g0_tgt.end_1b == 2299
+    for dec_t in cat_gtf.targets.values():
+        if dec_t.is_decoy:
+            assert dec_t.end_1b < 1000 or dec_t.start_1b > 2299
+
+    # 3 kb plasmid two-row origin-spanning CDS + gene end > ctg_len origin wrap
+    pl3k_seq = _rand_dna(rng, 3_000)
+    pl3k_fa = tmp_path / "pl3k.fa"
+    pl3k_gff = tmp_path / "pl3k.gff3"
+    pl3k_fa.write_text(f">pSmall\n{pl3k_seq}\n", encoding="utf-8")
+    pl3k_gff.write_text(
+        "##gff-version 3\n"
+        "pSmall\tRefSeq\tgene\t2701\t3300\t.\t+\t.\tID=repA\n"
+        "pSmall\tRefSeq\tCDS\t2701\t3000\t.\t+\t0\tID=cds_repA;Parent=repA\n"
+        "pSmall\tRefSeq\tCDS\t1\t300\t.\t+\t0\tID=cds_repA;Parent=repA\n",
+        encoding="utf-8",
+    )
+    pl3k_tgts = build_prokaryotic_targets(AssemblySpec("pSmall", pl3k_fa, pl3k_gff))
+    assert len(pl3k_tgts) == 1
+    assert pl3k_tgts[0].seq == pl3k_seq[2700:3000] + pl3k_seq[:300]
+
+    # Report banner distinguishes max_iterations (Depth Floors Not Met Notice) from budget_cap_reached
+    maxit_html = tmp_path / "maxit.html"
+    ls_maxit = {
+        "source_mode": "local_bytes",
+        "strand_mode": "reverse",
+        "tournament_reads": 500,
+        "tournament_seconds": 0.1,
+        "winner": "mappy",
+        "iterations": 12,
+        "stop_reason": "max_iterations",
+        "converged": False,
+        "floors_met": False,
+        "total_archive_bytes": 1_000_000,
+        "bytes_streamed_global": 400_000,
+        "bytes_streamed_zoom": 0,
+        "bytes_streamed_total": 400_000,
+        "pct_archive_streamed": 40.0,
+        "wall_seconds": 0.5,
+        "assembly_prior": {"p": 1.0},
+        "telemetry": [],
+    }
+    render_panexpr_report(
+        maxit_html,
+        contrast_str="condition: treated vs control",
+        winner="mappy",
+        scoreboard=[],
+        per_sample_rows=[],
+        catalog_summary={"primary_assembly": "p", "n_targets": 4, "n_groups": 4},
+        loop_summary=ls_maxit,
+        de_df=pd.DataFrame(columns=["gene_id", "symbol", "base_mean", "log2fc", "lfc_se_total", "pvalue", "padj", "status"]),
+    )
+    postprocess_panexpr_report_html(maxit_html, ls_maxit)
+    maxit_txt = maxit_html.read_text(encoding="utf-8")
+    assert "Depth Floors Not Met Notice" in maxit_txt
+    assert "because the reading budget cap was reached" not in maxit_txt
+

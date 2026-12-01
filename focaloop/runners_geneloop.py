@@ -172,6 +172,24 @@ def _detect_long_read_platform(text: str, *, stranded: bool = False) -> str:
 _TOOL_VERSION_CACHE: dict[str, str] | None = None
 
 
+def _extract_tool_version_from_text(txt: str) -> str | None:
+    """Extract version token from multi-line tool banner (`cmsearch -h`, `tRNAscan-SE -h`, `--version`)."""
+    fallback: str | None = None
+    for ln in txt.splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        s_clean = s.lstrip("#").strip()
+        if not s_clean or s_clean.startswith(("Usage", "usage:", "Copyright", "Freely distributed", "- - -")):
+            continue
+        m = re.search(r"\bv?\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9._]+)?\b", s_clean)
+        if m:
+            return m.group(0)
+        if fallback is None:
+            fallback = s_clean[:64]
+    return fallback
+
+
 def _detect_tool_versions() -> dict[str, str]:
     """Collect versions of external annotation binaries available on PATH."""
     global _TOOL_VERSION_CACHE
@@ -196,12 +214,9 @@ def _detect_tool_versions() -> dict[str, str]:
         try:
             r = subprocess.run([exe, *flags], capture_output=True, text=True, timeout=5, check=False)
             txt = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
-            for ln in txt.splitlines():
-                s = ln.strip()
-                if s and not s.startswith("Usage"):
-                    m = re.search(r"v?\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9._]+)?", s)
-                    out[name] = m.group(0) if m else s[:64]
-                    break
+            ver_s = _extract_tool_version_from_text(txt)
+            if ver_s:
+                out[name] = ver_s
         except OSError:
             continue
     _TOOL_VERSION_CACHE = dict(out)
@@ -943,6 +958,7 @@ def run_geneloop_galaxy(
 
         gate_dict: dict[str, Any] = {
             "gate_id": "galaxy_run",
+            "clade": str(clade).strip().lower(),
             "fasta_path": str(genome_p),
             "proteins_path": str(prot_p) if prot_p else "",
             "exclude_genus": exclude_genus.strip(),
@@ -973,7 +989,7 @@ def run_geneloop_galaxy(
             logan_mode=logan_mode,
             long_stranded=eff_long_stranded,
         )
-        sp = SynthParams(threads=eff_threads)
+        sp = SynthParams(threads=eff_threads, clade=str(clade).strip().lower())
 
         gr = GateRun("galaxy_run", root=work_root, loop=lp, synth=sp, gate=gate_dict)
         gr._skip_tiberius = bool(mode_info["skip_tiberius"])

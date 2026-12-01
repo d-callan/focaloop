@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 import csv
 import gzip
+import inspect
 import io
 import json
 import os
@@ -15,6 +16,8 @@ import subprocess
 import tempfile
 import time
 from typing import Any, Sequence
+from urllib.parse import urljoin, urlsplit
+import warnings
 import zlib
 
 import numpy as np
@@ -25,6 +28,8 @@ from ..cvmfs_annot import read_fasta_contig_lengths, resolve_cvmfs_annotation
 from ..engine import STATE_META, write_json
 from ..hooks import HypothesisLedger, partition_biological_holdout
 from ..ncbi_ref import fetch_ncbi_assembly
+from ..reports import _esc
+from ..runners_expression import _check_remote_url_ssrf
 from ..state import FocaloopStateStore
 from .diff_peaks import (
     evaluate_biological_holdout_peak,
@@ -84,11 +89,24 @@ def _probe_tool_version(tool_name: str) -> str:
     return "unknown"
 
 
-def _sanitize_id(raw: str, default: str = "sample") -> str:
+def _sanitize_id(raw: str, default: str = "sample", *, strip_mate_suffix: bool = False) -> str:
     """Sanitize sample or dataset identifier so it never contains path traversal (`..`, `/`) or leading `-` flags."""
     base = Path(str(raw).strip().replace("\\", "/")).name
-    clean = re.sub(r"(_R?[12]|_[12]|_forward|_reverse)(\.(fastqsanger|fastq|fq|bam)(\.gz|\.bz2|\.zst)?)*$", "", base)
-    clean = re.sub(r"\.(fastqsanger|fastq|fq|bam|pairs|bigwig|bw|gz|bz2|zst)$", "", clean, flags=re.IGNORECASE)
+    if strip_mate_suffix:
+        clean = re.sub(
+            r"(_R?[12]|_[12]|_forward|_reverse)(?=\.(fastqsanger|fastq|fq)(\.gz|\.bz2|\.zst)?$|$)",
+            "",
+            base,
+            flags=re.IGNORECASE,
+        )
+    else:
+        clean = base
+    clean = re.sub(
+        r"(?:\.(?:fastqsanger|fastq|fq|bam|pairs|bigwig|bw|gz|bz2|zst))+$",
+        "",
+        clean,
+        flags=re.IGNORECASE,
+    )
     clean = re.sub(r"[^A-Za-z0-9_.-]+", "_", clean)
     clean = re.sub(r"\.{2,}", "_", clean)
     clean = clean.lstrip(".-_").rstrip("._")
@@ -148,6 +166,96 @@ def _select_1d_aligner(requested: str = "auto") -> str:
     raise RuntimeError("No short-read aligner (bowtie2/bwa-mem2/strobealign/minimap2) found in PATH")
 
 
+def _inject_report_banners(
+    out_report: str | Path,
+    warnings_list: Sequence[str],
+    holdout_sample_ids: Sequence[str],
+    n_discovery_samples: int = 0,
+) -> None:
+    """Insert biological holdout disclosure and runtime warning banners into the rendered HTML report."""
+    rep_path = Path(out_report)
+    if not rep_path.is_file() or (not warnings_list and not holdout_sample_ids):
+        return
+    html_txt = rep_path.read_text(encoding="utf-8")
+    blocks: list[str] = []
+    if holdout_sample_ids:
+        sids_html = ", ".join(f"<code>{_esc(sid)}</code>" for sid in holdout_sample_ids)
+        blocks.append(
+            '<div class="section">'
+            '<h2><span class="badge b-blue">Biological Holdout Enabled</span> Sample Partition Disclosure</h2>'
+            f"<p>Primary consensus peaks and differential accessibility statistics used "
+            f"<strong>{int(n_discovery_samples)}</strong> discovery samples while reserving "
+            f"<strong>{len(holdout_sample_ids)}</strong> held-out biological samples for independent confirmation: "
+            f"{sids_html}.</p></div>"
+        )
+    if warnings_list:
+        items_html = "".join(f"<li>{_esc(w)}</li>" for w in warnings_list)
+        blocks.append(
+            '<div class="section">'
+            '<h2><span class="badge b-amber">Notice</span> Run Warnings and Diagnostics</h2>'
+            f"<ul>{items_html}</ul></div>"
+        )
+    banner_html = "\n".join(blocks)
+    anchor = '<div class="wrap">'
+    if anchor in html_txt:
+        html_txt = html_txt.replace(anchor, anchor + "\n" + banner_html, 1)
+    elif "</body>" in html_txt:
+        html_txt = html_txt.replace("</body>", banner_html + "\n</body>", 1)
+    rep_path.write_text(html_txt, encoding="utf-8")
+
+
+def _open_ssrf_redirect_safe_get(
+    sess: Any,
+    url: str,
+    *,
+    headers: dict[str, str],
+    sample_id: str,
+    field_name: str,
+    disallow_loopback: bool,
+    max_redirects: int = 5,
+) -> Any:
+    """Open streaming HTTP GET with allow_redirects=False and per-hop _check_remote_url_ssrf validation."""
+    cur_url = str(url).strip()
+    cur_headers = dict(headers)
+    init_host = (urlsplit(cur_url).hostname or "").strip().lower().rstrip(".")
+    init_is_loopback = init_host in ("localhost", "127.0.0.1", "::1") or init_host.startswith("127.") or init_host.endswith(".localhost")
+
+    for hop in range(max_redirects + 1):
+        cur_host = (urlsplit(cur_url).hostname or "").strip().lower().rstrip(".")
+        if hop > 0 and not init_is_loopback:
+            if cur_host in ("localhost", "::1") or cur_host.startswith("127.") or cur_host.endswith(".localhost"):
+                raise ValueError(
+                    f"Sample {sample_id!r} - cross-host redirect from {url!r} to loopback target {cur_url!r} is disallowed"
+                )
+        _check_remote_url_ssrf(
+            cur_url,
+            sample_id=sample_id,
+            field_name=field_name if hop == 0 else f"{field_name}_redirect_{hop}",
+            disallow_loopback=bool(disallow_loopback),
+        )
+        resp = sess.get(cur_url, headers=cur_headers, stream=True, timeout=60.0, allow_redirects=False)
+        status_code = int(getattr(resp, "status_code", 200) or 200)
+        if status_code in (301, 302, 303, 307, 308):
+            resp_hdrs = getattr(resp, "headers", None) or {}
+            loc = resp_hdrs.get("Location") or resp_hdrs.get("location") or ""
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                close_fn()
+            if not loc:
+                raise ValueError(f"Sample {sample_id!r} - HTTP {status_code} redirect from {cur_url!r} missing Location header")
+            if hop >= max_redirects:
+                raise ValueError(f"Sample {sample_id!r} - exceeded maximum {max_redirects} HTTP redirects from {url!r}")
+            next_url = urljoin(cur_url, str(loc).strip())
+            next_host = (urlsplit(next_url).hostname or "").strip().lower().rstrip(".")
+            if next_host != (urlsplit(cur_url).hostname or "").strip().lower().rstrip("."):
+                cur_headers.pop("Authorization", None)
+                cur_headers.pop("Cookie", None)
+            cur_url = next_url
+            continue
+        return resp
+    raise ValueError(f"Sample {sample_id!r} - redirect loop from {url!r}")
+
+
 def _fetch_remote_or_sra_sample(
     src_token: str,
     mate2_token: str,
@@ -155,8 +263,10 @@ def _fetch_remote_or_sra_sample(
     cache_dir: Path,
     max_byte_fraction: float,
     threads: int,
+    *,
+    disallow_loopback: bool = False,
 ) -> tuple[list[Path], str]:
-    """Stream partial HTTP Range gzip prefix (or SRA spot prefix) with strict HTML/gzip/FASTQ validation."""
+    """Stream partial HTTP Range gzip prefix (or SRA spot prefix) in O(1) RAM with per-hop SSRF validation."""
     from ..galaxy_runners import _head_content_length, _ipv4_session
     from ..panexpr.manifest import fetch_ena_filereport
 
@@ -164,6 +274,7 @@ def _fetch_remote_or_sra_sample(
     safe_sid = _sanitize_id(sample_id)
     meta_sidecar = cache_dir / f"{safe_sid}.remote_meta.json"
     eff_cap = min(1.0, max(0.02, float(max_byte_fraction)))
+    force_no_loopback = bool(disallow_loopback or os.environ.get("FOCALOOP_DISALLOW_LOOPBACK", "").strip() == "1")
     urls: list[str] = []
     sizes: list[int] = []
 
@@ -217,7 +328,13 @@ def _fetch_remote_or_sra_sample(
                     return [sep], "SE"
             raise RuntimeError(f"Could not resolve ENA FASTQ URLs or fastq-dump stream for {acc}")
     elif tok.startswith(("http://", "https://", "ftp://")):
-        for u in [tok] + ([mate2_token.strip()] if mate2_token.strip() else []):
+        for raw_idx, u in enumerate([tok] + ([mate2_token.strip()] if mate2_token.strip() else []), 1):
+            _check_remote_url_ssrf(
+                u,
+                sample_id=safe_sid,
+                field_name=f"mate{raw_idx}_url",
+                disallow_loopback=force_no_loopback,
+            )
             if u.startswith("ftp://"):
                 u = "https://" + u[6:]
             urls.append(u)
@@ -229,76 +346,179 @@ def _fetch_remote_or_sra_sample(
     staged_fq: list[Path] = []
     tot_archive_bytes = 0
     tot_fetched_bytes = 0
+    n_recs_per_mate: list[int] = []
+
     for mate_i, u in enumerate(urls[:2], 1):
-        tot_sz = sizes[mate_i - 1] if (mate_i - 1 < len(sizes) and sizes[mate_i - 1] > 0) else _head_content_length(u, timeout=30.0)
+        _check_remote_url_ssrf(
+            u,
+            sample_id=safe_sid,
+            field_name=f"mate{mate_i}_url",
+            disallow_loopback=force_no_loopback,
+        )
+        if mate_i - 1 < len(sizes) and sizes[mate_i - 1] > 0:
+            tot_sz = sizes[mate_i - 1]
+        else:
+            tot_sz = _head_content_length(u, timeout=30.0, disallow_loopback=force_no_loopback)
+
         want_bytes = int(max(65_536, min(tot_sz, round(tot_sz * eff_cap)))) if tot_sz > 0 else 0
         headers = {"Range": f"bytes=0-{want_bytes - 1}"} if (tot_sz > 0 and want_bytes < tot_sz) else {}
-        gz_part = cache_dir / f"{safe_sid}_R{mate_i}.part.gz"
-        content_type = ""
-        with sess.get(u, headers=headers, stream=True, timeout=60.0) as resp:
-            resp.raise_for_status()
-            content_type = (resp.headers.get("Content-Type") or "").lower()
-            with open(gz_part, "wb") as fo:
-                for chunk in resp.iter_content(chunk_size=1 << 18):
-                    if chunk:
-                        fo.write(chunk)
+        clean_fq = cache_dir / f"{safe_sid}_R{mate_i}.fastq"
 
-        if not gz_part.is_file() or gz_part.stat().st_size == 0:
-            gz_part.unlink(missing_ok=True)
-            raise RuntimeError(f"Remote stream {u} returned an empty 0-byte response")
+        got_sz = 0
+        n_valid_recs = 0
+        decoded_any_bytes = False
+        zlib_truncated = False
+        head_probe = bytearray()
+        format_verified = False
+        is_gzip = False
+        dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        gz_carry = bytearray()
+        line_rem = bytearray()
+        quad: list[str] = []
 
-        got_sz = int(gz_part.stat().st_size)
+        def _consume_plain_piece(piece: bytes, fo_handle: Any) -> None:
+            nonlocal n_valid_recs, decoded_any_bytes
+            if not piece:
+                return
+            decoded_any_bytes = True
+            line_rem.extend(piece)
+            if b"\n" not in line_rem:
+                if len(line_rem) > 4_194_304:
+                    raise RuntimeError(f"Malformed FASTQ line exceeding 4 MiB in stream {u}")
+                return
+            parts = bytes(line_rem).split(b"\n")
+            line_rem.clear()
+            line_rem.extend(parts[-1])
+            if len(line_rem) > 4_194_304:
+                raise RuntimeError(f"Malformed FASTQ line exceeding 4 MiB in stream {u}")
+            out_batch: list[str] = []
+            for raw_ln in parts[:-1]:
+                ln = raw_ln.rstrip(b"\r").decode("ascii", errors="replace")
+                if not quad and not ln:
+                    continue
+                quad.append(ln)
+                if len(quad) == 4:
+                    h, s, pl, qv = quad
+                    quad.clear()
+                    if h.startswith("@") and pl.startswith("+") and len(s) == len(qv) and len(s) > 0:
+                        out_batch.append(f"{h}\n{s}\n+\n{qv}\n")
+                        n_valid_recs += 1
+            if out_batch:
+                fo_handle.write("".join(out_batch))
+
+        def _verify_probe(content_type_str: str) -> None:
+            nonlocal format_verified, is_gzip
+            head_trim = bytes(head_probe).lstrip()
+            if "text/html" in content_type_str or head_trim.lower().startswith((b"<!doctype", b"<html", b"<?xml")):
+                raise RuntimeError(f"Remote stream {u} returned HTML/XML page instead of FASTQ")
+            if head_probe.startswith(b"\x1f\x8b"):
+                is_gzip = True
+            elif head_trim.startswith(b"@"):
+                is_gzip = False
+            else:
+                raise RuntimeError(f"Remote stream {u} is neither gzip-compressed nor valid FASTQ")
+            format_verified = True
+
+        try:
+            with _open_ssrf_redirect_safe_get(
+                sess,
+                u,
+                headers=headers,
+                sample_id=safe_sid,
+                field_name=f"mate{mate_i}_url",
+                disallow_loopback=force_no_loopback,
+            ) as resp, open(clean_fq, "w", encoding="utf-8") as fo:
+                resp.raise_for_status()
+                content_type = ((getattr(resp, "headers", None) or {}).get("Content-Type") or "").lower()
+                for chunk in resp.iter_content(chunk_size=65_536):
+                    if not chunk:
+                        continue
+                    got_sz += len(chunk)
+                    if not format_verified:
+                        head_probe.extend(chunk)
+                        if len(head_probe) < 16:
+                            continue
+                        _verify_probe(content_type)
+                        data_to_feed = bytes(head_probe)
+                        head_probe.clear()
+                    else:
+                        data_to_feed = chunk
+
+                    if is_gzip:
+                        if gz_carry:
+                            pending = bytes(gz_carry) + data_to_feed
+                            gz_carry.clear()
+                        else:
+                            pending = data_to_feed
+                        try:
+                            while pending:
+                                dec_piece = dobj.decompress(pending, 262_144)
+                                if dec_piece:
+                                    _consume_plain_piece(dec_piece, fo)
+                                if dobj.eof:
+                                    pending = dobj.unused_data
+                                    dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                                elif dobj.unconsumed_tail:
+                                    if not dec_piece and len(dobj.unconsumed_tail) == len(pending):
+                                        gz_carry.extend(pending)
+                                        pending = b""
+                                    else:
+                                        pending = dobj.unconsumed_tail
+                                else:
+                                    pending = b""
+                        except zlib.error as exc:
+                            if not decoded_any_bytes:
+                                raise RuntimeError(f"Corrupt gzip stream from {u}: {exc}") from exc
+                            zlib_truncated = True
+                            break
+                    else:
+                        _consume_plain_piece(data_to_feed, fo)
+
+                if got_sz == 0:
+                    raise RuntimeError(f"Remote stream {u} returned an empty 0-byte response")
+                if not format_verified:
+                    _verify_probe(content_type)
+                    if is_gzip:
+                        try:
+                            _consume_plain_piece(dobj.decompress(bytes(head_probe), 262_144), fo)
+                        except zlib.error as exc:
+                            if not decoded_any_bytes:
+                                raise RuntimeError(f"Corrupt gzip stream from {u}: {exc}") from exc
+                            zlib_truncated = True
+                    else:
+                        _consume_plain_piece(bytes(head_probe), fo)
+                    head_probe.clear()
+
+                if is_gzip and not zlib_truncated:
+                    try:
+                        tail_flush = dobj.flush()
+                        if tail_flush:
+                            _consume_plain_piece(tail_flush, fo)
+                    except zlib.error:
+                        zlib_truncated = True
+
+                # Only accept an unterminated final 4th line when full stream ended without Range truncation
+                if not zlib_truncated and not headers and len(quad) == 3 and line_rem:
+                    qv_last = bytes(line_rem).rstrip(b"\r").decode("ascii", errors="replace")
+                    h, s, pl = quad
+                    quad.clear()
+                    line_rem.clear()
+                    if h.startswith("@") and pl.startswith("+") and len(s) == len(qv_last) and len(s) > 0:
+                        fo.write(f"{h}\n{s}\n+\n{qv_last}\n")
+                        n_valid_recs += 1
+        except Exception:
+            clean_fq.unlink(missing_ok=True)
+            raise
+
         tot_fetched_bytes += got_sz
         if tot_sz > 0:
             tot_archive_bytes += int(tot_sz)
 
-        with open(gz_part, "rb") as fh_head:
-            head_bytes = fh_head.read(256)
-        head_trim = head_bytes.lstrip()
-        if "text/html" in content_type or head_trim.lower().startswith((b"<!doctype", b"<html", b"<?xml")):
-            gz_part.unlink(missing_ok=True)
-            raise RuntimeError(f"Remote stream {u} returned HTML/XML page instead of FASTQ")
-
-        clean_fq = cache_dir / f"{safe_sid}_R{mate_i}.fastq"
-        raw_buf = bytearray()
-        if head_bytes.startswith(b"\x1f\x8b"):
-            dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            with open(gz_part, "rb") as fi:
-                while True:
-                    blk = fi.read(1 << 18)
-                    if not blk:
-                        break
-                    try:
-                        raw_buf.extend(dobj.decompress(blk))
-                        while dobj.unused_data:
-                            rem = dobj.unused_data
-                            dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
-                            raw_buf.extend(dobj.decompress(rem))
-                    except zlib.error as exc:
-                        if len(raw_buf) == 0:
-                            gz_part.unlink(missing_ok=True)
-                            raise RuntimeError(f"Corrupt gzip stream from {u}: {exc}") from exc
-                        break
-        elif head_trim.startswith(b"@"):
-            raw_buf.extend(gz_part.read_bytes())
-        else:
-            gz_part.unlink(missing_ok=True)
-            raise RuntimeError(f"Remote stream {u} is neither gzip-compressed nor valid FASTQ")
-
-        gz_part.unlink(missing_ok=True)
-        lines = raw_buf.decode("ascii", errors="replace").splitlines()
-        n_quads = len(lines) // 4
-        n_valid_recs = 0
-        with open(clean_fq, "w", encoding="utf-8") as fo:
-            for q_i in range(n_quads):
-                h, s, pl, qv = lines[4 * q_i : 4 * q_i + 4]
-                if h.startswith("@") and pl.startswith("+") and len(s) == len(qv) and len(s) > 0:
-                    fo.write(f"{h}\n{s}\n+\n{qv}\n")
-                    n_valid_recs += 1
         if n_valid_recs == 0:
             clean_fq.unlink(missing_ok=True)
             raise RuntimeError(f"Decoded zero complete FASTQ records from {u}")
         staged_fq.append(clean_fq)
+        n_recs_per_mate.append(n_valid_recs)
 
     arch_frac = (
         min(1.0, float(tot_fetched_bytes) / float(tot_archive_bytes))
@@ -316,8 +536,7 @@ def _fetch_remote_or_sra_sample(
     )
 
     if len(staged_fq) == 2:
-        n1 = sum(1 for _ in open(staged_fq[0], "rb")) // 4
-        n2 = sum(1 for _ in open(staged_fq[1], "rb")) // 4
+        n1, n2 = n_recs_per_mate[0], n_recs_per_mate[1]
         n_common = min(n1, n2)
         if n_common == 0:
             raise RuntimeError(f"Zero paired FASTQ records synchronized for {sample_id}")
@@ -660,6 +879,7 @@ def _detect_assay_wave0(
     ev_1d = {
         "input_kind": "fastq_pe",
         "junction_chemistry": chem,
+        "pilot_dedup_fragments": int(st.get("dedup_fragments", 0)),
         "nfr_lt120_fraction": round(nfr, 4),
         "mononucleosome_fraction": round(mono, 4),
         "trans_plus_gt1kb_fraction": round(trans_1kb_frac, 4),
@@ -839,6 +1059,8 @@ def run_chromatinloop_galaxy(
     capture_bed: str | Path | None = None,
     # Adaptive budget & execution
     max_byte_fraction: float = 1.0,
+    adaptive_stop: bool = True,
+    enable_bio_holdout: bool = False,
     delta_lfc_stop: float = 0.05,
     min_wave_fragments: int = 20_000,
     aligner: str = "auto",
@@ -917,7 +1139,7 @@ def run_chromatinloop_galaxy(
             )
             state_meta = {
                 "engine": "chromatinloop",
-                "version": "0.5.0",
+                "version": "0.5.1",
                 "blueprint_id": "chromatinloop",
                 "assay": "atac",
                 "aligner": "bigwig_average",
@@ -1005,9 +1227,18 @@ def run_chromatinloop_galaxy(
         # 2. Resolve Samples (Dual UX: Zero-Manifest Collections OR Multi-Factor Manifest TSV / SRA)
         treat_samples: list[dict[str, Any]] = []
         bg_controls: dict[str, dict[str, Any]] = {}
+        all_seen_sids: set[str] = set()
         safe_grp_a = _sanitize_label(group_a_label, default="treated")
         safe_grp_b = _sanitize_label(group_b_label, default="control")
         remote_cache_dir = work_dir / "remote_stream"
+
+        def _register_unique_sid(sid_val: str, raw_val: str) -> None:
+            if sid_val in all_seen_sids:
+                raise ValueError(
+                    f"Duplicate post-sanitization sample_id {sid_val!r} (from {raw_val!r}) detected - "
+                    "every sample and background control must have a unique identifier."
+                )
+            all_seen_sids.add(sid_val)
 
         def _read_remote_arch_frac(sid_key: str) -> float:
             sc_p = remote_cache_dir / f"{_sanitize_id(sid_key)}.remote_meta.json"
@@ -1031,9 +1262,11 @@ def run_chromatinloop_galaxy(
             if r1_list and r2_list:
                 if len(r1_list) != len(r2_list):
                     raise ValueError(f"Mismatched R1 ({len(r1_list)}) and R2 ({len(r2_list)}) counts for {safe_cond}")
-                raw_ids = list(ids_list) if (ids_list and len(ids_list) == len(r1_list)) else [Path(p).name for p in r1_list]
+                has_exp_ids = bool(ids_list and len(ids_list) == len(r1_list))
+                raw_ids = list(ids_list) if has_exp_ids else [Path(p).name for p in r1_list]
                 for idx_s, (p1, p2, rid) in enumerate(zip(r1_list, r2_list, raw_ids), 1):
-                    sid = _sanitize_id(rid, default=f"{safe_cond}_{idx_s}")
+                    sid = _sanitize_id(rid, default=f"{safe_cond}_{idx_s}", strip_mate_suffix=not has_exp_ids)
+                    _register_unique_sid(sid, rid)
                     _, k1 = sniff_compression_and_kind(p1)
                     rec = {
                         "sample_id": sid,
@@ -1051,9 +1284,11 @@ def run_chromatinloop_galaxy(
                     else:
                         treat_samples.append(rec)
             elif se_list:
-                raw_ids = list(ids_list) if (ids_list and len(ids_list) == len(se_list)) else [Path(p).name for p in se_list]
+                has_exp_ids = bool(ids_list and len(ids_list) == len(se_list))
+                raw_ids = list(ids_list) if has_exp_ids else [Path(p).name for p in se_list]
                 for idx_s, (p1, rid) in enumerate(zip(se_list, raw_ids), 1):
-                    sid = _sanitize_id(rid, default=f"{safe_cond}_{idx_s}")
+                    sid = _sanitize_id(rid, default=f"{safe_cond}_{idx_s}", strip_mate_suffix=not has_exp_ids)
+                    _register_unique_sid(sid, rid)
                     _, k1 = sniff_compression_and_kind(p1)
                     rec = {
                         "sample_id": sid,
@@ -1077,28 +1312,31 @@ def run_chromatinloop_galaxy(
             rows = _read_manifest_table(manifest_path)
             hist_map: dict[str, list[Path]] = {}
             if reads_r1 and reads_r2:
-                rids = list(read_ids) if (read_ids and len(read_ids) == len(reads_r1)) else [Path(p).stem for p in reads_r1]
+                has_exp_pe = bool(read_ids and len(read_ids) == len(reads_r1))
+                rids = list(read_ids) if has_exp_pe else [Path(p).name for p in reads_r1]
                 for rid, p1, p2 in zip(rids, reads_r1, reads_r2):
                     pair = [Path(p1).resolve(), Path(p2).resolve()]
                     hist_map[rid] = pair
-                    hist_map[_sanitize_id(rid)] = pair
+                    hist_map[_sanitize_id(rid, strip_mate_suffix=not has_exp_pe)] = pair
             if reads:
                 se_ids_eff = single_read_ids if (single_read_ids and len(single_read_ids) == len(reads)) else read_ids
-                rids = list(se_ids_eff) if (se_ids_eff and len(se_ids_eff) == len(reads)) else [Path(p).name for p in reads]
+                has_exp_se = bool(se_ids_eff and len(se_ids_eff) == len(reads))
+                rids = list(se_ids_eff) if has_exp_se else [Path(p).name for p in reads]
                 for rid, p1 in zip(rids, reads):
                     hist_map.setdefault(rid, []).append(Path(p1).resolve())
-                    hist_map.setdefault(_sanitize_id(rid), []).append(Path(p1).resolve())
+                    hist_map.setdefault(_sanitize_id(rid, strip_mate_suffix=not has_exp_se), []).append(Path(p1).resolve())
 
             for idx_r, row in enumerate(rows, 1):
                 raw_sid = _pick_col(row, ("sample_id", "sample", "Sample"), f"sample_{idx_r}")
-                sid = _sanitize_id(raw_sid, default=f"sample_{idx_r}")
+                sid = _sanitize_id(raw_sid, default=f"sample_{idx_r}", strip_mate_suffix=False)
+                _register_unique_sid(sid, raw_sid)
                 raw_cond = _pick_col(row, ("condition", "group", "Condition"), safe_grp_a)
                 cond = _sanitize_label(raw_cond, default=safe_grp_a)
                 role = _pick_col(row, ("role", "sample_role"), "treatment").lower()
                 src = _pick_col(row, ("run_or_url", "run_accession", "accession", "fastq_1", "source", "bam"))
-                m2 = _pick_col(row, ("mate2_url", "fastq_2", "mate2"))
+                m2 = _pick_col(row, ("mate2_url", "fastq_2", "mate2", "read2_url"))
                 raw_in_ctrl = _pick_col(row, ("input_control", "control_id", "igg_control"), "")
-                in_ctrl = _sanitize_id(raw_in_ctrl, default="") if raw_in_ctrl.strip() else ""
+                in_ctrl = _sanitize_id(raw_in_ctrl, default="", strip_mate_suffix=False) if raw_in_ctrl.strip() else ""
 
                 pre_capped = False
                 arch_frac = 1.0
@@ -1112,7 +1350,9 @@ def run_chromatinloop_galaxy(
                     if src and (_INSDC_RE.match(src) or src.startswith(("http://", "https://", "ftp://"))):
                         if m2 and not m2.startswith(("http://", "https://", "ftp://")):
                             raise ValueError(f"Manifest row {sid!r}: local mate2 paths are disallowed in Galaxy manifest mode")
-                        f_list, lay = _fetch_remote_or_sra_sample(src, m2, sid, remote_cache_dir, max_byte_fraction, threads)
+                        f_list, lay = _fetch_remote_or_sra_sample(
+                            src, m2, sid, remote_cache_dir, max_byte_fraction, threads, disallow_loopback=True
+                        )
                         kind = "fastq"
                         pre_capped = True
                         arch_frac = _read_remote_arch_frac(sid)
@@ -1127,7 +1367,9 @@ def run_chromatinloop_galaxy(
                     lay = "PE" if len(f_list) == 2 else "SE"
                     kind = fk if fk in ("bam", "pairs") else "fastq"
                 elif src:
-                    f_list, lay = _fetch_remote_or_sra_sample(src, m2, sid, remote_cache_dir, max_byte_fraction, threads)
+                    f_list, lay = _fetch_remote_or_sra_sample(
+                        src, m2, sid, remote_cache_dir, max_byte_fraction, threads, disallow_loopback=False
+                    )
                     kind = "fastq"
                     pre_capped = True
                     arch_frac = _read_remote_arch_frac(sid)
@@ -1159,11 +1401,14 @@ def run_chromatinloop_galaxy(
             _append_collection_group(group_b_reads, group_b_r1, group_b_r2, group_b_ids, safe_grp_b, is_bg=False)
             _append_collection_group(control_reads, control_r1, control_r2, control_ids, "input_bg", is_bg=True)
             if bams:
-                bids = list(bam_ids) if (bam_ids and len(bam_ids) == len(bams)) else [Path(b).name for b in bams]
+                has_exp_bids = bool(bam_ids and len(bam_ids) == len(bams))
+                bids = list(bam_ids) if has_exp_bids else [Path(b).name for b in bams]
                 for idx_b, (bp, bid) in enumerate(zip(bams, bids), 1):
+                    sid_b = _sanitize_id(bid, default=f"bam_{idx_b}", strip_mate_suffix=False)
+                    _register_unique_sid(sid_b, bid)
                     treat_samples.append(
                         {
-                            "sample_id": _sanitize_id(bid, default=f"bam_{idx_b}"),
+                            "sample_id": sid_b,
                             "condition": safe_grp_a,
                             "files": [Path(bp).resolve()],
                             "layout": "BAM",
@@ -1176,9 +1421,13 @@ def run_chromatinloop_galaxy(
                     )
             if pairs_files:
                 for idx_p, pf in enumerate(pairs_files, 1):
+                    sid_p = _sanitize_id(Path(pf).name, default=f"hic_{idx_p}", strip_mate_suffix=False)
+                    if sid_p in all_seen_sids:
+                        sid_p = f"{sid_p}_{idx_p}"
+                    _register_unique_sid(sid_p, str(pf))
                     treat_samples.append(
                         {
-                            "sample_id": _sanitize_id(Path(pf).name, default=f"hic_{idx_p}"),
+                            "sample_id": sid_p,
                             "condition": "hic",
                             "files": [Path(pf).resolve()],
                             "layout": "PAIRS",
@@ -1189,15 +1438,6 @@ def run_chromatinloop_galaxy(
                             "archive_fraction": 1.0,
                         }
                     )
-
-        seen_sids: dict[str, int] = {}
-        for s in treat_samples:
-            base = s["sample_id"]
-            if base in seen_sids:
-                seen_sids[base] += 1
-                s["sample_id"] = f"{base}_{seen_sids[base]}"
-            else:
-                seen_sids[base] = 1
 
         if not treat_samples:
             raise ValueError("No input FASTQ, BAM, or Hi-C pairs datasets were supplied to ChromatinLoop")
@@ -1210,8 +1450,27 @@ def run_chromatinloop_galaxy(
         elif eff_contrast and len(distinct_groups) < 2 and not any(s.get("extra_covs") for s in treat_samples):
             eff_contrast = ""
 
-        eff_assay = str(assay or "auto").strip().lower()
-        if eff_assay != "hic" and not any(s["kind"] == "pairs" for s in treat_samples):
+        warnings_list: list[str] = []
+        raw_req_assay = str(assay or "auto").strip().lower()
+        has_pairs_input = bool(pairs_files) or any(s["kind"] == "pairs" for s in treat_samples)
+        if has_pairs_input:
+            if any(s["kind"] != "pairs" for s in treat_samples):
+                raise ValueError(
+                    "Mixed precomputed Hi-C pairs and raw FASTQ/BAM inputs in the same cohort are not supported - "
+                    "supply either precomputed pairs datasets or raw sequencing reads."
+                )
+            if raw_req_assay not in ("auto", "hic"):
+                w_pairs = (
+                    f"Precomputed Hi-C pairs input (--pairs) was supplied while assay={raw_req_assay!r} was selected - "
+                    "promoting effective assay to 'hic' so contact pairs route to the 3D Hi-C engine."
+                )
+                warnings.warn(w_pairs, UserWarning, stacklevel=2)
+                warnings_list.append(w_pairs)
+            eff_assay = "hic"
+        else:
+            eff_assay = raw_req_assay
+
+        if eff_assay != "hic" and not has_pairs_input:
             pre_meta_rows = [
                 {"sample_id": s["sample_id"], "sample": s["sample_id"], "condition": s["condition"], **(s.get("extra_covs") or {})}
                 for s in treat_samples
@@ -1219,11 +1478,11 @@ def run_chromatinloop_galaxy(
             pre_meta_df = pd.DataFrame(pre_meta_rows)
             validate_design_formula(design, pre_meta_df, eff_contrast or None)
 
-        # 3. Aligner Index & Wave-0 Assay Auto-Detection
+        # 3. Aligner Index & Wave-0 Assay Auto-Detection / Explicit Physics Cross-Check
         chosen_aln = "samtools" if all(s["kind"] in ("bam", "pairs") for s in treat_samples) else _select_1d_aligner(aligner)
         aln_version = _probe_tool_version(chosen_aln)
         cache_env = os.environ.get("FOCALOOP_ALIGNER_INDEX_CACHE", "").strip()
-        if cache_env and chosen_aln == "bowtie2" and not has_spike and eff_assay != "hic":
+        if cache_env and chosen_aln == "bowtie2" and not has_spike:
             import hashlib
 
             st_fa = combined_fa.resolve().stat()
@@ -1256,31 +1515,134 @@ def run_chromatinloop_galaxy(
         if eff_assay != "hic" and chosen_aln != "samtools":
             _ensure_1d_aligner_index()
 
-        assay_detection_info: dict[str, Any] = {"mode": "explicit", "assay": eff_assay}
-        if eff_assay == "auto":
-            if any(s["kind"] == "pairs" for s in treat_samples):
-                eff_assay = "hic"
-                assay_detection_info = {"mode": "auto", "input_kind": "pairs"}
-            else:
-                if chosen_aln != "samtools":
-                    _ensure_1d_aligner_index()
-                eff_assay, assay_detection_info = _detect_assay_wave0(
-                    treat_samples[0], idx_prefix, bwa_idx_fa, combined_fa, chosen_aln, chrom_core_bin, work_dir, has_spike
-                )
-                assay_detection_info["mode"] = "auto"
+        assay_detection_info: dict[str, Any] = {
+            "mode": "explicit_promoted" if (has_pairs_input and raw_req_assay not in ("auto", "hic")) else "explicit",
+            "requested_assay": raw_req_assay,
+            "assay": eff_assay,
+        }
+        if has_pairs_input:
+            assay_detection_info["input_kind"] = "pairs"
+        elif eff_assay == "auto":
+            if chosen_aln != "samtools":
+                _ensure_1d_aligner_index()
+            eff_assay, assay_detection_info = _detect_assay_wave0(
+                treat_samples[0], idx_prefix, bwa_idx_fa, combined_fa, chosen_aln, chrom_core_bin, work_dir, has_spike
+            )
+            assay_detection_info["mode"] = "auto"
+            assay_detection_info["requested_assay"] = "auto"
             _log(f"Wave-0 auto-detected assay: {eff_assay} ({assay_detection_info})")
+        elif eff_assay in ("atac", "chip", "cutandrun", "hic"):
+            if chosen_aln != "samtools":
+                _ensure_1d_aligner_index()
+            det_assay, det_ev = _detect_assay_wave0(
+                treat_samples[0], idx_prefix, bwa_idx_fa, combined_fa, chosen_aln, chrom_core_bin, work_dir, has_spike
+            )
+            assay_detection_info = {
+                "mode": "explicit",
+                "requested_assay": raw_req_assay,
+                "assay": eff_assay,
+                "detected_assay": det_assay,
+                **det_ev,
+            }
+            pilot_frags = int(
+                det_ev.get(
+                    "pilot_dedup_fragments",
+                    det_ev.get("pilot_pairs", det_ev.get("sampled_mapped_reads", 0)),
+                )
+            )
+            mismatch_reason = ""
+            if eff_assay in ("atac", "chip", "cutandrun") and det_assay == "hic":
+                mismatch_reason = (
+                    f"Wave-0 alignment physics indicates 3D proximity-ligation contacts "
+                    f"(trans_plus_gt1kb_fraction={det_ev.get('trans_plus_gt1kb_fraction', 0.0)}) "
+                    f"while 1D assay={eff_assay!r} was requested"
+                )
+            elif eff_assay == "hic" and det_assay != "hic" and (
+                det_ev.get("input_kind") == "fastq_se"
+                or (pilot_frags >= 30 and float(det_ev.get("trans_plus_gt1kb_fraction", 0.0)) < 0.05)
+            ):
+                mismatch_reason = (
+                    f"Wave-0 alignment physics indicates short 1D chromatin fragments ({det_assay!r}, "
+                    f"trans_plus_gt1kb_fraction={det_ev.get('trans_plus_gt1kb_fraction', 0.0)}) "
+                    f"while 3D assay='hic' was requested"
+                )
+            elif eff_assay in ("atac", "cutandrun") and (
+                det_ev.get("input_kind") == "fastq_se"
+                or (
+                    det_ev.get("input_kind") == "bam"
+                    and int(det_ev.get("sampled_mapped_reads", 0)) >= 40
+                    and float(det_ev.get("paired_fraction", 1.0)) < 0.10
+                )
+            ):
+                mismatch_reason = (
+                    f"Wave-0 pilot detected single-end reads while paired-fragment assay={eff_assay!r} was requested"
+                )
+            elif (
+                eff_assay == "atac"
+                and det_assay == "chip"
+                and pilot_frags >= 50
+                and float(det_ev.get("nfr_lt120_fraction", 1.0)) < 0.05
+            ):
+                mismatch_reason = (
+                    f"Wave-0 pilot detected unimodal non-NFR fragments (nfr_lt120_fraction={det_ev.get('nfr_lt120_fraction', 0.0)}) "
+                    f"characteristic of ChIP-seq while assay='atac' was requested"
+                )
+            elif (
+                eff_assay == "chip"
+                and det_assay in ("atac", "cutandrun")
+                and pilot_frags >= 50
+                and float(det_ev.get("nfr_lt120_fraction", 0.0)) >= 0.35
+                and float(det_ev.get("mononucleosome_fraction", 0.0)) >= 0.08
+            ):
+                mismatch_reason = (
+                    f"Wave-0 pilot detected bimodal NFR + mononucleosome periodicity "
+                    f"(nfr_lt120_fraction={det_ev.get('nfr_lt120_fraction', 0.0)}, "
+                    f"mononucleosome_fraction={det_ev.get('mononucleosome_fraction', 0.0)}) "
+                    f"characteristic of {det_assay!r} while assay='chip' was requested"
+                )
+            if mismatch_reason:
+                assay_detection_info["contradiction"] = mismatch_reason
+                warnings.warn(mismatch_reason, UserWarning, stacklevel=2)
+                warnings_list.append(mismatch_reason)
 
+        user_cap_f = min(1.0, max(0.02, float(max_byte_fraction)))
         all_pre_capped = bool(treat_samples) and all(bool(s.get("pre_capped")) for s in treat_samples)
-        archive_scale = (
-            float(np.mean([float(s.get("archive_fraction", 1.0)) for s in treat_samples]))
-            if all_pre_capped
-            else 1.0
-        )
+        any_pre_capped = any(bool(s.get("pre_capped")) for s in treat_samples)
 
         # 4. Branch to 3D Hi-C Engine when eff_assay == "hic"
         if eff_assay == "hic":
-            r1_hic = [s["files"][0] for s in treat_samples if s["kind"] == "fastq" and len(s["files"]) == 2]
-            r2_hic = [s["files"][1] for s in treat_samples if s["kind"] == "fastq" and len(s["files"]) == 2]
+            se_hic_sids = [s["sample_id"] for s in treat_samples if s["kind"] == "fastq" and len(s["files"]) != 2]
+            if se_hic_sids:
+                raise ValueError(
+                    f"3D Hi-C FASTQ mode requires paired-end (R1+R2) reads for every sample, "
+                    f"but single-end FASTQ input was supplied for: {', '.join(se_hic_sids)}"
+                )
+            r1_hic: list[Path] = []
+            r2_hic: list[Path] = []
+            for s in treat_samples:
+                if s["kind"] == "fastq" and len(s["files"]) == 2:
+                    if any_pre_capped and not all_pre_capped and not s.get("pre_capped") and user_cap_f < 0.999:
+                        fp1, fp2 = s["files"][0], s["files"][1]
+                        cap_p1 = work_dir / f"hic_local_cap_{s['sample_id']}_1.fq"
+                        cap_p2 = work_dir / f"hic_local_cap_{s['sample_id']}_2.fq"
+                        max_b1 = max(4096, int(fp1.stat().st_size * user_cap_f))
+                        with open(cap_p1, "w", encoding="utf-8") as fo1, open(cap_p2, "w", encoding="utf-8") as fo2:
+                            for (qn1, sq1, ql1), (qn2, sq2, ql2) in zip(iter_fastq_records(fp1, max_b1), iter_fastq_records(fp2)):
+                                fo1.write(f"@{qn1}\n{sq1}\n+\n{ql1}\n")
+                                fo2.write(f"@{qn2}\n{sq2}\n+\n{ql2}\n")
+                        r1_hic.append(cap_p1)
+                        r2_hic.append(cap_p2)
+                        s["pre_capped"] = True
+                        s["archive_fraction"] = user_cap_f
+                    else:
+                        r1_hic.append(s["files"][0])
+                        r2_hic.append(s["files"][1])
+            all_pre_capped_hic = bool(treat_samples) and all(bool(s.get("pre_capped")) for s in treat_samples if s["kind"] == "fastq")
+            hic_arch_scale = (
+                float(np.mean([float(s.get("archive_fraction", 1.0)) for s in treat_samples if s["kind"] == "fastq"]))
+                if all_pre_capped_hic and r1_hic
+                else 1.0
+            )
             p_hic = [s["files"][0] for s in treat_samples if s["kind"] == "pairs"]
             bam_hic = [s["files"][0] for s in treat_samples if s["kind"] == "bam"]
             if bam_hic and not r1_hic and not p_hic:
@@ -1291,6 +1653,13 @@ def run_chromatinloop_galaxy(
             pairs_mq0_out = state_root / "unfiltered_mq0.pairs.gz"
             pretext_out = Path(out_pretext) if out_pretext else None
             cap_p = Path(capture_bed) if (capture_bed and Path(capture_bed).is_file()) else None
+
+            shared_hic_idx: Path | None = None
+            if not has_spike:
+                if chosen_aln == "bowtie2":
+                    shared_hic_idx = idx_prefix
+                elif chosen_aln == "bwa-mem2":
+                    shared_hic_idx = bwa_idx_fa
 
             hic_res = run_hic_3d_pipeline(
                 ref_fasta=primary_fa,
@@ -1309,22 +1678,25 @@ def run_chromatinloop_galaxy(
                 min_mapq=min_mapq,
                 bin_size=hic_bin_size,
                 capture_bed=cap_p,
-                max_byte_fraction=1.0 if all_pre_capped else max_byte_fraction,
+                max_byte_fraction=1.0 if all_pre_capped_hic else max_byte_fraction,
+                adaptive_stop=adaptive_stop,
                 threads=threads,
                 aligner=aligner,
                 assembly_label=asm_label,
+                prebuilt_idx_prefix=shared_hic_idx,
                 log=_log,
             )
-            if all_pre_capped:
+            if all_pre_capped_hic and r1_hic:
                 for t_row in hic_res.get("telemetry") or []:
                     t_row["staged_pct_streamed"] = t_row.get("pct_streamed", 100.0)
-                    t_row["pct_streamed"] = round(float(t_row.get("pct_streamed", 100.0)) * archive_scale, 2)
-                if archive_scale < 0.999 and hic_res.get("stop_reason") == "all_streams_exhausted":
+                    t_row["pct_streamed"] = round(float(t_row.get("pct_streamed", 100.0)) * hic_arch_scale, 2)
+                if hic_arch_scale < 0.999 and hic_res.get("stop_reason") in ("all_streams_exhausted", "adaptive_stop_disabled"):
                     hic_res["stop_reason"] = "max_bytes_pct_cap"
             hic_aln_used = str(hic_res.get("aligner") or chosen_aln)
             hic_aln_ver = _probe_tool_version(hic_aln_used)
             hic_res["aligner_version"] = hic_aln_ver
             hic_res["assay_detection"] = assay_detection_info
+            hic_res["warnings"] = list(warnings_list)
             hic_res["wall_seconds"] = round(time.time() - t_start, 2)
 
             for opt_tsv, hdr in (
@@ -1349,9 +1721,10 @@ def run_chromatinloop_galaxy(
                 Path(out_bigwigs_dir).mkdir(parents=True, exist_ok=True)
 
             render_chromatinloop_report(out_report, assay="hic", summary=hic_res, sample_rows=[])
+            _inject_report_banners(out_report, warnings_list, [], len(treat_samples))
             state_meta = {
                 "engine": "chromatinloop",
-                "version": "0.5.0",
+                "version": "0.5.1",
                 "blueprint_id": "chromatinloop",
                 "assay": "hic",
                 "aligner": hic_aln_used,
@@ -1392,23 +1765,92 @@ def run_chromatinloop_galaxy(
         if eff_cnr_class not in ("all", "tf_120", "nucleosome"):
             eff_cnr_class = "all"
 
-        # Partition biological replicates into discovery (>=3/arm) + biological holdout (>=1/arm) when >=4 replicates/arm exist
+        # Opt-in biological sample holdout (>=6 replicates/arm -> >=4 discovery and >=2 holdout per arm)
         holdout_kind = "technical_split"
         hold_sid_set: set[str] = set()
-        if eff_contrast:
+        if enable_bio_holdout and eff_contrast:
             fac_p, ga_p, gb_p = parse_chrom_contrast(eff_contrast)
             s_by_g: dict[str, list[str]] = {ga_p: [], gb_p: []}
             for s in treat_samples:
                 val_g = str(s["condition"] if fac_p == "condition" else (s.get("extra_covs") or {}).get(fac_p, ""))
                 if val_g in s_by_g:
                     s_by_g[val_g].append(s["sample_id"])
-            if len(s_by_g[ga_p]) >= 4 and len(s_by_g[gb_p]) >= 4:
-                _, hold_by_grp, holdout_kind = partition_biological_holdout(s_by_g)
-                if holdout_kind == "biological_sample":
-                    hold_sid_set = set(hold_by_grp.get(ga_p, [])) | set(hold_by_grp.get(gb_p, []))
+            _, hold_by_grp, holdout_kind = partition_biological_holdout(
+                s_by_g, min_per_arm=6, holdout_fraction=0.34
+            )
+            if holdout_kind == "biological_sample":
+                hold_sid_set = set(hold_by_grp.get(ga_p, [])) | set(hold_by_grp.get(gb_p, []))
+            else:
+                w_hold = (
+                    f"Biological sample holdout (--enable-bio-holdout) requires at least 6 replicates per contrast arm "
+                    f"(got {len(s_by_g[ga_p])} in {ga_p!r} and {len(s_by_g[gb_p])} in {gb_p!r}) - "
+                    "retaining 100% of samples in primary discovery."
+                )
+                warnings.warn(w_hold, UserWarning, stacklevel=2)
+                warnings_list.append(w_hold)
 
+        holdout_sample_ids = [s["sample_id"] for s in treat_samples if s["sample_id"] in hold_sid_set]
         eff_holdout_mod = 0 if holdout_kind == "biological_sample" else 10
         disc_treat_samples = [s for s in treat_samples if s["sample_id"] not in hold_sid_set]
+
+        def _recompute_from_saved_cfrag(
+            sid: str,
+            saved_cfrag: Path,
+            *,
+            ctrl_cfrag: Path | None,
+            out_bg: Path | None,
+            out_pk: Path | None,
+            out_st: Path | None,
+            holdout_mod: int,
+            norm_mode: str,
+        ) -> dict[str, Any]:
+            """Rescale pileup bedGraph, peaks, and stats directly from saved .cfrag without re-reading FASTQ cursors."""
+            rc_cmd = [
+                str(chrom_core_bin),
+                "stream",
+                "--in-cfrag",
+                str(saved_cfrag),
+                "--assay",
+                eff_assay,
+                "--cutandrun-class",
+                eff_cnr_class,
+                "--min-mapq",
+                str(min_mapq),
+                "--extsize",
+                str(max(0, int(extsize))),
+                "--tn5-window",
+                str(tn5_window),
+                "--max-frag",
+                str(700 if eff_assay == "cutandrun" else (1000 if eff_assay == "atac" else 2000)),
+                "--holdout-mod",
+                str(holdout_mod),
+                "--gsize",
+                str(eff_gsize),
+                "--qval",
+                str(qval),
+                "--norm",
+                norm_mode,
+            ]
+            if has_spike:
+                rc_cmd.extend(["--spike-prefix", "spike__"])
+            if blacklist_bed and Path(blacklist_bed).is_file():
+                rc_cmd.extend(["--blacklist", str(blacklist_bed)])
+            if tss_bed_path:
+                rc_cmd.extend(["--tss-bed", tss_bed_path])
+            if broad_domains:
+                rc_cmd.append("--broad")
+            if ctrl_cfrag and ctrl_cfrag.is_file():
+                rc_cmd.extend(["--control-cfrag", str(ctrl_cfrag)])
+            if out_bg:
+                rc_cmd.extend(["--out-bedgraph", str(out_bg)])
+            if out_pk:
+                rc_cmd.extend(["--out-peaks", str(out_pk)])
+            if out_st:
+                rc_cmd.extend(["--out-stats", str(out_st)])
+            res_rc = subprocess.run(rc_cmd, input="", text=True, capture_output=True)
+            if res_rc.returncode != 0:
+                raise RuntimeError(f"chrom_core cfrag rescale failed on {sid}: {(res_rc.stderr or '')[:400]}")
+            return json.loads(out_st.read_text(encoding="utf-8")) if (out_st and out_st.is_file()) else {}
 
         def _align_and_stream_sample(
             samp: dict[str, Any],
@@ -1478,7 +1920,14 @@ def run_chromatinloop_galaxy(
 
             with tempfile.TemporaryFile(dir=work_dir) as src_err_fh:
                 if samp["kind"] == "bam":
-                    cc_cmd.append("--coord-bam")
+                    hdr_probe = subprocess.run(
+                        ["samtools", "view", "-H", str(samp["files"][0])],
+                        capture_output=True,
+                        text=True,
+                    )
+                    is_qname_bam = "SO:queryname" in (hdr_probe.stdout or "")
+                    if not is_qname_bam:
+                        cc_cmd.append("--coord-bam")
                     p_src = subprocess.Popen(
                         ["samtools", "view", "-h", str(samp["files"][0])],
                         stdout=subprocess.PIPE,
@@ -1542,7 +1991,7 @@ def run_chromatinloop_galaxy(
                             fp1, fp2 = samp["files"][0], samp["files"][1]
                             sl_p1 = work_dir / f"slice_{samp['sample_id']}_1.fq"
                             sl_p2 = work_dir / f"slice_{samp['sample_id']}_2.fq"
-                            max_b1 = max(65536, int(fp1.stat().st_size * byte_frac)) if byte_frac < 0.999 else None
+                            max_b1 = max(4096, int(fp1.stat().st_size * byte_frac)) if byte_frac < 0.999 else None
                             with open(sl_p1, "w", encoding="utf-8") as fo1, open(sl_p2, "w", encoding="utf-8") as fo2:
                                 for (qn1, sq1, ql1), (qn2, sq2, ql2) in zip(
                                     iter_fastq_records(fp1, max_b1), iter_fastq_records(fp2)
@@ -1555,7 +2004,7 @@ def run_chromatinloop_galaxy(
                         else:
                             fp1 = samp["files"][0]
                             sl_p1 = work_dir / f"slice_{samp['sample_id']}_1.fq"
-                            max_b1 = max(65536, int(fp1.stat().st_size * byte_frac)) if byte_frac < 0.999 else None
+                            max_b1 = max(4096, int(fp1.stat().st_size * byte_frac)) if byte_frac < 0.999 else None
                             with open(sl_p1, "w", encoding="utf-8") as fo1:
                                 for qn, sq, ql in iter_fastq_records(fp1, max_b1):
                                     fo1.write(f"@{qn}\n{sq}\n+\n{ql}\n")
@@ -1647,25 +2096,31 @@ def run_chromatinloop_galaxy(
                     text=True,
                 )
 
-        # 6. Determine 4-Wave Geometric Schedule [0.25, 0.50, 0.75, 1.0] & Run Incremental 1D Chromatin Loop
+        # 6. Determine 4-Wave Relative Schedule [0.25, 0.50, 0.75, 1.0] & Run Incremental 1D Chromatin Loop
         tot_input_bytes = sum(f.stat().st_size for s in treat_samples for f in s["files"])
         all_bam = all(s["kind"] == "bam" for s in treat_samples)
-        local_cap_f = 1.0 if all_pre_capped else min(1.0, max(0.02, float(max_byte_fraction)))
+
+        def _sample_local_cap(samp_rec: dict[str, Any]) -> float:
+            if samp_rec["kind"] == "bam" or bool(samp_rec.get("pre_capped")):
+                return 1.0
+            return user_cap_f
+
+        def _sample_arch_scale(samp_rec: dict[str, Any]) -> float:
+            if samp_rec["kind"] == "bam":
+                return 1.0
+            if bool(samp_rec.get("pre_capped")):
+                return float(samp_rec.get("archive_fraction", user_cap_f))
+            return 1.0
 
         est_reads_first = 0
         if not all_bam and treat_samples[0]["kind"] == "fastq":
             est_reads_first = _estimate_fastq_records_per_sample(treat_samples[0]["files"][0])
 
         floor_frags = max(1_000, int(min_wave_fragments))
-        if all_bam or (est_reads_first < floor_frags and tot_input_bytes < 12_000_000):
-            wave_schedule = [local_cap_f]
+        if not adaptive_stop or all_bam or (est_reads_first < floor_frags and tot_input_bytes < 12_000_000):
+            rel_wave_schedule = [1.0]
         else:
-            wave_schedule = sorted(
-                {
-                    round(min(local_cap_f, max(0.02, local_cap_f * wf)), 4)
-                    for wf in (0.25, 0.50, 0.75, 1.0)
-                }
-            )
+            rel_wave_schedule = [0.25, 0.50, 0.75, 1.0]
 
         peak_set_kind = (
             "user_input_peaks"
@@ -1678,7 +2133,8 @@ def run_chromatinloop_galaxy(
         prev_cfrags: dict[str, Path] = {}
         prev_de_df: pd.DataFrame | None = None
         telemetry: list[dict[str, Any]] = []
-        stop_reason = "all_streams_exhausted"
+        stop_reason = "adaptive_stop_disabled" if not adaptive_stop else "all_streams_exhausted"
+        spike_fallback_warned = False
 
         final_sample_stats: dict[str, dict[str, Any]] = {}
         final_sample_meta_df = pd.DataFrame()
@@ -1690,7 +2146,7 @@ def run_chromatinloop_galaxy(
 
         bw_dir = Path(out_bigwigs_dir) if out_bigwigs_dir else (state_root / "bigwigs")
         bw_dir.mkdir(parents=True, exist_ok=True)
-        use_incremental_cursors = len(wave_schedule) > 1 and not all_bam
+        use_incremental_cursors = len(rel_wave_schedule) > 1 and not all_bam
 
         with ExitStack() as wave_stack:
             sample_cursors: dict[str, list[_IncrementalFastqCursor]] = {}
@@ -1702,10 +2158,11 @@ def run_chromatinloop_galaxy(
                             wave_stack.callback(cur.close)
                         sample_cursors[s["sample_id"]] = cs_list
 
-            for w_idx, w_frac in enumerate(wave_schedule, 1):
-                is_last_sched = w_idx == len(wave_schedule)
+            for w_idx, rel_w in enumerate(rel_wave_schedule, 1):
+                is_last_sched = w_idx == len(rel_wave_schedule)
                 w_cfrags: dict[str, Path] = {}
                 w_stats: dict[str, dict[str, Any]] = {}
+                spmr_fallback_sids: set[str] = set()
                 agg_frag_hist.clear()
 
                 for s in treat_samples:
@@ -1716,6 +2173,8 @@ def run_chromatinloop_galaxy(
                     hist_out = work_dir / f"w{w_idx}_{sid}.hist.tsv"
                     st_out = work_dir / f"w{w_idx}_{sid}.stats.json"
                     ctrl_cf = bg_cfrags.get(s.get("input_control", "")) or pooled_bg_cfrag
+                    s_cap = _sample_local_cap(s)
+                    s_byte_frac = min(s_cap, max(0.02, round(s_cap * rel_w, 6))) if s["kind"] != "bam" else 1.0
 
                     try:
                         st_s = _align_and_stream_sample(
@@ -1723,7 +2182,7 @@ def run_chromatinloop_galaxy(
                             cf_out,
                             in_cfrag=prev_cfrags.get(sid),
                             ctrl_cfrag=ctrl_cf,
-                            byte_frac=w_frac,
+                            byte_frac=s_byte_frac,
                             cursors=sample_cursors.get(sid),
                             out_bg=bg_out,
                             out_pk=None if input_peaks else pk_out,
@@ -1733,22 +2192,18 @@ def run_chromatinloop_galaxy(
                             holdout_mod=eff_holdout_mod,
                         )
                     except ValueError:
-                        if req_norm == "auto":
-                            st_s = _align_and_stream_sample(
-                                s,
+                        if req_norm == "auto" and cf_out.is_file():
+                            st_s = _recompute_from_saved_cfrag(
+                                sid,
                                 cf_out,
-                                in_cfrag=prev_cfrags.get(sid),
                                 ctrl_cfrag=ctrl_cf,
-                                byte_frac=w_frac,
-                                cursors=sample_cursors.get(sid),
                                 out_bg=bg_out,
                                 out_pk=None if input_peaks else pk_out,
-                                out_hist=hist_out,
                                 out_st=st_out,
-                                skip_pk=False,
                                 holdout_mod=eff_holdout_mod,
-                                norm_override="spmr",
+                                norm_mode="spmr",
                             )
+                            spmr_fallback_sids.add(sid)
                         else:
                             raise
 
@@ -1772,6 +2227,34 @@ def run_chromatinloop_galaxy(
                 wave_norm = eff_norm
                 if req_norm == "auto" and has_spike and not all_have_spike_w:
                     wave_norm = "spmr"
+                    zero_spike_sids = [
+                        s["sample_id"]
+                        for s in treat_samples
+                        if int(w_stats[s["sample_id"]].get("spike_dedup_fragments", 0)) == 0
+                    ]
+                    if not spike_fallback_warned:
+                        w_sp = (
+                            f"Zero spike-in fragments were detected in sample(s) {', '.join(zero_spike_sids)} under "
+                            "normalization='auto' - uniformly rescaling all samples and BigWigs to SPMR."
+                        )
+                        warnings.warn(w_sp, UserWarning, stacklevel=2)
+                        warnings_list.append(w_sp)
+                        spike_fallback_warned = True
+                    # Uniformly rescale any sample whose bedGraph was emitted on spike-in scale in this wave
+                    for s in treat_samples:
+                        sid = s["sample_id"]
+                        if sid not in spmr_fallback_sids and w_cfrags[sid].is_file():
+                            ctrl_cf_s = bg_cfrags.get(s.get("input_control", "")) or pooled_bg_cfrag
+                            _recompute_from_saved_cfrag(
+                                sid,
+                                w_cfrags[sid],
+                                ctrl_cfrag=ctrl_cf_s,
+                                out_bg=work_dir / f"w{w_idx}_{sid}.bdg",
+                                out_pk=None,
+                                out_st=None,
+                                holdout_mod=eff_holdout_mod,
+                                norm_mode="spmr",
+                            )
                 elif req_norm == "spikein" and not all_have_spike_w:
                     raise ValueError(
                         "Explicit --normalization spikein requested, but one or more samples yielded zero deduplicated spike-in fragments."
@@ -1982,21 +2465,45 @@ def run_chromatinloop_galaxy(
                 jacc = _jaccard_peaks(prev_consensus_bed, w_cons_bed) if prev_consensus_bed is not None else np.nan
                 med_dlfc = _median_abs_delta_lfc_overlap(prev_de_df, de_w) if eff_contrast else np.nan
 
-                if sample_cursors:
-                    actual_bytes = sum(cur.bytes_read() for cs in sample_cursors.values() for cur in cs)
-                    local_measured_frac = min(1.0, float(actual_bytes) / float(max(1, tot_input_bytes)))
-                else:
-                    actual_bytes = int(round(tot_input_bytes * w_frac))
-                    local_measured_frac = w_frac
-                eff_pct_streamed = round(100.0 * local_measured_frac * archive_scale, 2)
+                s_bytes_list: list[int] = []
+                s_staged_fracs: list[float] = []
+                s_arch_fracs: list[float] = []
+                s_target_fracs: list[float] = []
+                for s in treat_samples:
+                    sid = s["sample_id"]
+                    s_tot_b = sum(f.stat().st_size for f in s["files"])
+                    if s["kind"] == "bam":
+                        s_bytes_list.append(s_tot_b)
+                        s_staged_fracs.append(1.0)
+                        s_arch_fracs.append(1.0)
+                        s_target_fracs.append(1.0)
+                    elif sid in sample_cursors:
+                        sb = sum(cur.bytes_read() for cur in sample_cursors[sid])
+                        sf_st = min(1.0, float(sb) / float(max(1, s_tot_b)))
+                        s_bytes_list.append(sb)
+                        s_staged_fracs.append(sf_st)
+                        s_arch_fracs.append(sf_st * _sample_arch_scale(s))
+                        s_target_fracs.append(_sample_local_cap(s) * rel_w * _sample_arch_scale(s))
+                    else:
+                        s_cap_cur = _sample_local_cap(s)
+                        sf_st = min(s_cap_cur, max(0.02, round(s_cap_cur * rel_w, 6)))
+                        s_bytes_list.append(int(round(s_tot_b * sf_st)))
+                        s_staged_fracs.append(sf_st)
+                        s_arch_fracs.append(sf_st * _sample_arch_scale(s))
+                        s_target_fracs.append(sf_st * _sample_arch_scale(s))
+
+                actual_bytes = int(sum(s_bytes_list))
+                local_measured_frac = float(np.mean(s_staged_fracs)) if s_staged_fracs else 1.0
+                eff_pct_streamed = round(100.0 * (float(np.mean(s_arch_fracs)) if s_arch_fracs else 1.0), 2)
+                target_pct_w = round(100.0 * (float(np.mean(s_target_fracs)) if s_target_fracs else 1.0), 2)
 
                 telemetry.append(
                     {
                         "wave": w_idx,
                         "pct_streamed": eff_pct_streamed,
                         "staged_pct_streamed": round(100.0 * local_measured_frac, 2),
-                        "target_pct": round(100.0 * w_frac * archive_scale, 2),
-                        "bytes_read": int(actual_bytes),
+                        "target_pct": target_pct_w,
+                        "bytes_read": actual_bytes,
                         "n_consensus_peaks": len(cnt_df),
                         "mean_frip": round(mean_frip, 5),
                         "jaccard": None if np.isnan(jacc) else round(jacc, 4),
@@ -2020,11 +2527,16 @@ def run_chromatinloop_galaxy(
                 prev_consensus_bed = w_cons_bed
                 prev_de_df = de_w
 
-                if not is_last_sched and frip_ok and jacc_ok and lfc_ok and len(cnt_df) >= 5:
+                if adaptive_stop and not is_last_sched and frip_ok and jacc_ok and lfc_ok and len(cnt_df) >= 5:
                     stop_reason = "converged_frip_and_peaks"
                     break
-                if is_last_sched and (local_cap_f < 0.999 or archive_scale < 0.999):
+                any_byte_capped = not all_bam and (
+                    user_cap_f < 0.999 or any(_sample_arch_scale(s) < 0.999 for s in treat_samples)
+                )
+                if is_last_sched and any_byte_capped:
                     stop_reason = "max_bytes_pct_cap"
+                elif is_last_sched and not adaptive_stop:
+                    stop_reason = "adaptive_stop_disabled"
 
         # 7. Write Normalized Sample BigWigs + Replicate-Averaged Group BigWigs (+ Persist Sample/Pooled Peaks)
         last_w = len(telemetry)
@@ -2096,7 +2608,7 @@ def run_chromatinloop_galaxy(
         sf_map_used = dict(final_de_df.attrs.get("size_factor_map") or {})
         n_dar_sig = int((final_de_df["padj"].fillna(1.0) < 0.05).sum()) if (eff_contrast and not final_de_df.empty) else 0
         tsse_vals = [float(r.get("tss_enrichment", 0.0)) for r in sample_rows_out if float(r.get("tss_enrichment", 0.0)) > 0]
-        eff_arch_pct = telemetry[-1]["pct_streamed"] if telemetry else round(100.0 * local_cap_f * archive_scale, 2)
+        eff_arch_pct = telemetry[-1]["pct_streamed"] if telemetry else round(100.0 * user_cap_f, 2)
 
         # 9. Persist Warm State Bundle + Evaluate Primary Hypothesis Ledger Entry (q0001)
         shutil.copyfile(final_consensus_bed, state_root / "consensus_peaks.bed")
@@ -2158,7 +2670,7 @@ def run_chromatinloop_galaxy(
                 )
                 q0001_verdict_dict = qv0.__dict__
             else:
-                # Technical stability check (<4 replicates/arm): compare disjoint 90% vs 10% molecule partitions; confirmed is NEVER True!
+                # Technical stability check (when biological sample holdout is off): compare disjoint 90% vs 10% molecule partitions where confirmed is never True
                 disc_90_de = final_de_df
                 hlfc = 0.0
                 hpv = 1.0
@@ -2236,9 +2748,12 @@ def run_chromatinloop_galaxy(
             "diff_method": diff_method_used,
             "peak_set_kind": peak_set_kind,
             "count_matrix_read_scope": "full_dedup_fragments",
+            "enable_bio_holdout": bool(enable_bio_holdout),
+            "adaptive_stop": bool(adaptive_stop),
             "holdout_kind": "non_inferential" if diff_method_used == "descriptive_lfc_no_replicates" else holdout_kind,
+            "holdout_sample_ids": holdout_sample_ids,
             "n_discovery_samples": len(disc_treat_samples),
-            "n_holdout_samples": len(hold_sid_set),
+            "n_holdout_samples": len(holdout_sample_ids),
             "broad_domains": bool(broad_domains),
             "qval": qval,
             "waves": len(telemetry),
@@ -2254,6 +2769,7 @@ def run_chromatinloop_galaxy(
             "contrast": eff_contrast,
             "contrast_pretty": contrast_pretty,
             "design": design,
+            "warnings": list(warnings_list),
             "telemetry": telemetry,
             "verdict_q0001": q0001_verdict_dict,
         }
@@ -2267,17 +2783,20 @@ def run_chromatinloop_galaxy(
             frag_hist=agg_frag_hist,
             corr_df=corr_df,
         )
+        _inject_report_banners(out_report, warnings_list, holdout_sample_ids, len(disc_treat_samples))
 
         state_meta = {
             "engine": "chromatinloop",
-            "version": "0.5.0",
+            "version": "0.5.1",
             "blueprint_id": "chromatinloop",
             "assay": eff_assay,
             "aligner": chosen_aln,
             "aligner_version": aln_version,
             "normalization": eff_norm,
             "size_factor_mode": sf_mode_used,
+            "enable_bio_holdout": bool(enable_bio_holdout),
             "holdout_kind": summary_dict["holdout_kind"],
+            "holdout_sample_ids": holdout_sample_ids,
             "peak_set_kind": peak_set_kind,
             "primary_contrast": list(parse_chrom_contrast(eff_contrast)) if eff_contrast else [],
             "design": design,

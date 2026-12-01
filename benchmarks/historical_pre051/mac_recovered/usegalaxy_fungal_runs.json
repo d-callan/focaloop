@@ -1,0 +1,30 @@
+{
+  "afumigatus": {
+    "history_id": "bbd44e69cb8906b50f01e44bf1a038fd",
+    "history_url": "https://usegalaxy.org/histories/view?id=bbd44e69cb8906b50f01e44bf1a038fd",
+    "manifest_hda": "f9cad7b01a472135acf9b2b569f1c11c",
+    "job_id": "bbd44e69cb8906b538e0d36189cbbd19",
+    "outputs": {
+      "variants_vcf": "f9cad7b01a47213507a6c7d8a979bfd2",
+      "variants_summary": "f9cad7b01a472135679a0ef8910d8696",
+      "variationloop_report": "f9cad7b01a472135a4a22c9205c76fa4",
+      "variationloop_state": "f9cad7b01a4721353e1ff5135e9f7af6"
+    },
+    "ref_build": "GCF_000002655.1",
+    "ploidy": "haploid"
+  },
+  "calbicans": {
+    "history_id": "bbd44e69cb8906b52e3a516d4f6f229d",
+    "history_url": "https://usegalaxy.org/histories/view?id=bbd44e69cb8906b52e3a516d4f6f229d",
+    "manifest_hda": "f9cad7b01a47213573621c2e01afbde8",
+    "job_id": "bbd44e69cb8906b54a3402d023d7e0df",
+    "outputs": {
+      "variants_vcf": "f9cad7b01a472135a2b6121de8510c28",
+      "variants_summary": "f9cad7b01a472135310f6e0fffc87689",
+      "variationloop_report": "f9cad7b01a472135cef63ce518118048",
+      "variationloop_state": "f9cad7b01a47213530565487fa9557ea"
+    },
+    "ref_build": "GCF_000182965.3",
+    "ploidy": "diploid"
+  }
+}

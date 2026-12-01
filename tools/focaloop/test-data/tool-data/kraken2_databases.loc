@@ -1,0 +1,2 @@
+#value	name	path
+k2_test_mini	Kraken2 Mini Test DB	${__HERE__}/../metaloop

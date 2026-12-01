@@ -1589,9 +1589,17 @@ static inline int64_t fq_trim_cr(const uint8_t *buf, int64_t s, int64_t e) {
 static inline int64_t fq_stem_len(const uint8_t *buf, int64_t s, int64_t e) {
     int64_t w = s;
     while (w < e && buf[w] != ' ' && buf[w] != '\t') w++;
-    if (w - s >= 2 && (buf[w - 2] == '/' || buf[w - 2] == '.') &&
+    if (w - s >= 2 && buf[w - 2] == '/' &&
         (buf[w - 1] == '0' || buf[w - 1] == '1' || buf[w - 1] == '2')) {
         return (w - 2) - s;
+    }
+    if (w - s >= 4 && buf[w - 2] == '.' &&
+        (buf[w - 1] == '0' || buf[w - 1] == '1' || buf[w - 1] == '2')) {
+        int has_sep = 0;
+        for (int64_t k = s; k < w - 2; k++) {
+            if (buf[k] == '.' || buf[k] == ':') { has_sep = 1; break; }
+        }
+        if (has_sep) return (w - 2) - s;
     }
     int64_t j = w - 1;
     while (j > s && buf[j] != '.' && buf[j] != '/') {

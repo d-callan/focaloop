@@ -1,0 +1,443 @@
+{
+  "phase1a": {
+    "cohort_id": "Pa_PA14_MOC1430_90m_smoke",
+    "manifest_path": "manifests/phase1a_pa14_moc1430_90m.tsv",
+    "n_samples": 18,
+    "n_runs": 24,
+    "logan_gb": 1.666,
+    "raw_gb": 16.136,
+    "primary_ref": {
+      "kind": "ncbi",
+      "accession": "GCF_000014625.1",
+      "label": "Pa_UCBPP_PA14"
+    },
+    "extra_refs": [],
+    "design": "~condition",
+    "primary_contrast": "condition:cip:water",
+    "warm_queries": [
+      {
+        "name": "col_vs_water_90m",
+        "factor": "condition",
+        "num": "col",
+        "den": "water",
+        "subset": ""
+      },
+      {
+        "name": "ami_vs_water_90m",
+        "factor": "condition",
+        "num": "ami",
+        "den": "water",
+        "subset": ""
+      },
+      {
+        "name": "pa0918_vs_dmso_90m",
+        "factor": "condition",
+        "num": "pa0918",
+        "den": "dmso",
+        "subset": ""
+      }
+    ]
+  },
+  "phase1b": [
+    {
+      "cohort_id": "Ec_Mero",
+      "species": "Escherichia coli",
+      "drug": "Mero",
+      "manifest_path": "manifests/phase1b_Ec_Mero.tsv",
+      "n_samples": 32,
+      "n_runs": 32,
+      "logan_gb": 1.683,
+      "raw_gb": 21.91,
+      "primary_ref": {
+        "kind": "cached",
+        "value": "GCF_000005845.2",
+        "label": "Ec_K12_MG1655"
+      },
+      "extra_refs": [
+        {
+          "kind": "ncbi",
+          "accession": "GCF_000014845.1",
+          "label": "Ec_APECO1"
+        },
+        {
+          "kind": "ncbi",
+          "accession": "GCF_000332755.1",
+          "label": "Ec_BIDMC20B"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m",
+      "warm_queries": [
+        {
+          "name": "Ec_Mero_R_neg_ctrl_060m",
+          "factor": "condition",
+          "num": "R_plus_060m",
+          "den": "R_minus_060m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Mero_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Mero_early_onset_030m",
+          "factor": "condition",
+          "num": "S_plus_030m",
+          "den": "S_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Mero_growth_drift_060m_vs_000m",
+          "factor": "condition",
+          "num": "S_minus_060m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Mero_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    },
+    {
+      "cohort_id": "Kp_Cip",
+      "species": "Klebsiella pneumoniae",
+      "drug": "Cip",
+      "manifest_path": "manifests/phase1b_Kp_Cip.tsv",
+      "n_samples": 32,
+      "n_runs": 32,
+      "logan_gb": 1.208,
+      "raw_gb": 13.586,
+      "primary_ref": {
+        "kind": "cached",
+        "value": "GCF_000240185.1",
+        "label": "Kp_HS11286"
+      },
+      "extra_refs": [
+        {
+          "kind": "cached",
+          "value": "GCF_000009885.1",
+          "label": "Kp_NTUH_K2044"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_030m:S_minus_030m",
+      "warm_queries": [
+        {
+          "name": "Kp_Cip_R_neg_ctrl_030m",
+          "factor": "condition",
+          "num": "R_plus_030m",
+          "den": "R_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Cip_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Cip_early_onset_010m",
+          "factor": "condition",
+          "num": "S_plus_010m",
+          "den": "S_minus_010m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Cip_growth_drift_030m_vs_000m",
+          "factor": "condition",
+          "num": "S_minus_030m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Cip_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    },
+    {
+      "cohort_id": "Ab_Cip",
+      "species": "Acinetobacter baumannii",
+      "drug": "Cip",
+      "manifest_path": "manifests/phase1b_Ab_Cip.tsv",
+      "n_samples": 32,
+      "n_runs": 32,
+      "logan_gb": 1.289,
+      "raw_gb": 17.852,
+      "primary_ref": {
+        "kind": "ncbi",
+        "accession": "GCF_000187205.2",
+        "label": "Ab_BJAB0715"
+      },
+      "extra_refs": [
+        {
+          "kind": "cached",
+          "value": "GCF_009035845.1",
+          "label": "Ab_ATCC19606"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_030m:S_minus_030m",
+      "warm_queries": [
+        {
+          "name": "Ab_Cip_R_neg_ctrl_030m",
+          "factor": "condition",
+          "num": "R_plus_030m",
+          "den": "R_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Cip_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Cip_early_onset_010m",
+          "factor": "condition",
+          "num": "S_plus_010m",
+          "den": "S_minus_010m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Cip_growth_drift_030m_vs_000m",
+          "factor": "condition",
+          "num": "S_minus_030m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Cip_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    },
+    {
+      "cohort_id": "Ab_Gent",
+      "species": "Acinetobacter baumannii",
+      "drug": "Gent",
+      "manifest_path": "manifests/phase1b_Ab_Gent.tsv",
+      "n_samples": 32,
+      "n_runs": 32,
+      "logan_gb": 1.392,
+      "raw_gb": 16.574,
+      "primary_ref": {
+        "kind": "ncbi",
+        "accession": "GCF_000187205.2",
+        "label": "Ab_BJAB0715"
+      },
+      "extra_refs": [
+        {
+          "kind": "cached",
+          "value": "GCF_009035845.1",
+          "label": "Ab_ATCC19606"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m",
+      "warm_queries": [
+        {
+          "name": "Ab_Gent_R_neg_ctrl_060m",
+          "factor": "condition",
+          "num": "R_plus_060m",
+          "den": "R_minus_060m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Gent_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Gent_early_onset_030m",
+          "factor": "condition",
+          "num": "S_plus_030m",
+          "den": "S_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Gent_growth_drift_060m_vs_000m",
+          "factor": "condition",
+          "num": "S_minus_060m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Gent_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    },
+    {
+      "cohort_id": "Ab_Mero",
+      "species": "Acinetobacter baumannii",
+      "drug": "Mero",
+      "manifest_path": "manifests/phase1b_Ab_Mero.tsv",
+      "n_samples": 32,
+      "n_runs": 32,
+      "logan_gb": 3.425,
+      "raw_gb": 42.746,
+      "primary_ref": {
+        "kind": "ncbi",
+        "accession": "GCF_000419385.1",
+        "label": "Ab_ZW85_1"
+      },
+      "extra_refs": [
+        {
+          "kind": "ncbi",
+          "accession": "GCF_000187205.2",
+          "label": "Ab_BJAB0715"
+        },
+        {
+          "kind": "cached",
+          "value": "GCF_009035845.1",
+          "label": "Ab_ATCC19606"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m",
+      "warm_queries": [
+        {
+          "name": "Ab_Mero_R_neg_ctrl_060m",
+          "factor": "condition",
+          "num": "R_plus_060m",
+          "den": "R_minus_060m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Mero_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Mero_early_onset_030m",
+          "factor": "condition",
+          "num": "S_plus_030m",
+          "den": "S_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Mero_growth_drift_060m_vs_000m",
+          "factor": "condition",
+          "num": "S_minus_060m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ab_Mero_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    },
+    {
+      "cohort_id": "Pa_Cip",
+      "species": "Pseudomonas aeruginosa",
+      "drug": "Cip",
+      "manifest_path": "manifests/phase1b_Pa_Cip.tsv",
+      "n_samples": 32,
+      "n_runs": 32,
+      "logan_gb": 2.234,
+      "raw_gb": 37.243,
+      "primary_ref": {
+        "kind": "ncbi",
+        "accession": "GCF_000014625.1",
+        "label": "Pa_UCBPP_PA14"
+      },
+      "extra_refs": [
+        {
+          "kind": "cached",
+          "value": "GCF_000006765.1",
+          "label": "Pa_PAO1"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m",
+      "warm_queries": [
+        {
+          "name": "Pa_Cip_R_neg_ctrl_060m",
+          "factor": "condition",
+          "num": "R_plus_060m",
+          "den": "R_minus_060m",
+          "subset": ""
+        },
+        {
+          "name": "Pa_Cip_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Pa_Cip_early_onset_030m",
+          "factor": "condition",
+          "num": "S_plus_030m",
+          "den": "S_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Pa_Cip_growth_drift_060m_vs_000m",
+          "factor": "condition",
+          "num": "S_minus_060m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Pa_Cip_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    }
+  ]
+}

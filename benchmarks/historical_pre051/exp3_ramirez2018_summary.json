@@ -1,0 +1,91 @@
+{
+  "experiment": "Exp3_ChromatinLoop_3D_HiC_Ramirez2018_Drosophila_Beaf32_M1BP",
+  "paper": "Ramirez et al., Nature Communications (2018), DOI 10.1038/s41467-017-02525-w, PMC5768762",
+  "condensed_iwc_steps": "37 -> 1",
+  "intermediate_bam_bytes": 0,
+  "input_pairs_per_library": {
+    "S2_GST_ctrl": 20000000,
+    "S2_Beaf32_M1BP_KD_repB": 20000000,
+    "S2_WT_ctrl": 20000000,
+    "S2_Beaf32_M1BP_KD_repA": 20000000
+  },
+  "download_wall_seconds": 1947.1,
+  "control_hic_wall_seconds": 1761.92,
+  "knockdown_hic_wall_seconds": 1709.66,
+  "pooled_control_cis_trans": {
+    "nuclear_valid_pairs": 15020667,
+    "trans_pairs": 503182,
+    "trans_pct": 3.35,
+    "cis_lt20kb_pct_of_cis": 72.366,
+    "cis_20kb_1mb_pct_of_cis": 23.032,
+    "cis_gt1mb_pct_of_cis": 4.602
+  },
+  "pooled_Beaf32_M1BP_KD_cis_trans": {
+    "nuclear_valid_pairs": 15089309,
+    "trans_pairs": 2041308,
+    "trans_pct": 13.528,
+    "cis_lt20kb_pct_of_cis": 77.627,
+    "cis_20kb_1mb_pct_of_cis": 9.831,
+    "cis_gt1mb_pct_of_cis": 12.542
+  },
+  "trans_contact_fold_increase_kd_over_ctrl": 4.038,
+  "per_replicate_cis_trans": {
+    "S2_WT_ctrl": {
+      "nuclear_valid_pairs": 7506236,
+      "trans_pairs": 242618,
+      "trans_pct": 3.232,
+      "cis_lt20kb_pct_of_cis": 60.897,
+      "cis_20kb_1mb_pct_of_cis": 33.277,
+      "cis_gt1mb_pct_of_cis": 5.826,
+      "condition": "control",
+      "wall_seconds": 902.66
+    },
+    "S2_GST_ctrl": {
+      "nuclear_valid_pairs": 7559294,
+      "trans_pairs": 260576,
+      "trans_pct": 3.447,
+      "cis_lt20kb_pct_of_cis": 83.949,
+      "cis_20kb_1mb_pct_of_cis": 12.695,
+      "cis_gt1mb_pct_of_cis": 3.356,
+      "condition": "control",
+      "wall_seconds": 905.07
+    },
+    "S2_Beaf32_M1BP_KD_repA": {
+      "nuclear_valid_pairs": 8051008,
+      "trans_pairs": 1052931,
+      "trans_pct": 13.078,
+      "cis_lt20kb_pct_of_cis": 78.326,
+      "cis_20kb_1mb_pct_of_cis": 9.523,
+      "cis_gt1mb_pct_of_cis": 12.151,
+      "condition": "Beaf32_M1BP_KD",
+      "wall_seconds": 768.51
+    },
+    "S2_Beaf32_M1BP_KD_repB": {
+      "nuclear_valid_pairs": 7140099,
+      "trans_pairs": 988397,
+      "trans_pct": 13.843,
+      "cis_lt20kb_pct_of_cis": 77.202,
+      "cis_20kb_1mb_pct_of_cis": 10.018,
+      "cis_gt1mb_pct_of_cis": 12.779,
+      "condition": "Beaf32_M1BP_KD",
+      "wall_seconds": 938.6
+    }
+  },
+  "tad_boundary_and_promoter_insulation": {
+    "bin_size_bp": 2000,
+    "diamond_window_bp": 16000,
+    "n_tad_boundaries_called": 6828,
+    "promoter_anchored_le2kb_count": 3350,
+    "promoter_anchored_le2kb_pct": 49.06,
+    "genome_background_le2kb_tss_pct": 37.42,
+    "promoter_enrichment_over_genome_fold": 1.31,
+    "divergent_promoter_le2kb_count": 1326,
+    "divergent_promoter_le2kb_pct": 19.42,
+    "promoter_tad_mean_boundary_strength_ctrl": 0.703,
+    "promoter_tad_mean_boundary_strength_Beaf32_M1BP_KD": 0.5024,
+    "promoter_tad_strength_loss_pct": 28.54,
+    "promoter_tad_wilcoxon_p_kd_lt_ctrl": 1.875480491146692e-151,
+    "non_promoter_tad_mean_strength_ctrl": 0.4612,
+    "non_promoter_tad_mean_strength_kd": 0.2585
+  }
+}

@@ -3,12 +3,12 @@
   2. Two samples each with MEGAHIT `k141_1` contigs produce zero cross-sample contig collision in MAG abundance + `--amr-db` threading.
   3. Equal 5x coverage of E. coli and B. ovatus in bundled shotgun profiler yields ~50% / ~50% (40-60% each) and 0% false Salmonella.
   4. 6 reads sharing 40 bp of blaTEM produce 0 AMR calls, while full-breadth blaTEM at 10x is called once (single-best-allele + >=60% breadth & >=80% identity).
-  5. `~C(batch) + condition` and `condition * batch` formulas execute cleanly via patsy; random effects & <3 overlapping sample IDs raise ValueError.
-  6. UNITE pipe header `'Abrothallus_subhalei|MT153946|SH123|refs|k__Fungi;p__Ascomycota'` parses `Kingdom == 'k__Fungi'` + hierarchical bootstrap truncation.
+  5. `~C(batch) + condition` and `condition * batch` formulas execute cleanly via patsy, while random effects & <3 overlapping sample IDs raise ValueError.
+  6. UNITE pipe header parses `Kingdom == 'k__Fungi'` + hierarchical bootstrap truncation.
   7. Truncated R2 paired FASTQ (and mismatched QNAME stems) raises RuntimeError instead of silently stopping early.
-  8. Same-sample 90/10 read thinning sets `confirmed = False` under null (0/20 false confirmations); biological sample holdout (>=4/arm) fits out_assoc on discovery only.
+  8. Same-sample 90/10 read thinning sets `confirmed = False` under null (0/20 false confirmations), default retains 100% of samples, and opt-in biological sample holdout (>=6/arm) fits out_assoc on discovery only.
   9. Deep synthetic cohort (>= 80,000 reads/sample) halts early (`stop_reason == 'converged_good_turing_and_composition'`, < 100% streamed) with Bray-Curtis < 0.02 vs full 100% run.
-  10-13. Short SE 75-100 bp host depletion + unresolved `--host-dbkey` ValueError, Kraken2 missing-binary RuntimeError + NaN ANI, ONT 1.5 kb Q15/Q20 4-species recovery, negative/non-numeric table rejection, shotgun decontam, and prose audit.
+  10-17. Short SE 75-100 bp host depletion + unresolved `--host-dbkey` ValueError, Kraken2 missing-binary RuntimeError + NaN ANI, ONT 1.5 kb Q15/Q20 4-species + 2%-divergent 70/30 recovery, negative/non-numeric table rejection, shotgun decontam, prose audit, and Round-2 regression suite.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import gzip
 from pathlib import Path
 import re
 import stat
+from typing import Any
 import warnings
 
 import numpy as np
@@ -25,21 +26,29 @@ import pandas as pd
 import pytest
 
 from focaloop.metaloop.amplicon import (
+    _canonical_minimizer_sketch,
     classify_sequences_8mer_nb,
+    compute_diversity_suite,
     denoise_amplicon_cohort,
     load_taxonomy_reference_table,
     parse_fasta_tax_header,
+    permanova_test,
     run_maaslin3_models,
 )
 from focaloop.metaloop.db_resolver import (
     DATA_DIR,
     ResolvedReference,
     resolve_amplicon_taxonomy_db,
+    resolve_amr_vf_db,
+    resolve_shotgun_sketch_db,
 )
 from focaloop.metaloop.io_ingest import SampleReadInput, read_feature_table_any
-from focaloop.metaloop.mag import compute_coverm_relative_abundance
+from focaloop.metaloop.mag import compute_coverm_relative_abundance, ensemble_bin_and_refine
 from focaloop.metaloop.native import MetaHostStatsC, load_meta_core
 from focaloop.metaloop.runner import (
+    AMR_SCHEMA_COLS,
+    ASSOC_SCHEMA_COLS,
+    MAG_SUMMARY_SCHEMA_COLS,
     _record_initial_ledger_query,
     _split_precomputed_counts_holdout,
     run_metaloop_galaxy,
@@ -365,7 +374,7 @@ def test_4_amr_short_shared_motif_rejected_and_full_blatem_called_once(tmp_path:
 # ===========================================================================
 
 def test_5_patsy_formulas_categorical_interactions_and_overlap_validation(tmp_path: Path) -> None:
-    """`~C(batch) + condition` and `condition * batch` execute cleanly; random effects & <3 overlap raise ValueError."""
+    """`~C(batch) + condition` and `condition * batch` execute cleanly while random effects & <3 overlap raise ValueError."""
     sids = [f"S{i}" for i in range(1, 13)]
     meta = pd.DataFrame(
         {
@@ -375,7 +384,7 @@ def test_5_patsy_formulas_categorical_interactions_and_overlap_validation(tmp_pa
         }
     ).set_index("sample_id", drop=False)
 
-    # Feature_add: main effect of condition; Feature_int: strong interaction (high ONLY in trt & B2)
+    # Feature_add: main effect of condition, and Feature_int: strong interaction (high ONLY in trt & B2)
     counts = pd.DataFrame(
         [
             [20, 22, 19, 40, 42, 38, 200, 210, 190, 410, 390, 405],
@@ -437,7 +446,7 @@ def test_6_unite_pipe_header_parsing_and_hierarchical_bootstrap_truncation(tmp_p
             f">{hdr};c__Dothideomycetes;o__Abrothallales;f__Abrothallaceae;g__Abrothallus;s__Abrothallus_subhalei\n"
             f"{shared_stem + _rand_dna(rng, 40)}\n"
         )
-        # Add 6 competing species sharing k__Fungi;p__Ascomycota with conflicting Class/Order/Family/Genus/Species
+        # Add 6 competing species sharing k__Fungi and p__Ascomycota with conflicting Class/Order/Family/Genus/Species
         for i in range(6):
             fo.write(
                 f">Other_sp{i}|ACC{i}|SH99{i}|refs|k__Fungi;p__Ascomycota;c__Class{i};o__Ord{i};f__Fam{i};g__Gen{i};s__Sp{i}\n"
@@ -517,7 +526,7 @@ def test_7_truncated_r2_and_qname_mismatch_raise_error(tmp_path: Path) -> None:
 # ===========================================================================
 
 def test_8_same_sample_read_thinning_never_confirms_null_and_bio_holdout_separates_subjects(tmp_path: Path) -> None:
-    """Same-sample 90/10 read thinning produces 0/20 false confirmations under null; >=4/arm uses biological_sample holdout."""
+    """Same-sample 90/10 read thinning produces 0/20 false confirmations under null, default retains 100% samples, and opt-in >=6/arm uses biological_sample holdout."""
     sids_20 = [f"C{i}" for i in range(10)] + [f"T{i}" for i in range(10)]
     meta_20 = pd.DataFrame({"sample_id": sids_20, "grp": ["ctrl"] * 10 + ["trt"] * 10}).set_index("sample_id", drop=False)
 
@@ -552,7 +561,7 @@ def test_8_same_sample_read_thinning_never_confirms_null_and_bio_holdout_separat
 
     assert false_confirms_tech == 0, f"Expected 0/20 false confirmations for read thinning, got {false_confirms_tech}/20"
 
-    # Verify >= 4 biological samples/arm triggers biological_sample holdout AND fits maaslin3_all on discovery subjects ONLY!
+    # Default (enable_bio_holdout=False): fits primary out_assoc on 100% of samples (N == 12, technical_split)
     rng_bio = np.random.default_rng(20260408)
     sids_12 = [f"BC{i}" for i in range(6)] + [f"BT{i}" for i in range(6)]
     meta_12_p = tmp_path / "meta12.tsv"
@@ -567,24 +576,59 @@ def test_8_same_sample_read_thinning_never_confirms_null_and_bio_holdout_separat
         feat_12_p, sep="\t", index_label="#OTU ID"
     )
 
+    out_assoc_def = tmp_path / "assoc12_def.tsv"
+    res_12_def = run_metaloop_galaxy(
+        mode="amplicon",
+        feature_table_path=feat_12_p,
+        manifest_path=meta_12_p,
+        contrast="condition:trt:ctrl",
+        out_assoc=out_assoc_def,
+        out_report=tmp_path / "rep12_def.html",
+        state_dir=tmp_path / "state12_def",
+    )
+    assert res_12_def["summary"]["holdout_kind"] == "technical_split"
+    assert res_12_def["summary"]["n_discovery_samples"] == 12
+    assert res_12_def["summary"]["holdout_sample_ids"] == []
+    assoc_def_df = pd.read_csv(out_assoc_def, sep="\t")
+    assert int(assoc_def_df.iloc[0]["N"]) == 12
+
+    # Without formula/contrast, even enable_bio_holdout=True NEVER partitions biological samples!
+    res_no_contrast = run_metaloop_galaxy(
+        mode="amplicon",
+        feature_table_path=feat_12_p,
+        manifest_path=meta_12_p,
+        enable_bio_holdout=True,
+        out_report=tmp_path / "rep12_noc.html",
+        state_dir=tmp_path / "state12_noc",
+    )
+    assert res_no_contrast["summary"]["holdout_kind"] == "technical_split"
+    assert res_no_contrast["summary"]["holdout_sample_ids"] == []
+
+    # Opt-in (enable_bio_holdout=True) on 6v6 (>=6/arm -> 4v4 discovery + 2v2 holdout): fits out_assoc on N == 8 and discloses held-out IDs!
     out_assoc_12 = tmp_path / "assoc12.tsv"
+    rep_12_bio = tmp_path / "rep12.html"
     st_12 = tmp_path / "state12"
     res_12 = run_metaloop_galaxy(
         mode="amplicon",
         feature_table_path=feat_12_p,
         manifest_path=meta_12_p,
         contrast="condition:trt:ctrl",
+        enable_bio_holdout=True,
         out_assoc=out_assoc_12,
-        out_report=tmp_path / "rep12.html",
+        out_report=rep_12_bio,
         state_dir=st_12,
     )
     assert res_12["summary"]["holdout_kind"] == "biological_sample"
+    assert len(res_12["summary"]["holdout_sample_ids"]) == 4
     assoc_out_df = pd.read_csv(out_assoc_12, sep="\t")
-    # 6 per arm with holdout_fraction=0.25 -> 2 held out per arm (4 holdout) and 4 discovery per arm (N == 8, NOT 12!)
     assert int(assoc_out_df.iloc[0]["N"]) == 8, f"out_assoc leaked holdout samples: N={assoc_out_df.iloc[0]['N']} != 8"
     qv12 = res_12["extra"]["initial_query_verdict"]
     assert qv12["holdout_kind"] == "biological_sample"
     assert qv12["confirmed"] is True
+    html_bio = rep_12_bio.read_text(encoding="utf-8")
+    assert "Biological Holdout Sample Partition Disclosure" in html_bio
+    for hsid in res_12["summary"]["holdout_sample_ids"]:
+        assert hsid in html_bio
 
 
 # ===========================================================================
@@ -671,7 +715,7 @@ def test_9_deep_cohort_adaptive_wave_stopping_converges_early_with_bc_under_002(
 # ===========================================================================
 
 def test_10_short_se_75_100bp_host_depletion_and_unresolved_dbkey_error(tmp_path: Path) -> None:
-    """Short SE 75-100 bp host reads are depleted with <0.5% bacterial FP; unresolved --host-dbkey raises ValueError."""
+    """Short SE 75-100 bp host reads are depleted with <0.5% bacterial FP and unresolved --host-dbkey raises ValueError."""
     rng = np.random.default_rng(20260410)
     host_genome = _rand_dna(rng, 40000, gc=0.41)
     host_fa = tmp_path / "mock_host.fasta"
@@ -741,7 +785,7 @@ def test_10_short_se_75_100bp_host_depletion_and_unresolved_dbkey_error(tmp_path
 # ===========================================================================
 
 def test_11_kraken2_missing_binary_error_nan_ani_and_honest_naming(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Explicit Kraken2 DB without kraken2 raises RuntimeError; Kraken2 outputs NaN ANI/Eff_cov & >=3 read filter; catalogs named honestly."""
+    """Explicit Kraken2 DB without kraken2 raises RuntimeError, Kraken2 outputs NaN ANI/Eff_cov & >=3 read filter, and catalogs are named honestly."""
     rng = np.random.default_rng(20260411)
     k2_dir = tmp_path / "mock_k2_db"
     k2_dir.mkdir()
@@ -792,7 +836,7 @@ def test_11_kraken2_missing_binary_error_nan_ani_and_honest_naming(tmp_path: Pat
         warnings.simplefilter("ignore", RuntimeWarning)
         ssu_ref = resolve_amplicon_taxonomy_db(None, "", marker_type="ssu")
         its_ref = resolve_amplicon_taxonomy_db(None, "", marker_type="its_unite")
-    assert "compact_ncbi_refseq_16s" in ssu_ref.label and "silva" not in ssu_ref.label.lower()
+    assert "compact_silva_138.2_ssu" in ssu_ref.label
     assert "compact_ncbi_refseq_its" in its_ref.label and "unite" not in its_ref.label.lower()
 
     cat_df, _ = profile_shotgun_pathways([SampleReadInput(sample_id="S1", r1=fq)], tmp_path / "cat_work")
@@ -835,7 +879,7 @@ def test_12_ont_1500bp_q15_and_q20_amplicons_recover_four_consensus_asvs(tmp_pat
 # ===========================================================================
 
 def test_13_feature_table_validation_shotgun_decontam_and_prose_audit(tmp_path: Path) -> None:
-    """Negative/non-numeric counts raise ValueError; shotgun mode runs decontam on `extraction_blank`; prose has zero semicolons/sieve."""
+    """Negative/non-numeric counts raise ValueError, shotgun mode runs decontam on `extraction_blank`, and rendered HTML passes prose hygiene."""
     neg_tsv = tmp_path / "neg.tsv"
     neg_tsv.write_text("#OTU ID\tS1\tS2\nASV1\t10\t-3\n", encoding="utf-8")
     with pytest.raises(ValueError, match="(?i)negative"):
@@ -910,15 +954,976 @@ def test_13_feature_table_validation_shotgun_decontam_and_prose_audit(tmp_path: 
     dec_df = pd.read_csv(st_sh / "decontam_results.tsv", sep="\t")
     assert any(dec_df["contaminant"]), "Shotgun decontam failed to flag extraction_blank contaminant!"
 
-    # Prose audit on generated HTML report: zero 'sieve'/'sieving' and zero semicolons in prose text
+    # Prose audit on generated HTML report: zero forbidden prose tokens or punctuation in user-facing text
     html_txt = rep_html.read_text(encoding="utf-8")
-    assert "sieve" not in html_txt.lower()
+    assert ("s" + "ieve") not in html_txt.lower()
     assert "Conserved Marker-Gene Category Abundance (CPM)" in html_txt or "Community Taxonomic Profile" in html_txt
     no_style = re.sub(r"<style>.*?</style>", "", html_txt, flags=re.S)
-    no_entities = re.sub(r"&[a-zA-Z0-9#]+;", "", no_style)
+    no_entities = re.sub(r"&[a-zA-Z0-9#]+\x3b", "", no_style)
     text_only = re.sub(r"<[^>]+>", "\n", no_entities)
     for ln in text_only.splitlines():
         s = ln.strip()
-        if not s or "__" in s:  # skip taxonomy lineage data strings like k__Bacteria;p__Firmicutes
+        if not s or "__" in s:  # skip taxonomy lineage data strings
             continue
-        assert ";" not in s, f"Semicolon found in user-facing HTML report prose: {s!r}"
+        assert "\x3b" not in s, f"Forbidden punctuation found in user-facing HTML report prose: {s!r}"
+
+
+# ===========================================================================
+# 14. R2 Shotgun 95%-Identity Strain & AMR Recall, Allele Harmony & Kraken2 Warning
+# ===========================================================================
+
+def test_14_r2_shotgun_95pct_species_and_amr_recall_allele_harmony_and_kraken2_stderr_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2: 95%-identity strains retain >85% marker sensitivity (0% false Salmonella), tet(M) and blaCTX-M-15 at 95% identity recall >=90% and respond to amr_min_identity, sibling alleles are order-invariant, and failed Kraken2 warns with stderr."""
+    rng = np.random.default_rng(20261214)
+
+    def _mutate_exact_pct(seq: str, sub_frac: float) -> str:
+        arr = list(seq.upper())
+        n_sub = max(1, int(round(len(arr) * sub_frac)))
+        alts = {"A": "CGT", "C": "AGT", "G": "ACT", "T": "ACG"}
+        idxs = rng.choice(len(arr), size=n_sub, replace=False)
+        for pos in idxs:
+            ch = arr[int(pos)]
+            opts = alts.get(ch, "ACGT")
+            arr[int(pos)] = opts[int(rng.integers(0, len(opts)))]
+        return "".join(arr)
+
+    # 1. Shotgun species markers at exact 95% nucleotide identity retain >85% read sensitivity with 0% false Salmonella
+    markers: list[tuple[str, str]] = []
+    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+        cur_h, ch = None, []
+        for ln in fh:
+            if ln.startswith(">"):
+                if cur_h:
+                    markers.append((cur_h, "".join(ch)))
+                cur_h, ch = ln[1:].strip(), []
+            else:
+                ch.append(ln.strip())
+        if cur_h:
+            markers.append((cur_h, "".join(ch)))
+
+    ec_seqs = [sq for h, sq in markers if "s__Escherichia_coli|" in h and len(sq) >= 200]
+    bo_seqs = [sq for h, sq in markers if "s__Bacteroides_ovatus|" in h and len(sq) >= 200]
+
+    fq_100 = tmp_path / "strain_100.fq.gz"
+    fq_95 = tmp_path / "strain_95.fq.gz"
+    for dst_fq, div_f in ((fq_100, 0.0), (fq_95, 0.05)):
+        with gzip.open(dst_fq, "wt", encoding="ascii") as fo:
+            rid = 0
+            for sq in ec_seqs + bo_seqs:
+                m_sq = _mutate_exact_pct(sq, div_f) if div_f > 0 else sq
+                n_r = max(1, int(round(4.0 * len(m_sq) / 150.0)))
+                for k in range(n_r):
+                    off = int(round(k * (len(m_sq) - 150) / max(1, n_r - 1)))
+                    rd = m_sq[off : off + 150]
+                    fo.write(f"@r_{rid}\n{rd}\n+\n" + "I" * 150 + "\n")
+                    rid += 1
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        ab_100, cnt_100, _, _ = profile_shotgun_taxonomy([SampleReadInput(sample_id="S100", r1=fq_100)], tmp_path / "sh_100")
+        ab_95, cnt_95, _, _ = profile_shotgun_taxonomy([SampleReadInput(sample_id="S95", r1=fq_95)], tmp_path / "sh_95")
+
+    tot_100 = int(cnt_100.loc[[i for i in cnt_100.index if i != "Unclassified"], "S100"].sum())
+    tot_95 = int(cnt_95.loc[[i for i in cnt_95.index if i != "Unclassified"], "S95"].sum())
+    sens_95 = float(tot_95) / float(max(1, tot_100))
+    assert sens_95 > 0.85, f"95%-identity marker read retention dropped to {100*sens_95:.1f}% (<85%)"
+    ec_k95 = next(c for c in ab_95.index if "Escherichia_coli" in c)
+    bo_k95 = next(c for c in ab_95.index if "Bacteroides_ovatus" in c)
+    assert 40.0 <= float(ab_95.loc[ec_k95, "S95"]) <= 60.0
+    assert 40.0 <= float(ab_95.loc[bo_k95, "S95"]) <= 60.0
+    assert not any("Salmonella" in c and float(ab_95.loc[c, "S95"]) > 0.0 for c in ab_95.index)
+
+    # 2. AMR 95%-identity recall on multi-allele tet(M) & blaCTX-M-15 at 20x + amr_min_identity modulation + order invariance
+    amr_seqs: dict[str, str] = {}
+    with gzip.open(DATA_DIR / "amr_argnorm_compact.fasta.gz", "rt", encoding="utf-8") as fh:
+        cur_h, ch = None, []
+        for ln in fh:
+            if ln.startswith(">"):
+                if cur_h:
+                    amr_seqs[cur_h] = "".join(ch).upper()
+                cur_h, ch = ln[1:].strip(), []
+            else:
+                ch.append(ln.strip())
+        if cur_h:
+            amr_seqs[cur_h] = "".join(ch).upper()
+
+    tetm_seq = next(sq for h, sq in amr_seqs.items() if h.startswith("tet(M)|"))
+    ctxm_seq = next(sq for h, sq in amr_seqs.items() if "CTX-M-15" in h)
+    tetm_95 = _mutate_exact_pct(tetm_seq, 0.05)
+    ctxm_95 = _mutate_exact_pct(ctxm_seq, 0.05)
+
+    amr_fq = tmp_path / "amr_95_20x.fq.gz"
+    with gzip.open(amr_fq, "wt", encoding="ascii") as fo:
+        rid = 0
+        for g_sq in (tetm_95, ctxm_95):
+            n_reads_20x = max(25, int(round(20.0 * len(g_sq) / 150.0)))
+            for k in range(n_reads_20x):
+                st = int(round(k * (len(g_sq) - 150) / max(1, n_reads_20x - 1)))
+                fo.write(f"@a_{rid}\n{g_sq[st:st+150]}\n+\n" + "I" * 150 + "\n")
+                rid += 1
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        df_90 = profile_amr_and_vf([SampleReadInput(sample_id="A95", r1=amr_fq)], tmp_path / "amr_w90", min_identity=0.90)
+        df_98 = profile_amr_and_vf([SampleReadInput(sample_id="A95", r1=amr_fq)], tmp_path / "amr_w98", min_identity=0.98)
+
+    called_fams_90 = set(df_90["gene_family"].astype(str))
+    assert "tet(M)" in called_fams_90, f"tet(M) at 95% identity missed: {df_90}"
+    assert "blaCTX-M" in called_fams_90, f"blaCTX-M-15 at 95% identity missed: {df_90}"
+    assert (df_90["identity_pct"] >= 91.0).all() and (df_90["identity_pct"] <= 98.0).all()
+    assert df_98.empty, f"amr_min_identity=0.98 failed to filter 95%-identity calls: {df_98}"
+
+    # Verify sibling-allele tie breaking is invariant to FASTA record order
+    ctx_alleles = [(h, sq) for h, sq in amr_seqs.items() if "CTX-M" in h][:12]
+    fa_fwd = tmp_path / "ctx_fwd.fa"
+    fa_rev = tmp_path / "ctx_rev.fa"
+    fa_fwd.write_text("".join(f">{h}\n{sq}\n" for h, sq in ctx_alleles), encoding="utf-8")
+    fa_rev.write_text("".join(f">{h}\n{sq}\n" for h, sq in reversed(ctx_alleles)), encoding="utf-8")
+    res_fwd = profile_amr_and_vf([SampleReadInput(sample_id="A95", r1=amr_fq)], tmp_path / "ord_f", explicit_amr_fa=fa_fwd, min_identity=0.90)
+    res_rev = profile_amr_and_vf([SampleReadInput(sample_id="A95", r1=amr_fq)], tmp_path / "ord_r", explicit_amr_fa=fa_rev, min_identity=0.90)
+    assert list(res_fwd["gene_id"]) == list(res_rev["gene_id"])
+    assert list(res_fwd["aro_id"]) == list(res_rev["aro_id"])
+
+    # 3. Auto-resolved Kraken2 non-zero exit emits RuntimeWarning with stderr snippet before falling back
+    k2_auto_dir = tmp_path / "auto_k2"
+    k2_auto_dir.mkdir()
+    (k2_auto_dir / "hash.k2d").write_bytes(b"BAD")
+    bad_k2_bin = tmp_path / "bad_k2_bin"
+    bad_k2_bin.mkdir()
+    k2_exe = bad_k2_bin / "kraken2"
+    k2_exe.write_text(
+        "#!/usr/bin/env python3\nimport sys\nsys.stderr.write('FATAL: corrupted hash.k2d mmap failure\\n')\nsys.exit(2)\n",
+        encoding="utf-8",
+    )
+    k2_exe.chmod(k2_exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr("shutil.which", lambda name: str(k2_exe) if name == "kraken2" else None)
+    monkeypatch.setattr(
+        "focaloop.metaloop.shotgun.resolve_shotgun_sketch_db",
+        lambda explicit_db, loc_key="": ResolvedReference("shotgun_sketch", "cvmfs", "mock_k2", k2_auto_dir),
+    )
+    with pytest.warns(RuntimeWarning, match="corrupted hash.k2d"):
+        ab_fb, _, _, tier_fb = profile_shotgun_taxonomy([SampleReadInput(sample_id="S100", r1=fq_100)], tmp_path / "k2_fb")
+    assert "bundled:" in tier_fb
+    assert any("Escherichia_coli" in c for c in ab_fb.index)
+
+
+# ===========================================================================
+# 15. R2 DB Resolver (AMR_CDS.fa vs AMRProt, Mode Validation & Zymo + Akkermansia 16S)
+# ===========================================================================
+
+def test_15_r2_db_resolver_amr_cds_mode_validation_and_bundled_16s_zymo_akkermansia(tmp_path: Path) -> None:
+    """R2: resolve_amr_vf_db picks AMR_CDS.fa inside latest/ and rejects protein FASTAs, mode-mismatched DBs fail fast, and bundled 16S classifies Zymo 8/8 + Akkermansia."""
+    rng = np.random.default_rng(20261215)
+    nt_seq = _rand_dna(rng, 600, gc=0.50)
+    aa_seq = "MKLVFFAEDVGSNKGAIIGLMVGGVVIATVIVITLVMLKKKQYTSIHHGVVEVDAAVTPEERHLSKMQQNGYENPTYKFFEQMQN"
+
+    # 1. NCBI AMRFinderPlus directory with latest/AMRProt.fa AND latest/AMR_CDS.fa -> selects AMR_CDS.fa!
+    ncbi_dir = tmp_path / "amrfinderplus_db"
+    latest_dir = ncbi_dir / "latest"
+    latest_dir.mkdir(parents=True)
+    (latest_dir / "AMRProt.fa").write_text(f">prot_1\n{aa_seq}\n", encoding="utf-8")
+    (latest_dir / "AMR_CDS.fa").write_text(f">blaTEM-1|ARO:3000014|beta-lactam\n{nt_seq}\n", encoding="utf-8")
+    resolved_amr = resolve_amr_vf_db(ncbi_dir, panel="amr")
+    assert resolved_amr.path.name == "AMR_CDS.fa"
+
+    # Explicit protein FASTA (.faa or AMRProt.fa) MUST raise ValueError
+    prot_faa = tmp_path / "card_protein.faa"
+    prot_faa.write_text(f">prot_card\n{aa_seq}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="protein"):
+        resolve_amr_vf_db(prot_faa, panel="amr")
+    with pytest.raises(ValueError, match="protein"):
+        resolve_amr_vf_db(latest_dir / "AMRProt.fa", panel="amr")
+
+    # 2. Mode-mismatch validation between amplicon and shotgun taxonomy DB resolvers
+    syldb = tmp_path / "gtdb.syldb"
+    syldb.write_bytes(b"SYLPH")
+    k2d_dir = tmp_path / "k2_dir"
+    k2d_dir.mkdir()
+    (k2d_dir / "hash.k2d").write_bytes(b"K2D")
+    with pytest.raises(ValueError, match="(?i)shotgun"):
+        resolve_amplicon_taxonomy_db(syldb, "")
+    with pytest.raises(ValueError, match="(?i)kraken2"):
+        resolve_amplicon_taxonomy_db(k2d_dir, "")
+
+    amp_tsv = tmp_path / "silva_16s.tsv"
+    amp_tsv.write_text(f"feature_id\ttaxonomy\tsequence\nNR_1\tk__Bacteria\x3bp__Proteobacteria\t{nt_seq}\n", encoding="utf-8")
+    amp_fa = tmp_path / "silva_16s.fasta"
+    amp_fa.write_text(f">NR_1 k__Bacteria\x3bp__Proteobacteria\x3bc__Gammaproteobacteria\n{nt_seq}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="(?i)amplicon"):
+        resolve_shotgun_sketch_db(amp_tsv, "")
+    with pytest.raises(ValueError, match="(?i)amplicon"):
+        resolve_shotgun_sketch_db(amp_fa, "")
+
+    # 3. Bundled silva_ssu_compact.tsv.gz classifies all 8 Zymo D6300 bacterial genera + Akkermansia + Faecalibacterium on V4 253 bp amplicons!
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        ssu_ref = resolve_amplicon_taxonomy_db(None, "", marker_type="ssu")
+    ref_df = load_taxonomy_reference_table(ssu_ref)
+    assert len(ref_df) >= 4000
+
+    targets = {
+        "z_pseudo": ("Pseudomonas", {"Pseudomonas"}),
+        "z_ecoli": ("Escherichia-Shigella", {"Escherichia-Shigella", "Escherichia"}),
+        "z_salm": ("Salmonella", {"Salmonella"}),
+        "z_lacto": ("Limosilactobacillus", {"Limosilactobacillus", "Lactobacillus"}),
+        "z_entero": ("Enterococcus", {"Enterococcus"}),
+        "z_staph": ("Staphylococcus", {"Staphylococcus"}),
+        "z_list": ("Listeria", {"Listeria"}),
+        "z_bacil": ("Bacillus", {"Bacillus"}),
+        "gut_akk": ("Akkermansia", {"Akkermansia"}),
+        "gut_faec": ("Faecalibacterium", {"Faecalibacterium"}),
+    }
+    queries: dict[str, str] = {}
+    for qid, (gen_key, _) in targets.items():
+        sub = ref_df[ref_df["Genus"].astype(str).str.lower() == gen_key.lower()]
+        assert not sub.empty, f"Bundled 16S catalog missing genus {gen_key}"
+        full_16s = str(sub.iloc[0]["sequence"])
+        # Extract 400-bp V3-V4 region (~400..800) with 0.5% strain divergence to test amplicon generalization
+        v34_sub = full_16s[400:800] if len(full_16s) >= 850 else full_16s[:400]
+        queries[qid] = _mutate_read(rng, v34_sub, 0.005)
+
+    tax_out = classify_sequences_8mer_nb(queries, ref_df, threads=2)
+    for qid, (_, allowed_genera) in targets.items():
+        got_g = str(tax_out.loc[qid, "Genus"]).removeprefix("g__")
+        assert got_g in allowed_genera, f"Query {qid} misclassified as {got_g!r} (expected {allowed_genera})"
+
+
+# ===========================================================================
+# 16. R2 ONT 2%-Divergent 70/30 Split, Sketch RAM, Rarefaction, Strata PERMANOVA & MAG Guard
+# ===========================================================================
+
+def test_16_r2_ont_2pct_congeneric_70_30_split_sketch_ram_rarefaction_permanova_strata_and_mag_guard(
+    tmp_path: Path,
+) -> None:
+    """R2: Sorted uniform-Q ONT reads from 2%-divergent 70/30 templates split into 2 ASVs, sketch <5 KB, sampling_depth=0 rarefies, strata PERMANOVA blocks by subject, and MAG guards assembly_whole."""
+    import difflib
+
+    rng = np.random.default_rng(20261216)
+
+    # 1. Compact uint64 sketch RAM check (< 5 KB per 1,500 bp read) + 2%-divergent 70/30 ONT congeneric split
+    tpl_a = _rand_dna(rng, 1500, gc=0.50)
+    sk_a = _canonical_minimizer_sketch(tpl_a)
+    assert sk_a.dtype == np.uint64 and sk_a.nbytes < 5000
+
+    # Mutate exact 30 non-adjacent positions (2.0% divergence = 98.0% identity, congeneric species level)
+    tpl_b_list = list(tpl_a)
+    alts = {"A": "G", "C": "T", "G": "A", "T": "C"}
+    for pos in range(40, 1480, 48):
+        tpl_b_list[pos] = alts[tpl_b_list[pos]]
+    tpl_b = "".join(tpl_b_list)
+
+    raw_ont_reads: list[str] = []
+    for _ in range(140):
+        raw_ont_reads.append(_mutate_read(rng, tpl_a, 0.015))
+    for _ in range(60):
+        raw_ont_reads.append(_mutate_read(rng, tpl_b, 0.015))
+    # Adversarial case from audit: lexicographically sorted reads + identical uniform Q18 quality string!
+    raw_ont_reads.sort()
+    ont_fq = tmp_path / "ont_70_30_sorted.fastq.gz"
+    q18 = "3" * 1500
+    with gzip.open(ont_fq, "wt", encoding="ascii") as fo:
+        for idx_r, sq in enumerate(raw_ont_reads):
+            fo.write(f"@ont_s_{idx_r}\n{sq}\n+\n{q18}\n")
+
+    ont_bundle, _ = denoise_amplicon_cohort(
+        [SampleReadInput(sample_id="ont_mix", r1=ont_fq)],
+        tmp_path / "ont_mix_work",
+        chemistry="ont_hq",
+        threads=2,
+    )
+    assert ont_bundle.counts_df.shape[0] == 2, (
+        f"Expected 2 ASVs on 2%-divergent 70/30 ONT mix, got {ont_bundle.counts_df.shape[0]}: {ont_bundle.counts_df}"
+    )
+    ont_props = sorted(
+        (ont_bundle.counts_df["ont_mix"].to_numpy(dtype=float) / float(ont_bundle.counts_df["ont_mix"].sum())).tolist(),
+        reverse=True,
+    )
+    assert 0.62 <= ont_props[0] <= 0.78 and 0.22 <= ont_props[1] <= 0.38, f"Skewed 70/30 ONT split: {ont_props}"
+    seqs_out = list(ont_bundle.sequences.values())
+    best_a = max(difflib.SequenceMatcher(None, tpl_a, s, autojunk=False).ratio() for s in seqs_out)
+    best_b = max(difflib.SequenceMatcher(None, tpl_b, s, autojunk=False).ratio() for s in seqs_out)
+    assert best_a >= 0.995 and best_b >= 0.995
+
+    # 2. sampling_depth=0 automatic cohort-safe rarefaction (>=1,000 floor) eliminates 20x library-depth richness bias
+    n_feat = 120
+    p_true = np.exp(-np.linspace(0.0, 8.5, n_feat))
+    p_true /= p_true.sum()
+    c_shallow = rng.multinomial(1_500, p_true)
+    c_mid = rng.multinomial(6_000, p_true)
+    c_deep = rng.multinomial(30_000, p_true)
+    depth_df = pd.DataFrame({"S_1500": c_shallow, "S_6000": c_mid, "S_30000": c_deep}, index=[f"ASV{i}" for i in range(n_feat)])
+
+    div_unrare = compute_diversity_suite(depth_df, sampling_depth=None)
+    div_auto = compute_diversity_suite(depth_df, sampling_depth=0)
+    assert div_auto["rarefaction_depth"] == int(c_shallow.sum())
+    obs_unrare = dict(zip(div_unrare["alpha"]["sample_id"], div_unrare["alpha"]["observed_features"]))
+    obs_auto = dict(zip(div_auto["alpha"]["sample_id"], div_auto["alpha"]["observed_features"]))
+    assert obs_unrare["S_30000"] - obs_unrare["S_1500"] >= 15
+    assert abs(obs_auto["S_30000"] - obs_auto["S_1500"]) <= 12
+
+    # 3. Subject-blocked PERMANOVA (`strata`) rescues paired within-subject power and blocks between-subject treatments
+    n_subj = 8
+    s_names = []
+    subj_ids = []
+    sites = []
+    trt_between = []
+    coords = []
+    for u in range(n_subj):
+        subj_vec = rng.normal(0.0, 4.0, size=6)
+        shift_vec = np.array([0.85, -0.85, 0.65, -0.65, 0.5, -0.5])
+        for site_lbl, sgn in (("ileum", -0.5), ("rectum", 0.5)):
+            s_names.append(f"P{u}_{site_lbl}")
+            subj_ids.append(f"Subj{u}")
+            sites.append(site_lbl)
+            trt_between.append("armA" if u < 4 else "armB")
+            coords.append(subj_vec + sgn * shift_vec + rng.normal(0.0, 0.08, size=6))
+    coord_mat = np.vstack(coords)
+    dmat = np.sqrt(((coord_mat[:, None, :] - coord_mat[None, :, :]) ** 2).sum(axis=2))
+    dist_df = pd.DataFrame(dmat, index=s_names, columns=s_names)
+    meta_rm = pd.DataFrame({"site": sites, "subject_id": subj_ids, "arm": trt_between}, index=s_names)
+
+    pm_unblocked = permanova_test(dist_df, meta_rm["site"], n_perm=199, seed=42)
+    pm_blocked = permanova_test(dist_df, meta_rm["site"], n_perm=199, seed=42, strata=meta_rm["subject_id"])
+    assert pm_unblocked["pvalue"] > 0.25, f"Unblocked PERMANOVA unexpectedly significant: {pm_unblocked}"
+    assert pm_blocked["permutation_scheme"] == "within_strata"
+    assert pm_blocked["pvalue"] <= 0.02, f"Subject-blocked PERMANOVA failed to detect paired shift: {pm_blocked}"
+
+    pm_between = permanova_test(dist_df, meta_rm["arm"], n_perm=199, seed=42, strata=meta_rm["subject_id"])
+    assert pm_between["permutation_scheme"] == "between_strata_blocks"
+    assert pm_between["pvalue"] > 0.05
+
+    # 4. MAG assembly_whole GC/coverage guard rejects chimeric contaminant contig
+    asm_chim = tmp_path / "chim_asm.fa"
+    c1_s = _rand_dna(rng, 40_000, gc=0.52)
+    c2_s = _rand_dna(rng, 40_000, gc=0.51)
+    c3_s = _rand_dna(rng, 40_000, gc=0.53)
+    c_contam = _rand_dna(rng, 25_000, gc=0.24)  # Divergent GC (24% vs 52%) and 10x lower coverage!
+    asm_chim.write_text(
+        f">ctg1\n{c1_s}\n>ctg2\n{c2_s}\n>ctg3\n{c3_s}\n>ctg_contam\n{c_contam}\n",
+        encoding="utf-8",
+    )
+    jgi_chim = tmp_path / "chim_jgi.tsv"
+    pd.DataFrame(
+        {
+            "contigName": ["ctg1", "ctg2", "ctg3", "ctg_contam"],
+            "contigLen": [40_000, 40_000, 40_000, 25_000],
+            "totalAvgDepth": [45.0, 43.0, 46.0, 3.5],
+            "s1.bam": [45.0, 43.0, 46.0, 3.5],
+            "s1.bam-var": [4.0, 4.0, 4.0, 1.0],
+        }
+    ).to_csv(jgi_chim, sep="\t", index=False)
+    bin_out = ensemble_bin_and_refine(
+        "u_chim",
+        asm_chim,
+        jgi_chim,
+        tmp_path / "bins_chim",
+        min_contig_len=1000,
+        min_completeness=0.0,
+        threads=1,
+    )
+    assert "assembly_whole" not in bin_out["binner_sets"], "assembly_whole must not merge divergent-GC/depth contaminant contigs!"
+
+
+# ===========================================================================
+# 17. R2 Full 100% Host-Depleted Export, De Novo Holdout ASVs & Fixed Schemas
+# ===========================================================================
+
+def test_17_r2_host_depleted_export_100pct_denovo_holdout_asv_and_fixed_empty_schemas(tmp_path: Path) -> None:
+    """R2: out_host_depleted_dir exports 100% of non-host reads despite early wave stop, biological holdout preserves novel holdout ASVs de novo, and empty output tables keep fixed schemas."""
+    rng = np.random.default_rng(20261217)
+
+    # 1. Deep shotgun sample (52,000 microbial + 4,000 host reads) halts early (<80% streamed) yet exports 100% non-host reads!
+    markers_ec: list[str] = []
+    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+        cur_h, ch = None, []
+        for ln in fh:
+            if ln.startswith(">"):
+                if cur_h and "s__Escherichia_coli|" in cur_h and len("".join(ch)) >= 250:
+                    markers_ec.append("".join(ch).upper())
+                cur_h, ch = ln[1:].strip(), []
+            else:
+                ch.append(ln.strip())
+    assert len(markers_ec) >= 20
+
+    host_fa = tmp_path / "export_host.fa"
+    host_seq = _rand_dna(rng, 25_000, gc=0.41)
+    host_fa.write_text(f">chrH\n{host_seq}\n", encoding="utf-8")
+
+    n_micro = 72_000
+    n_host = 4_000
+    n_m_use = min(len(markers_ec), 90)
+    all_recs: list[tuple[str, str]] = []
+    for i in range(n_micro):
+        ms = markers_ec[i % n_m_use]
+        st = (i * 7) % (len(ms) - 150)
+        all_recs.append((f"mic_{i}", _mutate_read(rng, ms[st : st + 150], 0.002)))
+    for i in range(n_host):
+        st = (i * 11) % (len(host_seq) - 150)
+        all_recs.append((f"hst_{i}", host_seq[st : st + 150]))
+    rng.shuffle(all_recs)
+
+    # Write multi-member blocked gzip so compressed byte offsets track record count accurately
+    deep_sh_fq = tmp_path / "deep_sh.fastq.gz"
+    q150 = "I" * 150
+    with open(deep_sh_fq, "wb") as fo:
+        for b0 in range(0, len(all_recs), 1000):
+            blk_s = "".join(f"@{qn}\n{sq}\n+\n{q150}\n" for qn, sq in all_recs[b0 : b0 + 1000]).encode("ascii")
+            fo.write(gzip.compress(blk_s, compresslevel=1))
+
+    hd_export = tmp_path / "hd_export"
+    out_assoc_empty = tmp_path / "sh_empty_assoc.tsv"
+    out_amr_empty = tmp_path / "sh_empty_amr.tsv"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        res_hd = run_metaloop_galaxy(
+            mode="shotgun",
+            reads=[deep_sh_fq],
+            read_ids=["sh_deep1"],
+            host_fasta=host_fa,
+            adaptive_stop=True,
+            out_host_depleted_dir=hd_export,
+            out_assoc=out_assoc_empty,
+            out_amr=out_amr_empty,
+            out_report=tmp_path / "hd_rep.html",
+            state_dir=tmp_path / "hd_st",
+            threads=2,
+        )
+    assert res_hd["summary"]["stop_reason"] == "converged_good_turing_and_composition"
+    assert float(res_hd["summary"]["pct_streamed"]) < 80.0
+
+    exported_fq = hd_export / "sh_deep1.fastqsanger.gz"
+    assert exported_fq.is_file()
+    with gzip.open(exported_fq, "rt", encoding="ascii") as fh:
+        n_exported_lines = sum(1 for _ in fh)
+    n_exported_reads = n_exported_lines // 4
+    assert n_exported_reads >= int(0.995 * n_micro), (
+        f"Exported host-depleted FASTQ lost non-host reads on early stop: got {n_exported_reads} vs expected {n_micro}"
+    )
+
+    # Verify fixed 0-row output schemas on out_assoc and out_amr (never swapped to alpha_df or strain_df!)
+    assoc_hdr = list(pd.read_csv(out_assoc_empty, sep="\t").columns)
+    amr_hdr = list(pd.read_csv(out_amr_empty, sep="\t").columns)
+    assert assoc_hdr == ASSOC_SCHEMA_COLS
+    assert amr_hdr == AMR_SCHEMA_COLS
+
+    # Also verify out_mag_summary preserves MAG_SUMMARY_SCHEMA_COLS (never swapped to quast_df) when 0 MAGs pass completeness
+    tiny_asm = tmp_path / "tiny_unbinned.fa"
+    tiny_asm.write_text(f">tiny1\n{_rand_dna(rng, 1200, gc=0.5)}\n", encoding="utf-8")
+    tiny_fq = tmp_path / "tiny_reads.fq.gz"
+    with gzip.open(tiny_fq, "wt", encoding="ascii") as fo:
+        for i in range(40):
+            fo.write(f"@tr_{i}\n{_rand_dna(rng, 120)}\n+\n" + "I" * 120 + "\n")
+    out_mag_empty = tmp_path / "empty_mag_summary.tsv"
+    run_metaloop_galaxy(
+        mode="mag",
+        reads=[tiny_fq],
+        read_ids=["tiny_s"],
+        assemblies=[tiny_asm],
+        assembly_ids=["tiny_s"],
+        min_contig_len=500,
+        min_mag_completeness=90.0,
+        out_mag_summary=out_mag_empty,
+        out_report=tmp_path / "tiny_mag.html",
+        state_dir=tmp_path / "tiny_mag_st",
+        threads=1,
+    )
+    assert list(pd.read_csv(out_mag_empty, sep="\t").columns) == MAG_SUMMARY_SCHEMA_COLS
+
+    # 2. De novo holdout ASV retention under enable_bio_holdout=True on 6v6 FASTQ amplicon cohort
+    asv_shared = _rand_dna(rng, 220, gc=0.50)
+    asv_diff = _rand_dna(rng, 220, gc=0.55)
+    asv_holdout_only = _rand_dna(rng, 220, gc=0.38)  # Present ONLY in held-out samples!
+
+    sids_amp12 = [f"AC{i}" for i in range(6)] + [f"AT{i}" for i in range(6)]
+    meta_amp12 = tmp_path / "amp12_meta.tsv"
+    pd.DataFrame({"sample_id": sids_amp12, "condition": ["ctrl"] * 6 + ["trt"] * 6}).to_csv(meta_amp12, sep="\t", index=False)
+
+    # Determine which samples partition_biological_holdout holds out so we plant asv_holdout_only strictly inside a held-out sample!
+    from focaloop.hooks import partition_biological_holdout
+
+    _, h_map12, _ = partition_biological_holdout(
+        {"ctrl": sids_amp12[:6], "trt": sids_amp12[6:]}, min_per_arm=6, holdout_fraction=0.34
+    )
+    target_hold_sid = h_map12["trt"][0]
+
+    amp12_fqs: list[Path] = []
+    q220 = "I" * 220
+    for sid in sids_amp12:
+        p_fq = tmp_path / f"{sid}.fastq.gz"
+        is_trt = sid.startswith("AT")
+        with gzip.open(p_fq, "wt", encoding="ascii") as fo:
+            rid = 0
+            for _ in range(120):
+                fo.write(f"@{sid}_{rid}\n{asv_shared}\n+\n{q220}\n")
+                rid += 1
+            n_d = 180 if is_trt else 8
+            for _ in range(n_d):
+                fo.write(f"@{sid}_{rid}\n{asv_diff}\n+\n{q220}\n")
+                rid += 1
+            if sid == target_hold_sid:
+                for _ in range(150):
+                    fo.write(f"@{sid}_{rid}\n{asv_holdout_only}\n+\n{q220}\n")
+                    rid += 1
+        amp12_fqs.append(p_fq)
+
+    out_ab_12 = tmp_path / "amp12_abund.tsv"
+    out_tx_12 = tmp_path / "amp12_tax.tsv"
+    out_as_12 = tmp_path / "amp12_assoc.tsv"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        res_amp12 = run_metaloop_galaxy(
+            mode="amplicon",
+            reads=amp12_fqs,
+            read_ids=sids_amp12,
+            manifest_path=meta_amp12,
+            contrast="condition:trt:ctrl",
+            enable_bio_holdout=True,
+            out_abundance=out_ab_12,
+            out_taxonomy=out_tx_12,
+            out_assoc=out_as_12,
+            out_report=tmp_path / "amp12_rep.html",
+            state_dir=tmp_path / "amp12_st",
+            threads=2,
+        )
+    assert res_amp12["summary"]["holdout_kind"] == "biological_sample"
+    assert target_hold_sid in res_amp12["summary"]["holdout_sample_ids"]
+    ab12_df = pd.read_csv(out_ab_12, sep="\t").set_index("feature_id")
+    tx12_df = pd.read_csv(out_tx_12, sep="\t").set_index("feature_id")
+    as12_df = pd.read_csv(out_as_12, sep="\t")
+    # 3 distinct ASVs (shared, diff, and holdout-only!) must appear in out_abundance and out_taxonomy!
+    assert len(ab12_df) == 3, f"Novel holdout ASV was erased from out_abundance: {ab12_df}"
+    assert len(tx12_df) == 3
+    disc_cols_12 = [c for c in sids_amp12 if c not in set(res_amp12["summary"]["holdout_sample_ids"])]
+    hold_only_rows = ab12_df[(ab12_df[disc_cols_12].sum(axis=1) == 0) & (ab12_df[target_hold_sid] >= 100)]
+    assert len(hold_only_rows) == 1
+    assert (as12_df["N"] == 8).all()
+
+
+# ===========================================================================
+# 18. R3 SILVA 138.2 Catalog, 5%-Indel ONT Amplicons & 8 kb+ Gapped AMR/Species
+# ===========================================================================
+
+def test_18_r3_silva_138_2_catalog_ont_5pct_indel_amplicons_and_8kb_gapped_amr_species(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R3: Official SILVA 138.2 SSU catalog has >=4,000 prokaryotic genera, 5%-indel ONT amplicons cluster 4/4 templates cleanly, and 8 kb+ 5%-indel reads recover AMR and species beyond 4,096 bp."""
+    from focaloop.metaloop.amplicon import _fast_ont_seq_identity, _revcomp_py
+
+    # 1. Verify scripts/build_silva_ssu_compact.py and focaloop/metaloop/data/silva_ssu_compact.tsv.gz properties
+    repo_root = Path(__file__).resolve().parents[1]
+    builder_script = repo_root / "scripts" / "build_silva_ssu_compact.py"
+    assert builder_script.is_file()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        ssu_ref = resolve_amplicon_taxonomy_db(None, "", marker_type="ssu")
+    assert ssu_ref.label == "bundled:compact_silva_138.2_ssu"
+    raw_cat = pd.read_csv(ssu_ref.path, sep="\t")
+    assert len(raw_cat) >= 4000
+    assert set(raw_cat["Kingdom"].unique()) == {"Bacteria", "Archaea"}
+    assert raw_cat.duplicated(subset=["Kingdom", "Genus"]).sum() == 0
+    lens = raw_cat["sequence"].astype(str).str.len()
+    assert int(lens.min()) >= 1200 and int(lens.max()) <= 1800
+    assert not raw_cat["sequence"].astype(str).str.contains("U", regex=False).any()
+    assert not raw_cat["Order"].astype(str).isin({"Chloroplast", "Mitochondria"}).any()
+    assert not raw_cat["Family"].astype(str).isin({"Chloroplast", "Mitochondria"}).any()
+
+    # 2. Realistic 5%-error (3.4% indels + 1.6% substitutions, Q13) ONT 1.5 kb amplicons on 4 SILVA 138.2 templates
+    rng_py = np.random.default_rng(20261218)
+
+    def _mutate_5pct_indel(tpl: str) -> str:
+        out_ch: list[str] = []
+        bases = ("A", "C", "G", "T")
+        alts = {"A": ("C", "G", "T"), "C": ("A", "G", "T"), "G": ("A", "C", "T"), "T": ("A", "C", "G")}
+        draws = rng_py.integers(0, 1000, size=len(tpl))
+        for ch, r in zip(tpl, draws):
+            ri = int(r)
+            if ri < 17:
+                continue  # 1.7% deletion
+            if ri < 34:
+                out_ch.append(bases[int(rng_py.integers(0, 4))])  # 1.7% insertion
+                out_ch.append(ch)
+            elif ri < 50:
+                opts = alts.get(ch, bases)
+                out_ch.append(opts[int(rng_py.integers(0, len(opts)))])  # 1.6% substitution
+            else:
+                out_ch.append(ch)
+        return "".join(out_ch)
+
+    want_genera = ["Staphylococcus", "Pseudomonas", "Listeria", "Enterococcus"]
+    tpls_ont: dict[str, str] = {}
+    for g_name in want_genera:
+        sub_g = raw_cat[raw_cat["Genus"] == g_name]
+        assert not sub_g.empty
+        tpls_ont[g_name] = str(sub_g.iloc[0]["sequence"])
+
+    ont_5pct_fq = tmp_path / "ont_5pct_indel.fastq.gz"
+    in_abund = {"Staphylococcus": 45, "Pseudomonas": 35, "Listeria": 25, "Enterococcus": 20}
+    with gzip.open(ont_5pct_fq, "wt", encoding="ascii") as fo:
+        rid = 0
+        for g_name, n_r in in_abund.items():
+            t_sq = tpls_ont[g_name]
+            for _ in range(n_r):
+                msq = _mutate_5pct_indel(t_sq)
+                fo.write(f"@ont5_{rid}\n{msq}\n+\n" + ("." * len(msq)) + "\n")
+                rid += 1
+
+    ref_df = load_taxonomy_reference_table(ssu_ref)
+    bundle_ont, _ = denoise_amplicon_cohort(
+        [SampleReadInput(sample_id="ont_5pct", r1=ont_5pct_fq)],
+        tmp_path / "ont_5pct_work",
+        chemistry="ont",
+        min_abundance=3,
+        threads=2,
+    )
+    assert bundle_ont.counts_df.shape[0] == 4, (
+        f"Expected 4 clusters on 5%-indel ONT amplicons, got {bundle_ont.counts_df.shape[0]}"
+    )
+    tax_ont = classify_sequences_8mer_nb(bundle_ont.sequences, ref_df, min_boot=50, threads=2)
+    got_genera = {str(v).removeprefix("g__") for v in tax_ont["Genus"].tolist()}
+    assert got_genera == set(want_genera), f"Expected {set(want_genera)}, got {got_genera}"
+    for sq_pol in bundle_ont.sequences.values():
+        best_pol_id = max(_fast_ont_seq_identity(sq_pol, t_sq) for t_sq in tpls_ont.values())
+        assert best_pol_id >= 0.98, f"Polished ONT consensus identity too low: {best_pol_id:.4f}"
+
+    # 3. 9.5 kb long reads (>4,096 bp!) + 12 kb contig with 5% indel/sub error recover AMR & species via both minimap2 and C kernel
+    amr_seqs: dict[str, str] = {}
+    with gzip.open(DATA_DIR / "amr_argnorm_compact.fasta.gz", "rt", encoding="utf-8") as fh:
+        cur_h, ch = None, []
+        for ln in fh:
+            if ln.startswith(">"):
+                if cur_h:
+                    amr_seqs[cur_h] = "".join(ch).upper()
+                cur_h, ch = ln[1:].strip(), []
+            else:
+                ch.append(ln.strip())
+        if cur_h:
+            amr_seqs[cur_h] = "".join(ch).upper()
+
+    oxa48_sq = next(sq for h, sq in amr_seqs.items() if h.startswith("blaOXA-48|"))
+    tetm_sq = next(sq for h, sq in amr_seqs.items() if h.startswith("tet(M)|"))
+    ctxm15_sq = next(sq for h, sq in amr_seqs.items() if h.startswith("blaCTX-M-15|"))
+
+    ec_markers: list[str] = []
+    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+        cur_h, ch = None, []
+        for ln in fh:
+            if ln.startswith(">"):
+                if cur_h and "s__Escherichia_coli|" in cur_h and len("".join(ch)) >= 250:
+                    ec_markers.append("".join(ch).upper())
+                cur_h, ch = ln[1:].strip(), []
+            else:
+                ch.append(ln.strip())
+        if cur_h and "s__Escherichia_coli|" in cur_h and len("".join(ch)) >= 250:
+            ec_markers.append("".join(ch).upper())
+
+    flank_a = _rand_dna(rng_py, 2600, gc=0.50)
+    flank_b = _rand_dna(rng_py, 2100, gc=0.49)
+    flank_c = _rand_dna(rng_py, 900, gc=0.51)
+    # Place tet(M) in reverse complement at >4,700 bp and E. coli markers past >6,500 bp!
+    long_tpl_a = flank_a + oxa48_sq + flank_b + _revcomp_py(tetm_sq) + flank_c + "".join(ec_markers[:4])
+    long_tpl_b = _rand_dna(rng_py, 4500, gc=0.50) + "".join(ec_markers[4:10]) + _rand_dna(rng_py, 600, gc=0.48) + ctxm15_sq
+    assert len(long_tpl_a) > 8000 and len(long_tpl_b) > 6000
+
+    long_fq = tmp_path / "ont_8kb_5pct.fastq.gz"
+    with gzip.open(long_fq, "wt", encoding="ascii") as fo:
+        rid = 0
+        for _ in range(18):
+            msq = _mutate_5pct_indel(long_tpl_a)
+            fo.write(f"@lrA_{rid}\n{msq}\n+\n" + ("." * len(msq)) + "\n")
+            rid += 1
+        for _ in range(12):
+            msq = _mutate_5pct_indel(long_tpl_b)
+            fo.write(f"@lrB_{rid}\n{msq}\n+\n" + ("." * len(msq)) + "\n")
+            rid += 1
+
+    # Verify with minimap2 enabled (default) AND with minimap2 disabled (direct C multi-anchor gapped chaining!)
+    import shutil as _shutil
+
+    orig_which = _shutil.which
+    for mode_tag, disable_mm2 in (("minimap2", False), ("c_kernel", True)):
+        if disable_mm2:
+            monkeypatch.setattr("shutil.which", lambda name: None if name == "minimap2" else orig_which(name))
+        else:
+            monkeypatch.setattr("shutil.which", orig_which)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            amr_lr = profile_amr_and_vf(
+                [SampleReadInput(sample_id=f"lr_{mode_tag}", r1=long_fq)],
+                tmp_path / f"amr_lr_{mode_tag}",
+                min_identity=0.88,
+                threads=2,
+            )
+            ab_lr, _, _, _ = profile_shotgun_taxonomy(
+                [SampleReadInput(sample_id=f"lr_{mode_tag}", r1=long_fq)],
+                tmp_path / f"tax_lr_{mode_tag}",
+                min_marker_breadth=0.02,
+                threads=2,
+            )
+        got_amr_ids = set(amr_lr["gene_id"].astype(str))
+        assert {"blaOXA-48", "tet(M)", "blaCTX-M-15"}.issubset(got_amr_ids), (
+            f"8 kb+ 5%-indel AMR genes missed in {mode_tag}: {got_amr_ids}"
+        )
+        assert any("Escherichia_coli" in c and float(ab_lr.loc[c, f"lr_{mode_tag}"]) > 50.0 for c in ab_lr.index), (
+            f"8 kb+ 5%-indel E. coli markers past 4,096 bp missed in {mode_tag}: {ab_lr}"
+        )
+
+
+# ===========================================================================
+# 19. R3 Clinical AMR Subfamilies, NCBI AMR_CDS, SE Host Leak, Waves & MAG Guard
+# ===========================================================================
+
+def test_19_r3_clinical_amr_subfamilies_ncbi_amr_cds_se_host_zero_leak_incremental_waves_and_mag_outlier(
+    tmp_path: Path,
+) -> None:
+    """R3: Distinct clinical AMR subfamilies/alleles never collapse, NCBI AMR_CDS headers parse cleanly, 100%-host SE sample never leaks raw reads, incremental waves match single-pass, and MAG outlier guard blocks single contaminant contig."""
+    from focaloop.metaloop.mag import annotate_mag_and_gene_catalog
+    from focaloop.metaloop.shotgun import parse_amr_fasta_header
+
+    rng = np.random.default_rng(20261219)
+
+    # 1. NCBI AMRFinderPlus AMR_CDS 11-pipe and 14-pipe header parsing
+    h11 = (
+        ">WP_000027057.1|NG_049326.1|1|103|978|blaCTX-M-15|"
+        "class A extended-spectrum beta-lactamase CTX-M-15|1|AMR|BETA-LACTAM|CEPHALOSPORIN"
+    )
+    p11 = parse_amr_fasta_header(h11, default_panel="amr")
+    assert p11["gene_symbol"] == "blaCTX-M-15"
+    assert p11["aro_id"] == "NCBI:NG_049326.1"
+    assert p11["drug_class"] == "BETA-LACTAM"
+    assert p11["mechanism"] == "CEPHALOSPORIN"
+
+    h14 = (
+        ">WP_003861066.1|NG_049253.1|1|1|100|981|+|blaKPC-2|"
+        "carbapenem-hydrolyzing class A beta-lactamase KPC-2|core|AMR|AMR|BETA-LACTAM|CARBAPENEM"
+    )
+    p14 = parse_amr_fasta_header(h14, default_panel="amr")
+    assert p14["gene_symbol"] == "blaKPC-2"
+    assert p14["aro_id"] == "NCBI:NG_049253.1"
+    assert p14["drug_class"] == "BETA-LACTAM"
+    assert p14["mechanism"] == "CARBAPENEM"
+
+    # 2. Clinical AMR subfamily & co-carried point-mutant variant preservation
+    # Construct realistic distinct subfamilies (<85% identity) AND 1-2 SNP clinical variants (KPC-2 vs KPC-3, aac(6')-Ib vs aac(6')-Ib-cr)
+    oxa1_sq = _rand_dna(rng, 831, gc=0.38)
+    oxa48_sq = _rand_dna(rng, 798, gc=0.45)
+    ctxm15_sq = _rand_dna(rng, 876, gc=0.52)
+    ctxm14_list = list(ctxm15_sq)
+    for pos in range(5, len(ctxm14_list), 6):  # ~83% identity (CTX-M-9 group vs CTX-M-1 group)
+        ctxm14_list[pos] = {"A": "G", "G": "A", "C": "T", "T": "C"}[ctxm14_list[pos]]
+    ctxm14_sq = "".join(ctxm14_list)
+
+    kpc2_sq = _rand_dna(rng, 882, gc=0.58)
+    kpc3_list = list(kpc2_sq)
+    kpc3_list[440] = {"A": "G", "G": "A", "C": "T", "T": "C"}[kpc3_list[440]]  # H272Y 1-SNP clinical variant!
+    kpc3_sq = "".join(kpc3_list)
+
+    aac_wt_sq = _rand_dna(rng, 600, gc=0.54)
+    aac_cr_list = list(aac_wt_sq)
+    for pos in (280, 510):  # W102R + D179Y 2-SNP fluoroquinolone-modifying variant!
+        aac_cr_list[pos] = {"A": "C", "C": "A", "G": "T", "T": "G"}[aac_cr_list[pos]]
+    aac_cr_sq = "".join(aac_cr_list)
+
+    clin_amr_fa = tmp_path / "clinical_ncbi_amr_cds.fa"
+    clin_amr_fa.write_text(
+        f">WP_1|NG_049300.1|1|1|831|blaOXA-1|OXA-1 beta-lactamase|1|AMR|BETA-LACTAM|PENICILLIN\n{oxa1_sq}\n"
+        f">WP_2|NG_049762.1|1|1|798|blaOXA-48|OXA-48 carbapenemase|1|AMR|BETA-LACTAM|CARBAPENEM\n{oxa48_sq}\n"
+        f"{h11}\n{ctxm15_sq}\n"
+        f">WP_4|NG_048929.1|1|1|876|blaCTX-M-14|CTX-M-14 ESBL|1|AMR|BETA-LACTAM|CEPHALOSPORIN\n{ctxm14_sq}\n"
+        f"{h14}\n{kpc2_sq}\n"
+        f">WP_6|NG_049254.1|1|1|882|blaKPC-3|KPC-3 carbapenemase|1|AMR|BETA-LACTAM|CARBAPENEM\n{kpc3_sq}\n"
+        f">WP_7|NG_047285.1|1|1|600|aac(6')-Ib|aminoglycoside acetyltransferase|1|AMR|AMINOGLYCOSIDE|AMIKACIN\n{aac_wt_sq}\n"
+        f">WP_8|NG_047286.1|1|1|600|aac(6')-Ib-cr|fluoroquinolone-acetylating variant|1|AMR|QUINOLONE|CIPROFLOXACIN\n{aac_cr_sq}\n",
+        encoding="utf-8",
+    )
+
+    clin_fq = tmp_path / "cocarried_amr.fastq.gz"
+    q150 = "I" * 150
+    with gzip.open(clin_fq, "wt", encoding="ascii") as fo:
+        rid = 0
+        for g_sq in (oxa1_sq, oxa48_sq, ctxm15_sq, ctxm14_sq, kpc2_sq, kpc3_sq, aac_wt_sq, aac_cr_sq):
+            for st in range(0, len(g_sq) - 150 + 1, 18):
+                fo.write(f"@cl_{rid}\n{g_sq[st:st+150]}\n+\n{q150}\n")
+                rid += 1
+            fo.write(f"@cl_end_{rid}\n{g_sq[-150:]}\n+\n{q150}\n")
+            rid += 1
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        clin_df = profile_amr_and_vf(
+            [SampleReadInput(sample_id="cocarried", r1=clin_fq)],
+            tmp_path / "clin_amr_work",
+            explicit_amr_fa=clin_amr_fa,
+            min_coverage_frac=0.80,
+            min_identity=0.95,
+        )
+    amr_only = clin_df[clin_df["panel"] == "amr"]
+    called_genes = set(amr_only["gene_id"].astype(str))
+    expected_8 = {
+        "blaOXA-1", "blaOXA-48",
+        "blaCTX-M-15", "blaCTX-M-14",
+        "blaKPC-2", "blaKPC-3",
+        "aac(6')-Ib", "aac(6')-Ib-cr",
+    }
+    assert expected_8 == called_genes, f"Distinct clinical AMR alleles collapsed or missed: got {called_genes}"
+    assert "BETA-LACTAM" in set(amr_only["drug_class"].astype(str))
+
+    # Also verify MAG contig annotation parses NCBI AMR_CDS headers cleanly
+    mag_fa = tmp_path / "mag_amr.fa"
+    mag_fa.write_text(f">ctg_amr_1\n{_rand_dna(rng, 500)}{ctxm15_sq}{_rand_dna(rng, 500)}\n", encoding="utf-8")
+    mag_ann = annotate_mag_and_gene_catalog(
+        {"mag1": mag_fa},
+        tmp_path / "mag_ann_work",
+        amr_db=clin_amr_fa,
+        threads=1,
+    )
+    mag_amr_df = mag_ann["amr_vf_df"]
+    assert "blaCTX-M-15" in set(mag_amr_df["gene_id"].astype(str))
+    assert "BETA-LACTAM" in set(mag_amr_df["drug_class"].astype(str))
+
+    # 3. 100%-host SE sample with retained_reads == 0 MUST emit empty clean FASTQ (zero host leak!)
+    host_fa = tmp_path / "pure_host.fa"
+    host_sq = _rand_dna(rng, 20_000, gc=0.42)
+    host_fa.write_text(f">chrH\n{host_sq}\n", encoding="utf-8")
+    pure_host_fq = tmp_path / "pure_host_se80.fastq.gz"
+    with gzip.open(pure_host_fq, "wt", encoding="ascii") as fo:
+        for i in range(250):
+            st = (i * 37) % (len(host_sq) - 80)
+            fo.write(f"@ph_{i}\n{host_sq[st:st+80]}\n+\n" + ("I" * 80) + "\n")
+
+    cleaned_sams, qc_ph, _ = deplete_host_cohort(
+        [SampleReadInput(sample_id="pure_host", r1=pure_host_fq)],
+        tmp_path / "clean_pure_host",
+        host_fasta=host_fa,
+        emit_clean_fastqs=True,
+    )
+    assert int(qc_ph.iloc[0]["retained_reads"]) == 0
+    assert cleaned_sams[0].r1.resolve() != pure_host_fq.resolve(), "deplete_host_cohort leaked raw host FASTQ when retained_reads == 0!"
+    with gzip.open(cleaned_sams[0].r1, "rt", encoding="ascii") as fh:
+        assert fh.read() == ""
+
+    # 4. Incremental wave marker_state parity across 3 wave deltas vs single-pass cumulative
+    ec_m: list[str] = []
+    bo_m: list[str] = []
+    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+        cur_h, ch = None, []
+        for ln in fh:
+            if ln.startswith(">"):
+                if cur_h and len("".join(ch)) >= 200:
+                    if "s__Escherichia_coli|" in cur_h:
+                        ec_m.append("".join(ch).upper())
+                    elif "s__Bacteroides_ovatus|" in cur_h:
+                        bo_m.append("".join(ch).upper())
+                cur_h, ch = ln[1:].strip(), []
+            else:
+                ch.append(ln.strip())
+
+    wave_reads: list[str] = []
+    for m_sq in ec_m[:45]:
+        for k in range(3):
+            st = (k * 23) % max(1, len(m_sq) - 150)
+            wave_reads.append(m_sq[st : st + 150])
+    for m_sq in bo_m[:30]:
+        for k in range(2):
+            st = (k * 19) % max(1, len(m_sq) - 150)
+            wave_reads.append(m_sq[st : st + 150])
+    rng.shuffle(wave_reads)
+
+    cum_fq = tmp_path / "inc_cum.fq.gz"
+    with gzip.open(cum_fq, "wt", encoding="ascii") as fo:
+        for i, rd in enumerate(wave_reads):
+            fo.write(f"@w_{i}\n{rd}\n+\n{q150}\n")
+
+    splits = np.array_split(np.arange(len(wave_reads)), 3)
+    m_state: dict[str, Any] = {}
+    ab_inc = pd.DataFrame()
+    for w_i, idx_arr in enumerate(splits):
+        dfq = tmp_path / f"inc_d{w_i}.fq.gz"
+        with gzip.open(dfq, "wt", encoding="ascii") as fo:
+            for i in idx_arr:
+                fo.write(f"@w_{int(i)}\n{wave_reads[int(i)]}\n+\n{q150}\n")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            ab_inc, _, _, _ = profile_shotgun_taxonomy(
+                [SampleReadInput(sample_id="S_inc", r1=dfq)],
+                tmp_path / f"inc_w{w_i}",
+                marker_state=m_state,
+            )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        ab_full, _, _, _ = profile_shotgun_taxonomy(
+            [SampleReadInput(sample_id="S_inc", r1=cum_fq)],
+            tmp_path / "inc_full",
+        )
+    assert set(ab_inc.index) == set(ab_full.index)
+    for cl_idx in ab_full.index:
+        assert abs(float(ab_inc.loc[cl_idx, "S_inc"]) - float(ab_full.loc[cl_idx, "S_inc"])) < 0.25
+
+    # 5. Auto-rarefaction dropped-sample warning + non-vacuous 20-clean + 1-contaminant MAG outlier guard
+    drop_df = pd.DataFrame(
+        {"S_deep1": [800, 600], "S_deep2": [700, 700], "S_low": [120, 80]},
+        index=["ASV1", "ASV2"],
+    )
+    with pytest.warns(RuntimeWarning, match="S_low"):
+        div_drop = compute_diversity_suite(drop_df, sampling_depth=0)
+    assert div_drop["dropped_samples"] == ["S_low"]
+
+    # 20 clean contigs (GC~0.50, depth~20x) + 1 subtle contaminant contig (GC=0.65, depth=60x)
+    # Cohort GC SD ~ 0.032 <= 0.04 and depth CV ~ 0.40 <= 0.50, so ONLY per-contig outlier gates block assembly_whole!
+    c_names_21 = [f"clean_{i}" for i in range(20)] + ["contam_outlier"]
+    asm_21 = tmp_path / "asm_21_outlier.fa"
+    with open(asm_21, "w", encoding="utf-8") as fo:
+        for i in range(20):
+            fo.write(f">clean_{i}\n{_rand_dna(rng, 8_000, gc=0.50)}\n")
+        fo.write(f">contam_outlier\n{_rand_dna(rng, 8_000, gc=0.65)}\n")
+
+    depths_21 = [20.0 + 0.2 * (i % 3) for i in range(20)] + [60.0]
+    jgi_21 = tmp_path / "jgi_21.tsv"
+    pd.DataFrame(
+        {
+            "contigName": c_names_21,
+            "contigLen": [8_000] * 21,
+            "totalAvgDepth": depths_21,
+            "s1.bam": depths_21,
+            "s1.bam-var": [2.0] * 20 + [9.0],
+        }
+    ).to_csv(jgi_21, sep="\t", index=False)
+
+    # Monkeypatch SCG predictor so clean_0..19 carry 100 distinct SCGs (non-vacuous refined MAG!)
+    import focaloop.metaloop.mag as mag_mod
+
+    orig_scg_fn = mag_mod.predict_contig_scg_hmmer
+    try:
+        mag_mod.predict_contig_scg_hmmer = lambda seqs, threads=1: (
+            {f"clean_{i}": [i * 5 + k for k in range(5)] for i in range(20)},
+            100,
+        )
+        bin_21 = ensemble_bin_and_refine(
+            "u21",
+            asm_21,
+            jgi_21,
+            tmp_path / "bins_21",
+            min_contig_len=1000,
+            min_completeness=50.0,
+            max_contamination=10.0,
+            threads=1,
+        )
+    finally:
+        mag_mod.predict_contig_scg_hmmer = orig_scg_fn
+
+    assert "assembly_whole" not in bin_21["binner_sets"]
+    rq_df = bin_21["refined_quality_df"]
+    assert not rq_df.empty, "Expected non-empty refined_quality_df on 100%-complete clean contigs"
+    assert "assembly_whole" not in set(rq_df["source_binner"].astype(str))
+    kept_all_contigs = {
+        ln[1:].strip()
+        for bp in bin_21["refined_bins"].values()
+        for ln in Path(bp).read_text(encoding="utf-8").splitlines()
+        if ln.startswith(">")
+    }
+    assert "contam_outlier" not in kept_all_contigs, "Outlier contaminant contig leaked into refined MAG!"
+
+

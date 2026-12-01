@@ -32,6 +32,7 @@ import csv
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from typing import Any, Iterable, Mapping
@@ -48,7 +49,8 @@ _REV_COMP_TABLE = str.maketrans("ACGTacgtNn", "TGCAtgcaNn")
 _UNIVERSAL_MITO_MOTIFS: tuple[str, ...] = (
     "CAAGTCGTAACATGGTA",
     "GTGCCAGCCGCCGCGGT",
-    "GCTCGWTAGGGCTAAAC",
+    "GCTCGATAGGGCTAAAC",
+    "GCTCGTTAGGGCTAAAC",
     "TAAACTTCTGGGTGTCCAAAGAATCA",
     "GGTCAACAAATCATAAAGATATTGG",
 )
@@ -204,14 +206,116 @@ def _tetranucleotide_profile(seq: str) -> np.ndarray | None:
     return counts / tot if tot > 0 else None
 
 
+_MITO_CODON_TABLE: dict[str, str] = {
+    "TTT": "F", "TTC": "F", "TTA": "L", "TTG": "L",
+    "CTT": "L", "CTC": "L", "CTA": "L", "CTG": "L",
+    "ATT": "I", "ATC": "I", "ATA": "M", "ATG": "M",
+    "GTT": "V", "GTC": "V", "GTA": "V", "GTG": "V",
+    "TCT": "S", "TCC": "S", "TCA": "S", "TCG": "S",
+    "CCT": "P", "CCC": "P", "CCA": "P", "CCG": "P",
+    "ACT": "T", "ACC": "T", "ACA": "T", "ACG": "T",
+    "GCT": "A", "GCC": "A", "GCG": "A", "GCA": "A",
+    "TAT": "Y", "TAC": "Y", "TAA": "*", "TAG": "*",
+    "CAT": "H", "CAC": "H", "CAA": "Q", "CAG": "Q",
+    "AAT": "N", "AAC": "N", "AAA": "K", "AAG": "K",
+    "GAT": "D", "GAC": "D", "GAA": "E", "GAG": "E",
+    "TGT": "C", "TGC": "C", "TGA": "W", "TGG": "W",
+    "CGT": "R", "CGC": "R", "CGA": "R", "CGG": "R",
+    "AGT": "S", "AGC": "S", "AGA": "S", "AGG": "S",
+    "GGT": "G", "GGC": "G", "GGA": "G", "GGG": "G",
+}
+
+_STD_CODON_TABLE: dict[str, str] = {
+    **_MITO_CODON_TABLE,
+    "ATA": "I",
+    "TGA": "*",
+    "AGA": "R",
+    "AGG": "R",
+}
+
+# Conserved active-site peptides across animal/insect/vertebrate/fungal OXPHOS subunits + mtrRNA loops
+_MITO_PEPTIDE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("COX1_heme", re.compile(r"GHP.VY[IVLMF]{4}PGFG")),
+    ("COX1_cub", re.compile(r"DTRAYFT.ATM[IVLMF]{2}A[IVLM]PTG")),
+    ("COX1_taf", re.compile(r"TAHAF[IVLM]MIFFMVMP")),
+    ("COX1_pore", re.compile(r"KDIGTLY[LFMI][ILVMF]FG[FW]")),
+    ("CYTB_qo", re.compile(r"PEWY[FLMV]{2}FAYA[IVLM]LRS[IVLM]PNKLGGV")),
+    ("CYTB_heme", re.compile(r"GQM[ST]FWGATVITNL")),
+    ("COX3_act", re.compile(r"GFHG[LIVM]HV[IVLM]{2}G[ST]")),
+    ("COX3_whf", re.compile(r"WHFVDVVWLFL")),
+    ("COX2_cua", re.compile(r"C..[LIVM]CG..HSFMPIV")),
+    ("ATP6_chan", re.compile(r"RLTAN[IVLM]TAGHLL")),
+    ("NAD1_quin", re.compile(r"GESELVSGFNVE")),
+)
+
+_MITO_RRNA_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("rrnS_515", re.compile(r"GTGCCAGC[AC]GCCGCGGTAATAC")),
+    ("rrnL_ptc", re.compile(r"GCTCG[AT]TAGGGCTAAAC|GACAGCT.T.TGG.T.AAC")),
+)
+
+# Conserved active-site peptides across plastid photosystem & RuBisCO subunits + cp-rRNA
+_PLASTID_PEPTIDE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("rbcL_cat", re.compile(r"GGLDFTKDDENVNSQPFMRWR")),
+    ("rbcL_kpk", re.compile(r"KPKLGLS.KNYGRAVYECLRG")),
+    ("psbA_d1", re.compile(r"MGREWELSFRLGMRPW")),
+    ("psbA_ppv", re.compile(r"PPVDIDGIREPVSGSLLYGNN")),
+    ("atpB_ploop", re.compile(r"GGAGVGKTVLIMELINNIAK")),
+    ("atpB_ger", re.compile(r"GGVGERTREGNDLY")),
+)
+
+
+def _translate_6frames(u_fwd: str, u_rc: str, table: dict[str, str]) -> list[str]:
+    frames: list[str] = []
+    get_aa = table.get
+    for strand_s in (u_fwd, u_rc):
+        n_s = len(strand_s)
+        for off in (0, 1, 2):
+            end_s = n_s - ((n_s - off) % 3)
+            frames.append("".join(get_aa(strand_s[i : i + 3], "X") for i in range(off, end_s, 3)))
+    return frames
+
+
 def _count_organelle_motifs(seq: str) -> tuple[int, int]:
+    """Count distinct conserved mitochondrial and plastid gene/rRNA signatures (6-frame peptides + rRNA stems)."""
     if len(seq) < 500 or len(seq) > 300_000:
         return 0, 0
     u = seq.upper()
     rc = u.translate(_REV_COMP_TABLE)[::-1]
-    m_hits = sum(1 for m in _UNIVERSAL_MITO_MOTIFS if (m in u or m in rc))
-    p_hits = sum(1 for m in _UNIVERSAL_PLASTID_MOTIFS if (m in u or m in rc))
-    return m_hits, p_hits
+
+    mito_loci: set[str] = set()
+    plastid_loci: set[str] = set()
+
+    for idx_m, m in enumerate(_UNIVERSAL_MITO_MOTIFS):
+        if m in u or m in rc:
+            mito_loci.add(f"oligo_{idx_m}")
+    for rname, rpat in _MITO_RRNA_PATTERNS:
+        if rpat.search(u) or rpat.search(rc):
+            mito_loci.add(rname)
+
+    for idx_p, m in enumerate(_UNIVERSAL_PLASTID_MOTIFS):
+        if m in u or m in rc:
+            plastid_loci.add(f"poligo_{idx_p}")
+
+    # 6-frame mitochondrial translation (TGA=Trp) scans universal OXPHOS subunits cleanly across synonymous divergence
+    if len(seq) <= 120_000:
+        mito_frames = _translate_6frames(u, rc, _MITO_CODON_TABLE)
+        for pname, ppat in _MITO_PEPTIDE_PATTERNS:
+            gene_fam = pname.split("_", 1)[0]
+            if gene_fam in mito_loci:
+                continue
+            if any(ppat.search(fr) for fr in mito_frames):
+                mito_loci.add(gene_fam)
+
+    if len(seq) >= 2_000:
+        std_frames = _translate_6frames(u, rc, _STD_CODON_TABLE)
+        for pname, ppat in _PLASTID_PEPTIDE_PATTERNS:
+            gene_fam = pname.split("_", 1)[0]
+            if gene_fam in plastid_loci:
+                continue
+            if any(ppat.search(fr) for fr in std_frames):
+                plastid_loci.add(gene_fam)
+
+    return len(mito_loci), len(plastid_loci)
 
 
 def run_kraken2_microbial_screen(
@@ -459,31 +563,36 @@ def evaluate_hd01_gate(
 
         comp_out = (cid in outlier_set) or is_tnf_gc_cobiont or (abs(gc - mean_gc) >= 0.14 and length < 2_000_000)
 
-        # 1. Organelle routing (Mitochondrion / Plastid)
+        # 1. Organelle routing (Mitochondrion / Plastid) requires sketch, gene-motif, or AT-rich tandem concatemer support
         no_microbial_flag = (not krak_hit) and (prok_f < min_prok_syncmer_frac) and (cid not in tnf_cob_set)
         monomer_len = max(0, length - max(0, circ_ov))
+        has_mito_hallmark = (mito_motifs >= 1) or (mito_f >= 0.005)
+        has_plastid_hallmark = (plastid_motifs >= 1) or (plas_f >= 0.005)
         is_circular_animal_or_fungal_mito = (
             circ_ov >= 50
-            and 11_000 <= monomer_len <= 25_500
-            and 0.18 <= gc <= 0.56
+            and 10_500 <= monomer_len <= 95_000
+            and 0.14 <= gc <= 0.56
+            and has_mito_hallmark
             and not trans_rescued
         )
         is_tandem_mito_concatemer = (
-            12_000 <= length <= 65_000
+            12_000 <= length <= 85_000
             and circ_ov >= 4_000
-            and 11_000 <= monomer_len <= 25_500
-            and 0.18 <= gc <= 0.56
+            and 10_500 <= monomer_len <= 45_000
+            and 0.14 <= gc <= 0.56
+            and has_mito_hallmark
             and not trans_rescued
         )
         is_high_copy_motif_mito = (
-            11_000 <= length <= 25_500
-            and 0.18 <= gc <= 0.56
-            and (mito_motifs >= 2 or (mito_motifs >= 1 and depth_ratio >= 5.0))
+            10_500 <= length <= 95_000
+            and 0.14 <= gc <= 0.56
+            and (mito_motifs >= 2 or (mito_motifs >= 1 and depth_ratio >= 3.5))
             and not trans_rescued
         )
         is_ir_or_circular_plastome = (
             105_000 <= monomer_len <= 190_000
             and 0.22 <= gc <= 0.48
+            and has_plastid_hallmark
             and (
                 plastid_ir >= 8_000
                 or (circ_ov >= 50 and 0.26 <= gc <= 0.44)
@@ -525,7 +634,7 @@ def evaluate_hd01_gate(
             if telo >= 1:
                 rescue_reasons.append(f"telomeres={telo}")
 
-            has_microbial_clade = krak_hit or (prok_f >= min_prok_syncmer_frac) or is_tnf_gc_cobiont
+            has_microbial_clade = krak_hit or (prok_f >= min_prok_syncmer_frac)
 
             if rescue_reasons:
                 if comp_out or has_microbial_clade:
@@ -541,12 +650,10 @@ def evaluate_hd01_gate(
                     src.append("kraken2_microbial")
                 if prok_f >= min_prok_syncmer_frac:
                     src.append(f"prok_sync={prok_f:.3f}")
-                if is_tnf_gc_cobiont and not krak_hit and prok_f < min_prok_syncmer_frac:
-                    src.append(f"tnf_gc_outlier(gc={gc:.3f},cpg={cpg:.2f},tnf_l1={tnf_l1:.3f})")
                 reason = "0_host_rescue+" + "+".join(src)
             elif comp_out:
                 verdict = "WARN_UNVERIFIED_OUTLIER"
-                reason = f"gc_or_k6_outlier(gc={gc:.3f})_no_clade_hit_kept_in_assembly"
+                reason = f"gc_or_tnf_outlier(gc={gc:.3f},cpg={cpg:.2f},tnf_l1={tnf_l1:.3f})_no_clade_hit_kept_in_assembly"
             else:
                 verdict = "HOST_NUCLEAR"
                 reason = "baseline_nuclear_composition"

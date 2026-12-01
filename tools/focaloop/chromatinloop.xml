@@ -18,7 +18,11 @@
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 mkdir -p bigwigs_out &&
 focaloop chromatinloop
-    --assay '$assay'
+    #if str($input_source.source_type) == "precomputed_pairs"
+        --assay 'hic'
+    #else
+        --assay '$assay'
+    #end if
     #if str($ref_source.source) == "cached"
         --ref-fasta '$ref_source.cached_fasta.fields.path'
         --ref-dbkey '${str($ref_source.cached_fasta.fields.dbkey).replace("'", "_").lstrip("-")}'
@@ -203,6 +207,7 @@ focaloop chromatinloop
         --contrast '${str($statistical_options.contrast).strip()}'
     #end if
     --design '$statistical_options.design'
+    $statistical_options.enable_bio_holdout
     --qval $peak_options.qval
     #if str($peak_options.broad) == "true"
         --broad
@@ -243,6 +248,7 @@ focaloop chromatinloop
         --max-byte-fraction $stopping_options.budget_preset.max_byte_fraction
         --delta-lfc-stop $stopping_options.budget_preset.delta_lfc_stop
     #end if
+    $stopping_options.adaptive_stop
     --min-mapq $stopping_options.min_mapq
     --aligner '$stopping_options.aligner'
     @THREADS@
@@ -460,6 +466,7 @@ ${a}	${gname}	${a}
                 <expand macro="design_sanitizer"/>
                 <validator type="regex" message="Formula must start with ~ followed by additive column names joined by + (for example ~condition, ~batch + condition, or ~C(batch) + condition)">^~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*$</validator>
             </param>
+            <param argument="--enable-bio-holdout" type="boolean" truevalue="--enable-bio-holdout" falsevalue="--no-bio-holdout" checked="false" label="Hold out biological replicates for sequential confirmation (requires >=6 replicates per arm and design cell)" help="Off by default so primary differential chromatin tables fit 100% of samples with full statistical power. Enable on cohorts with at least 6 biological replicates per arm (and per categorical design cell such as each batch-by-condition stratum) to reserve at least 2 biological replicates per arm for independent confirmation in Focaloop Query."/>
         </section>
 
         <section name="peak_options" title="1D peak calling, consensus reproducibility, and BigWig normalization" expanded="false">
@@ -499,8 +506,8 @@ ${a}	${gname}	${a}
 
         <section name="stopping_options" title="Read depth, adaptive stopping, and alignment filters" expanded="false">
             <conditional name="budget_preset">
-                <param name="preset" type="select" label="Data reading budget" help="Automatic allows up to 100% of local Galaxy History files (stopping earlier once FRiP, peak Jaccard, and differential fold changes converge) while capping public SRA/ENA streaming at 25% per archive.">
-                    <option value="auto" selected="true">Automatic (up to 100% for History files, 25% cap for public SRA/ENA runs)</option>
+                <param name="preset" type="select" label="Data reading budget" help="Automatic allows up to 100% of local Galaxy History collections and sample-manifest inputs (stopping earlier once FRiP, peak Jaccard, and differential fold changes converge) while capping inline public SRA/ENA run mode at 25% per archive.">
+                    <option value="auto" selected="true">Automatic (up to 100% for History and manifest inputs, 25% cap for inline public SRA/ENA runs)</option>
                     <option value="adaptive_25">Adaptive standard (stop early, cap at 25% per stream)</option>
                     <option value="full">Uncapped adaptive (up to 100% per stream, stops on convergence)</option>
                     <option value="custom">Custom stopping thresholds</option>
@@ -513,6 +520,7 @@ ${a}	${gname}	${a}
                     <param argument="--delta-lfc-stop" type="float" min="0.005" max="0.50" value="0.05" label="Differential fold-change convergence tolerance" help="Maximum median shift in consensus-peak log2 fold change between consecutive waves before stopping."/>
                 </when>
             </conditional>
+            <param argument="--adaptive-stop" type="boolean" truevalue="--adaptive-stop" falsevalue="--no-adaptive-stop" checked="true" label="Enable adaptive wave stopping" help="Halts 1D chromatin or 3D Hi-C read waves early once peak reproducibility and fold changes or contact matrices stabilize. Turn off to process 100% of the configured stream budget."/>
             <param argument="--min-mapq" type="integer" min="0" max="60" value="30" label="Minimum alignment mapping quality (MAPQ)" help="Default 30 matches standard IWC ATAC-seq, ChIP-seq, CUT and RUN, and Hi-C filtering."/>
             <param argument="--aligner" type="select" label="Short-read alignment kernel">
                 <option value="auto" selected="true">Automatic (Bowtie 2, strobealign, BWA-MEM2, or minimap2)</option>
@@ -678,16 +686,16 @@ ${a}	${gname}	${a}
     <help format="markdown"><![CDATA[
 **What this tool does**
 
-**Focaloop ChromatinLoop** unifies 1D regulatory chromatin profiling (**ATAC-seq**, **ChIP-seq**, and **CUT and RUN / CUT and Tag**) and 3D chromosome conformation capture (**Hi-C** and **Capture Hi-C**) into a single zero-BAM streaming engine. Instead of writing, sorting, indexing, and re-reading multi-gigabyte intermediate BAM files across dozens of separate workflow steps, ChromatinLoop pipes aligner streams directly into portable C99/OpenMP accumulators (`chrom_core` and `asm_hic_core`) across 4 geometric waves (`12.5%`, `25%`, `50%`, and `100%` of the stream budget) and halts early once FRiP, consensus-peak Jaccard reproducibility, and differential `|delta log2FC|` stabilize.
+**Focaloop ChromatinLoop** unifies 1D regulatory chromatin profiling (**ATAC-seq**, **ChIP-seq**, and **CUT and RUN / CUT and Tag**) and 3D chromosome conformation capture (**Hi-C** and **Capture Hi-C**) into a single zero-BAM streaming engine. Instead of writing, sorting, indexing, and re-reading multi-gigabyte intermediate BAM files across dozens of separate workflow steps, ChromatinLoop pipes aligner streams directly into portable C99/OpenMP accumulators (`chrom_core` across up to 4 cumulative 1D waves at `25%`, `50%`, `75%`, and `100%` of the stream budget, and `asm_hic_core` across up to 3 cumulative 3D Hi-C waves at `30%`, `60%`, and `100%` or a single pass on compact inputs) and halts early when adaptive wave stopping is enabled once FRiP, consensus-peak Jaccard reproducibility, and differential `|delta log2FC|` or coarse contact matrices stabilize (or processes 100% of the budget when `--no-adaptive-stop` is selected).
 
 -----
 
 **How it works**
 
-1. **Initial assay physics sensor (`--assay auto`):** Inspects pilot reads to distinguish 3D Hi-C restriction ligation junctions and long-range/trans contact pairs from 1D nucleosome-free ATAC-seq, sub-nucleosomal CUT and RUN, or sonicated ChIP-seq libraries (including automatic +/- strand cross-correlation fragment length estimation for single-end ChIP-seq). When your assay modality is already known (`atac`, `chip`, `cutandrun`, or `hic`), select it explicitly so Galaxy filters out the unused modality's output slots.
+1. **Initial assay physics sensor (`--assay auto`):** Inspects pilot reads to distinguish 3D Hi-C restriction ligation junctions and long-range/trans contact pairs from 1D nucleosome-free ATAC-seq, sub-nucleosomal CUT and RUN, or sonicated ChIP-seq libraries (including automatic +/- strand cross-correlation fragment length estimation for single-end ChIP-seq). When your assay modality is already known (`atac`, `chip`, `cutandrun`, or `hic`), select it explicitly so Galaxy filters out the unused modality's output slots. Precomputed 4DN or Juicer contact pairs automatically route through the 3D Hi-C engine.
 2. **Zero-BAM 1D fragment, cutsite, and local-lambda Poisson peak engine (`chrom_core`):** Filters organelle reads and optional blacklist regions on the fly, removes PCR duplicates via an exact `O(1)` SplitMix64 open-addressed hash table, applies `+4 / -5 bp` Tn5 cutsite centering (ATAC-seq) or fragment-span projection (ChIP-seq and CUT and RUN, with optional sub-nucleosomal TF vs. nucleosomal fragment-size filtering), builds exact base-pair run-length encoded coverage tracks without dense genome-length arrays, emits normalized per-sample and replicate-averaged **BigWig** tracks (SPMR/CPM or heterologous spike-in scaled), calls local-lambda Poisson **narrowPeak** or **broadPeak** intervals on the 90% discovery molecule split, merges replicate-reproducible **consensus peaks**, accumulates the sample-by-consensus-peak count matrix (alongside a 10% within-library technical molecule split), and fits **PyDESeq2** differential accessibility or binding models (`~condition`, `~batch + condition`, or categorical `~C(batch) + condition`) using library or heterologous spike-in size factors.
 3. **Zero-BAM 3D Hi-C contact engine (`asm_hic_core`):** Trims filled-in restriction ligation junctions (`Arima`, `DpnII/MboI`, `HindIII`, or `Omni-C`), pairs independent 5-prime walks across incremental read waves, deduplicates valid contacts in `O(1)` per pair, applies optional Capture Hi-C bait filtering, and writes Iterative-Correction (**ICE**) balanced single-resolution `.cool`, multi-resolution `.mcool`, and compressed `.4dn_pairs.gz` contact outputs (full genome or cis-only).
-4. **Instant follow-up contrasts and holdout semantics in Focaloop Query:** Saves the discovery consensus-peak count matrix, sample covariates, and holdout partition into a compact `.focaloop.tar.zst` state bundle so **Focaloop Query** can test new subgroup contrasts or covariates (`~C(batch) + condition`) in seconds with `0 B` of new sequencing I/O. Biological confirmation (`confirmed=true`) requires sample-level holdout (`n >= 4` biological replicates per arm), whereas smaller cohorts (`n < 4` per arm) evaluate the 90%/10% within-library molecule split strictly as a technical concordance check (`technical_concordant`, never independent biological confirmation).
+4. **Instant follow-up contrasts and holdout semantics in Focaloop Query:** Saves the consensus-peak count matrix, sample covariates, and holdout partition into a compact `.focaloop.tar.zst` state bundle so **Focaloop Query** can test new subgroup contrasts or covariates (`~C(batch) + condition`) in seconds with `0 B` of new sequencing I/O. By default (`--no-bio-holdout`), primary differential chromatin tables use 100% of samples so no replicates are excluded. When **Hold out biological replicates for sequential confirmation** (`--enable-bio-holdout`) is enabled on studies with `n >= 6` biological replicates per arm (and per categorical design cell, such as each batch-by-condition stratum), ChromatinLoop reserves at least 2 biological replicates per arm (`>= 4` discovery replicates per arm) for independent `confirmed=true` validation in **Focaloop Query**. When biological sample holdout is disabled or `n < 6` per arm or design cell, the 90%/10% within-library molecule split serves strictly as a technical concordance check (`technical_concordant`, never independent biological confirmation).
 
 -----
 
@@ -695,7 +703,7 @@ ${a}	${gname}	${a}
 
 - **Zero-manifest collection mode (1-group or 2-group runs):** Select your primary `Treatment / Group A` collection (`list:paired` or single-end), optionally select a second `Comparison Group B` collection for automatic two-group PyDESeq2 differential chromatin testing, optionally attach an `Input / IgG` background control collection, and optionally attach a heterologous `Spike-in` genome (for example *Escherichia coli* or *Drosophila* for CUT and RUN scaling). Pre-aligned BAMs (with optional pre-called BED or MACS2 `encodepeak` intervals), replicate BigWigs (which emit only averaged BigWig tracks plus report and state), and precomputed 4DN/Juicer Hi-C contact pairs (`4dn_pairs`, `4dn_pairs.gz`, `tabular`, or `tabular.gz`) are also supported directly.
 - **Inline public SRA/ENA mode:** Paste SRA/ENA run accessions directly into condition groups (or a single flat list) without uploading a TSV file.
-- **Multi-factor sample manifest mode (`~batch + condition` or `~C(batch) + condition`):** Supply a TSV or CSV sample sheet (`sample_id`, `condition`, optional `run_or_url` for public SRA/ENA streaming, optional `input_control` for matched per-donor Input/IgG pairing, and categorical `C(batch)` or continuous covariates).
+- **Multi-factor sample manifest mode (`~batch + condition` or `~C(batch) + condition`):** Supply a TSV or CSV sample sheet (`sample_id`, `condition`, optional `run_or_url` for public SRA/ENA streaming, optional `input_control` for matched per-donor Input/IgG pairing, and categorical batch or donor covariates such as `C(batch)`).
 
 -----
 
@@ -708,7 +716,7 @@ Base-conversion DNA methylation sequencing (**WGBS**, **RRBS**, and **EM-seq** 3
         <citation type="doi">10.1093/bioinformatics/btz540</citation>
         <citation type="doi">10.1093/bioinformatics/btad547</citation>
         <citation type="doi">10.1038/nmeth.1923</citation>
-        <citation type="doi">10.1186/s13059-022-02823-7</citation>
+        <citation type="doi">10.1186/s13059-022-02831-7</citation>
         <citation type="doi">10.1109/IPDPS.2019.00041</citation>
         <citation type="doi">10.1093/bioinformatics/bty191</citation>
     </expand>

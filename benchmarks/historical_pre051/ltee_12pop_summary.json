@@ -1,0 +1,517 @@
+{
+  "n_runs_processed": 331,
+  "n_populations": 12,
+  "n_trajectory_variant_timepoints": 256955,
+  "n_subconsensus_05_50_calls": 138622,
+  "hypermutator_mean_final_allele_mass": 1457.18,
+  "non_mutator_mean_final_allele_mass": 62.63,
+  "hypermutator_vs_nonmutator_fold_surge": 23.27,
+  "logan_vs_raw_fastq_polyclonal_concordance": {
+    "n_matched_polyclonal_calls": 177002,
+    "pearson_r_all_wsaf": 0.9753,
+    "spearman_rho_all_wsaf": 0.9427,
+    "median_abs_wsaf_error": 0.0123,
+    "n_polymorphic_08_85_calls": 83553,
+    "pearson_r_polymorphic_08_85": 0.925
+  },
+  "per_population": {
+    "Ara+1": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 27.78,
+      "derived_allele_mass_final": 83.25,
+      "n_fixed_sweeps_wsaf85": 51,
+      "n_clonal_interference_extinct_wsaf15": 11804,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 67,
+      "detected_mutator_driver_sweeps": []
+    },
+    "Ara+2": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 46.32,
+      "derived_allele_mass_final": 69.99,
+      "n_fixed_sweeps_wsaf85": 51,
+      "n_clonal_interference_extinct_wsaf15": 550,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 17,
+      "detected_mutator_driver_sweeps": []
+    },
+    "Ara+3": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 303.32,
+      "derived_allele_mass_final": 1671.31,
+      "n_fixed_sweeps_wsaf85": 1548,
+      "n_clonal_interference_extinct_wsaf15": 3336,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 405,
+      "detected_mutator_driver_sweeps": [
+        "mutS:p.codon174_ins1bp@g5000",
+        "mutS:p.E694G@g35000",
+        "uvrD:p.V641M@g52500"
+      ]
+    },
+    "Ara+4": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 24.22,
+      "derived_allele_mass_final": 75.5,
+      "n_fixed_sweeps_wsaf85": 63,
+      "n_clonal_interference_extinct_wsaf15": 1089,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 38,
+      "detected_mutator_driver_sweeps": []
+    },
+    "Ara+5": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 33.95,
+      "derived_allele_mass_final": 0.0,
+      "n_fixed_sweeps_wsaf85": 0,
+      "n_clonal_interference_extinct_wsaf15": 899,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 95,
+      "detected_mutator_driver_sweeps": []
+    },
+    "Ara+6": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 599.48,
+      "derived_allele_mass_final": 2564.2,
+      "n_fixed_sweeps_wsaf85": 1798,
+      "n_clonal_interference_extinct_wsaf15": 10675,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 1320,
+      "detected_mutator_driver_sweeps": [
+        "mutT:p.codon61_del1bp@g7500",
+        "dnaQ:p.F216V@g22500",
+        "mutS:p.E827A@g27500",
+        "mutY:p.Y82D@g42500",
+        "mutY:p.C208W@g52500",
+        "uvrD:p.I228M@g30000",
+        "mutL:p.I89M@g45000",
+        "mutL:p.N169H@g22500"
+      ]
+    },
+    "Ara-1": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 21.25,
+      "derived_allele_mass_final": 1184.09,
+      "n_fixed_sweeps_wsaf85": 264,
+      "n_clonal_interference_extinct_wsaf15": 1260,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 1259,
+      "detected_mutator_driver_sweeps": [
+        "mutT:p.codon61_ins1bp@g27500",
+        "mutY:p.L40W@g30000",
+        "mutY:p.L164*@g35000"
+      ]
+    },
+    "Ara-2": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 264.87,
+      "derived_allele_mass_final": 1021.45,
+      "n_fixed_sweeps_wsaf85": 865,
+      "n_clonal_interference_extinct_wsaf15": 2475,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 1133,
+      "detected_mutator_driver_sweeps": [
+        "mutT:p.R89H@g17500",
+        "uvrD:p.C181R@g15000",
+        "mutL:p.codon67_ins6bp@g5000"
+      ]
+    },
+    "Ara-3": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 19.51,
+      "derived_allele_mass_final": 897.32,
+      "n_fixed_sweeps_wsaf85": 626,
+      "n_clonal_interference_extinct_wsaf15": 1414,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 150,
+      "detected_mutator_driver_sweeps": [
+        "mutS:p.R500H@g40000",
+        "mutS:p.Q606*@g35000",
+        "mutY:p.codon317_del1bp@g50000",
+        "mutL:p.S567G@g45000"
+      ]
+    },
+    "Ara-4": {
+      "n_timepoints": 25,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 204.69,
+      "derived_allele_mass_final": 1404.72,
+      "n_fixed_sweeps_wsaf85": 800,
+      "n_clonal_interference_extinct_wsaf15": 1801,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 791,
+      "detected_mutator_driver_sweeps": [
+        "mutY:p.D316G@g42500",
+        "mutL:p.codon67_del6bp@g10000"
+      ]
+    },
+    "Ara-5": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 19.42,
+      "derived_allele_mass_final": 78.56,
+      "n_fixed_sweeps_wsaf85": 64,
+      "n_clonal_interference_extinct_wsaf15": 573,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 94,
+      "detected_mutator_driver_sweeps": []
+    },
+    "Ara-6": {
+      "n_timepoints": 26,
+      "min_generation": 500,
+      "max_generation": 60000,
+      "derived_allele_mass_g10k": 25.79,
+      "derived_allele_mass_final": 68.48,
+      "n_fixed_sweeps_wsaf85": 41,
+      "n_clonal_interference_extinct_wsaf15": 1072,
+      "n_long_term_coexisting_alleles_ge12k5_gen": 73,
+      "detected_mutator_driver_sweeps": []
+    }
+  },
+  "top_parallel_coding_targets": [
+    {
+      "gene": "malT",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 56,
+      "mean_max_wsaf": 0.8398997668997669
+    },
+    {
+      "gene": "rsxC",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 39,
+      "mean_max_wsaf": 0.6166125
+    },
+    {
+      "gene": "thrA",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 33,
+      "mean_max_wsaf": 0.846390366972477
+    },
+    {
+      "gene": "fadH",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 29,
+      "mean_max_wsaf": 0.34169655172413793
+    },
+    {
+      "gene": "ECB_RS19705",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 28,
+      "mean_max_wsaf": 0.2923118644067797
+    },
+    {
+      "gene": "nadR",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 27,
+      "mean_max_wsaf": 0.8150914383561644
+    },
+    {
+      "gene": "tonB",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 24,
+      "mean_max_wsaf": 0.209796
+    },
+    {
+      "gene": "hslU",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 23,
+      "mean_max_wsaf": 0.929233110367893
+    },
+    {
+      "gene": "iclR",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 20,
+      "mean_max_wsaf": 0.9128627177700349
+    },
+    {
+      "gene": "ECB_RS25270",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 18,
+      "mean_max_wsaf": 0.2806585062240664
+    },
+    {
+      "gene": "pyrB",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 17,
+      "mean_max_wsaf": 0.27539823529411767
+    },
+    {
+      "gene": "avtA",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 12,
+      "mean_max_wsaf": 0.39494337349397585
+    },
+    {
+      "gene": "rpsH",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 9,
+      "mean_max_wsaf": 0.19728701298701298
+    },
+    {
+      "gene": "ECB_RS23820",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 4,
+      "mean_max_wsaf": 0.33048626609442056
+    },
+    {
+      "gene": "rhsA",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 85,
+      "mean_max_wsaf": 0.6319400000000001
+    },
+    {
+      "gene": "bcsC",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-6",
+      "n_distinct_alleles": 48,
+      "mean_max_wsaf": 0.3032079365079365
+    },
+    {
+      "gene": "gspD",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 41,
+      "mean_max_wsaf": 0.7152205882352941
+    },
+    {
+      "gene": "narG",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 41,
+      "mean_max_wsaf": 0.579667619047619
+    },
+    {
+      "gene": "yfhM",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 38,
+      "mean_max_wsaf": 0.680077358490566
+    },
+    {
+      "gene": "ybaL",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5",
+      "n_distinct_alleles": 35,
+      "mean_max_wsaf": 0.7651514170040487
+    },
+    {
+      "gene": "kefC",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 27,
+      "mean_max_wsaf": 0.4242666666666667
+    },
+    {
+      "gene": "nagE",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 27,
+      "mean_max_wsaf": 0.6142180327868852
+    },
+    {
+      "gene": "yfeO",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 26,
+      "mean_max_wsaf": 0.4347869346733668
+    },
+    {
+      "gene": "hyaF",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 22,
+      "mean_max_wsaf": 0.5682
+    },
+    {
+      "gene": "spoT",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 20,
+      "mean_max_wsaf": 0.9099235555555556
+    },
+    {
+      "gene": "pykF",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 19,
+      "mean_max_wsaf": 0.9237238853503186
+    },
+    {
+      "gene": "ECB_RS24860",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-6",
+      "n_distinct_alleles": 15,
+      "mean_max_wsaf": 0.367778431372549
+    },
+    {
+      "gene": "ECB_RS25215",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 11,
+      "mean_max_wsaf": 0.33298039215686276
+    },
+    {
+      "gene": "gspJ",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 11,
+      "mean_max_wsaf": 0.3754571428571429
+    },
+    {
+      "gene": "dcuS",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 8,
+      "mean_max_wsaf": 0.7180276923076923
+    }
+  ],
+  "canonical_ltee_targets_recovered": [
+    {
+      "gene": "malT",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 56,
+      "mean_max_wsaf": 0.8398997668997669
+    },
+    {
+      "gene": "thrA",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 33,
+      "mean_max_wsaf": 0.846390366972477
+    },
+    {
+      "gene": "nadR",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 27,
+      "mean_max_wsaf": 0.8150914383561644
+    },
+    {
+      "gene": "hslU",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 23,
+      "mean_max_wsaf": 0.929233110367893
+    },
+    {
+      "gene": "iclR",
+      "n_populations": 12,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 20,
+      "mean_max_wsaf": 0.9128627177700349
+    },
+    {
+      "gene": "ybaL",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5",
+      "n_distinct_alleles": 35,
+      "mean_max_wsaf": 0.7651514170040487
+    },
+    {
+      "gene": "spoT",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 20,
+      "mean_max_wsaf": 0.9099235555555556
+    },
+    {
+      "gene": "pykF",
+      "n_populations": 11,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 19,
+      "mean_max_wsaf": 0.9237238853503186
+    },
+    {
+      "gene": "gltB",
+      "n_populations": 10,
+      "populations": "Ara+1,Ara+3,Ara+4,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 53,
+      "mean_max_wsaf": 0.6203397163120568
+    },
+    {
+      "gene": "infB",
+      "n_populations": 10,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5",
+      "n_distinct_alleles": 25,
+      "mean_max_wsaf": 0.8929566666666667
+    },
+    {
+      "gene": "ftsI",
+      "n_populations": 10,
+      "populations": "Ara+1,Ara+3,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-5,Ara-6",
+      "n_distinct_alleles": 20,
+      "mean_max_wsaf": 0.776325806451613
+    },
+    {
+      "gene": "topA",
+      "n_populations": 9,
+      "populations": "Ara+1,Ara+4,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-5,Ara-6",
+      "n_distinct_alleles": 34,
+      "mean_max_wsaf": 0.7904994999999999
+    },
+    {
+      "gene": "arcA",
+      "n_populations": 9,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+4,Ara+5,Ara+6,Ara-2,Ara-5,Ara-6",
+      "n_distinct_alleles": 11,
+      "mean_max_wsaf": 0.8318928571428572
+    },
+    {
+      "gene": "rpoB",
+      "n_populations": 8,
+      "populations": "Ara+1,Ara+5,Ara+6,Ara-1,Ara-2,Ara-3,Ara-4,Ara-6",
+      "n_distinct_alleles": 24,
+      "mean_max_wsaf": 0.6674295454545455
+    },
+    {
+      "gene": "rpsD",
+      "n_populations": 8,
+      "populations": "Ara+1,Ara+2,Ara+3,Ara+6,Ara-1,Ara-2,Ara-4,Ara-6",
+      "n_distinct_alleles": 1,
+      "mean_max_wsaf": 0.9087172839506172
+    },
+    {
+      "gene": "fabR",
+      "n_populations": 6,
+      "populations": "Ara+1,Ara+5,Ara-1,Ara-3,Ara-5,Ara-6",
+      "n_distinct_alleles": 10,
+      "mean_max_wsaf": 0.36208999999999997
+    },
+    {
+      "gene": "mreB",
+      "n_populations": 5,
+      "populations": "Ara+1,Ara+2,Ara+4,Ara+5,Ara-4",
+      "n_distinct_alleles": 7,
+      "mean_max_wsaf": 0.9494368421052631
+    }
+  ],
+  "n_populations_with_60k_timepoint": 11,
+  "missing_60k_population_note": "Ara+5 lacks a 60000-generation SRA run so derived_allele_mass_final is 0.0 in the raw 12-pop slot",
+  "non_mutator_mean_final_allele_mass_11pop_60k": 75.16,
+  "hypermutator_vs_nonmutator_fold_surge_11pop_60k": 19.39
+}

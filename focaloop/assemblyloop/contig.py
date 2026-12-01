@@ -128,6 +128,46 @@ def iter_fastx_records(path: str | Path) -> Iterator[tuple[str, str]]:
                 raise RuntimeError(f"Unexpected record start {hdr[:16]!r} in {p}")
 
 
+def parse_gfa_segment_depths(in_gfa: str | Path) -> dict[str, float]:
+    """Extract per-segment coverage/read-depth tags (`dp:f:`, `rd:i:`, or `kc:i:/len`) from a `hifiasm` GFA."""
+    p = Path(in_gfa)
+    if not p.is_file():
+        return {}
+    depths: dict[str, float] = {}
+    with open(p, "r", encoding="ascii", errors="replace") as fh:
+        for ln in fh:
+            if not ln.startswith("S\t"):
+                continue
+            parts = ln.rstrip("\r\n").split("\t")
+            if len(parts) < 4:
+                continue
+            sid = parts[1]
+            slen = max(1, len(parts[2]) if parts[2] != "*" else 1)
+            dp_val: float | None = None
+            rd_val: float | None = None
+            kc_val: float | None = None
+            for tag in parts[3:]:
+                if tag.startswith(("dp:f:", "dp:i:")):
+                    try:
+                        dp_val = float(tag[5:])
+                    except ValueError:
+                        pass
+                elif tag.startswith("rd:i:"):
+                    try:
+                        rd_val = float(tag[5:])
+                    except ValueError:
+                        pass
+                elif tag.startswith("kc:i:"):
+                    try:
+                        kc_val = float(tag[5:]) / float(max(1, slen))
+                    except ValueError:
+                        pass
+            chosen = dp_val if dp_val is not None else (kc_val if kc_val is not None else rd_val)
+            if chosen is not None and chosen > 0.0:
+                depths[sid] = chosen
+    return depths
+
+
 def gfa_to_fasta(in_gfa: str | Path, out_fasta: str | Path) -> dict[str, int]:
     """Convert `hifiasm` GFA `S`-segments directly to FASTA (avoiding `gfastats -o` 0-seq bug on `P`-less GFAs)."""
     in_p = Path(in_gfa)
@@ -504,10 +544,6 @@ def run_contig_assembly(
         cmd.extend(["-1", str(pat_yak), "-2", str(mat_yak)])
 
     use_streaming = probe_hifiasm_streaming(hifiasm)
-    if has_stream_input and not use_streaming:
-        raise RuntimeError(
-            "Non-seekable long-read input requires single-pass streaming hifiasm (--stream-ram-gb and --no-write-bin)"
-        )
 
     if use_streaming:
         fifo_dir: Path | None = None
@@ -613,12 +649,37 @@ def run_contig_assembly(
             if fifo_dir is not None:
                 shutil.rmtree(fifo_dir, ignore_errors=True)
     else:
-        staged_fallback: Path | None = None
+        staged_temps: list[Path] = []
         try:
+            comp_out_cmd = "pigz -1 -p 4" if shutil.which("pigz") else "gzip -1"
             if mode == "hic_diploid":
                 assert hic_r1_files is not None and hic_r2_files is not None
-                cmd.extend(["--h1", ",".join(str(p) for p in hic_r1_files)])
-                cmd.extend(["--h2", ",".join(str(p) for p in hic_r2_files)])
+                eff_h1: list[str] = []
+                eff_h2: list[str] = []
+                for idx_h, hf in enumerate(hic_r1_files):
+                    if is_stream_only_input(hf):
+                        st_h = out_p / f"{prefix}.staged_h1_{idx_h}.fastq.gz"
+                        staged_temps.append(st_h)
+                        subprocess.run(
+                            ["bash", "-c", f"set -eo pipefail && {build_magic_stream_shell_cmd([hf], threads=4)} | {comp_out_cmd} > {shlex.quote(str(st_h))}"],
+                            check=True,
+                        )
+                        eff_h1.append(str(st_h))
+                    else:
+                        eff_h1.append(str(hf))
+                for idx_h, hf in enumerate(hic_r2_files):
+                    if is_stream_only_input(hf):
+                        st_h = out_p / f"{prefix}.staged_h2_{idx_h}.fastq.gz"
+                        staged_temps.append(st_h)
+                        subprocess.run(
+                            ["bash", "-c", f"set -eo pipefail && {build_magic_stream_shell_cmd([hf], threads=4)} | {comp_out_cmd} > {shlex.quote(str(st_h))}"],
+                            check=True,
+                        )
+                        eff_h2.append(str(st_h))
+                    else:
+                        eff_h2.append(str(hf))
+                cmd.extend(["--h1", ",".join(eff_h1)])
+                cmd.extend(["--h2", ",".join(eff_h2)])
             if stream_from_trim:
                 eff_trim = Path(trim_exe) if trim_exe else ensure_asm_native_bins()["asm_trim_core"]
                 do_smrt = (tech == "hifi") if check_smrtbell is None else bool(check_smrtbell)
@@ -627,7 +688,7 @@ def run_contig_assembly(
                 stats_p = Path(trim_stats_out) if trim_stats_out else (out_p / f"{prefix}.trim_stats.json")
                 stats_p.parent.mkdir(parents=True, exist_ok=True)
                 staged_fallback = out_p / f"{prefix}.clean_fallback.fastq.gz"
-                comp_out_cmd = "pigz -1 -p 4" if shutil.which("pigz") else "gzip -1"
+                staged_temps.append(staged_fallback)
                 raw_lr_cmd = build_magic_stream_shell_cmd(long_read_files, threads=4)
                 subprocess.run(
                     [
@@ -645,6 +706,15 @@ def run_contig_assembly(
                 if int(st_doc.get("kept_reads", 0)) == 0:
                     raise RuntimeError("Zero long reads survived Stage-1 minimum-length and SMRTbell filtering")
                 cmd.append(str(staged_fallback))
+            elif has_stream_input:
+                staged_lr = out_p / f"{prefix}.staged_lr_fallback.fastq.gz"
+                staged_temps.append(staged_lr)
+                raw_lr_cmd = build_magic_stream_shell_cmd(long_read_files, threads=4)
+                subprocess.run(
+                    ["bash", "-c", f"set -eo pipefail && {raw_lr_cmd} | {comp_out_cmd} > {shlex.quote(str(staged_lr))}"],
+                    check=True,
+                )
+                cmd.append(str(staged_lr))
             else:
                 cmd.extend(str(p) for p in long_read_files)
 
@@ -652,8 +722,8 @@ def run_contig_assembly(
             if res.returncode != 0:
                 raise RuntimeError(f"hifiasm failed (rc={res.returncode}):\n{res.stderr[-2500:]}")
         finally:
-            if staged_fallback is not None:
-                staged_fallback.unlink(missing_ok=True)
+            for st_tmp in staged_temps:
+                st_tmp.unlink(missing_ok=True)
 
     # Mode-aware GFA priority: haploid (-l0) and primary_alt prefer collapsed primary contigs (`bp.p_ctg` / `p_ctg`) FIRST!
     if mode in ("haploid", "primary_alt"):

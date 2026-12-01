@@ -2,10 +2,10 @@ Bootstrap: docker
 From: ubuntu:24.04
 Stage: xsra_builder
 
-# Standalone multi-stage Apptainer definition for Focaloop 0.5.0 (usegalaxy.org / CVMFS ready).
+# Standalone multi-stage Apptainer definition for Focaloop 0.5.1 (usegalaxy.org / CVMFS ready).
 # Build from repository root with zero host-staged dependencies:
-#   APPTAINER_TMPDIR=/tmp apptainer build focaloop_0.5.0.sif container/Apptainer.def
-# Licensing: LicenseRef-Mixed-MIT-GPL-CCBY (see DATA_LICENSES.md).
+#   APPTAINER_TMPDIR=/tmp apptainer build focaloop_0.5.1.sif container/Apptainer.def
+# Licensing: LicenseRef-Mixed-MIT-GPL-CCBY-NC (see DATA_LICENSES.md).
 
 %post
     set -eux
@@ -35,10 +35,10 @@ Stage: runtime
 
 %labels
     Title focaloop
-    Version 0.5.0
+    Version 0.5.1
     Description Stateful streaming genomics tools for ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query (see DATA_LICENSES.md)
     Source https://github.com/nekrut/focaloop
-    License LicenseRef-Mixed-MIT-GPL-CCBY
+    License LicenseRef-Mixed-MIT-GPL-CCBY-NC
 
 %files from xsra_builder
     /usr/local/bin/xsra /usr/local/bin/xsra
@@ -48,6 +48,7 @@ Stage: runtime
     container/environment.yml /opt/focaloop/environment.yml
     DATA_LICENSES.md /opt/focaloop/DATA_LICENSES.md
     DATA_LICENSES.md /opt/focaloop/src/DATA_LICENSES.md
+    LICENSE /opt/focaloop/src/LICENSE
     pyproject.toml /opt/focaloop/src/pyproject.toml
     MANIFEST.in /opt/focaloop/src/MANIFEST.in
     README.md /opt/focaloop/src/README.md
@@ -132,7 +133,7 @@ Stage: runtime
     unpack_weights "https://bioinf.uni-greifswald.de/bioinf/tiberius/models/chlorophyta.tar.gz" "chlorophyta_weights"
     unpack_weights "https://bioinf.uni-greifswald.de/bioinf/tiberius/models/diatoms_unmasked.tar.gz" "diatoms_weights"
 
-    # Install Focaloop 0.5.0 and precompile all portable (-msse4.2 -mpopcnt) C99/OpenMP binaries and libs
+    # Install Focaloop 0.5.1 and precompile all portable (-msse4.2 -mpopcnt) C99/OpenMP binaries and libs
     mkdir -p /opt/focaloop/native_cache
     (cd /opt/focaloop/src && FOCALOOP_PORTABLE_ISA=1 make install-native PREFIX=/opt/conda PYTHON=python)
     python -m pip install --no-deps --no-cache-dir /opt/focaloop/src
@@ -148,8 +149,18 @@ Stage: runtime
     export NUMBA_CACHE_DIR="/tmp/build_numba_cache"
 
     python -c "
+import shutil
+from pathlib import Path
 from focaloop.galaxy_runners import prebuild_all_native_libs
+from focaloop._native_cache import stamp_prebuilt_directory
 libs = prebuild_all_native_libs()
+sdir = Path('/opt/focaloop/native_cache')
+tdir = Path('/opt/conda/share/focaloop/native_cache')
+for p in sdir.iterdir():
+    if p.is_file() and not p.name.startswith('.') and not p.name.endswith('.sha256'):
+        shutil.copy2(p, tdir / p.name)
+stamp_prebuilt_directory(sdir)
+stamp_prebuilt_directory(tdir, sdir)
 print('Native libs count:', len(libs), sorted(libs))
 "
     rm -rf /tmp/build_numba_cache
@@ -181,7 +192,7 @@ prep, pile = ensure_var_logan_bins()
 r = subprocess.run([str(prep),'1.5','0','-','0','0','3.0'], input='>0 ka:f:12.0'+chr(10)+('ACGT'*8500)+chr(10), capture_output=True, text=True, check=True)
 tiles = [ln for ln in r.stdout.splitlines() if ln.startswith('>')]
 assert len(tiles) >= 16 and 'c' in tiles[0], tiles[:3]
-print('FOCALOOP_050_SIF_VERIFIED_OK', len(found), prep, len(tiles))
+print('FOCALOOP_051_SIF_VERIFIED_OK', len(found), prep, len(tiles))
 "
     ((bwa 2>&1 || true) | grep -q '^Version: 0.7')
     bwa-mem2 version

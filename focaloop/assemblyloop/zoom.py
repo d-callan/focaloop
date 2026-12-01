@@ -277,6 +277,72 @@ def _flank_window_identity(
     return aligned_t, ident
 
 
+def _oriented_q_to_fwd_iv(q_lo_or: int, q_hi_or: int, qlen: int, strand: str) -> tuple[int, int]:
+    a = max(0, min(qlen, int(q_lo_or)))
+    b = max(a, min(qlen, int(q_hi_or)))
+    if strand == "+":
+        return a, b
+    return max(0, qlen - b), max(0, qlen - a)
+
+
+def _query_fwd_intervals_identity(
+    cg_ops: list[tuple[int, str]],
+    qlen: int,
+    qbeg: int,
+    qend: int,
+    strand: str,
+    fwd_intervals: Sequence[tuple[int, int]],
+) -> tuple[int, float]:
+    """Compute `(aligned_query_bp, gap_compressed_identity)` of `cg_ops` restricted to forward-read `fwd_intervals`."""
+    or_ivs: list[tuple[int, int]] = []
+    for f_lo, f_hi in fwd_intervals:
+        if f_hi <= f_lo:
+            continue
+        if strand == "+":
+            or_ivs.append((f_lo, f_hi))
+        else:
+            or_ivs.append((max(0, qlen - f_hi), max(0, qlen - f_lo)))
+    if not or_ivs:
+        return 0, 0.0
+    qs_or = qbeg if strand == "+" else max(0, qlen - qend)
+    q_cur = qs_or
+    eq_bp = 0
+    x_bp = 0
+    m_bp = 0
+    indel_events = 0
+    for n, op in cg_ops:
+        if op in ("M", "=", "X"):
+            for w_lo, w_hi in or_ivs:
+                ov = max(0, min(q_cur + n, w_hi) - max(q_cur, w_lo))
+                if ov > 0:
+                    if op == "=":
+                        eq_bp += ov
+                    elif op == "X":
+                        x_bp += ov
+                    else:
+                        m_bp += ov
+            q_cur += n
+        elif op == "I":
+            for w_lo, w_hi in or_ivs:
+                if max(0, min(q_cur + n, w_hi) - max(q_cur, w_lo)) > 0:
+                    indel_events += 1
+                    break
+            q_cur += n
+        elif op in ("D", "N"):
+            for w_lo, w_hi in or_ivs:
+                if w_lo <= q_cur <= w_hi:
+                    indel_events += 1
+                    break
+    aligned_q = eq_bp + x_bp + m_bp
+    if aligned_q <= 0:
+        return 0, 0.0
+    if eq_bp + x_bp > 0:
+        ident = eq_bp / float(max(1, eq_bp + x_bp + indel_events))
+    else:
+        ident = m_bp / float(max(1, m_bp + indel_events))
+    return aligned_q, ident
+
+
 def _nw_global_ops(a: str, b: str) -> list[tuple[str, int, int]]:
     """Fallback exact Needleman-Wunsch alignment returning ``(op, a_idx, b_idx)`` when mappy is unavailable."""
     n, m = len(a), len(b)
@@ -543,84 +609,178 @@ def close_gaps_with_long_reads(
         with tempfile.TemporaryDirectory(prefix="focaloop_zoom_") as td_s:
             td = Path(td_s)
             ref_fa = Path(scaffolds_fasta)
+            total_asm_bp = sum(len(sseq) for _, sseq, _ in read_fasta(scaffolds_fasta))
+            total_flank_bp = sum(len(gt.left_flank_seq) + len(gt.right_flank_seq) for gt in gap_targets)
+            extra_ref_fa: Path | None = None
             if extra_ref_fastas:
-                combined_ref = td / "whole_assembly_ref.fa"
-                with open(combined_ref, "w", encoding="utf-8") as fref:
-                    fref.write(Path(scaffolds_fasta).read_text(encoding="utf-8"))
+                cand_extra = td / "extra_competing_ref.fa"
+                wrote_extra = False
+                with open(cand_extra, "w", encoding="utf-8") as fref:
                     for ex_idx, ex_p in enumerate(extra_ref_fastas):
                         ep = Path(ex_p)
                         if ep.is_file() and ep.stat().st_size > 0:
                             for sid, sseq, _ in read_fasta(ep):
                                 fref.write(f">__extra{ex_idx}_{sid}\n{sseq}\n")
-                ref_fa = combined_ref
+                                wrote_extra = True
+                if wrote_extra:
+                    extra_ref_fa = cand_extra
 
             paf_p = td / "whole_asm.paf"
-            stream_cmd = build_magic_stream_shell_cmd(long_read_files, threads=min(8, max(1, threads)))
-            mm2_cmd = (
-                f"set -eo pipefail && {stream_cmd} | "
-                f"{shlex.quote(minimap2)} -c --eqx -x {shlex.quote(read_preset)} -t {int(max(1, threads))} -N 10 "
-                f"{shlex.quote(str(ref_fa))} - > {shlex.quote(str(paf_p))}"
+            stream_cmd: str | None = None
+            use_bait_prefilter = (
+                total_asm_bp >= 200_000
+                and total_flank_bp < int(0.25 * total_asm_bp)
+                and all(not str(rf).startswith(("-", "/dev/fd/")) and Path(rf).is_file() for rf in long_read_files)
             )
-            subprocess.run(["bash", "-c", mm2_cmd], stderr=subprocess.DEVNULL, check=True)
+            baited_fa_p: Path | None = None
+            if use_bait_prefilter:
+                import numpy as np
 
-            # Parse ALL whole-assembly alignments per read (including secondary hits for paralog detection!)
+                k_pf = 19
+                flank_seqs_pf = []
+                for gt in gap_targets:
+                    flank_seqs_pf.append(gt.left_flank_seq)
+                    flank_seqs_pf.append(gt.right_flank_seq)
+                bait_k19_u64 = build_kmer_bait(flank_seqs_pf, k=k_pf)
+                baited_fa_p = td / "prefiltered_gap_reads.fa"
+                n_pf_kept = 0
+                if len(bait_k19_u64) > 0:
+                    with open(baited_fa_p, "w", encoding="ascii") as f_pf:
+                        for rf in long_read_files:
+                            for rid, rseq in iter_fastx_records(rf):
+                                total_scanned += 1
+                                n_ru = len(rseq)
+                                if n_ru < k_pf:
+                                    continue
+                                sub_19s = [rseq[i_r : i_r + k_pf] for i_r in range(0, n_ru - k_pf + 1, 8)]
+                                codes_r, ok_r = encode_canonical_kmers(sub_19s, k=k_pf)
+                                valid_r = codes_r[ok_r]
+                                if len(valid_r) > 0:
+                                    pos_hit = np.searchsorted(bait_k19_u64, valid_r, side="left")
+                                    safe_ph = np.minimum(pos_hit, len(bait_k19_u64) - 1)
+                                    if bool(((pos_hit < len(bait_k19_u64)) & (bait_k19_u64[safe_ph] == valid_r)).any()):
+                                        f_pf.write(f">{rid}\n{rseq}\n")
+                                        n_pf_kept += 1
+                else:
+                    baited_fa_p.write_text("", encoding="ascii")
+                baited_count = n_pf_kept
+                if n_pf_kept == 0:
+                    paf_p.write_text("", encoding="ascii")
+                else:
+                    mm2_cmd = (
+                        f"set -eo pipefail && "
+                        f"{shlex.quote(minimap2)} -c --eqx -x {shlex.quote(read_preset)} -t {int(max(1, threads))} -N 10 "
+                        f"{shlex.quote(str(ref_fa))} {shlex.quote(str(baited_fa_p))} > {shlex.quote(str(paf_p))}"
+                    )
+                    subprocess.run(["bash", "-c", mm2_cmd], stderr=subprocess.DEVNULL, check=True)
+            else:
+                stream_cmd = build_magic_stream_shell_cmd(long_read_files, threads=min(8, max(1, threads)))
+                mm2_cmd = (
+                    f"set -eo pipefail && {stream_cmd} | "
+                    f"{shlex.quote(minimap2)} -c --eqx -x {shlex.quote(read_preset)} -t {int(max(1, threads))} -N 10 "
+                    f"{shlex.quote(str(ref_fa))} - > {shlex.quote(str(paf_p))}"
+                )
+                subprocess.run(["bash", "-c", mm2_cmd], stderr=subprocess.DEVNULL, check=True)
+
+            # Stream PAF line-by-line: Pass 1 collects read names touching any target gap flank window
+            gap_qnames: set[str] = set()
+            seen_qnames: set[str] = set()
+            with open(paf_p, "r", encoding="ascii", errors="replace") as fpaf1:
+                for ln in fpaf1:
+                    p = ln.rstrip("\r\n").split("\t", 12)
+                    if len(p) < 12:
+                        continue
+                    qn = p[0]
+                    seen_qnames.add(qn)
+                    tn = p[5]
+                    if tn not in gaps_by_scaf:
+                        continue
+                    tb = int(p[7])
+                    te = int(p[8])
+                    for _gi, gt in gaps_by_scaf[tn]:
+                        if tb < gt.scaf_end0 + flank_bp and te > gt.scaf_start0 - flank_bp:
+                            gap_qnames.add(qn)
+                            break
+
+            if not use_bait_prefilter:
+                baited_count = len(seen_qnames)
+            seen_qnames.clear()
+
+            # Pass 2 streams PAF line-by-line loading full alignment records ONLY for gap-proximal reads
             all_alns_by_read: dict[str, list[dict[str, Any]]] = {}
-            for ln in paf_p.read_text(encoding="ascii", errors="replace").splitlines():
-                p = ln.split("\t")
-                if len(p) < 12:
-                    continue
-                qname, qlen, qbeg, qend, strand, tname, tlen, tbeg, tend, matches, blen, mapq = (
-                    p[0], int(p[1]), int(p[2]), int(p[3]), p[4], p[5],
-                    int(p[6]), int(p[7]), int(p[8]), int(p[9]), int(p[10]), int(p[11]),
-                )
-                tp = "P"
-                cg_str = ""
-                as_score = matches
-                for tag in p[12:]:
-                    if tag.startswith("tp:A:"):
-                        tp = tag[5:6]
-                    elif tag.startswith("cg:Z:"):
-                        cg_str = tag[5:]
-                    elif tag.startswith("AS:i:"):
-                        try:
-                            as_score = int(tag[5:])
-                        except ValueError:
-                            pass
-                all_alns_by_read.setdefault(qname, []).append(
-                    {
-                        "qlen": qlen,
-                        "qbeg": qbeg,
-                        "qend": qend,
-                        "strand": strand,
-                        "tname": tname,
-                        "tlen": tlen,
-                        "tbeg": tbeg,
-                        "tend": tend,
-                        "matches": matches,
-                        "blen": blen,
-                        "mapq": mapq,
-                        "tp": tp,
-                        "cg": cg_str,
-                        "as_score": as_score,
-                    }
-                )
+            if gap_qnames:
+                with open(paf_p, "r", encoding="ascii", errors="replace") as fpaf2:
+                    for ln in fpaf2:
+                        tab0 = ln.find("\t")
+                        if tab0 <= 0 or ln[:tab0] not in gap_qnames:
+                            continue
+                        p = ln.rstrip("\r\n").split("\t")
+                        if len(p) < 12:
+                            continue
+                        qname, qlen, qbeg, qend, strand, tname, tlen, tbeg, tend, matches, blen, mapq = (
+                            p[0], int(p[1]), int(p[2]), int(p[3]), p[4], p[5],
+                            int(p[6]), int(p[7]), int(p[8]), int(p[9]), int(p[10]), int(p[11]),
+                        )
+                        tp = "P"
+                        cg_str = ""
+                        as_score = matches
+                        for tag in p[12:]:
+                            if tag.startswith("tp:A:"):
+                                tp = tag[5:6]
+                            elif tag.startswith("cg:Z:"):
+                                cg_str = tag[5:]
+                            elif tag.startswith("AS:i:"):
+                                try:
+                                    as_score = int(tag[5:])
+                                except ValueError:
+                                    pass
+                        all_alns_by_read.setdefault(qname, []).append(
+                            {
+                                "qlen": qlen,
+                                "qbeg": qbeg,
+                                "qend": qend,
+                                "strand": strand,
+                                "tname": tname,
+                                "tlen": tlen,
+                                "tbeg": tbeg,
+                                "tend": tend,
+                                "matches": matches,
+                                "blen": blen,
+                                "mapq": mapq,
+                                "tp": tp,
+                                "cg": cg_str,
+                                "as_score": as_score,
+                            }
+                        )
 
-            baited_count = len(all_alns_by_read)
             candidate_extractions: dict[str, list[tuple[int, str, int, int, int]]] = {}
+            candidate_extra_meta: dict[tuple[str, int], tuple[int, int, list[tuple[int, int]], float]] = {}
 
             for qname, alns in all_alns_by_read.items():
-                best_as = max(int(a["as_score"]) for a in alns)
+                in_hap_alns = [a for a in alns if not str(a["tname"]).startswith("__extra")]
+                if not in_hap_alns:
+                    continue
+                best_inhap_as = max(int(a["as_score"]) for a in in_hap_alns)
+                extra_took_primary = any(str(a["tname"]).startswith("__extra") and a["tp"] == "P" for a in alns)
                 primary_alns = [
-                    a for a in alns
+                    a for a in in_hap_alns
                     if a["blen"] >= min_flank_aln_bp
                     and (
                         (a["tp"] == "P" and a["mapq"] >= min_mapq)
                         or (
-                            int(a["as_score"]) == best_as
+                            int(a["as_score"]) == best_inhap_as
                             and all(
                                 int(a["as_score"]) >= int(1.15 * max(1, int(o["as_score"])))
-                                for o in alns
-                                if o is not a
+                                for o in in_hap_alns
+                                if o is not a and o["tname"] != a["tname"]
+                            )
+                        )
+                        or (
+                            extra_took_primary
+                            and all(
+                                int(a["as_score"]) >= int(1.15 * max(1, int(o["as_score"])))
+                                for o in in_hap_alns
+                                if o is not a and o["tname"] != a["tname"]
                             )
                         )
                     )
@@ -640,20 +800,51 @@ def close_gaps_with_long_reads(
                         g_beg = gt.scaf_start0
                         g_end = gt.scaf_end0
 
-                        # Helper to verify no competing paralogous alignment elsewhere in the genome covers the same query span
-                        def _has_competing_paralog(q_lo: int, q_hi: int, bridge_as: int) -> bool:
+                        # Verify no competing in-haplotype paralog or strictly cleaner alternate-haplotype flank match
+                        def _has_competing_paralog(
+                            q_lo: int,
+                            q_hi: int,
+                            bridge_as: int,
+                            flank_fwd_ivs: Sequence[tuple[int, int]],
+                            bridge_flank_id: float,
+                        ) -> bool:
                             q_span = max(1, q_hi - q_lo)
+                            flank_q_tot = max(1, sum(max(0, b_i - a_i) for a_i, b_i in flank_fwd_ivs))
                             for other in alns:
+                                ot_name = str(other["tname"])
                                 same_locus = (
-                                    other["tname"] == scaf
+                                    ot_name == scaf
                                     and other["tbeg"] < g_end + flank_bp
                                     and other["tend"] > g_beg - flank_bp
                                 )
                                 if same_locus:
                                     continue
                                 ov = max(0, min(q_hi, int(other["qend"])) - max(q_lo, int(other["qbeg"])))
-                                if (ov / float(q_span)) >= 0.45 and int(other["as_score"]) >= int(0.90 * bridge_as):
-                                    return True
+                                if (ov / float(q_span)) < 0.45:
+                                    continue
+                                o_as = int(other["as_score"])
+                                if ot_name.startswith("__extra"):
+                                    # Compare `--eqx` identity strictly over the matched flank query intervals
+                                    # so a contiguous sibling haplotype does NOT win merely by aligning across the N-gap!
+                                    if other["cg"] and flank_fwd_ivs:
+                                        o_cg = [(int(n_s), op_c) for n_s, op_c in _CIGAR_RE.findall(other["cg"])]
+                                        o_fbp, o_fid = _query_fwd_intervals_identity(
+                                            o_cg,
+                                            int(other["qlen"]),
+                                            int(other["qbeg"]),
+                                            int(other["qend"]),
+                                            str(other["strand"]),
+                                            flank_fwd_ivs,
+                                        )
+                                        if o_fbp >= int(0.60 * flank_q_tot) and o_fid > bridge_flank_id + 0.0004:
+                                            return True
+                                    else:
+                                        o_raw_id = float(other["matches"]) / float(max(1, int(other["blen"])))
+                                        if o_raw_id > bridge_flank_id + 0.001:
+                                            return True
+                                else:
+                                    if o_as >= int(0.90 * bridge_as):
+                                        return True
                             return False
 
                         matched_this_gap = False
@@ -661,24 +852,33 @@ def close_gaps_with_long_reads(
                         for a in scaf_alns:
                             if a["tbeg"] <= g_beg - min_flank_aln_bp and a["tend"] >= g_end + min_flank_aln_bp and a["cg"]:
                                 cg_ops = [(int(n_s), op_c) for n_s, op_c in _CIGAR_RE.findall(a["cg"])]
-                                l_bp, l_id = _flank_window_identity(
-                                    cg_ops, a["tbeg"], max(a["tbeg"], g_beg - 4000), g_beg
-                                )
-                                r_bp, r_id = _flank_window_identity(
-                                    cg_ops, a["tbeg"], g_end, min(a["tend"], g_end + 4000)
-                                )
+                                lw_beg = max(a["tbeg"], g_beg - 4000)
+                                rw_end = min(a["tend"], g_end + 4000)
+                                l_bp, l_id = _flank_window_identity(cg_ops, a["tbeg"], lw_beg, g_beg)
+                                r_bp, r_id = _flank_window_identity(cg_ops, a["tbeg"], g_end, rw_end)
                                 if l_bp < min_flank_aln_bp or r_bp < min_flank_aln_bp:
                                     continue
                                 if l_id < min_flank_identity or r_id < min_flank_identity:
                                     continue
-                                if _has_competing_paralog(a["qbeg"], a["qend"], a["as_score"]):
-                                    continue
                                 qs_or = a["qbeg"] if a["strand"] == "+" else (a["qlen"] - a["qend"])
+                                ql_a = _cigar_q_at_target_pos(cg_ops, a["tbeg"], qs_or, lw_beg)
                                 q_fb = _cigar_q_after_target_pos(cg_ops, a["tbeg"], qs_or, g_beg - 1)
                                 q_fe = _cigar_q_at_target_pos(cg_ops, a["tbeg"], qs_or, g_end)
+                                qr_b = _cigar_q_after_target_pos(cg_ops, a["tbeg"], qs_or, rw_end - 1)
+                                flk_ivs_a: list[tuple[int, int]] = []
+                                if ql_a is not None and q_fb is not None and ql_a < q_fb:
+                                    flk_ivs_a.append(_oriented_q_to_fwd_iv(ql_a, q_fb, a["qlen"], a["strand"]))
+                                if q_fe is not None and qr_b is not None and q_fe < qr_b:
+                                    flk_ivs_a.append(_oriented_q_to_fwd_iv(q_fe, qr_b, a["qlen"], a["strand"]))
+                                comb_id_a = (l_bp * l_id + r_bp * r_id) / float(max(1, l_bp + r_bp))
+                                if _has_competing_paralog(a["qbeg"], a["qend"], a["as_score"], flk_ivs_a, comb_id_a):
+                                    continue
                                 if q_fb is not None and q_fe is not None and 0 <= q_fb <= q_fe <= a["qlen"]:
                                     candidate_extractions.setdefault(qname, []).append(
                                         (g_idx, a["strand"], q_fb, q_fe, l_bp + r_bp)
+                                    )
+                                    candidate_extra_meta[(qname, g_idx)] = (
+                                        int(a["qbeg"]), int(a["qend"]), flk_ivs_a, float(comb_id_a)
                                     )
                                     matched_this_gap = True
                                     break
@@ -709,25 +909,38 @@ def close_gaps_with_long_reads(
                                 continue
                             cg_l = [(int(n_s), op_c) for n_s, op_c in _CIGAR_RE.findall(best_l["cg"])]
                             cg_r = [(int(n_s), op_c) for n_s, op_c in _CIGAR_RE.findall(best_r["cg"])]
-                            l_bp, l_id = _flank_window_identity(
-                                cg_l, best_l["tbeg"], max(best_l["tbeg"], g_beg - 4000), min(best_l["tend"], g_beg)
-                            )
-                            r_bp, r_id = _flank_window_identity(
-                                cg_r, best_r["tbeg"], max(best_r["tbeg"], g_end), min(best_r["tend"], g_end + 4000)
-                            )
+                            lw_b = max(best_l["tbeg"], g_beg - 4000)
+                            lw_e = min(best_l["tend"], g_beg)
+                            rw_b = max(best_r["tbeg"], g_end)
+                            rw_e = min(best_r["tend"], g_end + 4000)
+                            l_bp, l_id = _flank_window_identity(cg_l, best_l["tbeg"], lw_b, lw_e)
+                            r_bp, r_id = _flank_window_identity(cg_r, best_r["tbeg"], rw_b, rw_e)
                             if l_bp < min_flank_aln_bp or r_bp < min_flank_aln_bp:
                                 continue
                             if l_id < min_flank_identity or r_id < min_flank_identity:
                                 continue
-                            q_lo = min(best_l["qbeg"], best_r["qbeg"])
-                            q_hi = max(best_l["qend"], best_r["qend"])
-                            if _has_competing_paralog(q_lo, q_hi, best_l["as_score"] + best_r["as_score"]):
-                                continue
-
                             qlen = best_l["qlen"]
                             qs_l = best_l["qbeg"] if st_dir == "+" else (qlen - best_l["qend"])
                             qe_l = best_l["qend"] if st_dir == "+" else (qlen - best_l["qbeg"])
                             qs_r = best_r["qbeg"] if st_dir == "+" else (qlen - best_r["qend"])
+                            ql_wb = _cigar_q_at_target_pos(cg_l, best_l["tbeg"], qs_l, lw_b)
+                            ql_we = _cigar_q_after_target_pos(cg_l, best_l["tbeg"], qs_l, lw_e - 1) if lw_e > lw_b else None
+                            qr_wb = _cigar_q_at_target_pos(cg_r, best_r["tbeg"], qs_r, rw_b)
+                            qr_we = _cigar_q_after_target_pos(cg_r, best_r["tbeg"], qs_r, rw_e - 1) if rw_e > rw_b else None
+                            flk_ivs_b: list[tuple[int, int]] = []
+                            if ql_wb is not None and ql_we is not None and ql_wb < ql_we:
+                                flk_ivs_b.append(_oriented_q_to_fwd_iv(ql_wb, ql_we, qlen, st_dir))
+                            else:
+                                flk_ivs_b.append((best_l["qbeg"], best_l["qend"]))
+                            if qr_wb is not None and qr_we is not None and qr_wb < qr_we:
+                                flk_ivs_b.append(_oriented_q_to_fwd_iv(qr_wb, qr_we, qlen, st_dir))
+                            else:
+                                flk_ivs_b.append((best_r["qbeg"], best_r["qend"]))
+                            comb_id_b = (l_bp * l_id + r_bp * r_id) / float(max(1, l_bp + r_bp))
+                            q_lo = min(best_l["qbeg"], best_r["qbeg"])
+                            q_hi = max(best_l["qend"], best_r["qend"])
+                            if _has_competing_paralog(q_lo, q_hi, best_l["as_score"] + best_r["as_score"], flk_ivs_b, comb_id_b):
+                                continue
 
                             if best_l["tend"] <= g_beg:
                                 q_fb = qe_l + (g_beg - best_l["tend"])
@@ -749,13 +962,24 @@ def close_gaps_with_long_reads(
                                 candidate_extractions.setdefault(qname, []).append(
                                     (g_idx, st_dir, q_fb, q_fe, l_bp + r_bp)
                                 )
+                                candidate_extra_meta[(qname, g_idx)] = (
+                                    int(q_lo), int(q_hi), flk_ivs_b, float(comb_id_b)
+                                )
                                 break
 
             read_dict: dict[str, str] = {}
             if candidate_extractions:
                 wanted_ids = set(candidate_extractions.keys())
-                seqkit = shutil.which("seqkit")
+                if baited_fa_p is not None and baited_fa_p.is_file():
+                    for sid, sseq, _ in read_fasta(baited_fa_p):
+                        if sid in wanted_ids:
+                            read_dict[sid] = sseq
+                            if len(read_dict) == len(wanted_ids):
+                                break
+                seqkit = shutil.which("seqkit") if len(read_dict) < len(wanted_ids) else None
                 if seqkit:
+                    if stream_cmd is None:
+                        stream_cmd = build_magic_stream_shell_cmd(long_read_files, threads=min(8, max(1, threads)))
                     ids_txt = td / "wanted_ids.txt"
                     sub_fa = td / "wanted_reads.fa"
                     ids_txt.write_text("\n".join(sorted(wanted_ids)) + "\n", encoding="utf-8")
@@ -777,6 +1001,71 @@ def close_gaps_with_long_reads(
                                     break
                         if len(read_dict) == len(wanted_ids):
                             break
+
+                # Competitive alternate-haplotype check on ONLY the gap-bridging candidate reads (never chain-masked by N-gaps)
+                if extra_ref_fa is not None and read_dict:
+                    cand_bridge_fa = td / "cand_bridge_reads.fa"
+                    extra_paf_p = td / "cand_vs_extra.paf"
+                    with open(cand_bridge_fa, "w", encoding="ascii") as fcb:
+                        for sid, sseq in read_dict.items():
+                            fcb.write(f">{sid}\n{sseq}\n")
+                    ex_cmd = (
+                        f"set -eo pipefail && "
+                        f"{shlex.quote(minimap2)} -c --eqx -x {shlex.quote(read_preset)} -t {int(max(1, threads))} -N 5 "
+                        f"{shlex.quote(str(extra_ref_fa))} {shlex.quote(str(cand_bridge_fa))} > {shlex.quote(str(extra_paf_p))}"
+                    )
+                    subprocess.run(["bash", "-c", ex_cmd], stderr=subprocess.DEVNULL, check=True)
+                    extra_by_qn: dict[str, list[tuple[int, int, int, str, int, int, str]]] = {}
+                    with open(extra_paf_p, "r", encoding="ascii", errors="replace") as fex:
+                        for ln_ex in fex:
+                            pex = ln_ex.rstrip("\r\n").split("\t")
+                            if len(pex) < 12:
+                                continue
+                            cg_ex = ""
+                            for tg_ex in pex[12:]:
+                                if tg_ex.startswith("cg:Z:"):
+                                    cg_ex = tg_ex[5:]
+                                    break
+                            extra_by_qn.setdefault(pex[0], []).append(
+                                (int(pex[1]), int(pex[2]), int(pex[3]), pex[4], int(pex[9]), int(pex[10]), cg_ex)
+                            )
+                    for qn_c in list(candidate_extractions.keys()):
+                        ex_list = extra_by_qn.get(qn_c)
+                        if not ex_list:
+                            continue
+                        kept_extr: list[tuple[int, str, int, int, int]] = []
+                        for item_c in candidate_extractions[qn_c]:
+                            gi_c = item_c[0]
+                            meta_c = candidate_extra_meta.get((qn_c, gi_c))
+                            if meta_c is None:
+                                kept_extr.append(item_c)
+                                continue
+                            q_lo_c, q_hi_c, flk_ivs_c, comb_id_c = meta_c
+                            q_span_c = max(1, q_hi_c - q_lo_c)
+                            flank_q_tot_c = max(1, sum(max(0, b_i - a_i) for a_i, b_i in flk_ivs_c))
+                            beaten_by_extra = False
+                            for ex_qlen, ex_qb, ex_qe, ex_st, ex_m, ex_bl, ex_cg in ex_list:
+                                ov_ex = max(0, min(q_hi_c, ex_qe) - max(q_lo_c, ex_qb))
+                                if (ov_ex / float(q_span_c)) < 0.45:
+                                    continue
+                                if ex_cg and flk_ivs_c:
+                                    ex_ops = [(int(n_s), op_c) for n_s, op_c in _CIGAR_RE.findall(ex_cg)]
+                                    o_fbp, o_fid = _query_fwd_intervals_identity(
+                                        ex_ops, ex_qlen, ex_qb, ex_qe, ex_st, flk_ivs_c
+                                    )
+                                    if o_fbp >= int(0.60 * flank_q_tot_c) and o_fid > comb_id_c + 0.0004:
+                                        beaten_by_extra = True
+                                        break
+                                else:
+                                    if (float(ex_m) / float(max(1, ex_bl))) > comb_id_c + 0.001:
+                                        beaten_by_extra = True
+                                        break
+                            if not beaten_by_extra:
+                                kept_extr.append(item_c)
+                        if kept_extr:
+                            candidate_extractions[qn_c] = kept_extr
+                        else:
+                            del candidate_extractions[qn_c]
 
             flank_aligners: dict[int, tuple[Any, Any]] = {}
             mp_boundary: Any = None
@@ -845,19 +1134,29 @@ def close_gaps_with_long_reads(
                         other_pieces.append(sseq[hi:])
             non_flank_kmers_by_gap[idx] = build_kmer_bait(other_pieces, k=31) if other_pieces else np.empty(0, dtype=np.uint64)
 
+        extra_pieces: list[str] = []
+        if extra_ref_fastas:
+            for ex_p in extra_ref_fastas:
+                ep = Path(ex_p)
+                if ep.is_file() and ep.stat().st_size > 0:
+                    for _, sseq, _ in read_fasta(ep):
+                        extra_pieces.append(sseq)
+        extra_bait = build_kmer_bait(extra_pieces, k=31) if extra_pieces else np.empty(0, dtype=np.uint64)
+
         for idx, gt in enumerate(gap_targets):
             l_anchor = gt.left_flank_seq[-31:].upper()
             r_anchor = gt.right_flank_seq[:31].upper()
             other_bait = non_flank_kmers_by_gap[idx]
             flank_bait = build_kmer_bait([gt.left_flank_seq, gt.right_flank_seq], k=31)
             for rid, rseq in baited_reads:
-                if other_bait.size > 0:
+                if other_bait.size > 0 or extra_bait.size > 0:
                     rcodes, rok = encode_canonical_kmers([rseq], k=31)
                     rvalid = rcodes[rok]
                     if rvalid.size > 0:
-                        other_hits = int(np.count_nonzero(np.isin(rvalid, other_bait)))
                         flank_hits = int(np.count_nonzero(np.isin(rvalid, flank_bait)))
-                        if other_hits > flank_hits:
+                        if other_bait.size > 0 and int(np.count_nonzero(np.isin(rvalid, other_bait))) > flank_hits:
+                            continue
+                        if extra_bait.size > 0 and int(np.count_nonzero(np.isin(rvalid, extra_bait))) > flank_hits:
                             continue
                 for cand in (rseq.upper(), _revcomp(rseq).upper()):
                     li = cand.find(l_anchor)
@@ -913,6 +1212,31 @@ def close_gaps_with_long_reads(
         })
 
     seqs = {sid: seq for sid, seq, _ in read_fasta(scaffolds_fasta)}
+    existing_comp_ids: set[str] = set(seqs.keys())
+    max_prev_pass = 0
+    pass_re = re.compile(r"_p(\d+)_g\d+$")
+    legacy_re = re.compile(r"^gapfill_.+_g\d+$")
+    if contigs_fasta_append and Path(contigs_fasta_append).is_file():
+        for cid_existing, _, _ in read_fasta(contigs_fasta_append):
+            existing_comp_ids.add(cid_existing)
+            m_p = pass_re.search(cid_existing)
+            if m_p:
+                max_prev_pass = max(max_prev_pass, int(m_p.group(1)))
+            elif legacy_re.match(cid_existing):
+                max_prev_pass = max(max_prev_pass, 1)
+    if agp_path and Path(agp_path).is_file():
+        for r_ex in parse_agp_rows(agp_path):
+            if r_ex.get("part_type") not in ("N", "U"):
+                cid_ex = str(r_ex.get("component_id", ""))
+                if cid_ex:
+                    existing_comp_ids.add(cid_ex)
+                    m_p = pass_re.search(cid_ex)
+                    if m_p:
+                        max_prev_pass = max(max_prev_pass, int(m_p.group(1)))
+                    elif legacy_re.match(cid_ex):
+                        max_prev_pass = max(max_prev_pass, 1)
+    pass_idx = max_prev_pass + 1
+
     patches_by_scaf: dict[str, list[tuple[int, ResidualGapTarget, str]]] = {}
     for g_idx, fill_seq in best_patch.items():
         gt = gap_targets[g_idx]
@@ -936,7 +1260,12 @@ def close_gaps_with_long_reads(
                     cur = cur[:vbeg] + fill_seq + cur[vend:]
                     closed_count += 1
                     filled_bp += len(fill_seq)
-                    bridge_id = f"gapfill_{assembly_label}_{sid}_g{g_idx}"
+                    bridge_id = f"gapfill_{assembly_label}_{sid}_p{pass_idx}_g{g_idx}"
+                    suf_i = 2
+                    while bridge_id in existing_comp_ids:
+                        bridge_id = f"gapfill_{assembly_label}_{sid}_p{pass_idx}_g{g_idx}_{suf_i}"
+                        suf_i += 1
+                    existing_comp_ids.add(bridge_id)
                     applied_by_gap_idx[g_idx] = (bridge_id, fill_seq)
                     if fill_seq:
                         applied_bridges.append((bridge_id, fill_seq))

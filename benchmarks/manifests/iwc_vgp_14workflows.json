@@ -1,0 +1,152 @@
+{
+  "iwc_commit_sha": "9603e58",
+  "category": "VGP-assembly-v2",
+  "n_workflows": 14,
+  "total_steps": 620,
+  "external_specialty_workflows": [
+    "Mitogenome-assembly-VGP0",
+    "Scaffolding-Bionano-VGP7"
+  ],
+  "workflows": [
+    {
+      "workflow_dir": "Assembly-Hifi-HiC-phasing-VGP4",
+      "ga_file": "Assembly-Hifi-HiC-phasing-VGP4.ga",
+      "name": "Genome Assembly from Hifi reads with HiC phasing - VGP4",
+      "n_steps": 75,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "Assembly-Hifi-Trio-phasing-VGP5",
+      "ga_file": "Assembly-Hifi-Trio-phasing-VGP5.ga",
+      "name": "Genome Assembly with Pacbio Hifi reads and Trio data for phasing - VGP5",
+      "n_steps": 64,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "Assembly-Hifi-only-VGP3",
+      "ga_file": "Assembly-Hifi-only-VGP3.ga",
+      "name": "Genome Assembly from Hifi reads - VGP3",
+      "n_steps": 57,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "Assembly-decontamination-VGP9",
+      "ga_file": "Assembly-decontamination-VGP9.ga",
+      "name": "Assembly decontamination VGP9 ",
+      "n_steps": 19,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "Mitogenome-assembly-VGP0",
+      "ga_file": "Mitogenome-Assembly-VGP0.ga",
+      "name": "Mitogenome Assembly VGP0",
+      "n_steps": 10,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "MitoHiFi mitogenome assembly requires external organelle caller",
+      "has_external_specialty_step": true
+    },
+    {
+      "workflow_dir": "Plot-Nx-Size",
+      "ga_file": "Generate-Nx-and-Size-plots-for-multiple-assemblies.ga",
+      "name": "Generate Nx and Size plots for multiple assemblies",
+      "n_steps": 15,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "Purge-duplicate-contigs-VGP6",
+      "ga_file": "Purge-duplicate-contigs-VGP6.ga",
+      "name": "Purge duplicate contigs from a diploid assembly VGP6",
+      "n_steps": 62,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "Purge-duplicates-one-haplotype-VGP6b",
+      "ga_file": "Purging-duplicates-one-haplotype-VGP6b.ga",
+      "name": "Purging duplicates in one haplotype VGP6b",
+      "n_steps": 51,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "Scaffolding-Bionano-VGP7",
+      "ga_file": "Scaffolding-BioNano-VGP7.ga",
+      "name": "Scaffolding-BioNano-VGP7",
+      "n_steps": 17,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "Bionano optical map hybrid scaffolding requires optical map solver",
+      "has_external_specialty_step": true
+    },
+    {
+      "workflow_dir": "Scaffolding-HiC-VGP8",
+      "ga_file": "Scaffolding-HiC-VGP8.ga",
+      "name": "Scaffolding with Hi-C data VGP8",
+      "n_steps": 71,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "hi-c-contact-map-for-assembly-manual-curation",
+      "ga_file": "hi-c-map-for-assembly-manual-curation.ga",
+      "name": "PretextMap Generation from 1 or 2 haplotypes",
+      "n_steps": 82,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "kmer-profiling-hifi-VGP1",
+      "ga_file": "kmer-profiling-hifi-VGP1.ga",
+      "name": "K-mer profiling and reads statistics VGP1",
+      "n_steps": 23,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "kmer-profiling-hifi-trio-VGP2",
+      "ga_file": "kmer-profiling-hifi-trio-VGP2.ga",
+      "name": "kmer-profiling-hifi-trio-VGP2",
+      "n_steps": 16,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    },
+    {
+      "workflow_dir": "post-curation-processing",
+      "ga_file": "Post_Curation.ga",
+      "name": "Post-curation assembly processing and evaluation",
+      "n_steps": 58,
+      "focaloop_engine": "AssemblyLoop",
+      "support_tier": "direct_vgp_phase",
+      "external_specialty_note": "",
+      "has_external_specialty_step": false
+    }
+  ]
+}

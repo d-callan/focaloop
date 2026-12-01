@@ -29,6 +29,7 @@ from .db_resolver import DATA_DIR, resolve_amr_vf_db, resolve_gtdbtk_db_dir
 from .io_ingest import SampleReadInput, open_text_any, sanitize_identifier
 from .native import compile_meta_depth_stream_bin, load_meta_core
 from .resources import choose_assembly_memory_bytes, detect_memory_budget_bytes
+from .shotgun import parse_amr_fasta_header
 
 
 # ---------------------------------------------------------------------------
@@ -703,9 +704,49 @@ def ensemble_bin_and_refine(
     if metabat_bins:
         binner_sets["metabat2"] = metabat_bins
     binner_sets.update(native_sets)
-    # Also include a whole-assembly single-genome candidate when an isolate/mock MAG is already pre-purified
+    # Include a whole-assembly candidate bin ONLY when cohort SD/CV AND every individual contig pass GC/depth outlier gates
     if cnames:
-        binner_sets["assembly_whole"] = {"whole_unit.1": cnames}
+        allow_whole = True
+        if len(cnames) > 1:
+            gc_vals = np.array(
+                [
+                    (sq_u.count("G") + sq_u.count("C")) / float(max(1, len(sq_u)))
+                    for sq_u in (contig_seqs.get(cn, "ACGT").upper() for cn in cnames)
+                ],
+                dtype=float,
+            )
+            gc_sd = float(np.std(gc_vals))
+            med_gc = float(np.median(gc_vals))
+            max_gc_dev = float(np.max(np.abs(gc_vals - med_gc)))
+            if "totalAvgDepth" in jgi_df.columns:
+                dep_lookup = dict(zip(jgi_df["contigName"].astype(str), jgi_df["totalAvgDepth"].astype(float)))
+            else:
+                bam_c = [c for c in jgi_df.columns if c.endswith(".bam")]
+                if bam_c:
+                    dep_lookup = dict(zip(jgi_df["contigName"].astype(str), jgi_df[bam_c].mean(axis=1).astype(float)))
+                else:
+                    dep_lookup = {}
+            dep_outlier_ok = True
+            if dep_lookup:
+                dep_vals = np.array([dep_lookup.get(cn, 0.0) for cn in cnames], dtype=float)
+                mean_dep = float(np.mean(dep_vals))
+                med_dep = float(np.median(dep_vals))
+                cov_cv = (float(np.std(dep_vals)) / mean_dep) if mean_dep > 1e-9 else 0.0
+                if med_dep > 1e-9:
+                    dep_outlier_ok = bool(
+                        float(np.max(dep_vals)) <= 2.0 * med_dep
+                        and float(np.min(dep_vals)) >= 0.35 * med_dep
+                    )
+            else:
+                cov_cv = 0.0
+            allow_whole = bool(
+                gc_sd <= 0.04
+                and max_gc_dev <= 0.08
+                and cov_cv <= 0.50
+                and dep_outlier_ok
+            )
+        if allow_whole:
+            binner_sets["assembly_whole"] = {"whole_unit.1": cnames}
 
     candidates: list[dict[str, Any]] = []
     input_quality_rows: list[dict[str, Any]] = []
@@ -1258,6 +1299,14 @@ def annotate_mag_and_gene_catalog(
     plasmid_db = resolve_amr_vf_db(None, panel="plasmid")
     amr_ref = resolve_amr_vf_db(amr_db, panel="amr")
     vf_db = resolve_amr_vf_db(None, panel="vfdb")
+    panel_hdr_maps: dict[str, dict[str, dict[str, str]]] = {"amr": {}, "vfdb": {}}
+    for db_tag_h, db_ref_h in (("amr", amr_ref), ("vfdb", vf_db)):
+        if db_ref_h.path.is_file():
+            with open_text_any(db_ref_h.path) as fh_h:
+                for ln_h in fh_h:
+                    if ln_h.startswith(">"):
+                        ph = parse_amr_fasta_header(ln_h, default_panel=db_tag_h)
+                        panel_hdr_maps[db_tag_h][ph["raw_id"]] = ph
 
     total_cds = 0
     with open(all_cds_nt, "w", encoding="utf-8") as fnt, open(all_cds_aa, "w", encoding="utf-8") as faa:
@@ -1341,7 +1390,7 @@ def annotate_mag_and_gene_catalog(
                             ):
                                 continue
                             kept_spans.append((ctg_name, c_start1, c_end1))
-                            parts = q_hdr.split("|")
+                            pinfo = panel_hdr_maps[db_tag].get(q_hdr) or parse_amr_fasta_header(q_hdr, default_panel=db_tag)
                             amr_rows.append(
                                 {
                                     "sample_id": gname,
@@ -1350,9 +1399,9 @@ def annotate_mag_and_gene_catalog(
                                     "end": c_end1,
                                     "strand": strand,
                                     "panel": db_tag,
-                                    "gene_id": parts[0],
-                                    "aro_id": parts[1] if len(parts) > 1 else "ARO:3000000",
-                                    "drug_class": parts[2] if len(parts) > 2 else db_tag,
+                                    "gene_id": pinfo["gene_symbol"],
+                                    "aro_id": pinfo["aro_id"],
+                                    "drug_class": pinfo["drug_class"],
                                     "coverage_pct": round(100.0 * cov_frac, 2),
                                     "identity_pct": round(100.0 * ident_frac, 2),
                                 }
@@ -1365,7 +1414,7 @@ def annotate_mag_and_gene_catalog(
                     atsv.unlink(missing_ok=True)
                     keep_mask = (adf["coverage_frac"] >= 0.60) & (adf["est_identity"] >= 0.80)
                     for r in adf[keep_mask].itertuples(index=False):
-                        parts = str(r.gene_id).split("|")
+                        pinfo = panel_hdr_maps[db_tag].get(str(r.gene_id)) or parse_amr_fasta_header(str(r.gene_id), default_panel=db_tag)
                         amr_rows.append(
                             {
                                 "sample_id": gname,
@@ -1374,9 +1423,9 @@ def annotate_mag_and_gene_catalog(
                                 "end": int(r.contig_end1),
                                 "strand": str(r.strand),
                                 "panel": db_tag,
-                                "gene_id": parts[0],
-                                "aro_id": parts[1] if len(parts) > 1 else "ARO:3000000",
-                                "drug_class": parts[2] if len(parts) > 2 else db_tag,
+                                "gene_id": pinfo["gene_symbol"],
+                                "aro_id": pinfo["aro_id"],
+                                "drug_class": pinfo["drug_class"],
                                 "coverage_pct": round(100.0 * float(r.coverage_frac), 2),
                                 "identity_pct": round(100.0 * float(r.est_identity), 2),
                             }
@@ -1481,13 +1530,26 @@ def annotate_mag_and_gene_catalog(
             nr_genes = len(_read_fasta_dict(rep_nt_fa))
         shutil.rmtree(tmp_mm, ignore_errors=True)
 
+    mag_amr_cols = [
+        "sample_id",
+        "contig",
+        "start",
+        "end",
+        "strand",
+        "panel",
+        "gene_id",
+        "aro_id",
+        "drug_class",
+        "coverage_pct",
+        "identity_pct",
+    ]
     return {
         "mag_annotation_df": pd.DataFrame(mag_summaries),
         "plasmid_df": pd.DataFrame(
             plasmid_rows,
             columns=["Sample", "Database", "Plasmid", "Identity", "Query / Template length", "Contig", "Position in contig", "Note", "Accession number"],
         ),
-        "amr_vf_df": pd.DataFrame(amr_rows),
+        "amr_vf_df": pd.DataFrame(amr_rows, columns=mag_amr_cols) if not amr_rows else pd.DataFrame(amr_rows),
         "total_predicted_cds": total_cds,
         "nonredundant_genes_95": nr_genes,
         "rep_cds_fasta": rep_nt_fa,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import gzip
 import os
 from pathlib import Path
 import shutil
@@ -109,19 +110,174 @@ def find_cvmfs_loc_entry(table_name: str, key_hint: str = "") -> ResolvedReferen
     return None
 
 
+_NUC_IUPAC_CHARS = frozenset("ACGTUNRYSWKMBDHV")
+_PROTEIN_ONLY_CHARS = frozenset("EFILPQZ*")
+
+
+def _open_head_lines(path: Path, max_lines: int = 80) -> list[str]:
+    with open(path, "rb") as raw_fh:
+        magic = raw_fh.read(2)
+    opener = gzip.open if magic == b"\x1f\x8b" else open
+    out: list[str] = []
+    with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
+        for _ in range(max_lines):
+            ln = fh.readline()
+            if not ln:
+                break
+            out.append(ln.rstrip("\r\n"))
+    return out
+
+
+def _validate_nucleotide_fasta(path: Path, *, role: str) -> list[str]:
+    """Verify candidate file is a nucleotide FASTA (never a protein .faa / AMRProt FASTA) and return first headers."""
+    low_name = path.name.lower()
+    if low_name.startswith("amrprot") or low_name.endswith((".faa", ".faa.gz", ".pep", ".pep.gz")):
+        raise ValueError(
+            f"Candidate {role} reference {path} is a protein amino-acid FASTA rather than a nucleotide reference"
+        )
+    lines = _open_head_lines(path, max_lines=80)
+    headers: list[str] = []
+    seq_chars: list[str] = []
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if s.startswith(">"):
+            headers.append(s[1:].strip())
+        elif headers and len(seq_chars) < 500:
+            for ch in s.upper():
+                if not ch.isspace() and ch != "-":
+                    seq_chars.append(ch)
+                    if len(seq_chars) >= 500:
+                        break
+    if not headers or not seq_chars:
+        raise ValueError(f"Candidate {role} reference {path} does not contain valid FASTA sequences")
+    n_tot = len(seq_chars)
+    n_prot = sum(1 for c in seq_chars if c in _PROTEIN_ONLY_CHARS)
+    n_nuc = sum(1 for c in seq_chars if c in _NUC_IUPAC_CHARS)
+    n_acgtu = sum(1 for c in seq_chars if c in "ACGTUN")
+    if n_prot > max(1, int(0.02 * n_tot)) or n_nuc < int(0.90 * n_tot) or n_acgtu < int(0.75 * n_tot):
+        raise ValueError(
+            f"Candidate {role} reference {path} contains amino-acid protein sequence rather than nucleotide sequence"
+        )
+    return headers
+
+
+def _is_protein_amr_filename(path: Path) -> bool:
+    nm = path.name.lower()
+    return (
+        nm.startswith(("amrprot", "prot"))
+        or ".faa" in nm
+        or nm.endswith((".pep", ".pep.gz", ".pin", ".phr", ".psq", ".pdb", ".pot", ".ptf", ".pto"))
+    )
+
+
+def _pick_amr_cds_in_path(target: Path, *, role: str, strict_explicit: bool) -> Path | None:
+    amr_exact = (
+        "AMR_CDS.fa",
+        "AMR_CDS.fna",
+        "AMR_CDS.fasta",
+        "AMR_CDS",
+        "AMR_CDS.fa.gz",
+        "AMR_CDS.fna.gz",
+        "AMR_CDS.fasta.gz",
+        "AMR_CDS.gz",
+        "sequences",
+        "all.fsa",
+    )
+    amr_suffixes = (".fasta.gz", ".fa.gz", ".fna.gz", ".fsa", ".fasta", ".fa", ".fna")
+    if target.is_file():
+        _validate_nucleotide_fasta(target, role=role)
+        return target
+    if not target.is_dir():
+        return None
+
+    search_roots: list[Path] = [target]
+    latest_dir = target / "latest"
+    if latest_dir.is_dir():
+        search_roots.append(latest_dir)
+    sub_dirs = sorted(
+        (d for d in target.iterdir() if d.is_dir() and d.name != "latest"),
+        key=lambda d: d.name,
+        reverse=True,
+    )
+    search_roots.extend(sub_dirs)
+
+    saw_protein_only = False
+    for root_d in search_roots:
+        for nm in amr_exact:
+            cand = root_d / nm
+            if cand.is_file() and not _is_protein_amr_filename(cand):
+                try:
+                    _validate_nucleotide_fasta(cand, role=role)
+                    return cand
+                except ValueError:
+                    saw_protein_only = True
+
+    for suf in amr_suffixes:
+        for cand in sorted(p for p in target.rglob(f"*{suf}") if p.is_file()):
+            if _is_protein_amr_filename(cand):
+                saw_protein_only = True
+                continue
+            try:
+                _validate_nucleotide_fasta(cand, role=role)
+                return cand
+            except ValueError:
+                saw_protein_only = True
+
+    if strict_explicit:
+        if saw_protein_only or any(_is_protein_amr_filename(p) for p in target.rglob("*") if p.is_file()):
+            raise ValueError(
+                f"Requested {role} reference directory {target} contains protein sequences (such as AMRProt) "
+                "without a nucleotide AMR_CDS FASTA"
+            )
+        raise ValueError(f"Requested {role} reference directory {target} has no nucleotide FASTA files")
+    return None
+
+
 def resolve_amplicon_taxonomy_db(
     explicit_fasta: str | Path | None = None,
     loc_key: str = "",
     marker_type: str = "ssu",  # "ssu" | "lsu" | "its_unite" | "its_itsonedb"
 ) -> ResolvedReference:
-    amp_suffixes = (".taxonomy", ".tsv.gz", ".tsv", ".fa.gz", ".fasta.gz", ".fna.gz", ".fa", ".fasta", ".fna")
+    amp_suffixes = (".tsv.gz", ".tsv", ".tabular", ".fa.gz", ".fasta.gz", ".fna.gz", ".fa", ".fasta", ".fna", ".taxonomy")
     if explicit_fasta and str(explicit_fasta).strip():
         p = Path(explicit_fasta)
         if not p.exists():
             raise FileNotFoundError(f"Requested amplicon taxonomy database does not exist: {p}")
+        if p.is_file() and p.name.lower().endswith((".syldb", ".sylsp", ".k2d")):
+            raise ValueError(
+                f"Shotgun sketch or k-mer index {p} cannot be used as an amplicon taxonomy database"
+            )
+        if p.is_dir() and (
+            (p / "hash.k2d").is_file()
+            or (p / "ktaxonomy.tsv").is_file()
+            or any(p.glob("*.syldb"))
+            or any(p.glob("*.sylsp"))
+            or any(p.glob("*.k2d"))
+        ):
+            raise ValueError(
+                f"Shotgun Kraken2 or Sylph database directory {p} cannot be used as an amplicon taxonomy database"
+            )
         f = _pick_file_in_dir(p, amp_suffixes)
-        if f is not None:
-            return ResolvedReference("amplicon_taxonomy", "history", p.stem, f)
+        if f is None:
+            raise ValueError(f"Requested amplicon taxonomy database has no recognized FASTA or TSV files: {p}")
+        low_f = f.name.lower()
+        if low_f.endswith((".tsv", ".tsv.gz", ".tabular", ".taxonomy")):
+            head_lns = _open_head_lines(f, max_lines=5)
+            first_ln = head_lns[0] if head_lns else ""
+            cols = [c.strip() for c in first_ln.split("\t")]
+            if "|\t" in first_ln or "sequence" not in cols:
+                raise ValueError(
+                    f"Tabular amplicon taxonomy reference {f} must contain a tab-delimited 'sequence' column"
+                )
+        else:
+            hdrs = _validate_nucleotide_fasta(f, role="amplicon_taxonomy")
+            if hdrs and sum(1 for h in hdrs if "|SGB" in h or ("|s__" in h and "\x3b" not in h)) > len(hdrs) // 2:
+                raise ValueError(
+                    f"Shotgun species-marker FASTA {f} cannot be used as an amplicon rRNA/ITS taxonomy reference"
+                )
+        return ResolvedReference("amplicon_taxonomy", "history", p.stem, f)
 
     default_hints = {
         "ssu": "silva",
@@ -144,14 +300,15 @@ def resolve_amplicon_taxonomy_db(
         "its_itsonedb": "itsonedb_compact.tsv.gz",
     }
     honest_label_map = {
-        "ssu": "compact_ncbi_refseq_16s",
+        "ssu": "compact_silva_138.2_ssu",
         "lsu": "compact_ncbi_refseq_lsu",
         "its_unite": "compact_ncbi_refseq_its",
         "its_itsonedb": "compact_ncbi_refseq_its1",
     }
     fname = fname_map.get(marker_type, "silva_ssu_compact.tsv.gz")
-    lbl = f"bundled:{honest_label_map.get(marker_type, 'compact_ncbi_refseq_16s')}"
-    _warn_compact_fallback(lbl, "compact NCBI RefSeq rRNA/ITS subset")
+    lbl = f"bundled:{honest_label_map.get(marker_type, 'compact_silva_138.2_ssu')}"
+    desc = "compact SILVA 138.2 SSU genus catalog" if marker_type == "ssu" else "compact NCBI RefSeq rRNA/ITS subset"
+    _warn_compact_fallback(lbl, desc)
     return ResolvedReference(
         role="amplicon_taxonomy",
         tier="bundled_compact",
@@ -169,16 +326,12 @@ def resolve_amr_vf_db(
         p = Path(explicit_fasta)
         if not p.exists():
             raise FileNotFoundError(f"Requested {panel} reference database does not exist: {p}")
-        f = _pick_file_in_dir(
-            p,
-            (".fasta.gz", ".fa.gz", ".fna.gz", ".fsa", ".fasta", ".fa", ".fna"),
-            exact_names=("AMR_CDS", "sequences", "all.fsa"),
-        )
+        f = _pick_amr_cds_in_path(p, role=panel, strict_explicit=True)
         if f is not None:
             return ResolvedReference(panel, "history", p.stem, f)
 
     loc_tables_by_panel = {
-        "amr": ("amrfinderplus_database", "abricate_databases"),
+        "amr": ("amrfinderplus_versioned_database", "amrfinderplus_database", "abricate_databases"),
         "vfdb": ("abricate_databases",),
         "plasmid": ("plasmidfinder_database", "abricate_databases"),
         "functional": (),
@@ -186,11 +339,7 @@ def resolve_amr_vf_db(
     for tbl in loc_tables_by_panel.get(panel, ()):
         hit = find_cvmfs_loc_entry(tbl, loc_key or panel)
         if hit is not None:
-            f = _pick_file_in_dir(
-                hit.path,
-                (".fasta.gz", ".fa.gz", ".fna.gz", ".fsa", ".fasta", ".fa", ".fna"),
-                exact_names=("AMR_CDS", "sequences", "all.fsa"),
-            )
+            f = _pick_amr_cds_in_path(hit.path, role=panel, strict_explicit=False)
             if f is not None:
                 return ResolvedReference(panel, hit.tier, hit.label, f)
 
@@ -290,10 +439,28 @@ def resolve_shotgun_sketch_db(
         p = Path(explicit_db)
         if not p.exists():
             raise FileNotFoundError(f"Requested shotgun taxonomy database does not exist: {p}")
+        if p.is_file() and p.name.lower().endswith((".tsv", ".tsv.gz", ".tabular", ".taxonomy", ".qza")):
+            raise ValueError(
+                f"Amplicon tabular taxonomy or QIIME archive {p} cannot be used as a shotgun taxonomy database"
+            )
         if p.is_dir() and (p / "hash.k2d").is_file():
             return ResolvedReference("shotgun_taxonomy", "history", p.name, p)
         f = _pick_file_in_dir(p, (".syldb", ".sylsp", ".fasta.gz", ".fa.gz", ".fna.gz", ".fasta", ".fa", ".fna"))
         if f is not None:
+            if f.suffix.lower() not in (".syldb", ".sylsp"):
+                hdrs = _validate_nucleotide_fasta(f, role="shotgun_taxonomy")
+                amplicon_hdr_hits = sum(
+                    1
+                    for h in hdrs
+                    if h.count("\x3b") >= 2
+                    or "16s ribosomal rna" in h.lower()
+                    or "18s ribosomal rna" in h.lower()
+                    or "internal transcribed spacer" in h.lower()
+                )
+                if hdrs and amplicon_hdr_hits > len(hdrs) // 2:
+                    raise ValueError(
+                        f"Amplicon rRNA/ITS taxonomy FASTA {f} cannot be used as a shotgun taxonomy database"
+                    )
             return ResolvedReference("shotgun_taxonomy", "history", p.stem, f)
         raise ValueError(f"Requested shotgun taxonomy database has no recognized Kraken2, Sylph, or FASTA files: {p}")
 

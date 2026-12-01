@@ -1,2 +1,2 @@
-#value	name	version	path
-#gtdb_r220	GTDB r220 sketch	0.8	/cvmfs/data.galaxyproject.org/byhand/sylph/gtdb-r220-c200-dbv1.syldb
+#value	name	path	clade	sylph_tax_identifier	version
+#gtdb_r220	GTDB r220 sketch	/cvmfs/data.galaxyproject.org/byhand/sylph/gtdb-r220-c200-dbv1.syldb	prokaryotes	GTDB_r220	1

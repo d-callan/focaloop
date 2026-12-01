@@ -145,6 +145,7 @@ class SingleExonCandidate:
     has_histone_stem_loop: bool = False
     miniprot_coverage: float | None = None
     tiberius_evaluated: bool = True
+    orf_scout_seeded: bool = False
 
 
 def classify_single_exon_candidate(cand: SingleExonCandidate) -> str:
@@ -176,8 +177,8 @@ def classify_single_exon_candidate(cand: SingleExonCandidate) -> str:
         else float(cand.miniprot_coverage or 0.0)
     )
 
-    # Positive processed-pseudogene / retrocopy evidence: spliced multi-exon parent paralog in same assembly
-    if cand.parent_multi_exon_intron_count >= 1:
+    # Positive processed-pseudogene / retrocopy evidence: spliced multi-exon (>=2 introns) parent paralog in same assembly
+    if cand.parent_multi_exon_intron_count >= 2:
         if cand.has_3prime_genomic_polya_tract or cand.unique_kmer_rna_tpm < 1.0:
             return "processed_pseudogene"
         # Rare expressed functional retrogenes require strong unique RNA + coding support + no genomic polyA tract
@@ -188,9 +189,9 @@ def classify_single_exon_candidate(cand: SingleExonCandidate) -> str:
         return "processed_pseudogene"
 
     # Intact ORF with no multi-exon parent retrocopy evidence:
-    # 1. Full-length protein homology (cov >= 0.80, ident >= 0.40) protects intact ORFs >= 150 nt (50 aa),
-    #    including short single-exon genes (type I IFNs, compact fungal genes, secreted peptides) with or without Tiberius.
-    if eff_cov >= 0.80 and cand.miniprot_identity >= 0.40:
+    # 1. Full-length protein homology (cov >= 0.80, ident >= 0.40) or strong compact homology (cov >= 0.70, ident >= 0.55)
+    #    protects intact ORFs >= 150 nt (50 aa), including short single-exon genes with or without Tiberius.
+    if (eff_cov >= 0.80 and cand.miniprot_identity >= 0.40) or (eff_cov >= 0.70 and cand.miniprot_identity >= 0.55):
         return "functional_single_exon_gene"
 
     # 2. Long single-exon families with strong partial/moderate-coverage homology
@@ -216,6 +217,10 @@ def classify_single_exon_candidate(cand: SingleExonCandidate) -> str:
             return "functional_single_exon_gene"
         if cand.orf_length_nt >= 150 and cand.unique_kmer_rna_tpm >= 5.0 and tib_p >= 0.75:
             return "functional_single_exon_gene"
+
+    # 5. Explicit --orphan-orf-scout long high-coding-score intergenic ORF lacking retrocopy/polyA hallmarks
+    if cand.orf_scout_seeded and cand.orf_length_nt >= 720 and not cand.has_3prime_genomic_polya_tract:
+        return "functional_single_exon_gene"
 
     return "discard_noise"
 

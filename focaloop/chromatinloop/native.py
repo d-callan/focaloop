@@ -242,6 +242,12 @@ def ensure_chrom_bin(name: str, *, use_openmp: bool = True) -> Path:
                         expected_sha256=digest,
                     )
                     if cname == name and src_mtime is not None and not has_artifact_stamp(cand):
+                        if cand.stat().st_mtime < src_mtime:
+                            try:
+                                pick_c_compiler()
+                                continue
+                            except RuntimeError:
+                                pass
                         rparent = cand.resolve().parent
                         if (
                             not _is_under_sys_prefix(rparent)

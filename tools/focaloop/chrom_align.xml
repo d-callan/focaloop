@@ -131,6 +131,7 @@ focaloop chrom-align
 3. **Summary JSON and HTML report:** Whole-assembly `NGA50` / `NGA90` / `LGA50`, reference alignment identity (`QV`-scale, derived from alignment divergence relative to the chosen reference rather than reference-free k-mer consensus QV), scaffold chromosomal purity, inter-chromosomal chimera count, and interactive summary table.
     ]]></help>
     <expand macro="citations">
+        <citation type="doi">10.1093/bioadv/vbaf238</citation>
         <citation type="doi">10.1093/bioinformatics/bty191</citation>
     </expand>
 </tool>

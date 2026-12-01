@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import difflib
 import gzip
 import hashlib
 import io
@@ -25,8 +26,12 @@ from ..engine import STATE_META, write_json
 from ..hooks import HypothesisLedger, partition_biological_holdout
 from ..state import FocaloopStateStore
 from .amplicon import (
+    _build_unique_kmer_index,
+    _canonical_minimizer_sketch,
+    _fast_ont_seq_identity,
     _is_truthy_neg_control,
     _is_truthy_pos_control,
+    _sketch_overlap,
     agglomerate_by_rank,
     build_amplicon_phylogeny_with_method,
     classify_sequences_8mer_nb,
@@ -34,6 +39,7 @@ from .amplicon import (
     demux_emp_multiplexed,
     denoise_amplicon_cohort,
     extract_formula_variables,
+    filter_amplicon_sample_to_fastq,
     load_taxonomy_reference_table,
     pack_qza_demux_archive,
     permanova_test,
@@ -42,7 +48,7 @@ from .amplicon import (
     run_maaslin3_models,
     run_mmuphin_batch_adjust,
 )
-from .db_resolver import resolve_amplicon_taxonomy_db
+from .db_resolver import resolve_amplicon_taxonomy_db, resolve_shotgun_sketch_db
 from .io_ingest import (
     SampleReadInput,
     clean_sample_id,
@@ -78,6 +84,52 @@ from .shotgun import (
 
 MODALITY_NAMES = {0: "amplicon", 1: "shotgun", 2: "mag"}
 CHEM_NAMES = {0: "illumina", 1: "hifi", 2: "ont_hq", 3: "ont_legacy", 4: "fasta"}
+
+ASSOC_SCHEMA_COLS = [
+    "feature",
+    "metadata",
+    "value",
+    "name",
+    "coef",
+    "stderr",
+    "pval_individual",
+    "qval_individual",
+    "model",
+    "N",
+    "N_not_zero",
+]
+AMR_SCHEMA_COLS = [
+    "sample_id",
+    "panel",
+    "gene_id",
+    "gene_family",
+    "aro_id",
+    "drug_class",
+    "mechanism",
+    "gene_len",
+    "hit_reads",
+    "covered_bases",
+    "coverage_pct",
+    "mean_depth",
+    "identity_pct",
+]
+MAG_SUMMARY_SCHEMA_COLS = [
+    "genome",
+    "unit_id",
+    "bin_id",
+    "completeness",
+    "contamination",
+    "score",
+    "size_bp",
+    "n50",
+    "n_contigs",
+    "gc_pct",
+    "primary_cluster",
+    "is_representative",
+    "gtdb_taxonomy",
+    "ncbi_taxid",
+    "fastani_ani",
+]
 
 
 def _sense_first_sample(r1: Path, r2: Path | None = None) -> dict[str, Any]:
@@ -305,7 +357,7 @@ def _open_chunked_text_fastq(path: Path, max_chunk: int = 4096) -> tuple[_SmallC
 
 
 class _SampleWaveStreamState:
-    """Incrementally streams single-end or paired-end FASTQ records across byte-fraction waves in lockstep."""
+    """Incrementally streams single-end or paired-end FASTQ records across compressed byte-fraction waves in lockstep."""
 
     def __init__(
         self,
@@ -318,6 +370,8 @@ class _SampleWaveStreamState:
         seed: int = 42,
     ) -> None:
         self.sample = sample
+        self.out_dir = out_dir
+        self.idx = int(idx)
         self.paired = bool(sample.r2 is not None and sample.r2.is_file())
         self.split_technical_holdout = bool(split_technical_holdout)
         self.holdout_per_mille = int(holdout_per_mille)
@@ -327,11 +381,11 @@ class _SampleWaveStreamState:
         self.n_hold = 0
 
         out_dir.mkdir(parents=True, exist_ok=True)
-        safe_s = f"{idx}_{sanitize_identifier(sample.sample_id)}"
-        self.disc_r1 = out_dir / f"{safe_s}_wave_disc_R1.fastq"
-        self.disc_r2 = (out_dir / f"{safe_s}_wave_disc_R2.fastq") if self.paired else None
-        self.hold_r1 = out_dir / f"{safe_s}_wave_hold_R1.fastq"
-        self.hold_r2 = (out_dir / f"{safe_s}_wave_hold_R2.fastq") if self.paired else None
+        self.safe_s = f"{idx}_{sanitize_identifier(sample.sample_id)}"
+        self.disc_r1 = out_dir / f"{self.safe_s}_wave_disc_R1.fastq.gz"
+        self.disc_r2 = (out_dir / f"{self.safe_s}_wave_disc_R2.fastq.gz") if self.paired else None
+        self.hold_r1 = out_dir / f"{self.safe_s}_wave_hold_R1.fastq.gz"
+        self.hold_r2 = (out_dir / f"{self.safe_s}_wave_hold_R2.fastq.gz") if self.paired else None
         for p in (self.disc_r1, self.disc_r2, self.hold_r1, self.hold_r2):
             if p is not None:
                 p.write_bytes(b"")
@@ -365,16 +419,29 @@ class _SampleWaveStreamState:
     def total_records(self) -> int:
         return self.n_disc + self.n_hold
 
-    def advance_to_fraction(self, frac: float) -> int:
+    def _stream_into_targets(
+        self,
+        frac: float,
+        dst_d1: Path,
+        dst_d2: Path | None,
+        *,
+        append_mode: bool,
+    ) -> int:
         if self.eof or self._txt1 is None or self._raw1 is None:
-            return self.total_records
+            return 0
         target_b1 = self.size_r1 if frac >= 0.999999 else int(math.ceil(max(0.0, float(frac)) * self.size_r1))
         drain_all = frac >= 0.999999
+        mode_gz = "at" if append_mode else "wt"
+        n_new_disc = 0
 
-        f_d1 = open(self.disc_r1, "a", encoding="ascii")
-        f_d2 = open(self.disc_r2, "a", encoding="ascii") if self.disc_r2 is not None else None
-        f_h1 = open(self.hold_r1, "a", encoding="ascii") if self.split_technical_holdout else None
-        f_h2 = open(self.hold_r2, "a", encoding="ascii") if (self.split_technical_holdout and self.hold_r2 is not None) else None
+        f_d1 = gzip.open(dst_d1, mode_gz, encoding="ascii", compresslevel=1)
+        f_d2 = gzip.open(dst_d2, mode_gz, encoding="ascii", compresslevel=1) if dst_d2 is not None else None
+        f_h1 = gzip.open(self.hold_r1, "at", encoding="ascii", compresslevel=1) if self.split_technical_holdout else None
+        f_h2 = (
+            gzip.open(self.hold_r2, "at", encoding="ascii", compresslevel=1)
+            if (self.split_technical_holdout and self.hold_r2 is not None)
+            else None
+        )
         try:
             while drain_all or self._raw1.bytes_read < target_b1 or self.total_records == 0:
                 h1 = self._txt1.readline()
@@ -425,6 +492,7 @@ class _SampleWaveStreamState:
                     if f_d2 is not None:
                         f_d2.write(h2 + s2 + p2 + q2)
                     self.n_disc += 1
+                    n_new_disc += 1
         finally:
             f_d1.close()
             if f_d2 is not None:
@@ -436,16 +504,47 @@ class _SampleWaveStreamState:
 
         # Ultra-tiny 1-read edge case where the sole read routed to holdout: copy to discovery so sample isn't empty
         if self.eof and self.n_disc == 0 and self.n_hold > 0:
-            shutil.copy2(self.hold_r1, self.disc_r1)
-            if self.hold_r2 is not None and self.disc_r2 is not None:
-                shutil.copy2(self.hold_r2, self.disc_r2)
+            shutil.copy2(self.hold_r1, dst_d1)
+            if self.hold_r2 is not None and dst_d2 is not None:
+                shutil.copy2(self.hold_r2, dst_d2)
             self.hold_r1.write_bytes(b"")
             if self.hold_r2 is not None:
                 self.hold_r2.write_bytes(b"")
+            n_new_disc = self.n_hold
             self.n_disc = self.n_hold
             self.n_hold = 0
 
+        return n_new_disc
+
+    def advance_to_fraction(self, frac: float) -> int:
+        self._stream_into_targets(frac, self.disc_r1, self.disc_r2, append_mode=True)
         return self.total_records
+
+    def advance_delta_to_fraction(self, frac: float, wave_tag: str) -> tuple[SampleReadInput | None, int]:
+        """Stream strictly new records up to frac into transient compressed delta files (for 1.0x incremental processing)."""
+        d1 = self.out_dir / f"{self.safe_s}_{wave_tag}_delta_R1.fastq.gz"
+        d2 = (self.out_dir / f"{self.safe_s}_{wave_tag}_delta_R2.fastq.gz") if self.paired else None
+        n_new = self._stream_into_targets(frac, d1, d2, append_mode=False)
+        if n_new <= 0:
+            d1.unlink(missing_ok=True)
+            if d2 is not None:
+                d2.unlink(missing_ok=True)
+            return None, 0
+        return (
+            SampleReadInput(
+                sample_id=self.sample.sample_id,
+                r1=d1,
+                r2=d2,
+                long_read=self.sample.long_read,
+                group=self.sample.group,
+            ),
+            n_new,
+        )
+
+    def unlink_wave_files(self) -> None:
+        for p in (self.disc_r1, self.disc_r2, self.hold_r1, self.hold_r2):
+            if p is not None:
+                p.unlink(missing_ok=True)
 
     def disc_input(self) -> SampleReadInput:
         return SampleReadInput(
@@ -480,10 +579,10 @@ def _compute_wave_divergence_metrics(
     extra_singletons_by_sample: dict[str, tuple[int, int]] | None = None,
     min_reads_for_gt: int = 200,
 ) -> dict[str, float]:
-    """Compute Good-Turing singleton unseen fraction (f1 / N), Bray-Curtis, and base-2 JSD across samples."""
+    """Compute Good-Turing singleton unseen fraction (f1 / N), Bray-Curtis, base-2 JSD, and richness delta across samples."""
     sids = list(curr_counts.columns)
     if not sids:
-        return {"max_gt": 1.0, "mean_bc": 1.0, "max_bc": 1.0, "mean_jsd": 1.0, "max_jsd": 1.0}
+        return {"max_gt": 1.0, "mean_bc": 1.0, "max_bc": 1.0, "mean_jsd": 1.0, "max_jsd": 1.0, "max_rel_richness": 1.0}
 
     gt_vals: list[float] = []
     for sid in sids:
@@ -509,6 +608,7 @@ def _compute_wave_divergence_metrics(
             "max_bc": 1.0,
             "mean_jsd": 1.0,
             "max_jsd": 1.0,
+            "max_rel_richness": 1.0,
         }
 
     union_idx = sorted(set(prev_counts.index.astype(str)) | set(curr_counts.index.astype(str)))
@@ -520,12 +620,14 @@ def _compute_wave_divergence_metrics(
             "max_bc": 1.0,
             "mean_jsd": 1.0,
             "max_jsd": 1.0,
+            "max_rel_richness": 1.0,
         }
 
     p_df = prev_counts.reindex(index=union_idx, columns=sids, fill_value=0.0).astype(float)
     c_df = curr_counts.reindex(index=union_idx, columns=sids, fill_value=0.0).astype(float)
     bc_vals: list[float] = []
     jsd_vals: list[float] = []
+    rich_vals: list[float] = []
     for sid in sids:
         vp = p_df[sid].to_numpy(dtype=float)
         vc = c_df[sid].to_numpy(dtype=float)
@@ -534,7 +636,11 @@ def _compute_wave_divergence_metrics(
         if sp <= 0.0 or sc <= 0.0:
             bc_vals.append(1.0)
             jsd_vals.append(1.0)
+            rich_vals.append(1.0)
             continue
+        obs_p = max(1, int(np.sum(vp > 0.0)))
+        obs_c = int(np.sum(vc > 0.0))
+        rich_vals.append(abs(obs_c - obs_p) / float(obs_p))
         pp = vp / sp
         pc = vc / sc
         bc = 0.5 * float(np.sum(np.abs(pc - pp)))
@@ -553,6 +659,7 @@ def _compute_wave_divergence_metrics(
         "max_bc": float(np.max(bc_vals)) if bc_vals else 1.0,
         "mean_jsd": float(np.mean(jsd_vals)) if jsd_vals else 1.0,
         "max_jsd": float(np.max(jsd_vals)) if jsd_vals else 1.0,
+        "max_rel_richness": float(np.max(rich_vals)) if rich_vals else 1.0,
     }
 
 
@@ -638,6 +745,7 @@ def _partition_cohort_sample_ids(
     sample_ids: Sequence[str],
     meta_df: pd.DataFrame | None,
     *,
+    enable_bio_holdout: bool = False,
     formula: str = "",
     contrast: str = "",
     beta_group_col: str = "",
@@ -645,10 +753,24 @@ def _partition_cohort_sample_ids(
     neg_control_col: str = "",
     pos_control_col: str = "",
     batch_col: str = "",
+    warnings_out: list[str] | None = None,
 ) -> tuple[list[str], list[str], str]:
-    """Partition biological sample IDs via `partition_biological_holdout` (>= 4 samples/arm -> biological_sample, else technical_split)."""
+    """Opt-in biological sample holdout (>= 6 samples/arm -> >= 4 discovery and >= 2 holdout per arm, else technical_split)."""
     sids = [str(s) for s in sample_ids]
-    if meta_df is None or meta_df.empty or len(sids) < 8:
+    if not enable_bio_holdout:
+        return list(sids), [], "technical_split"
+    # Never partition biological samples when no association formula or contrast was requested
+    if not str(formula or "").strip() and not str(contrast or "").strip():
+        return list(sids), [], "technical_split"
+    if meta_df is None or meta_df.empty or len(sids) < 12:
+        if meta_df is not None and not meta_df.empty:
+            w_msg = (
+                f"Biological sample holdout (--enable-bio-holdout) requires at least 6 biological replicates per arm "
+                f"(cohort has {len(sids)} total samples) - retaining 100% of samples in primary discovery."
+            )
+            warnings.warn(w_msg, UserWarning, stacklevel=2)
+            if warnings_out is not None:
+                warnings_out.append(w_msg)
         return list(sids), [], "technical_split"
 
     _NA_SET = {"", "NA", "na", "N/A", "n/a", "nan", "NaN", "None", "null", "NULL", "<NA>"}
@@ -663,11 +785,17 @@ def _partition_cohort_sample_ids(
                 ctrl_sids.add(s)
 
     bio_sids = [s for s in sids if s not in ctrl_sids and s in meta_df.index]
-    if len(bio_sids) < 8:
+    if len(bio_sids) < 12:
+        w_msg = (
+            f"Biological sample holdout (--enable-bio-holdout) requires at least 6 biological replicates per arm "
+            f"(got {len(bio_sids)} biological samples) - retaining 100% of samples in primary discovery."
+        )
+        warnings.warn(w_msg, UserWarning, stacklevel=2)
+        if warnings_out is not None:
+            warnings_out.append(w_msg)
         return list(sids), [], "technical_split"
 
     chosen_col: str | None = None
-    n_fvars = 0
     if contrast:
         c_parts = contrast.replace("=", ":").split(":")
         if len(c_parts) == 3 and c_parts[0] in meta_df.columns:
@@ -677,56 +805,45 @@ def _partition_cohort_sample_ids(
             fvars = extract_formula_variables(formula)
         except ValueError:
             fvars = []
-        n_fvars = len(fvars)
         for col in reversed(fvars):
             if col in meta_df.columns and col != batch_col:
                 vals = [str(meta_df.loc[s, col]).strip() for s in bio_sids if str(meta_df.loc[s, col]).strip() not in _NA_SET]
-                if 2 <= len(set(vals)) <= max(2, len(bio_sids) // 4):
+                if 2 <= len(set(vals)) <= max(2, len(bio_sids) // 6):
                     chosen_col = col
                     break
         if chosen_col is None:
             for col in fvars:
                 if col in meta_df.columns:
                     vals = [str(meta_df.loc[s, col]).strip() for s in bio_sids if str(meta_df.loc[s, col]).strip() not in _NA_SET]
-                    if 2 <= len(set(vals)) <= max(2, len(bio_sids) // 4):
+                    if 2 <= len(set(vals)) <= max(2, len(bio_sids) // 6):
                         chosen_col = col
                         break
-    if chosen_col is None:
-        for cand_c in (beta_group_col, group_col):
-            if cand_c and cand_c in meta_df.columns:
-                chosen_col = cand_c
-                break
-    if chosen_col is None:
-        skip_c = {"sample_id", neg_control_col, pos_control_col, batch_col}
-        for c in meta_df.columns:
-            if c not in skip_c:
-                vals = [str(meta_df.loc[s, c]).strip() for s in bio_sids if str(meta_df.loc[s, c]).strip() not in _NA_SET]
-                if 2 <= len(set(vals)) <= max(2, len(bio_sids) // 4):
-                    chosen_col = c
-                    break
 
     if chosen_col is None or chosen_col not in meta_df.columns:
         return list(sids), [], "technical_split"
 
     samples_by_grp: dict[str, list[str]] = {}
-    unassigned_sids: list[str] = []
     for s in bio_sids:
         gv = str(meta_df.loc[s, chosen_col]).strip()
-        if gv in _NA_SET:
-            unassigned_sids.append(s)
-        else:
+        if gv not in _NA_SET:
             samples_by_grp.setdefault(gv, []).append(s)
 
     if len(samples_by_grp) < 2:
         return list(sids), [], "technical_split"
 
     min_arm = min(len(v) for v in samples_by_grp.values())
-    if min_arm < 4:
+    if min_arm < 6:
+        w_msg = (
+            f"Biological sample holdout (--enable-bio-holdout) requires at least 6 replicates per arm "
+            f"(smallest arm on {chosen_col!r} has {min_arm}) - retaining 100% of samples in primary discovery."
+        )
+        warnings.warn(w_msg, UserWarning, stacklevel=2)
+        if warnings_out is not None:
+            warnings_out.append(w_msg)
         return list(sids), [], "technical_split"
 
-    h_frac = 0.40 if (min_arm == 4 and n_fvars <= 1) else (0.35 if min_arm == 5 else 0.25)
     disc_map, hold_map, h_kind = partition_biological_holdout(
-        samples_by_grp, min_per_arm=4, holdout_fraction=h_frac
+        samples_by_grp, min_per_arm=6, holdout_fraction=0.34
     )
     if h_kind != "biological_sample":
         return list(sids), [], "technical_split"
@@ -738,6 +855,63 @@ def _partition_cohort_sample_ids(
     disc_list = [s for s in sids if s not in hold_set]
     hold_list = [s for s in sids if s in hold_set]
     return disc_list, hold_list, "biological_sample"
+
+
+def _resolve_subject_series(
+    meta_df: pd.DataFrame | None,
+    subject_col: str = "",
+) -> tuple[pd.Series | None, str]:
+    """Resolve explicit --subject-col or auto-detect repeated-measures subject_id/participant_id/host_subject_id."""
+    if meta_df is None or meta_df.empty:
+        if subject_col and str(subject_col).strip():
+            raise ValueError(f"Requested --subject-col {subject_col!r} requires sample metadata (--manifest)")
+        return None, ""
+    req = str(subject_col or "").strip()
+    if req:
+        if req in meta_df.columns:
+            return meta_df[req], req
+        low_map = {c.lower(): c for c in meta_df.columns}
+        if req.lower() in low_map:
+            col_m = low_map[req.lower()]
+            return meta_df[col_m], col_m
+        raise ValueError(f"Requested --subject-col {req!r} not found in metadata columns {list(meta_df.columns)}")
+    low_map = {c.lower(): c for c in meta_df.columns}
+    for cand in ("subject_id", "participant_id", "host_subject_id", "subject", "donor_id"):
+        if cand in low_map:
+            col_c = low_map[cand]
+            vals = [str(v).strip() for v in meta_df[col_c].tolist() if pd.notna(v) and str(v).strip() not in ("", "NA", "nan", "None")]
+            if 1 < len(set(vals)) < len(vals):
+                return meta_df[col_c], col_c
+    return None, ""
+
+
+def _resolve_beta_group_col(
+    meta_df: pd.DataFrame | None,
+    beta_group_col: str,
+    contrast: str,
+    formula: str,
+    subject_col_used: str = "",
+    batch_col: str = "",
+) -> str:
+    if meta_df is None or meta_df.empty:
+        return ""
+    if beta_group_col and beta_group_col in meta_df.columns:
+        return beta_group_col
+    if contrast:
+        c_parts = contrast.replace("=", ":").split(":")
+        if len(c_parts) == 3 and c_parts[0] in meta_df.columns:
+            return c_parts[0]
+    if formula:
+        try:
+            fvars = extract_formula_variables(formula)
+        except ValueError:
+            fvars = []
+        for col in reversed(fvars):
+            if col in meta_df.columns and col not in (subject_col_used, batch_col):
+                uniq_v = {str(v).strip() for v in meta_df[col].tolist() if pd.notna(v) and str(v).strip() not in ("", "NA", "nan", "None")}
+                if 2 <= len(uniq_v) < len(meta_df):
+                    return col
+    return ""
 
 
 def _check_metadata_overlap(
@@ -963,6 +1137,7 @@ def run_metaloop_galaxy(
     taxonomy_loc_key: str = "",
     marker_type: str = "ssu",
     amr_db: str | Path | None = None,
+    amr_min_identity: float = 0.80,
     # Amplicon parameters
     trim_left_f: int = 0,
     trim_left_r: int = 0,
@@ -972,6 +1147,7 @@ def run_metaloop_galaxy(
     rev_primer: str = "",
     sampling_depth: int | None = None,
     beta_group_col: str = "",
+    subject_col: str = "",
     neg_control_col: str = "",
     pos_control_col: str = "",
     decontam_threshold: float = 0.1,
@@ -997,9 +1173,10 @@ def run_metaloop_galaxy(
     contamination_weight: float = 2.0,
     ani_threshold: float = 0.95,
     build_gene_catalog: bool = False,
-    # Adaptive wave stopping & byte budget parameters
+    # Adaptive wave stopping, holdout & byte budget parameters
     max_byte_fraction: float = 1.0,
     adaptive_stop: bool = True,
+    enable_bio_holdout: bool = False,
     # Outputs & state
     out_abundance: str | Path | None = None,
     out_taxonomy: str | Path | None = None,
@@ -1090,12 +1267,12 @@ def run_metaloop_galaxy(
         tax_df = pd.DataFrame()
         alpha_df = pd.DataFrame()
         beta_dict: dict[str, pd.DataFrame] = {}
-        assoc_df = pd.DataFrame()
+        assoc_df = pd.DataFrame(columns=ASSOC_SCHEMA_COLS)
         pathway_df = pd.DataFrame()
-        amr_df = pd.DataFrame()
+        amr_df = pd.DataFrame(columns=AMR_SCHEMA_COLS)
         strain_df = pd.DataFrame()
         strain_hold_df = pd.DataFrame()
-        mag_df = pd.DataFrame()
+        mag_df = pd.DataFrame(columns=MAG_SUMMARY_SCHEMA_COLS)
         quast_df = pd.DataFrame()
         wave_df = pd.DataFrame()
         tree_nwk = ""
@@ -1104,10 +1281,17 @@ def run_metaloop_galaxy(
         stop_reason = "full_stream"
         waves_executed = 1
         pct_streamed = 100.0
+        warnings_list: list[str] = []
+        disc_sample_ids: list[str] = []
+        holdout_sample_ids: list[str] = []
+        subj_series: pd.Series | None = None
+        resolved_subj_col = ""
         extra_meta: dict[str, Any] = {"demux": demux_info}
 
         if samples and meta_df is not None:
             meta_df = _align_metadata_to_sample_ids(meta_df, [s.sample_id for s in samples])
+        if meta_df is not None or (subject_col and str(subject_col).strip() and not (otu_tables or feature_table_path)):
+            subj_series, resolved_subj_col = _resolve_subject_series(meta_df, subject_col)
 
         # ===================================================================
         # MODE 1: AMPLICON
@@ -1122,14 +1306,18 @@ def run_metaloop_galaxy(
                 disc_sids, hold_sids, holdout_kind = _partition_cohort_sample_ids(
                     list(bundle.counts_df.columns),
                     meta_df,
+                    enable_bio_holdout=enable_bio_holdout,
                     formula=formula,
                     contrast=contrast,
                     beta_group_col=beta_group_col,
                     neg_control_col=neg_control_col,
                     pos_control_col=pos_control_col,
                     batch_col=batch_col,
+                    warnings_out=warnings_list,
                 )
+                disc_sample_ids = list(disc_sids)
                 if holdout_kind == "biological_sample" and hold_sids:
+                    holdout_sample_ids = list(hold_sids)
                     disc_raw = bundle.counts_df[disc_sids].copy()
                     hold_raw = bundle.counts_df[hold_sids].copy()
                 else:
@@ -1150,14 +1338,18 @@ def run_metaloop_galaxy(
                 disc_sids, hold_sids, holdout_kind = _partition_cohort_sample_ids(
                     list(bundle.counts_df.columns),
                     meta_df,
+                    enable_bio_holdout=enable_bio_holdout,
                     formula=formula,
                     contrast=contrast,
                     beta_group_col=beta_group_col,
                     neg_control_col=neg_control_col,
                     pos_control_col=pos_control_col,
                     batch_col=batch_col,
+                    warnings_out=warnings_list,
                 )
+                disc_sample_ids = list(disc_sids)
                 if holdout_kind == "biological_sample" and hold_sids:
+                    holdout_sample_ids = list(hold_sids)
                     disc_raw = bundle.counts_df[disc_sids].copy()
                     hold_raw = bundle.counts_df[hold_sids].copy()
                 else:
@@ -1172,15 +1364,19 @@ def run_metaloop_galaxy(
                 disc_sids, hold_sids, holdout_kind = _partition_cohort_sample_ids(
                     all_sids,
                     meta_df,
+                    enable_bio_holdout=enable_bio_holdout,
                     formula=formula,
                     contrast=contrast,
                     beta_group_col=beta_group_col,
                     neg_control_col=neg_control_col,
                     pos_control_col=pos_control_col,
                     batch_col=batch_col,
+                    warnings_out=warnings_list,
                 )
+                disc_sample_ids = list(disc_sids)
                 hold_sid_set = set(hold_sids)
                 if holdout_kind == "biological_sample" and hold_sid_set:
+                    holdout_sample_ids = list(hold_sids)
                     raw_disc_samples = [s for s in samples if s.sample_id not in hold_sid_set]
                     raw_hold_samples = [s for s in samples if s.sample_id in hold_sid_set]
                     do_tech_split = False
@@ -1190,7 +1386,7 @@ def run_metaloop_galaxy(
                     raw_hold_samples = []
                     do_tech_split = len(samples) >= 2
 
-                # Progressive multi-wave streaming with Good-Turing + Bray-Curtis/JSD convergence gate
+                # Progressive multi-wave streaming with Good-Turing + Bray-Curtis/JSD + richness convergence gate
                 disc_streamers = [
                     _SampleWaveStreamState(
                         s,
@@ -1212,6 +1408,46 @@ def run_metaloop_galaxy(
                     )
                     for idx, s in enumerate(raw_hold_samples)
                 ]
+                cum_amp_dir = work_dir / "asv_cum_filt"
+                cum_amp_dir.mkdir(parents=True, exist_ok=True)
+                cum_filt_state: dict[str, tuple[Path, dict[str, int], bool]] = {}
+                for idx_a, s_a in enumerate(raw_disc_samples):
+                    cf_p = cum_amp_dir / f"{idx_a}_{sanitize_identifier(s_a.sample_id)}_cum_filt.fastq.gz"
+                    cf_p.write_bytes(b"")
+                    cum_filt_state[s_a.sample_id] = (cf_p, {"input": 0, "filtered": 0, "merged": 0}, False)
+
+                def _filter_and_append_amp_wave(target_frac: float, wtag: str) -> float:
+                    for idx_a, st in enumerate(disc_streamers):
+                        d_in, _ = st.advance_delta_to_fraction(target_frac, wtag)
+                        if d_in is None:
+                            continue
+                        d_filt = cum_amp_dir / f"{idx_a}_{sanitize_identifier(d_in.sample_id)}_{wtag}_dfilt.fastq.gz"
+                        try:
+                            d_st, d_ont = filter_amplicon_sample_to_fastq(
+                                d_in,
+                                d_filt,
+                                trim_left_f=trim_left_f,
+                                trim_left_r=trim_left_r,
+                                trunc_len_f=trunc_len_f,
+                                trunc_len_r=trunc_len_r,
+                                fwd_primer=fwd_primer,
+                                rev_primer=rev_primer,
+                                chemistry=sensed_chem,
+                            )
+                            cf_p, acc_d, prev_ont = cum_filt_state[d_in.sample_id]
+                            for k_st in ("input", "filtered", "merged"):
+                                acc_d[k_st] = int(acc_d.get(k_st, 0)) + int(d_st.get(k_st, 0))
+                            if d_filt.is_file() and d_filt.stat().st_size > 0 and int(d_st.get("merged", 0)) > 0:
+                                with open(cf_p, "ab") as fo_c, open(d_filt, "rb") as fi_d:
+                                    shutil.copyfileobj(fi_d, fo_c)
+                            cum_filt_state[d_in.sample_id] = (cf_p, acc_d, bool(prev_ont or d_ont))
+                        finally:
+                            d_filt.unlink(missing_ok=True)
+                            d_in.r1.unlink(missing_ok=True)
+                            if d_in.r2 is not None:
+                                d_in.r2.unlink(missing_ok=True)
+                    return float(np.median([st.total_records for st in disc_streamers])) if disc_streamers else 0.0
+
                 try:
                     wave_schedule = [0.25 * cap_frac, 0.55 * cap_frac, 0.80 * cap_frac, 1.0 * cap_frac] if do_adaptive else [cap_frac]
                     wave_rows: list[dict[str, Any]] = []
@@ -1219,18 +1455,20 @@ def run_metaloop_galaxy(
                     last_frac_used = cap_frac
                     bundle = None
                     stats_df = pd.DataFrame()
+                    w_sched_idx = 0
+                    w_counter = 0
 
-                    for w_idx, w_frac in enumerate(wave_schedule, start=1):
-                        rec_totals = [st.advance_to_fraction(w_frac) for st in disc_streamers]
-                        med_reads = float(np.median(rec_totals)) if rec_totals else 0.0
-                        if w_idx == 1 and do_adaptive and len(wave_schedule) > 1 and med_reads < 11000.0:
-                            # Cohort is below the >= 50,000 reads/sample saturation floor: drain full cap in Wave 1
-                            rec_totals = [st.advance_to_fraction(cap_frac) for st in disc_streamers]
-                            med_reads = float(np.median(rec_totals)) if rec_totals else 0.0
+                    while w_sched_idx < len(wave_schedule):
+                        w_frac = wave_schedule[w_sched_idx]
+                        w_sched_idx += 1
+                        w_counter += 1
+                        med_reads = _filter_and_append_amp_wave(w_frac, f"w{w_counter}")
+                        if w_counter == 1 and do_adaptive and len(wave_schedule) > 1 and med_reads < 11000.0:
+                            # Cohort is below the >= 50,000 reads/sample saturation floor: drain remaining delta in Wave 1
+                            med_reads = _filter_and_append_amp_wave(cap_frac, "w1_rest")
                             last_frac_used = cap_frac
-                            disc_wave_inputs = [st.disc_input() for st in disc_streamers]
                             bundle, stats_df = denoise_amplicon_cohort(
-                                disc_wave_inputs,
+                                raw_disc_samples,
                                 work_dir / "asv_disc_w1_full",
                                 trim_left_f=trim_left_f,
                                 trim_left_r=trim_left_r,
@@ -1240,16 +1478,16 @@ def run_metaloop_galaxy(
                                 rev_primer=rev_primer,
                                 chemistry=sensed_chem,
                                 threads=threads,
+                                prebuilt_filtered=cum_filt_state,
                             )
                             waves_executed = 1
                             stop_reason = "max_byte_fraction_cap" if cap_frac < 1.0 else "below_saturation_floor_full_stream"
                             break
 
                         last_frac_used = w_frac
-                        disc_wave_inputs = [st.disc_input() for st in disc_streamers]
                         bundle, stats_df = denoise_amplicon_cohort(
-                            disc_wave_inputs,
-                            work_dir / f"asv_disc_w{w_idx}",
+                            raw_disc_samples,
+                            work_dir / f"asv_disc_w{w_counter}",
                             trim_left_f=trim_left_f,
                             trim_left_r=trim_left_r,
                             trunc_len_f=trunc_len_f,
@@ -1258,6 +1496,7 @@ def run_metaloop_galaxy(
                             rev_primer=rev_primer,
                             chemistry=sensed_chem,
                             threads=threads,
+                            prebuilt_filtered=cum_filt_state,
                         )
                         extra_f1: dict[str, tuple[int, int]] = {}
                         for sr in stats_df.to_dict(orient="records"):
@@ -1272,7 +1511,7 @@ def run_metaloop_galaxy(
                         div_m = _compute_wave_divergence_metrics(prev_wave_counts, bundle.counts_df, extra_f1, min_reads_for_gt=500)
                         wave_rows.append(
                             {
-                                "wave": w_idx,
+                                "wave": w_counter,
                                 "target_fraction": round(w_frac, 4),
                                 "pct_streamed": round(pct_now, 2),
                                 "median_reads": int(round(med_reads)),
@@ -1281,18 +1520,30 @@ def run_metaloop_galaxy(
                                 "max_bray_curtis": round(div_m["max_bc"], 6),
                                 "mean_jsd": round(div_m["mean_jsd"], 6),
                                 "max_jsd": round(div_m["max_jsd"], 6),
+                                "max_rel_richness_delta": round(div_m["max_rel_richness"], 6),
                             }
                         )
                         prev_wave_counts = bundle.counts_df.copy()
-                        waves_executed = w_idx
+                        waves_executed = w_counter
 
                         if (
                             do_adaptive
-                            and w_idx >= 2
-                            and w_idx < len(wave_schedule)
+                            and w_counter == 1
+                            and w_sched_idx < len(wave_schedule) - 1
+                            and div_m["max_gt"] >= 0.03
+                        ):
+                            # High Wave-1 singleton tail: skip intermediate 55% and 80% reruns and jump to full cap_frac
+                            w_sched_idx = len(wave_schedule) - 1
+                            continue
+
+                        if (
+                            do_adaptive
+                            and w_counter >= 2
+                            and w_sched_idx < len(wave_schedule)
                             and div_m["max_gt"] < 0.005
                             and div_m["max_bc"] < 0.01
                             and div_m["max_jsd"] < 0.01
+                            and div_m["max_rel_richness"] <= 0.05
                         ):
                             stop_reason = "converged_good_turing_and_composition"
                             break
@@ -1316,32 +1567,101 @@ def run_metaloop_galaxy(
                         wave_df = pd.DataFrame(wave_rows)
                         wave_df.to_csv(sdir / "wave_telemetry.tsv", sep="\t", index=False)
                         extra_meta["wave_telemetry"] = wave_rows
+
+                    assert bundle is not None
+                    disc_raw = bundle.counts_df
+                    if holdout_kind == "biological_sample" and hold_wave_inputs:
+                        # Denoise held-out biological samples de novo so novel ASVs in holdout samples are never lost
+                        hold_bundle, hold_stats_df = denoise_amplicon_cohort(
+                            hold_wave_inputs,
+                            work_dir / "asv_hold_denovo",
+                            trim_left_f=trim_left_f,
+                            trim_left_r=trim_left_r,
+                            trunc_len_f=trunc_len_f,
+                            trunc_len_r=trunc_len_r,
+                            fwd_primer=fwd_primer,
+                            rev_primer=rev_primer,
+                            chemistry=sensed_chem,
+                            threads=threads,
+                        )
+                        is_ont_chem = sensed_chem in ("ont", "ont_hq", "ont_legacy")
+                        seq_to_fid: dict[str, str] = {sq: fid for fid, sq in bundle.sequences.items()}
+                        ont_fid_meta: dict[str, tuple[np.ndarray, dict[str, int]]] = {}
+                        if is_ont_chem:
+                            for ex_sq, ex_fid in seq_to_fid.items():
+                                ont_fid_meta[ex_fid] = (
+                                    _canonical_minimizer_sketch(ex_sq, k=11, w=5),
+                                    _build_unique_kmer_index(ex_sq, k=9),
+                                )
+                        next_asv_num = len(bundle.sequences) + 1
+                        hold_fid_remap: dict[str, str] = {}
+                        for h_fid, h_seq in hold_bundle.sequences.items():
+                            matched_fid = seq_to_fid.get(h_seq)
+                            if matched_fid is None and is_ont_chem:
+                                h_sk = _canonical_minimizer_sketch(h_seq, k=11, w=5)
+                                for ex_seq, ex_fid in seq_to_fid.items():
+                                    if abs(len(h_seq) - len(ex_seq)) <= 0.03 * max(len(h_seq), len(ex_seq)):
+                                        ex_sk, ex_idx = ont_fid_meta[ex_fid]
+                                        if _sketch_overlap(h_sk, ex_sk) >= 0.70 and _fast_ont_seq_identity(ex_seq, h_seq, a_idx=ex_idx) >= 0.993:
+                                            matched_fid = ex_fid
+                                            break
+                            if matched_fid is None:
+                                while f"ASV{next_asv_num}" in bundle.sequences:
+                                    next_asv_num += 1
+                                matched_fid = f"ASV{next_asv_num}"
+                                next_asv_num += 1
+                                bundle.sequences[matched_fid] = h_seq
+                                seq_to_fid[h_seq] = matched_fid
+                                if is_ont_chem:
+                                    ont_fid_meta[matched_fid] = (
+                                        _canonical_minimizer_sketch(h_seq, k=11, w=5),
+                                        _build_unique_kmer_index(h_seq, k=9),
+                                    )
+                            hold_fid_remap[h_fid] = matched_fid
+
+                        union_fids = list(bundle.sequences.keys())
+                        hold_acc = pd.DataFrame(0, index=union_fids, columns=hold_sids, dtype=np.int64)
+                        for h_fid in hold_bundle.counts_df.index:
+                            dst_fid = hold_fid_remap.get(str(h_fid))
+                            if dst_fid is not None and dst_fid in hold_acc.index:
+                                for h_col in hold_bundle.counts_df.columns:
+                                    if h_col in hold_acc.columns:
+                                        hold_acc.loc[dst_fid, h_col] += int(hold_bundle.counts_df.loc[h_fid, h_col])
+                        hold_raw = hold_acc
+                        stats_df = pd.concat([stats_df, hold_stats_df], ignore_index=True)
+                    elif hold_wave_inputs and bundle.sequences:
+                        hold_raw = quantify_holdout_reads_on_asvs(
+                            hold_wave_inputs,
+                            bundle.sequences,
+                            work_dir / "asv_hold",
+                            trim_left_f=trim_left_f,
+                            trim_left_r=trim_left_r,
+                            trunc_len_f=trunc_len_f,
+                            trunc_len_r=trunc_len_r,
+                            fwd_primer=fwd_primer,
+                            rev_primer=rev_primer,
+                        )
+                    elif holdout_kind == "biological_sample":
+                        hold_raw = pd.DataFrame(0, index=disc_raw.index, columns=hold_sids, dtype=np.int64)
+                    else:
+                        hold_raw = pd.DataFrame(0, index=disc_raw.index, columns=disc_raw.columns, dtype=np.int64)
                 finally:
                     for st in disc_streamers + hold_streamers:
                         st.close()
-
-                assert bundle is not None
-                disc_raw = bundle.counts_df
-                if hold_wave_inputs and bundle.sequences:
-                    hold_raw = quantify_holdout_reads_on_asvs(
-                        hold_wave_inputs,
-                        bundle.sequences,
-                        work_dir / "asv_hold",
-                        trim_left_f=trim_left_f,
-                        trim_left_r=trim_left_r,
-                        trunc_len_f=trunc_len_f,
-                        trunc_len_r=trunc_len_r,
-                        fwd_primer=fwd_primer,
-                        rev_primer=rev_primer,
-                    )
-                elif holdout_kind == "biological_sample":
-                    hold_raw = pd.DataFrame(0, index=disc_raw.index, columns=hold_sids, dtype=np.int64)
-                else:
-                    hold_raw = pd.DataFrame(0, index=disc_raw.index, columns=disc_raw.columns, dtype=np.int64)
+                        st.unlink_wave_files()
+                    shutil.rmtree(cum_amp_dir, ignore_errors=True)
 
                 if holdout_kind == "biological_sample" and not hold_raw.empty:
                     comb_cols = [s.sample_id for s in samples if s.sample_id in set(disc_raw.columns) | set(hold_raw.columns)]
-                    full_raw = pd.concat([disc_raw, hold_raw], axis=1).reindex(columns=comb_cols, fill_value=0).astype(np.int64)
+                    union_rows = list(bundle.sequences.keys()) if bundle.sequences else sorted(set(disc_raw.index) | set(hold_raw.index))
+                    full_raw = (
+                        pd.concat(
+                            [disc_raw.reindex(index=union_rows, fill_value=0), hold_raw.reindex(index=union_rows, fill_value=0)],
+                            axis=1,
+                        )
+                        .reindex(columns=comb_cols, fill_value=0)
+                        .astype(np.int64)
+                    )
                 else:
                     full_raw = disc_raw.add(hold_raw, fill_value=0).astype(np.int64)
                 extra_meta["denoise_stats"] = stats_df.to_dict(orient="records")
@@ -1351,6 +1671,9 @@ def run_metaloop_galaxy(
             disc_state_df = disc_raw.copy()
             hold_state_df = hold_raw.copy()
             meta_df = _align_metadata_to_sample_ids(meta_df, list(abund_df.columns))
+            subj_series, resolved_subj_col = _resolve_subject_series(meta_df, subject_col)
+            if resolved_subj_col:
+                extra_meta["subject_col"] = resolved_subj_col
             tax_df = bundle.taxonomy_df if bundle.taxonomy_df is not None else pd.DataFrame()
 
             # Taxonomic classification across single or multi-marker reference catalogs (ssu, lsu, its_unite, its_itsonedb)
@@ -1369,6 +1692,14 @@ def run_metaloop_galaxy(
                             mtypes.append(m)
                     if not mtypes:
                         mtypes = ["ssu"]
+
+                if len(mtypes) > 1 and taxonomy_db and str(taxonomy_db).strip():
+                    warn_mt = (
+                        f"Explicit taxonomy_db={taxonomy_db!r} was ignored because multi-marker classification "
+                        f"({','.join(mtypes)}) requires distinct per-marker reference catalogs."
+                    )
+                    warnings.warn(warn_mt, RuntimeWarning, stacklevel=2)
+                    warnings_list.append(warn_mt)
 
                 per_marker_tax: dict[str, pd.DataFrame] = {}
                 tier_labels: list[str] = []
@@ -1439,15 +1770,27 @@ def run_metaloop_galaxy(
                 div_res = compute_diversity_suite(abund_df, tree_nwk or None, sampling_depth=sampling_depth)
                 alpha_df = div_res["alpha"]
                 beta_dict = div_res["beta"]
+                if div_res.get("rarefaction_depth") is not None:
+                    extra_meta["rarefaction_depth"] = div_res["rarefaction_depth"]
+                if div_res.get("dropped_samples"):
+                    extra_meta["rarefaction_dropped_samples"] = list(div_res["dropped_samples"])
+                    warnings_list.append(
+                        f"Rarefaction at depth {div_res['rarefaction_depth']} excluded low-depth sample(s): "
+                        + ", ".join(div_res["dropped_samples"][:10])
+                    )
                 alpha_df.to_csv(sdir / "alpha_diversity.tsv", sep="\t", index=False)
                 for b_name, b_df in beta_dict.items():
                     b_df.to_csv(sdir / f"beta_{b_name}.tsv", sep="\t")
-                if beta_group_col and meta_df is not None and beta_group_col in meta_df.columns:
+                eff_beta_col = _resolve_beta_group_col(
+                    meta_df, beta_group_col, contrast, formula, resolved_subj_col, batch_col
+                )
+                if eff_beta_col and meta_df is not None and eff_beta_col in meta_df.columns:
                     pm_rows = []
                     for b_name, b_df in beta_dict.items():
-                        pm = permanova_test(b_df, meta_df[beta_group_col], n_perm=199)
-                        pm_rows.append({"metric": b_name, **pm})
+                        pm = permanova_test(b_df, meta_df[eff_beta_col], n_perm=199, strata=subj_series)
+                        pm_rows.append({"metric": b_name, "group_col": eff_beta_col, **pm})
                     pd.DataFrame(pm_rows).to_csv(sdir / "permanova_results.tsv", sep="\t", index=False)
+                    extra_meta["permanova"] = pm_rows
 
             # Two-part MaAsLin3-like multivariable association fitted STRICTLY on discovery counts!
             if meta_df is not None and (formula or contrast):
@@ -1504,15 +1847,19 @@ def run_metaloop_galaxy(
             disc_sids, hold_sids, holdout_kind = _partition_cohort_sample_ids(
                 all_sids,
                 meta_df,
+                enable_bio_holdout=enable_bio_holdout,
                 formula=formula,
                 contrast=contrast,
                 beta_group_col=beta_group_col,
                 neg_control_col=neg_control_col,
                 pos_control_col=pos_control_col,
                 batch_col=batch_col,
+                warnings_out=warnings_list,
             )
+            disc_sample_ids = list(disc_sids)
             hold_sid_set = set(hold_sids)
             if holdout_kind == "biological_sample" and hold_sid_set:
+                holdout_sample_ids = list(hold_sids)
                 raw_disc_samples = [s for s in samples if s.sample_id not in hold_sid_set]
                 raw_hold_samples = [s for s in samples if s.sample_id in hold_sid_set]
                 do_tech_split = False
@@ -1544,57 +1891,162 @@ def run_metaloop_galaxy(
                 for idx, s in enumerate(raw_hold_samples)
             ]
 
+            cum_clean_dir = work_dir / "host_clean_disc"
+            cum_clean_dir.mkdir(parents=True, exist_ok=True)
+            clean_disc = [
+                SampleReadInput(
+                    sample_id=s_d.sample_id,
+                    r1=cum_clean_dir / f"{idx_d}_{sanitize_identifier(s_d.sample_id)}_clean_R1.fastq.gz",
+                    r2=(cum_clean_dir / f"{idx_d}_{sanitize_identifier(s_d.sample_id)}_clean_R2.fastq.gz") if s_d.r2 is not None else None,
+                    long_read=s_d.long_read,
+                    group=s_d.group,
+                )
+                for idx_d, s_d in enumerate(raw_disc_samples)
+            ]
+            for cd_s in clean_disc:
+                cd_s.r1.write_bytes(b"")
+                if cd_s.r2 is not None:
+                    cd_s.r2.write_bytes(b"")
+            clean_disc_by_sid = {cd_s.sample_id: cd_s for cd_s in clean_disc}
+
+            empty_gz = gzip.compress(b"")
+
+            def _is_nonempty_gz_part(p: Path) -> bool:
+                if not p.is_file():
+                    return False
+                sz = p.stat().st_size
+                if sz == 0:
+                    return False
+                if sz > max(64, len(empty_gz)):
+                    return True
+                with open(p, "rb") as fh_chk:
+                    head = fh_chk.read(64)
+                return bool(head) and head != empty_gz
+
+            sh_probe_ref = resolve_shotgun_sketch_db(taxonomy_db, taxonomy_loc_key)
+            use_incremental_markers = bool(
+                sh_probe_ref.path.is_file() and sh_probe_ref.path.suffix not in (".syldb", ".sylsp")
+            )
+            sh_marker_state: dict[str, Any] | None = {} if use_incremental_markers else None
+            empty_wave_r1 = cum_clean_dir / "_empty_wave_delta.fastq.gz"
+            empty_wave_r1.write_bytes(b"")
+
+            def _deplete_and_append_wave(
+                target_frac: float, wtag: str
+            ) -> tuple[float, pd.DataFrame | None, str, list[SampleReadInput], Path | None]:
+                delta_inputs: list[SampleReadInput] = []
+                for st in disc_streamers:
+                    d_in, _ = st.advance_delta_to_fraction(target_frac, wtag)
+                    if d_in is not None:
+                        delta_inputs.append(d_in)
+                med_r = float(np.median([st.total_records for st in disc_streamers])) if disc_streamers else 0.0
+                if not delta_inputs:
+                    aligned_empty = [
+                        SampleReadInput(sample_id=s_d.sample_id, r1=empty_wave_r1, r2=None, group=s_d.group)
+                        for s_d in raw_disc_samples
+                    ]
+                    return med_r, None, "bundled:phix_human_compact", aligned_empty, None
+                d_clean_dir = work_dir / f"host_clean_delta_{wtag}"
+                d_clean, d_qc_df, h_lbl = deplete_host_cohort(
+                    delta_inputs,
+                    d_clean_dir,
+                    host_fasta=Path(host_fasta) if host_fasta else None,
+                    host_dbkey=host_dbkey,
+                )
+                for d_in in delta_inputs:
+                    d_in.r1.unlink(missing_ok=True)
+                    if d_in.r2 is not None:
+                        d_in.r2.unlink(missing_ok=True)
+                d_by_sid = {dc.sample_id: dc for dc in d_clean}
+                aligned_delta: list[SampleReadInput] = []
+                for s_d in raw_disc_samples:
+                    dc = d_by_sid.get(s_d.sample_id)
+                    if dc is not None and _is_nonempty_gz_part(dc.r1):
+                        cum_t = clean_disc_by_sid[dc.sample_id]
+                        with open(cum_t.r1, "ab") as fo1, open(dc.r1, "rb") as fi1:
+                            shutil.copyfileobj(fi1, fo1)
+                        if dc.r2 is not None and cum_t.r2 is not None and _is_nonempty_gz_part(dc.r2):
+                            with open(cum_t.r2, "ab") as fo2, open(dc.r2, "rb") as fi2:
+                                shutil.copyfileobj(fi2, fo2)
+                        aligned_delta.append(dc)
+                    else:
+                        aligned_delta.append(
+                            SampleReadInput(sample_id=s_d.sample_id, r1=empty_wave_r1, r2=None, group=s_d.group)
+                        )
+                return med_r, d_qc_df, h_lbl, aligned_delta, d_clean_dir
+
+            def _accumulate_qc_df(acc_df: pd.DataFrame, delta_df: pd.DataFrame | None) -> pd.DataFrame:
+                if delta_df is None or delta_df.empty:
+                    return acc_df
+                if acc_df.empty:
+                    out_q = delta_df.copy()
+                else:
+                    out_q = acc_df.set_index("sample_id")
+                    add_q = delta_df.set_index("sample_id")
+                    for c_sum in ("total_reads", "host_reads", "retained_reads", "total_bases", "retained_bases"):
+                        for sid_q in add_q.index:
+                            if sid_q in out_q.index:
+                                out_q.loc[sid_q, c_sum] = int(out_q.loc[sid_q, c_sum]) + int(add_q.loc[sid_q, c_sum])
+                            else:
+                                out_q.loc[sid_q] = add_q.loc[sid_q]
+                    out_q = out_q.reset_index()
+                out_q["host_pct"] = (100.0 * out_q["host_reads"] / np.maximum(1, out_q["total_reads"])).round(4)
+                return out_q
+
+            export_tail_clean_by_sid: dict[str, SampleReadInput] = {}
             try:
                 wave_schedule = [0.25 * cap_frac, 0.55 * cap_frac, 0.80 * cap_frac, 1.0 * cap_frac] if do_adaptive else [cap_frac]
                 wave_rows_sh: list[dict[str, Any]] = []
                 prev_sh_counts: pd.DataFrame | None = None
                 last_frac_used = cap_frac
-                clean_disc: list[SampleReadInput] = []
                 qc_disc_df = pd.DataFrame()
                 host_lbl = "bundled:phix_human_compact"
                 reads_disc = pd.DataFrame()
                 sylph_long_df = pd.DataFrame()
+                w_sched_idx = 0
+                w_counter = 0
 
-                for w_idx, w_frac in enumerate(wave_schedule, start=1):
-                    rec_totals = [st.advance_to_fraction(w_frac) for st in disc_streamers]
-                    med_reads = float(np.median(rec_totals)) if rec_totals else 0.0
-                    if w_idx == 1 and do_adaptive and len(wave_schedule) > 1 and med_reads < 11000.0:
-                        rec_totals = [st.advance_to_fraction(cap_frac) for st in disc_streamers]
-                        med_reads = float(np.median(rec_totals)) if rec_totals else 0.0
+                while w_sched_idx < len(wave_schedule):
+                    w_frac = wave_schedule[w_sched_idx]
+                    w_sched_idx += 1
+                    w_counter += 1
+                    med_reads, d_qc, host_lbl, d_samples_w, d_dir_w = _deplete_and_append_wave(w_frac, f"w{w_counter}")
+                    qc_disc_df = _accumulate_qc_df(qc_disc_df, d_qc)
+
+                    if w_counter == 1 and do_adaptive and len(wave_schedule) > 1 and med_reads < 11000.0:
+                        if d_dir_w is not None:
+                            shutil.rmtree(d_dir_w, ignore_errors=True)
+                        med_reads, d_qc2, host_lbl, _d_samples2, d_dir2 = _deplete_and_append_wave(cap_frac, "w1_rest")
+                        if d_dir2 is not None:
+                            shutil.rmtree(d_dir2, ignore_errors=True)
+                        qc_disc_df = _accumulate_qc_df(qc_disc_df, d_qc2)
                         last_frac_used = cap_frac
-                        disc_wave_inputs = [st.disc_input() for st in disc_streamers]
-                        clean_disc, qc_disc_df, host_lbl = deplete_host_cohort(
-                            disc_wave_inputs,
-                            work_dir / "host_clean_disc",
-                            host_fasta=Path(host_fasta) if host_fasta else None,
-                            host_dbkey=host_dbkey,
-                        )
                         abund_df, reads_disc, sylph_long_df, db_tier_label = profile_shotgun_taxonomy(
                             clean_disc,
                             work_dir / "shotgun_tax_disc",
                             explicit_db=taxonomy_db,
                             loc_key=taxonomy_loc_key,
                             threads=threads,
+                            warnings_out=warnings_list,
                         )
                         waves_executed = 1
                         stop_reason = "max_byte_fraction_cap" if cap_frac < 1.0 else "below_saturation_floor_full_stream"
                         break
 
                     last_frac_used = w_frac
-                    disc_wave_inputs = [st.disc_input() for st in disc_streamers]
-                    clean_disc, qc_disc_df, host_lbl = deplete_host_cohort(
-                        disc_wave_inputs,
-                        work_dir / "host_clean_disc",
-                        host_fasta=Path(host_fasta) if host_fasta else None,
-                        host_dbkey=host_dbkey,
-                    )
-                    abund_df, reads_disc, sylph_long_df, db_tier_label = profile_shotgun_taxonomy(
-                        clean_disc,
-                        work_dir / f"shotgun_tax_disc_w{w_idx}",
-                        explicit_db=taxonomy_db,
-                        loc_key=taxonomy_loc_key,
-                        threads=threads,
-                    )
+                    try:
+                        abund_df, reads_disc, sylph_long_df, db_tier_label = profile_shotgun_taxonomy(
+                            d_samples_w if sh_marker_state is not None else clean_disc,
+                            work_dir / f"shotgun_tax_disc_w{w_counter}",
+                            explicit_db=taxonomy_db,
+                            loc_key=taxonomy_loc_key,
+                            threads=threads,
+                            marker_state=sh_marker_state,
+                            warnings_out=warnings_list,
+                        )
+                    finally:
+                        if d_dir_w is not None:
+                            shutil.rmtree(d_dir_w, ignore_errors=True)
                     tot_b = sum(st.total_file_bytes for st in disc_streamers)
                     cons_b = sum(st.bytes_consumed for st in disc_streamers)
                     pct_now = (100.0 * cons_b / float(tot_b)) if tot_b > 0 else 100.0
@@ -1603,7 +2055,7 @@ def run_metaloop_galaxy(
                     div_m = _compute_wave_divergence_metrics(prev_sh_counts, eval_mat, None, min_reads_for_gt=200)
                     wave_rows_sh.append(
                         {
-                            "wave": w_idx,
+                            "wave": w_counter,
                             "target_fraction": round(w_frac, 4),
                             "pct_streamed": round(pct_now, 2),
                             "median_reads": int(round(med_reads)),
@@ -1612,23 +2064,57 @@ def run_metaloop_galaxy(
                             "max_bray_curtis": round(div_m["max_bc"], 6),
                             "mean_jsd": round(div_m["mean_jsd"], 6),
                             "max_jsd": round(div_m["max_jsd"], 6),
+                            "max_rel_richness_delta": round(div_m["max_rel_richness"], 6),
                         }
                     )
                     prev_sh_counts = eval_mat.copy()
-                    waves_executed = w_idx
+                    waves_executed = w_counter
 
                     if (
                         do_adaptive
-                        and w_idx >= 2
-                        and w_idx < len(wave_schedule)
+                        and w_counter == 1
+                        and w_sched_idx < len(wave_schedule) - 1
+                        and div_m["max_gt"] >= 0.03
+                    ):
+                        # High Wave-1 singleton tail: skip intermediate 55% and 80% reruns and jump to full cap_frac
+                        w_sched_idx = len(wave_schedule) - 1
+                        continue
+
+                    if (
+                        do_adaptive
+                        and w_counter >= 2
+                        and w_sched_idx < len(wave_schedule)
                         and div_m["max_gt"] < 0.005
                         and div_m["max_bc"] < 0.01
                         and div_m["max_jsd"] < 0.01
+                        and div_m["max_rel_richness"] <= 0.05
                     ):
                         stop_reason = "converged_good_turing_and_composition"
                         break
                 else:
                     stop_reason = "max_byte_fraction_cap" if cap_frac < 1.0 else ("adaptive_stop_disabled" if not do_adaptive else "exhausted_stream")
+
+                for cd_s in clean_disc:
+                    if cd_s.r1.stat().st_size == 0:
+                        cd_s.r1.write_bytes(gzip.compress(b""))
+                    if cd_s.r2 is not None and cd_s.r2.stat().st_size == 0:
+                        cd_s.r2.write_bytes(gzip.compress(b""))
+
+                if qc_disc_df.empty:
+                    qc_disc_df = pd.DataFrame(
+                        [
+                            {
+                                "sample_id": s_d.sample_id,
+                                "total_reads": 0,
+                                "host_reads": 0,
+                                "retained_reads": 0,
+                                "host_pct": 0.0,
+                                "total_bases": 0,
+                                "retained_bases": 0,
+                            }
+                            for s_d in raw_disc_samples
+                        ]
+                    )
 
                 if hold_streamers:
                     for hst in hold_streamers:
@@ -1647,27 +2133,54 @@ def run_metaloop_galaxy(
                     wave_df = pd.DataFrame(wave_rows_sh)
                     wave_df.to_csv(sdir / "wave_telemetry.tsv", sep="\t", index=False)
                     extra_meta["wave_telemetry"] = wave_rows_sh
+
+                if hold_wave_inputs:
+                    clean_hold, qc_hold_df, _ = deplete_host_cohort(
+                        hold_wave_inputs,
+                        work_dir / "host_clean_hold",
+                        host_fasta=Path(host_fasta) if host_fasta else None,
+                        host_dbkey=host_dbkey,
+                    )
+                    if holdout_kind == "biological_sample":
+                        host_qc_df = pd.concat([qc_disc_df, qc_hold_df], ignore_index=True)
+                    else:
+                        host_qc_df = qc_disc_df.copy()
+                        for c_sum in ("total_reads", "host_reads", "retained_reads", "total_bases", "retained_bases"):
+                            host_qc_df[c_sum] = qc_disc_df[c_sum].to_numpy(dtype=np.int64) + qc_hold_df[c_sum].to_numpy(dtype=np.int64)
+                        host_qc_df["host_pct"] = (100.0 * host_qc_df["host_reads"] / np.maximum(1, host_qc_df["total_reads"])).round(4)
+                else:
+                    clean_hold = []
+                    host_qc_df = qc_disc_df
+
+                # When out_host_depleted_dir is requested, drain and host-deplete 100% of any remaining unread tail
+                if out_host_depleted_dir:
+                    tail_inputs: list[SampleReadInput] = []
+                    for st in all_streamers:
+                        if not st.eof:
+                            st.split_technical_holdout = False
+                            t_in, _ = st.advance_delta_to_fraction(1.0, "export_tail")
+                            if t_in is not None:
+                                tail_inputs.append(t_in)
+                    if tail_inputs:
+                        t_clean_list, t_qc_df, _ = deplete_host_cohort(
+                            tail_inputs,
+                            work_dir / "host_clean_export_tail",
+                            host_fasta=Path(host_fasta) if host_fasta else None,
+                            host_dbkey=host_dbkey,
+                        )
+                        host_qc_df = _accumulate_qc_df(host_qc_df, t_qc_df)
+                        for t_in in tail_inputs:
+                            t_in.r1.unlink(missing_ok=True)
+                            if t_in.r2 is not None:
+                                t_in.r2.unlink(missing_ok=True)
+                        for tc in t_clean_list:
+                            export_tail_clean_by_sid[tc.sample_id] = tc
+                    extra_meta["host_depleted_export_pct"] = 100.0
             finally:
                 for st in disc_streamers + hold_streamers:
                     st.close()
-
-            if hold_wave_inputs:
-                clean_hold, qc_hold_df, _ = deplete_host_cohort(
-                    hold_wave_inputs,
-                    work_dir / "host_clean_hold",
-                    host_fasta=Path(host_fasta) if host_fasta else None,
-                    host_dbkey=host_dbkey,
-                )
-                if holdout_kind == "biological_sample":
-                    host_qc_df = pd.concat([qc_disc_df, qc_hold_df], ignore_index=True)
-                else:
-                    host_qc_df = qc_disc_df.copy()
-                    for c_sum in ("total_reads", "host_reads", "retained_reads", "total_bases", "retained_bases"):
-                        host_qc_df[c_sum] = qc_disc_df[c_sum].to_numpy(dtype=np.int64) + qc_hold_df[c_sum].to_numpy(dtype=np.int64)
-                    host_qc_df["host_pct"] = (100.0 * host_qc_df["host_reads"] / np.maximum(1, host_qc_df["total_reads"])).round(4)
-            else:
-                clean_hold = []
-                host_qc_df = qc_disc_df
+                    st.unlink_wave_files()
+                empty_wave_r1.unlink(missing_ok=True)
 
             host_qc_df.to_csv(sdir / "host_qc_stats.tsv", sep="\t", index=False)
             extra_meta["host_qc"] = host_qc_df.to_dict(orient="records")
@@ -1685,13 +2198,16 @@ def run_metaloop_galaxy(
                         r1_parts_by_sid.setdefault(s_d.sample_id, []).append(p1_d)
                     if p2_d.is_file():
                         r2_parts_by_sid.setdefault(s_d.sample_id, []).append(p2_d)
-                for idx_h, s_h in enumerate(hold_wave_inputs):
-                    p1_h = work_dir / "host_clean_hold" / f"{idx_h}_{sanitize_identifier(s_h.sample_id)}_clean_R1.fastq.gz"
-                    p2_h = work_dir / "host_clean_hold" / f"{idx_h}_{sanitize_identifier(s_h.sample_id)}_clean_R2.fastq.gz"
-                    if p1_h.is_file():
-                        r1_parts_by_sid.setdefault(s_h.sample_id, []).append(p1_h)
-                    if p2_h.is_file():
-                        r2_parts_by_sid.setdefault(s_h.sample_id, []).append(p2_h)
+                for ch_s in clean_hold:
+                    if ch_s.r1.is_file():
+                        r1_parts_by_sid.setdefault(ch_s.sample_id, []).append(ch_s.r1)
+                    if ch_s.r2 is not None and ch_s.r2.is_file():
+                        r2_parts_by_sid.setdefault(ch_s.sample_id, []).append(ch_s.r2)
+                for sid_t, tc_s in export_tail_clean_by_sid.items():
+                    if tc_s.r1.is_file():
+                        r1_parts_by_sid.setdefault(sid_t, []).append(tc_s.r1)
+                    if tc_s.r2 is not None and tc_s.r2.is_file():
+                        r2_parts_by_sid.setdefault(sid_t, []).append(tc_s.r2)
 
                 for s_orig in samples:
                     sid_clean = sanitize_identifier(s_orig.sample_id)
@@ -1700,27 +2216,27 @@ def run_metaloop_galaxy(
                         dst2 = hd_dir / f"{sid_clean}_R2.fastqsanger.gz"
                         with open(dst1, "wb") as fo1:
                             for src_p in r1_parts_by_sid.get(s_orig.sample_id, ()):
-                                if src_p.is_file() and src_p.stat().st_size > 0:
+                                if _is_nonempty_gz_part(src_p):
                                     with open(src_p, "rb") as fi1:
                                         shutil.copyfileobj(fi1, fo1)
                             if dst1.stat().st_size == 0:
-                                fo1.write(gzip.compress(b""))
+                                fo1.write(empty_gz)
                         with open(dst2, "wb") as fo2:
                             for src_p in r2_parts_by_sid.get(s_orig.sample_id, ()):
-                                if src_p.is_file() and src_p.stat().st_size > 0:
+                                if _is_nonempty_gz_part(src_p):
                                     with open(src_p, "rb") as fi2:
                                         shutil.copyfileobj(fi2, fo2)
                             if dst2.stat().st_size == 0:
-                                fo2.write(gzip.compress(b""))
+                                fo2.write(empty_gz)
                     else:
                         dst1 = hd_dir / f"{sid_clean}.fastqsanger.gz"
                         with open(dst1, "wb") as fo1:
                             for src_p in r1_parts_by_sid.get(s_orig.sample_id, ()):
-                                if src_p.is_file() and src_p.stat().st_size > 0:
+                                if _is_nonempty_gz_part(src_p):
                                     with open(src_p, "rb") as fi1:
                                         shutil.copyfileobj(fi1, fo1)
                             if dst1.stat().st_size == 0:
-                                fo1.write(gzip.compress(b""))
+                                fo1.write(empty_gz)
 
             if clean_hold:
                 abund_hold_df, reads_hold, _, _ = profile_shotgun_taxonomy(
@@ -1729,6 +2245,7 @@ def run_metaloop_galaxy(
                     explicit_db=taxonomy_db,
                     loc_key=taxonomy_loc_key,
                     threads=threads,
+                    warnings_out=warnings_list,
                 )
                 if holdout_kind == "biological_sample":
                     union_clades = sorted(set(abund_df.index) | set(abund_hold_df.index))
@@ -1782,7 +2299,12 @@ def run_metaloop_galaxy(
             pathway_df.to_csv(sdir / "pathway_abundance.tsv", sep="\t", index=False)
             genefam_df.to_csv(sdir / "genefamily_abundance.tsv", sep="\t", index=False)
 
-            amr_df = profile_amr_and_vf(all_clean_bio, work_dir / "amr_vf", explicit_amr_fa=amr_db)
+            amr_df = profile_amr_and_vf(
+                all_clean_bio,
+                work_dir / "amr_vf",
+                explicit_amr_fa=amr_db,
+                min_identity=amr_min_identity,
+            )
 
             if run_strain_sharing and len(clean_disc) >= 2:
                 strain_df, snv_stats_df = detect_shared_strains(
@@ -1803,10 +2325,30 @@ def run_metaloop_galaxy(
                         threads=threads,
                     )
 
+            if resolved_subj_col:
+                extra_meta["subject_col"] = resolved_subj_col
             if full_state_df.shape[1] >= 1 and full_state_df.to_numpy(dtype=float).sum() > 0:
-                div_res = compute_diversity_suite(full_state_df)
+                div_res = compute_diversity_suite(full_state_df, sampling_depth=sampling_depth)
                 alpha_df = div_res["alpha"]
                 beta_dict = div_res["beta"]
+                if div_res.get("rarefaction_depth") is not None:
+                    extra_meta["rarefaction_depth"] = div_res["rarefaction_depth"]
+                if div_res.get("dropped_samples"):
+                    extra_meta["rarefaction_dropped_samples"] = list(div_res["dropped_samples"])
+                    warnings_list.append(
+                        f"Rarefaction at depth {div_res['rarefaction_depth']} excluded low-depth sample(s): "
+                        + ", ".join(div_res["dropped_samples"][:10])
+                    )
+                eff_beta_col = _resolve_beta_group_col(
+                    meta_df, beta_group_col, contrast, formula, resolved_subj_col, batch_col
+                )
+                if eff_beta_col and meta_df is not None and eff_beta_col in meta_df.columns:
+                    pm_rows = []
+                    for b_name, b_df in beta_dict.items():
+                        pm = permanova_test(b_df, meta_df[eff_beta_col], n_perm=199, strata=subj_series)
+                        pm_rows.append({"metric": b_name, "group_col": eff_beta_col, **pm})
+                    pd.DataFrame(pm_rows).to_csv(sdir / "permanova_results.tsv", sep="\t", index=False)
+                    extra_meta["permanova"] = pm_rows
                 if meta_df is not None and (formula or contrast):
                     overlap_c = _check_metadata_overlap(list(full_state_df.columns), meta_df, formula, contrast)
                     if len(overlap_c) >= 3:
@@ -1882,6 +2424,7 @@ def run_metaloop_galaxy(
                 disc_sids, hold_sids, holdout_kind = _partition_cohort_sample_ids(
                     all_sids,
                     meta_df,
+                    enable_bio_holdout=enable_bio_holdout,
                     formula=formula,
                     contrast=contrast,
                     beta_group_col=beta_group_col,
@@ -1889,9 +2432,12 @@ def run_metaloop_galaxy(
                     neg_control_col=neg_control_col,
                     pos_control_col=pos_control_col,
                     batch_col=batch_col,
+                    warnings_out=warnings_list,
                 )
+                disc_sample_ids = list(disc_sids)
                 hold_sid_set = set(hold_sids)
                 if holdout_kind == "biological_sample" and hold_sid_set:
+                    holdout_sample_ids = list(hold_sids)
                     disc_samples = [s for s in samples if s.sample_id not in hold_sid_set]
                     hold_samples = [s for s in samples if s.sample_id in hold_sid_set]
                 elif len(samples) >= 2:
@@ -2156,7 +2702,14 @@ def run_metaloop_galaxy(
         if q0_verdict is not None:
             extra_meta["initial_query_verdict"] = q0_verdict
 
-        # Write requested Galaxy/CLI TSV & Newick outputs
+        # Write requested Galaxy/CLI TSV & Newick outputs (preserving declared output schemas even when 0 rows)
+        if len(assoc_df.columns) == 0:
+            assoc_df = pd.DataFrame(columns=ASSOC_SCHEMA_COLS)
+        if len(amr_df.columns) == 0:
+            amr_df = pd.DataFrame(columns=AMR_SCHEMA_COLS)
+        if len(mag_df.columns) == 0:
+            mag_df = pd.DataFrame(columns=MAG_SUMMARY_SCHEMA_COLS)
+
         if out_abundance:
             Path(out_abundance).parent.mkdir(parents=True, exist_ok=True)
             abund_df.to_csv(out_abundance, sep="\t", index_label="feature_id")
@@ -2165,16 +2718,16 @@ def run_metaloop_galaxy(
             tax_df.to_csv(out_taxonomy, sep="\t", index_label="feature_id")
         if out_assoc:
             Path(out_assoc).parent.mkdir(parents=True, exist_ok=True)
-            (assoc_df if not assoc_df.empty else alpha_df).to_csv(out_assoc, sep="\t", index=False)
+            assoc_df.to_csv(out_assoc, sep="\t", index=False)
         if out_pathways:
             Path(out_pathways).parent.mkdir(parents=True, exist_ok=True)
             pathway_df.to_csv(out_pathways, sep="\t", index=False)
         if out_amr:
             Path(out_amr).parent.mkdir(parents=True, exist_ok=True)
-            (amr_df if not amr_df.empty else strain_df).to_csv(out_amr, sep="\t", index=False)
+            amr_df.to_csv(out_amr, sep="\t", index=False)
         if out_mag_summary:
             Path(out_mag_summary).parent.mkdir(parents=True, exist_ok=True)
-            (mag_df if not mag_df.empty else quast_df).to_csv(out_mag_summary, sep="\t", index=False)
+            mag_df.to_csv(out_mag_summary, sep="\t", index=False)
         if out_tree:
             Path(out_tree).parent.mkdir(parents=True, exist_ok=True)
             Path(out_tree).write_text((tree_nwk or "();") + "\n", encoding="utf-8")
@@ -2182,9 +2735,15 @@ def run_metaloop_galaxy(
         wall_s = round(time.time() - t0, 3)
         n_s_out = abund_df.shape[1] if not abund_df.empty else len(samples)
         n_f_out = len(mag_df) if (eff_mode == "mag" and not mag_df.empty) else len(abund_df)
+        n_disc_out = len(disc_sample_ids) if disc_sample_ids else int(n_s_out)
         summary = {
             "effective_mode": eff_mode,
             "n_samples": int(n_s_out),
+            "n_discovery_samples": int(n_disc_out),
+            "n_holdout_samples": int(len(holdout_sample_ids)),
+            "holdout_sample_ids": list(holdout_sample_ids),
+            "enable_bio_holdout": bool(enable_bio_holdout),
+            "subject_col": resolved_subj_col,
             "n_features": int(n_f_out),
             "n_pathways": int(len(pathway_df)),
             "n_marker_categories": int(len(pathway_df)),
@@ -2197,6 +2756,7 @@ def run_metaloop_galaxy(
             "stop_reason": stop_reason,
             "waves_executed": int(waves_executed),
             "pct_streamed": float(pct_streamed),
+            "warnings": list(warnings_list),
             "wall_seconds": wall_s,
         }
 

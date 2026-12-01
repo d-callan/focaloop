@@ -131,8 +131,9 @@ def _fake_xsra(bindir: Path, body: str) -> Path:
 def test_tier2_odp_url_and_full_quality_argv() -> None:
     assert s3_odp_url("SRR27592687") == "https://sra-pub-run-odp.s3.amazonaws.com/sra/SRR27592687/SRR27592687"
     argv = xsra_argv("SRR27592687")
-    assert argv == ["xsra", "dump", "-Q", "-P", "https", "SRR27592687"]
+    assert argv == ["xsra", "dump", "-Q", "--skip-technical", "-P", "https", "SRR27592687"]
     assert "-Q" in argv  # full Illumina qualities, never SRA-lite '?'
+    assert "--skip-technical" in argv
     with pytest.raises(ValueError):
         s3_odp_url("not_a_run")
 
@@ -147,7 +148,7 @@ def test_open_source_prefers_xsra_on_path(tmp_path: Path, monkeypatch) -> None:
     assert isinstance(src, XsraSource) and src.tier == "s3_odp_spot"
     rd = FastqBlockReader(src, "SRR27592687", block_bytes=4096, holdout_fraction=0.0)
     n = sum(len(b.reads) for b in rd)
-    assert log.read_text().split() == ["dump", "-Q", "-P", "https", "SRR27592687"]
+    assert log.read_text().split() == ["dump", "-Q", "--skip-technical", "-P", "https", "SRR27592687"]
     assert rd.exhausted and src.total_bytes == fq.stat().st_size == rd.consumed_bytes
     ref = FastqBlockReader(LocalFileSource(fq), "x", block_bytes=4096, holdout_fraction=0.0)
     assert n == sum(len(b.reads) for b in ref) > 0
@@ -242,3 +243,240 @@ def test_xsra_truncated_stream_raises(tmp_path: Path, monkeypatch) -> None:
     rd = FastqBlockReader(src, "SRR123456", block_bytes=4096, holdout_fraction=0.0)
     with pytest.raises(RuntimeError, match="rc=2"):
         rd.next_block()
+
+
+def test_open_source_paired_xsra_demux_estimated_pct_and_redirect_guard(tmp_path: Path, monkeypatch) -> None:
+    import focaloop.streamer as st_mod
+
+    # 1. Interleaved paired-end xsra stream is demultiplexed into 2 mate ByteSources (never treated as SE)
+    pe_fq = tmp_path / "interleaved_pe.fastq"
+    pe_lines = []
+    for sp_i in range(1, 7):
+        pe_lines.append(f"@SRR999001.{sp_i}/1\nACGTACGTAA\n+\nIIIIIIIIII\n")
+        pe_lines.append(f"@SRR999001.{sp_i}/2\nTTTTGGGGCC\n+\nIIIIIIIIII\n")
+    pe_fq.write_text("".join(pe_lines), encoding="utf-8")
+    _fake_xsra(tmp_path / "bin", f"cat {pe_fq}\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(st_mod, "resolve_ena_fastq_urls", lambda acc, **kw: [])
+    monkeypatch.setattr(
+        HttpRangeSource,
+        "_probe_size",
+        lambda self: (_ for _ in ()).throw(RuntimeError("ENA offline")),
+    )
+
+    srcs_pe = open_source("SRR999001", layout="PE")
+    assert len(srcs_pe) == 2
+    assert srcs_pe[0].pct_archive_is_estimated is True
+    r1_blocks = list(FastqBlockReader(srcs_pe[0], "SRR999001", block_bytes=4096, holdout_fraction=0.0))
+    r2_blocks = list(FastqBlockReader(srcs_pe[1], "SRR999001", block_bytes=4096, holdout_fraction=0.0))
+    r1_reads = [r for b in r1_blocks for r in b.reads]
+    r2_reads = [r for b in r2_blocks for r in b.reads]
+    assert r1_reads == ["ACGTACGTAA"] * 6
+    assert r2_reads == ["TTTTGGGGCC"] * 6
+    assert srcs_pe[0].pct_archive_is_estimated is False
+
+    # 2. XsraSource labels pct_of_archive as estimated before EOF and exact at EOF
+    se_fq = tmp_path / "se.fastq"
+    se_fq.write_text("@SRR999002.1\nACGTACGT\n+\nIIIIIIII\n", encoding="utf-8")
+    _fake_xsra(tmp_path / "bin_se", f"cat {se_fq}\n")
+    x_est = XsraSource("SRR999002", str(tmp_path / "bin_se" / "xsra"), prime_bytes=8, archive_bytes=100)
+    assert x_est.pct_archive_is_estimated is True
+    assert "(estimated)" in x_est.pct_of_archive_label(20)
+    _ = list(FastqBlockReader(x_est, "SRR999002", block_bytes=1024, holdout_fraction=0.0))
+    assert x_est.pct_archive_is_estimated is False
+    assert "(estimated)" not in x_est.pct_of_archive_label(x_est.bytes_read)
+
+    # 3. HttpRangeSource blocks cross-port redirect to another loopback service
+    class _CrossPortRedir(SimpleHTTPRequestHandler):
+        def log_message(self, *a) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:6379/internal")
+            self.end_headers()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _CrossPortRedir)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        u = f"http://127.0.0.1:{srv.server_address[1]}/reads.fq.gz"
+        src_r = HttpRangeSource(u, total_bytes=1024, retries=1, backoff_base=0.0)
+        with pytest.raises(ValueError, match="disallowed|loopback"):
+            src_r.read_range(0, 128)
+    finally:
+        srv.shutdown()
+
+
+def test_r3_xsra_zero_based_segments_orphan_resync_se_guard_and_ssrf_redirects(tmp_path: Path, monkeypatch) -> None:
+    import socket
+    import focaloop.logan as logan_mod
+    import focaloop.ncbi_ref as ncbi_mod
+    import focaloop.streamer as st_mod
+    from focaloop.panexpr.streamer import GzipStreamDecoder, HttpRangeSource as PanHttpRangeSource
+    from focaloop.runners_expression import _host_matches_archive_allowlist, _request_ssrf_safe
+
+    # 1. Real xsra 0.2.29 0-based segment headers (@SRR888001.<spot>.0 / .1) with a missing mate on spot 3
+    pe0_fq = tmp_path / "xsra_zero_based.fastq"
+    pe0_lines: list[str] = []
+    expected_r1: list[str] = []
+    expected_r2: list[str] = []
+    for sp_i in range(1, 9):
+        seq1 = f"AAAA{'ACGT'[sp_i % 4] * 16}"
+        seq2 = f"TTTT{'CGTA'[sp_i % 4] * 16}"
+        pe0_lines.append(f"@SRR888001.{sp_i}.0 length=20\n{seq1}\n+\n{'I' * 20}\n")
+        if sp_i != 3:
+            pe0_lines.append(f"@SRR888001.{sp_i}.1 length=20\n{seq2}\n+\n{'I' * 20}\n")
+            expected_r1.append(seq1)
+            expected_r2.append(seq2)
+    pe0_fq.write_text("".join(pe0_lines), encoding="utf-8")
+    _fake_xsra(tmp_path / "bin_pe0", f"cat {pe0_fq}\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin_pe0'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(st_mod, "resolve_ena_fastq_urls", lambda acc, **kw: [])
+    monkeypatch.setattr(
+        HttpRangeSource,
+        "_probe_size",
+        lambda self: (_ for _ in ()).throw(RuntimeError("ENA offline")),
+    )
+
+    for lay_mode in ("auto", "PE"):
+        srcs = open_source("SRR888001", layout=lay_mode)
+        assert len(srcs) == 2
+        b1 = list(FastqBlockReader(srcs[0], "SRR888001", block_bytes=256, holdout_fraction=0.0))
+        b2 = list(FastqBlockReader(srcs[1], "SRR888001", block_bytes=256, holdout_fraction=0.0))
+        assert [r for blk in b1 for r in blk.reads] == expected_r1
+        assert [r for blk in b2 for r in blk.reads] == expected_r2
+
+    # Split 0-based xsra mate headers in panexpr GzipStreamDecoder / _norm_qname also pair cleanly
+    dec0 = GzipStreamDecoder()
+    dec1 = GzipStreamDecoder()
+    recs0 = dec0.feed_named(b"@SRR888001.1.0\nACGTACGT\n+\nIIIIIIII\n", eof=True)
+    recs1 = dec1.feed_named(b"@SRR888001.1.1\nTTTTGGGG\n+\nIIIIIIII\n", eof=True)
+    assert recs0[0][0] == recs1[0][0] == "SRR888001.1"
+
+    # 2. Single-end xsra stream (@SRR888002.<spot>.0) is rejected under layout='PE' and kept SE under 'auto'
+    se0_fq = tmp_path / "xsra_se0.fastq"
+    se0_fq.write_text(
+        "".join(f"@SRR888002.{sp_i}.0\nACGTACGTAA\n+\nIIIIIIIIII\n" for sp_i in range(1, 6)),
+        encoding="utf-8",
+    )
+    _fake_xsra(tmp_path / "bin_se0", f"cat {se0_fq}\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin_se0'}{os.pathsep}{os.environ['PATH']}")
+    srcs_auto_se = open_source("SRR888002", layout="auto")
+    assert len(srcs_auto_se) == 1
+    srcs_auto_se[0].close()
+    with pytest.raises(RuntimeError, match="single-end"):
+        open_source("SRR888002", layout="PE")
+
+    # 3. Single-end ENA archive metadata under layout='PE' raises a clear RuntimeError
+    monkeypatch.setattr(
+        st_mod,
+        "resolve_ena_fastq_urls",
+        lambda acc, **kw: [("https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR888/SRR888003/SRR888003.fastq.gz", 4096)],
+    )
+    with pytest.raises(RuntimeError, match="single-end"):
+        open_source("SRR888003", layout="PE")
+
+    # 4. Hop-by-hop redirect SSRF protection across panexpr.streamer, logan, and ncbi_ref (0 hits on target!)
+    target_hits = 0
+
+    class _TargetHandler(SimpleHTTPRequestHandler):
+        def log_message(self, *a) -> None:
+            pass
+
+        def do_HEAD(self) -> None:
+            nonlocal target_hits
+            target_hits += 1
+            self.send_response(200)
+            self.send_header("Content-Length", "512")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            nonlocal target_hits
+            target_hits += 1
+            self.send_response(206)
+            self.send_header("Content-Range", "bytes 0-15/16")
+            self.send_header("Content-Length", "16")
+            self.end_headers()
+            self.wfile.write(b"@r\nACGT\n+\nIIII\n\n")
+
+    srv_target = ThreadingHTTPServer(("127.0.0.1", 0), _TargetHandler)
+    th_target = threading.Thread(target=srv_target.serve_forever, daemon=True)
+    th_target.start()
+    target_url = f"http://127.0.0.2:{srv_target.server_address[1]}/secret.fastq"
+
+    class _BounceHandler(SimpleHTTPRequestHandler):
+        def log_message(self, *a) -> None:
+            pass
+
+        def do_HEAD(self) -> None:
+            self.send_response(302)
+            self.send_header("Location", target_url)
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            self.send_response(302)
+            self.send_header("Location", target_url)
+            self.end_headers()
+
+    srv_bounce = ThreadingHTTPServer(("127.0.0.1", 0), _BounceHandler)
+    th_bounce = threading.Thread(target=srv_bounce.serve_forever, daemon=True)
+    th_bounce.start()
+    bounce_url = f"http://127.0.0.1:{srv_bounce.server_address[1]}/reads.fastq"
+
+    try:
+        psrc = PanHttpRangeSource(bounce_url, total_bytes=16, timeout=5.0)
+        with pytest.raises(ValueError, match="disallowed|loopback"):
+            psrc.read_range(0, 16)
+        assert target_hits == 0
+
+        monkeypatch.setattr(logan_mod, "LOGAN_UNITIGS_URL_TEMPLATE", bounce_url + "?acc={acc}")
+        with pytest.raises(ValueError, match="disallowed|loopback"):
+            logan_mod.probe_logan_url("SRR1234567", timeout=3.0, retries=1)
+        assert target_hits == 0
+
+        with pytest.raises(ValueError, match="disallowed|loopback"):
+            ncbi_mod._fetch_text(bounce_url, timeout=3.0, retries=1)
+        with pytest.raises(ValueError, match="disallowed|loopback"):
+            ncbi_mod._download_file(bounce_url, tmp_path / "dl.part", timeout=3.0, retries=1)
+        assert target_hits == 0
+    finally:
+        srv_bounce.shutdown()
+        srv_target.shutdown()
+
+    # 5. Dash-region S3 hostnames are allowlisted, and CLI cross-host redirect to non-allowlisted public CDN works
+    #    when strict mode is off while failing in strict mode.
+    assert _host_matches_archive_allowlist("s3-eu-west-1.amazonaws.com") is True
+    assert _host_matches_archive_allowlist("my-bucket.s3-us-west-2.amazonaws.com") is True
+    assert _host_matches_archive_allowlist("my-bucket.s3-website-us-east-1.amazonaws.com") is False
+
+    real_gai = socket.getaddrinfo
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *a, **kw: (
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 0))]
+            if host == "cdn.university-mirror.edu"
+            else real_gai(host, port, *a, **kw)
+        ),
+    )
+
+    class _FakeResp:
+        def __init__(self, status_code: int, headers: dict | None = None) -> None:
+            self.status_code = status_code
+            self.headers = headers or {}
+
+        def close(self) -> None:
+            pass
+
+    class _FakeCdnSess:
+        def head(self, u: str, **kw):
+            if u.startswith("http://127.0.0.1"):
+                return _FakeResp(302, {"Location": "https://cdn.university-mirror.edu/sample.fastq.gz"})
+            return _FakeResp(200, {"Content-Length": "12345"})
+
+    resp_cli = _request_ssrf_safe(_FakeCdnSess(), "HEAD", "http://127.0.0.1:8080/start.fq.gz", disallow_loopback=False)
+    assert resp_cli.status_code == 200
+    with pytest.raises(ValueError, match="disallowed|allowlist"):
+        _request_ssrf_safe(_FakeCdnSess(), "HEAD", "http://127.0.0.1:8080/start.fq.gz", disallow_loopback=True)
+

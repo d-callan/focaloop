@@ -459,27 +459,99 @@ def test_3_whole_assembly_gap_closer_rejects_paralog_requires_support_and_polish
 def test_4_organelle_gc0437_mito_plastome_normalized_hic_cobiont_adapter_agp_and_alt_deliverables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Requirement 4 + Group 3: circular 16.7 kb GC=0.437 mito, IR plastome, normalized Hi-C, TNF cobiont, AGP sync, alt/purged."""
+    """Requirement 4 + Group 3: realistic multi-gene mitogenomes & plastome (zero planted oligos!), normalized Hi-C, TNF cobiont, AGP sync."""
+    from focaloop.assemblyloop.decon import _UNIVERSAL_MITO_MOTIFS, _UNIVERSAL_PLASTID_MOTIFS
+
     rng = random.Random(4004)
-    # 4a. Exact Ultrareview repro: circular 16.7 kb contig at GC = 0.437 (16,550 bp monomer + 150 bp overlap) & ZERO sketch hits!
-    n_gc = int(round(16_550 * 0.437))
-    n_at = 16_550 - n_gc
-    mito_bases = [rng.choice("GC") for _ in range(n_gc)] + [rng.choice("AT") for _ in range(n_at)]
-    rng.shuffle(mito_bases)
-    mito_monomer = "".join(mito_bases)
+    rc_tbl = str.maketrans("ACGT", "TGCA")
+
+    # Reverse-translate genuine conserved animal OXPHOS proteins (COX1, CYTB, COX3) using mitochondrial code (TGA=Trp)
+    # and avoiding all hardcoded `_UNIVERSAL_MITO_MOTIFS` nucleotide oligomers!
+    mito_aa_to_codon = {
+        "A": "GCC", "C": "TGC", "D": "GAC", "E": "GAG", "F": "TTC", "G": "GGC", "H": "CAC",
+        "I": "ATC", "K": "AAG", "L": "CTG", "M": "ATA", "N": "AAC", "P": "CCC", "Q": "CAG",
+        "R": "CGC", "S": "TCC", "T": "ACC", "V": "GTG", "W": "TGA", "Y": "TAC",
+    }
+    cox1_aa = (
+        "MFINRWLFSTNHKDIGTLYLLFGAWAGMVGTALSILIRAELGQPGALLGDDQIYNVIVTAHAFVMIFFMVMPMMIGGFGNWLVPLMIGAPDMAFPRMNNMSFWLLPP"
+        "SFLLLLASSVEAGAGTGWTVYPPLAGNLAHAGASVDLTIFSLHLAGISSILGAINFITTIINMKPPAMSQYQTPLFVWSVLITAVLLLLSLPVLAAGITMLLTDRNL"
+        "NTTFFDPAGGGDPILYQHLFWFFGHPEVYILILPGFGMISHIVTYYSGKKEPFGYMGMVWAMMSIGFLGFIVWAHHMFTVGMDVDTRAYFTSATMIIAIPTGVKVFS"
+    )
+    cytb_aa = (
+        "MTNIRKSHPLMKIVNNAFIDLPAPSNISSWWNFGSLLGICLILQILTGLFLAMHYTSDTMTAFSSVTHICRDVNYGWLIRYMHANGASMFFICLFLHVGRGLYYGSY"
+        "TFMETWNIGVLLLFAVMATAFMGYVLPWGQMSFWGATVITNLLSAIPYIGTTLVEWIWGGFSVDKATLTRFFAFHFILPFIIAALAIVHLLFLHETGSNNPTGLNSD"
+        "ADKIPFHPYYTIKDILGILIMFLILMTLVLFFPDMLGDPDNYTPANPLNTPPHIKPEWYFLFAYAILRSIPNKLGGVLALLLSILILAMIPLLHTSKQRSMMFRPFS"
+    )
+    cox3_aa = (
+        "MTHQSHAYHMVKPSPWPLTGALSALLMTSGLAMWFHFHSMTLLMLGLLTNTLTMYQWWRDVTRESTYQGHHTPPVQKGLRYGMILFITSEVFFFAGFFWAFYHSSLA"
+        "PTPQLGGHWPPTGITPLNPLEVPLLNTSVLLASGVSITWAHHSLMENNRNQMIQALLITILLGLYFTLLQASEYFESPFTISDGIYGSTFFMATGFHGLHVIIGSTF"
+        "LTICFIRQLMFHFTSKHHFGFEAAAWYWHFVDVVWLFLYVSIYWWGS"
+    )
+    mito_cds_concat = (
+        "".join(mito_aa_to_codon[a] for a in cox1_aa) + "TAA"
+        + "".join(mito_aa_to_codon[a] for a in cytb_aa) + "TAA"
+        + "".join(mito_aa_to_codon[a] for a in cox3_aa) + "TAA"
+    )
+
+    # 4a. Circular 16.7 kb mitogenome at GC = 0.437 AND non-circularized 15.8 kb animal mitogenome with 8 scattered
+    #     non-tandem TTAGGG hexamers (matching Mus musculus chrM) — both with ZERO exact `_UNIVERSAL_MITO_MOTIFS`!
+    rem_len = 16_550 - len(mito_cds_concat)
+    cur_gc = sum(1 for c in mito_cds_concat if c in "GC")
+    target_gc = int(round(16_550 * 0.437))
+    need_gc = max(0, min(rem_len, target_gc - cur_gc))
+    mito_bg = [rng.choice("GC") for _ in range(need_gc)] + [rng.choice("AT") for _ in range(rem_len - need_gc)]
+    rng.shuffle(mito_bg)
+    mito_monomer = "".join(mito_bg[:2500]) + mito_cds_concat + "".join(mito_bg[2500:])
     circ_mito_16k7 = mito_monomer + mito_monomer[:150]
     assert len(circ_mito_16k7) == 16_700
+    circ_rc = circ_mito_16k7.translate(rc_tbl)[::-1]
+    assert all(m not in circ_mito_16k7 and m not in circ_rc for m in _UNIVERSAL_MITO_MOTIFS), (
+        "Mitogenome test must not rely on planted _UNIVERSAL_MITO_MOTIFS nucleotide oligomers!"
+    )
 
-    # 4b. 135 kb inverted-repeat plastome (LSC 75 kb + IRa 20 kb + SSC 20 kb + IRb=rc(IRa) 20 kb = 135 kb)
+    # Linear non-circular 15.8 kb animal mitogenome (GC ~ 0.38) containing 8 scattered non-tandem TTAGGG hexamers!
+    lin_bg = [rng.choice("AAATCG") for _ in range(15_800 - len(mito_cds_concat))]
+    lin_mt_raw = "".join(lin_bg[:1800]) + mito_cds_concat + "".join(lin_bg[1800:])
+    lin_arr = list(lin_mt_raw)
+    for k_tel in range(8):
+        pos_t = 120 + k_tel * 190  # separated by 190 bp -> scattered, non-tandem!
+        lin_arr[pos_t : pos_t + 6] = list("TTAGGG")
+    linear_animal_mt = "".join(lin_arr)
+    lin_rc = linear_animal_mt.translate(rc_tbl)[::-1]
+    assert all(m not in linear_animal_mt and m not in lin_rc for m in _UNIVERSAL_MITO_MOTIFS)
+
+    # 4b. 135 kb inverted-repeat plastome encoding rbcL + psbA + atpB with ZERO `_UNIVERSAL_PLASTID_MOTIFS` substrings!
+    cp_aa_to_codon = {
+        "A": "GCC", "C": "TGC", "D": "GAC", "E": "GAG", "F": "TTC", "G": "GGC", "H": "CAC",
+        "I": "ATC", "K": "AAG", "L": "CTG", "M": "ATG", "N": "AAC", "P": "CCC", "Q": "CAG",
+        "R": "CGC", "S": "TCC", "T": "ACC", "V": "GTG", "W": "TGG", "Y": "TAC",
+    }
+    rbcl_aa = (
+        "YKLTYYTPEYETKDTDILAAFRVTPQPGVPPEEAGAAVAAESSTGTWTTVWTDGLTSLDRYKGRCYHIEPVPGEETQFIAYVAYPLDLFEEGSVTNMFTSIVGNVFG"
+        "FKALRALRLEDLRIPPAYTKTFQGPPHGIQVERDKLNKYGRPLLGCTIKPKLGLSAKNYGRAVYECLRGGLDFTKDDENVNSQPFMRWRDRFLFCAEAIYKSQAETG"
+    )
+    psba_aa = (
+        "MTAILERRESESLWGRFCNWITSTENRLYIGWFGVLMIPTLLTATSVFIIAFIAAPPVDIDGIREPVSGSLLYGNNIISGAIIPTSAAIGLHFYPIWEAASVDEWLY"
+        "NGGPYELIVLHFLLGVACYMGREWELSFRLGMRPWIAVAYSAPVAAASAVFLIYPIGQGSFSDGMPLGISGTFNFMIVFQAEHNILMHPFHMLGVAGVFGGSLFSAM"
+    )
+    cp_cds_concat = "".join(cp_aa_to_codon[a] for a in rbcl_aa) + "TAA" + "".join(cp_aa_to_codon[a] for a in psba_aa) + "TAA"
     ir_seq = "".join(rng.choices("AAATCG", k=20_000))
-    ir_rc = ir_seq.translate(str.maketrans("ACGT", "TGCA"))[::-1]
-    lsc = "".join(rng.choices("AAATCG", k=75_000))
+    ir_rc = ir_seq.translate(rc_tbl)[::-1]
+    lsc_raw = "".join(rng.choices("AAATCG", k=75_000 - len(cp_cds_concat)))
+    lsc = lsc_raw[:10_000] + cp_cds_concat + lsc_raw[10_000:]
     ssc = "".join(rng.choices("AAATCG", k=20_000))
     plastome_135k = lsc + ir_seq + ssc + ir_rc
+    cp_rc = plastome_135k.translate(rc_tbl)[::-1]
+    assert all(m not in plastome_135k and m not in cp_rc for m in _UNIVERSAL_PLASTID_MOTIFS), (
+        "Plastome test must not rely on planted _UNIVERSAL_PLASTID_MOTIFS nucleotide oligomers!"
+    )
 
-    # Host nuclear contig (400 kb, ~41% GC, BUSCO-anchored) + novel GC=0.64 bacterial cobiont (40 kb, 0 sketch hits!)
+    # Host nuclear contig (400 kb, ~41% GC, BUSCO-anchored), telomere-capped nuclear contig (20x tandem TTAGGG),
+    # composition-only outlier (0 clade hits -> WARN_UNVERIFIED_OUTLIER), and Kraken2-backed microbial cobiont
     host_scaf = "".join(rng.choices("AAATCG", k=400_000))
-    novel_bact = "".join(rng.choices("GCGCAT", k=40_000))  # ~66.7% GC, unmethylated CpG ~1.0, divergent TNF
+    telomere_nuclear = ("CCCTAA" * 20) + "".join(rng.choices("AAATCG", k=16_000))
+    comp_only_outlier = "".join(rng.choices("GCGCAT", k=40_000))
+    verified_bact = "".join(rng.choices("GCGCAT", k=35_000))
 
     # Host scaffold with 58-bp TruSeq P5 terminal adapter at 5' end to verify lockstep AGP coordinate trimming!
     truseq_p5 = TECHNICAL_ADAPTER_MOTIFS[0][1]
@@ -489,9 +561,12 @@ def test_4_organelle_gc0437_mito_plastome_normalized_hic_cobiont_adapter_agp_and
     in_fa = tmp_path / "mixed_asm.fa"
     in_fa.write_text(
         f">vert_mt_gc437\n{circ_mito_16k7}\n"
+        f">linear_animal_mt\n{linear_animal_mt}\n"
         f">plant_plastome\n{plastome_135k}\n"
         f">host_chr1\n{host_scaf}\n"
-        f">novel_gc_bacterium\n{novel_bact}\n"
+        f">telomere_chr_end\n{telomere_nuclear}\n"
+        f">novel_gc_bacterium\n{comp_only_outlier}\n"
+        f">verified_bacterium\n{verified_bact}\n"
         f">adap_scaf\n{adap_host_full}\n",
         encoding="utf-8",
     )
@@ -499,9 +574,12 @@ def test_4_organelle_gc0437_mito_plastome_normalized_hic_cobiont_adapter_agp_and
     write_agp_rows(
         [
             {"object": "vert_mt_gc437", "object_beg": 1, "object_end": len(circ_mito_16k7), "part_number": 1, "part_type": "W", "component_id": "c_mt", "component_beg": 1, "component_end": len(circ_mito_16k7), "orientation": "+"},
+            {"object": "linear_animal_mt", "object_beg": 1, "object_end": len(linear_animal_mt), "part_number": 1, "part_type": "W", "component_id": "c_lmt", "component_beg": 1, "component_end": len(linear_animal_mt), "orientation": "+"},
             {"object": "plant_plastome", "object_beg": 1, "object_end": len(plastome_135k), "part_number": 1, "part_type": "W", "component_id": "c_pt", "component_beg": 1, "component_end": len(plastome_135k), "orientation": "+"},
             {"object": "host_chr1", "object_beg": 1, "object_end": len(host_scaf), "part_number": 1, "part_type": "W", "component_id": "c_h1", "component_beg": 1, "component_end": len(host_scaf), "orientation": "+"},
-            {"object": "novel_gc_bacterium", "object_beg": 1, "object_end": len(novel_bact), "part_number": 1, "part_type": "W", "component_id": "c_nb", "component_beg": 1, "component_end": len(novel_bact), "orientation": "+"},
+            {"object": "telomere_chr_end", "object_beg": 1, "object_end": len(telomere_nuclear), "part_number": 1, "part_type": "W", "component_id": "c_tel", "component_beg": 1, "component_end": len(telomere_nuclear), "orientation": "+"},
+            {"object": "novel_gc_bacterium", "object_beg": 1, "object_end": len(comp_only_outlier), "part_number": 1, "part_type": "W", "component_id": "c_nb", "component_beg": 1, "component_end": len(comp_only_outlier), "orientation": "+"},
+            {"object": "verified_bacterium", "object_beg": 1, "object_end": len(verified_bact), "part_number": 1, "part_type": "W", "component_id": "c_vb", "component_beg": 1, "component_end": len(verified_bact), "orientation": "+"},
             {"object": "adap_scaf", "object_beg": 1, "object_end": len(adap_host_full), "part_number": 1, "part_type": "W", "component_id": "c_ad", "component_beg": 1, "component_end": len(adap_host_full), "orientation": "+"},
         ],
         in_agp,
@@ -522,25 +600,36 @@ def test_4_organelle_gc0437_mito_plastome_normalized_hic_cobiont_adapter_agp_and
             out_aud,
             sketch_bin=None,  # Zero sketch hits!
             compleasm_map={"host_chr1": 15, "adap_scaf": 1},
-            trans_macro_per_kb_map={"host_chr1": 1.80, "novel_gc_bacterium": 0.06},
+            kraken2_microbial_set={"verified_bacterium"},
+            trans_macro_per_kb_map={"host_chr1": 1.80, "novel_gc_bacterium": 0.06, "verified_bacterium": 0.06},
+            depth_map={"vert_mt_gc437": 250.0, "linear_animal_mt": 280.0, "host_chr1": 30.0, "telomere_chr_end": 30.0},
             in_agp=in_agp,
             out_agp=out_agp,
         )
     }
     assert decs["vert_mt_gc437"].verdict == "ORGANELLE_MITO"
+    assert decs["linear_animal_mt"].verdict == "ORGANELLE_MITO", (
+        f"Linear 15.8 kb animal mitogenome with scattered TTAGGG hexamers failed to route to ORGANELLE_MITO: {decs['linear_animal_mt']}"
+    )
+    assert decs["telomere_chr_end"].verdict == "HOST_NUCLEAR", (
+        f"Tandem-telomere chromosome end was misrouted: {decs['telomere_chr_end']}"
+    )
     assert decs["plant_plastome"].verdict == "ORGANELLE_PLASTID"
-    # Deep Hi-C library (host=1.80/kb): 0.06/kb background noise on novel bacterium MUST NOT rescue it!
-    assert decs["novel_gc_bacterium"].verdict == "CONFIRMED_COBIONT"
+    # Composition-only outlier with 0 taxonomic hits stays in assembly as WARN_UNVERIFIED_OUTLIER!
+    assert decs["novel_gc_bacterium"].verdict == "WARN_UNVERIFIED_OUTLIER"
+    # Taxonomically verified cobiont with 0.06/kb background Hi-C noise in deep (1.80/kb) library is purged!
+    assert decs["verified_bacterium"].verdict == "CONFIRMED_COBIONT"
 
     org_seqs = {sid: seq for sid, seq, _ in read_fasta(out_org)}
     assert len(org_seqs["vert_mt_gc437"]) == 16_550
+    assert "linear_animal_mt" in org_seqs
     assert "plant_plastome" in org_seqs
 
     # Verify terminal adapter trim updated AGP coordinates in exact lockstep with FASTA!
     nuc_seqs = {sid: seq for sid, seq, _ in read_fasta(out_nuc)}
     assert len(nuc_seqs["adap_scaf"]) == len(adap_host_body)
     agp_by_obj = {r["object"]: r for r in parse_agp_rows(out_agp)}
-    assert set(agp_by_obj) == {"host_chr1", "adap_scaf"}
+    assert set(agp_by_obj) == {"host_chr1", "telomere_chr_end", "novel_gc_bacterium", "adap_scaf"}
     assert agp_by_obj["adap_scaf"]["object_end"] == len(nuc_seqs["adap_scaf"])
     assert agp_by_obj["adap_scaf"]["component_beg"] == len(truseq_p5) + 1
 
@@ -879,3 +968,138 @@ def test_6_galaxy_memory_clamp_incremental_waves_compleasm_failure_and_chrom_ali
     assert "Ref Alignment Identity (QV-scale):" in rep_html_txt
     assert "Empirical QV:" not in rep_html_txt
     assert "interchrom_chimera_or_fusion_count" in rep_html_txt
+
+
+def test_7_r2_multipass_bridge_ids_diploid_extra_ref_and_vanilla_hifiasm_fifo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round-2 audit regressions: multi-pass unique bridge_ids, diploid extra_ref_fastas competition, vanilla hifiasm FIFO staging."""
+    import threading
+    from focaloop.assemblyloop.contig import probe_hifiasm_streaming, run_contig_assembly
+    from focaloop.assemblyloop.state_ops import rebuild_fasta_from_agp
+    from focaloop.assemblyloop.zoom import close_gaps_with_long_reads
+
+    rng = random.Random(7007)
+
+    # 7A. Two sequential gap-closing passes on a 2-gap scaffold must emit distinct bridge_ids (_p1_g0 vs _p2_g0)
+    #     so rebuild_fasta_from_agp reproduces the exact final sequence without overwriting Pass 1's bridge!
+    c1 = "".join(rng.choices("ACGT", k=3000))
+    c2 = "".join(rng.choices("ACGT", k=3000))
+    c3 = "".join(rng.choices("ACGT", k=3000))
+    fill1 = "GATTACA" * 25   # 175 bp true bridge for gap 1
+    fill2 = "CCGTAAG" * 35   # 245 bp true bridge for gap 2
+
+    ctgs_fa = tmp_path / "hap1_contigs.fa"
+    ctgs_fa.write_text(f">ctg1\n{c1}\n>ctg2\n{c2}\n>ctg3\n{c3}\n", encoding="ascii")
+    scaf_fa = tmp_path / "scaf.fa"
+    scaf_fa.write_text(f">scaf1\n{c1}{'N'*200}{c2}{'N'*200}{c3}\n", encoding="ascii")
+    agp_p = tmp_path / "scaf.agp"
+    write_agp_rows(
+        [
+            {"object": "scaf1", "object_beg": 1, "object_end": 3000, "part_number": 1, "part_type": "W", "component_id": "ctg1", "component_beg": 1, "component_end": 3000, "orientation": "+"},
+            {"object": "scaf1", "object_beg": 3001, "object_end": 3200, "part_number": 2, "part_type": "N", "gap_length": 200, "gap_type": "scaffold", "linkage": "yes", "linkage_evidence": "paired-ends"},
+            {"object": "scaf1", "object_beg": 3201, "object_end": 6200, "part_number": 3, "part_type": "W", "component_id": "ctg2", "component_beg": 1, "component_end": 3000, "orientation": "+"},
+            {"object": "scaf1", "object_beg": 6201, "object_end": 6400, "part_number": 4, "part_type": "N", "gap_length": 200, "gap_type": "scaffold", "linkage": "yes", "linkage_evidence": "paired-ends"},
+            {"object": "scaf1", "object_beg": 6401, "object_end": 9400, "part_number": 5, "part_type": "W", "component_id": "ctg3", "component_beg": 1, "component_end": 3000, "orientation": "+"},
+        ],
+        agp_p,
+    )
+
+    reads_pass1 = tmp_path / "pass1_ul.fa"
+    reads_pass1.write_text(
+        "".join(f">p1_{k}\n{c1[-1200:] + fill1 + c2[:1200]}\n" for k in range(4)),
+        encoding="ascii",
+    )
+    reads_pass2 = tmp_path / "pass2_ul.fa"
+    reads_pass2.write_text(
+        "".join(f">p2_{k}\n{c2[-1200:] + fill2 + c3[:1200]}\n" for k in range(4)),
+        encoding="ascii",
+    )
+
+    out_p1 = tmp_path / "scaf_p1.fa"
+    r1 = close_gaps_with_long_reads(
+        scaf_fa, [reads_pass1], out_p1, agp_path=agp_p, out_agp=agp_p, contigs_fasta_append=ctgs_fa,
+        read_preset="map-hifi", threads=2, assembly_label="hap1",
+    )
+    assert r1["n_gaps_closed"] == 1
+    out_p2 = tmp_path / "scaf_p2.fa"
+    r2 = close_gaps_with_long_reads(
+        out_p1, [reads_pass2], out_p2, agp_path=agp_p, out_agp=agp_p, contigs_fasta_append=ctgs_fa,
+        read_preset="map-hifi", threads=2, assembly_label="hap1",
+    )
+    assert r2["n_gaps_closed"] == 1
+
+    rebuilt_fa = tmp_path / "rebuilt_from_agp.fa"
+    rebuild_fasta_from_agp(ctgs_fa, agp_p, rebuilt_fa)
+    expected_final = c1 + fill1 + c2 + fill2 + c3
+    assert read_fasta(out_p2)[0][1] == expected_final
+    assert read_fasta(rebuilt_fa)[0][1] == expected_final, "Bridge ID collision corrupted AGP-rebuilt scaffold sequence!"
+
+    # 7B. Competitive diploid gap closing (`extra_ref_fastas`) rejects hap2 reads while closing hap1 with hap1 reads
+    flk_l_h1 = "".join(rng.choices("ACGT", k=2500))
+    flk_r_h1 = "".join(rng.choices("ACGT", k=2500))
+    # Create homologous hap2 flanks with ~1.5% heterozygous divergence
+    mut_map = {"A": "G", "G": "A", "C": "T", "T": "C"}
+    flk_l_h2 = "".join(mut_map[b] if i % 65 == 0 else b for i, b in enumerate(flk_l_h1))
+    flk_r_h2 = "".join(mut_map[b] if i % 65 == 0 else b for i, b in enumerate(flk_r_h1))
+    fill_h1 = "AACCGGTT" * 20   # 160 bp hap1 allele
+    fill_h2 = "TTGGCCAA" * 45   # 360 bp hap2 allele
+
+    hap1_gapped = tmp_path / "hap1_gap.fa"
+    hap2_ref = tmp_path / "hap2_ref.fa"
+    hap1_gapped.write_text(f">h1_scaf\n{flk_l_h1}{'N'*200}{flk_r_h1}\n", encoding="ascii")
+    hap2_ref.write_text(f">h2_scaf\n{flk_l_h2}{fill_h2}{flk_r_h2}\n", encoding="ascii")
+
+    mixed_dip_reads = tmp_path / "mixed_dip_reads.fa"
+    mixed_dip_reads.write_text(
+        "".join(f">h2_r{k}\n{flk_l_h2[-1200:] + fill_h2 + flk_r_h2[:1200]}\n" for k in range(6))
+        + "".join(f">h1_r{k}\n{flk_l_h1[-1200:] + fill_h1 + flk_r_h1[:1200]}\n" for k in range(4)),
+        encoding="ascii",
+    )
+    hap1_closed = tmp_path / "hap1_closed.fa"
+    res_dip = close_gaps_with_long_reads(
+        hap1_gapped,
+        [mixed_dip_reads],
+        hap1_closed,
+        extra_ref_fastas=[hap2_ref],
+        read_preset="map-hifi",
+        threads=2,
+        assembly_label="hap1",
+    )
+    assert res_dip["n_gaps_closed"] == 1
+    assert read_fasta(hap1_closed)[0][1] == (flk_l_h1 + fill_h1 + flk_r_h1)
+
+    # 7C. Vanilla Bioconda hifiasm (`--stream-ram-gb` absent in `-h`) stages FIFO stream inputs cleanly
+    van_bin = tmp_path / "van_hifi_bin"
+    van_bin.mkdir()
+    van_hifi = van_bin / "hifiasm"
+    van_hifi.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        "if '-h' in sys.argv or '--help' in sys.argv:\n"
+        "    print('Usage: hifiasm [options] <in.fq>')\n"
+        "    sys.exit(0)\n"
+        "out_pref = sys.argv[sys.argv.index('-o') + 1]\n"
+        "in_file = sys.argv[-1]\n"
+        "assert in_file != '-' and os.path.isfile(in_file), f'Expected staged regular file, got {in_file}'\n"
+        "open(out_pref + '.bp.p_ctg.gfa', 'w').write('S\\tptg000001l\\t' + 'ACGT'*500 + '\\tLN:i:2000\\n')\n",
+        encoding="utf-8",
+    )
+    van_hifi.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{van_bin}:{os.environ.get('PATH', '')}")
+    monkeypatch.delenv("FOCALOOP_ALLOW_TOY_FALLBACK", raising=False)
+    assert probe_hifiasm_streaming(van_hifi) is False
+
+    fifo_lr = tmp_path / "reads_pipe.fifo"
+    os.mkfifo(fifo_lr)
+
+    def _feed_fifo():
+        with open(fifo_lr, "w", encoding="ascii") as fw:
+            s_r = "ACGT" * 400
+            fw.write(f"@r1\n{s_r}\n+\n{'I'*len(s_r)}\n")
+
+    th_f = threading.Thread(target=_feed_fifo, daemon=True)
+    th_f.start()
+    ctg_van = run_contig_assembly([fifo_lr], tmp_path / "van_out", prefix="vanfifo", tech="ont", mode="haploid", threads=2)
+    th_f.join(timeout=10)
+    assert ctg_van["hap1_fa"].is_file() and len(read_fasta(ctg_van["hap1_fa"])[0][1]) == 2000

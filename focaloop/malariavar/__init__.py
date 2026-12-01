@@ -2,10 +2,17 @@
 from __future__ import annotations
 
 import os
-import pathlib
-import tempfile
+from pathlib import Path
+
+from .._native_cache import _effective_tempdir, _ensure_private_dir
+
+
+def _init_numba_cache_dir() -> str:
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg) / f"focaloop_{os.geteuid()}" if xdg else Path(_effective_tempdir()) / f"focaloop_native_{os.geteuid()}"
+    root = _ensure_private_dir(base)
+    return str(_ensure_private_dir(root / "numba"))
+
 
 if "NUMBA_CACHE_DIR" not in os.environ:
-    _nb_dir = pathlib.Path(tempfile.gettempdir()) / f"focaloop_numba_{os.getuid()}"
-    _nb_dir.mkdir(parents=True, exist_ok=True)
-    os.environ["NUMBA_CACHE_DIR"] = str(_nb_dir)
+    os.environ["NUMBA_CACHE_DIR"] = _init_numba_cache_dir()

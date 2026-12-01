@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import combinations
 import math
 import random
 from typing import Any, Mapping, Sequence
@@ -11,7 +12,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import brentq
 from scipy.special import digamma, polygamma
-from scipy.stats import t as student_t
+from scipy.stats import f as f_dist, t as student_t
 
 
 def bh_adjust(p: Sequence[float]) -> np.ndarray:
@@ -147,12 +148,14 @@ def _build_contrast_design(
 ) -> tuple[np.ndarray, bool]:
     """Construct OLS design matrix ``X`` whose column 0 is intercept and column 1 is ``1[group == A]``.
 
-    Appends batch and extra covariate columns whenever they are linearly independent of ``[1, cond]``
-    and leave at least 1 residual degree of freedom. Returns ``(X, batch_confounded)``.
+    Appends all linearly independent batch and extra covariate columns and detects whether ``x_cond``
+    is collinear with batch/covariates (``batch_confounded=True``). Never silently drops a batch or
+    covariate column to hide rank deficiency or zero residual degrees of freedom.
     """
     n_tot = len(samples_ab)
+    ones = np.ones(n_tot, dtype=float)
     x_cond = np.array([1.0 if i < n_a else 0.0 for i in range(n_tot)], dtype=float)
-    X = np.column_stack([np.ones(n_tot, dtype=float), x_cond])
+    X = np.column_stack([ones, x_cond])
     cur_rank = int(np.linalg.matrix_rank(X))
     batch_confounded = False
 
@@ -163,21 +166,8 @@ def _build_contrast_design(
         if len(set(non_empty)) >= 2:
             norm_b = [b if b else "_unassigned" for b in bvals]
             lvls = sorted(set(norm_b))
-            added_any_batch = False
             for lvl in lvls[1:]:
-                col = np.array([1.0 if b == lvl else 0.0 for b in norm_b], dtype=float)
-                X_try = np.column_stack([X, col])
-                r_try = int(np.linalg.matrix_rank(X_try))
-                if r_try > cur_rank and (n_tot - r_try) >= 1:
-                    X = X_try
-                    cur_rank = r_try
-                    added_any_batch = True
-            if not added_any_batch:
-                # Check if batch is perfectly confounded with condition
-                a_batches = set(norm_b[:n_a])
-                b_batches = set(norm_b[n_a:])
-                if len(a_batches) == 1 and len(b_batches) == 1 and a_batches != b_batches:
-                    batch_confounded = True
+                cand_cols.append(np.array([1.0 if b == lvl else 0.0 for b in norm_b], dtype=float))
 
     if covariates is not None:
         cov_df = covariates if isinstance(covariates, pd.DataFrame) else pd.DataFrame.from_dict(covariates, orient="index")
@@ -194,10 +184,17 @@ def _build_contrast_design(
                     for lvl in ulvls[1:]:
                         cand_cols.append(np.array([1.0 if v == lvl else 0.0 for v in svals], dtype=float))
 
+    if cand_cols:
+        B_cov = np.column_stack([ones, *cand_cols])
+        r_cov = int(np.linalg.matrix_rank(B_cov))
+        r_cov_cond = int(np.linalg.matrix_rank(np.column_stack([B_cov, x_cond])))
+        if r_cov > 1 and r_cov_cond == r_cov:
+            batch_confounded = True
+
     for col in cand_cols:
         X_try = np.column_stack([X, col])
         r_try = int(np.linalg.matrix_rank(X_try))
-        if r_try > cur_rank and (n_tot - r_try) >= 1:
+        if r_try > cur_rank:
             X = X_try
             cur_rank = r_try
 
@@ -406,6 +403,130 @@ def contrast_table(
     return out
 
 
+def holdout_target_test_detailed(
+    acc: pd.DataFrame,
+    sample_level: Mapping[str, str],
+    contrast: tuple[str, str],
+    target_group_id: str,
+    *,
+    sample_batch: Mapping[str, str] | None = None,
+    covariates: pd.DataFrame | Mapping[str, Mapping[str, Any]] | None = None,
+    min_target_reads: float = 2.0,
+    warnings_out: list[str] | None = None,
+) -> tuple[float | None, float | None, bool, str]:
+    """Evaluate a single queried hypothesis ``target_group_id`` strictly on the ``holdout`` partition.
+
+    Returns ``(holdout_estimate, holdout_pvalue, holdout_available, status)`` where ``status`` is one of
+    ``'ok'``, ``'missing'``, ``'low_reads'``, ``'unreplicated'``, ``'confounded_batch'``, or ``'saturated_design'``.
+    Never borrows variance from ``discovery`` and never silently drops batch or covariate terms when the
+    holdout design is confounded or rank-deficient.
+    """
+    a, b = contrast
+    eff_h, var_h = group_matrix(acc, partition="holdout")
+    if eff_h.empty or target_group_id not in eff_h.index:
+        return None, None, False, "missing"
+    sa_h = [s for s in eff_h.columns if sample_level.get(s) == a and float(eff_h[s].sum()) > 0.0]
+    sb_h = [s for s in eff_h.columns if sample_level.get(s) == b and float(eff_h[s].sum()) > 0.0]
+    if not sa_h or not sb_h:
+        return None, None, False, "missing"
+
+    samps_h = sa_h + sb_h
+    nh_a, nh_b = len(sa_h), len(sb_h)
+    tot_target_h = float(eff_h.loc[target_group_id, samps_h].sum())
+    if tot_target_h + 1e-9 < float(min_target_reads):
+        return None, None, False, "low_reads"
+
+    scale_h = 1.0 / size_factors(eff_h[samps_h])
+    norm_h = eff_h[samps_h] * scale_h
+    y_h = np.log2(norm_h.loc[target_group_id] + 0.5)
+    y_vec = y_h[samps_h].to_numpy(dtype=float)
+    h_est_desc = float(y_vec[:nh_a].mean() - y_vec[nh_a:].mean())
+
+    if nh_a < 2 or nh_b < 2:
+        return h_est_desc, None, False, "unreplicated"
+
+    X_h, conf_h = _build_contrast_design(samps_h, nh_a, sample_batch, covariates)
+    if conf_h:
+        msg = (
+            f"Holdout contrast {a!r} vs {b!r} is confounded with batch or covariates on the holdout partition, "
+            "marking holdout non_inferential instead of dropping covariates."
+        )
+        _emit_warning(msg, warnings_out)
+        return h_est_desc, None, False, "confounded_batch"
+
+    beta_t, _, rank_h, _ = np.linalg.lstsq(X_h, y_vec, rcond=None)
+    h_est = float(beta_t[1])
+    df_h = len(samps_h) - int(rank_h)
+    if df_h < 1:
+        msg = (
+            f"Holdout contrast {a!r} vs {b!r} has zero residual degrees of freedom "
+            f"(N={len(samps_h)}, rank={rank_h}), marking holdout non_inferential."
+        )
+        _emit_warning(msg, warnings_out)
+        return h_est, None, False, "saturated_design"
+
+    ln2_sq = math.log(2.0) ** 2
+    keep_h = ((norm_h[sa_h].mean(axis=1) + norm_h[sb_h].mean(axis=1)) / 2.0) >= 1.0
+    keep_h.loc[target_group_id] = True
+    norm_hk = norm_h.loc[keep_h]
+    eff_hk = eff_h.loc[keep_h]
+    var_hk = var_h.loc[keep_h]
+
+    if len(norm_hk) >= 3:
+        Y_h = np.log2(norm_hk[samps_h] + 0.5).to_numpy(dtype=float)
+        beta_all, _, _, _ = np.linalg.lstsq(X_h, Y_h.T, rcond=None)
+        resid_all = Y_h - (X_h @ beta_all).T
+        s2_all = np.sum(resid_all**2, axis=1) / float(df_h)
+        tech_hk = (var_hk[samps_h] + eff_hk[samps_h]).mul(scale_h**2, axis=1) / ((norm_hk[samps_h] + 0.5) ** 2 * ln2_sq)
+        tech_hk_mean = tech_hk.mean(axis=1).to_numpy(dtype=float)
+
+        d0_h, s02_h = fit_f_dist_trend(
+            s2_all,
+            Y_h.mean(axis=1),
+            float(df_h),
+            fallback_var=tech_hk_mean,
+        )
+        idx_t = int(list(norm_hk.index).index(target_group_id))
+        s2_obs = float(s2_all[idx_t])
+        s02_t = max(float(s02_h[idx_t]), float(tech_hk_mean[idx_t]), 1e-6)
+        # Robust outlier protection (Phipson et al. 2016) so hypervariable genes selected on discovery
+        # are never shrunk downward toward low-variance background genes on holdout.
+        f_rat = s2_obs / s02_t
+        p_out = float(f_dist.sf(f_rat, float(df_h), max(d0_h, 1.0))) if f_rat > 1.0 else 1.0
+        d0_eff = d0_h * (p_out**2)
+        df_tot = float(df_h) + d0_eff
+        if df_tot > 0.0 and d0_eff > 0.0:
+            s2_comb = (d0_eff * s02_t + float(df_h) * s2_obs) / df_tot
+        else:
+            df_tot = float(df_h)
+            s2_comb = max(s2_obs, float(tech_hk_mean[idx_t]))
+    else:
+        s2_obs = float(np.sum((y_vec - X_h @ beta_t) ** 2) / float(df_h))
+        tech_t = float(
+            (
+                (var_h.loc[target_group_id, samps_h] + eff_h.loc[target_group_id, samps_h])
+                * (scale_h**2)
+                / ((norm_h.loc[target_group_id, samps_h] + 0.5) ** 2 * ln2_sq)
+            ).mean()
+        )
+        df_tot = float(df_h)
+        s2_comb = max(s2_obs, tech_t)
+
+    amb_h_vec = (
+        var_h.loc[target_group_id, samps_h]
+        * (scale_h**2)
+        / ((norm_h.loc[target_group_id, samps_h] + 0.5) ** 2 * ln2_sq)
+    )
+    xtx_inv_h = np.linalg.pinv(X_h.T @ X_h)
+    cov_c_h = max(float(xtx_inv_h[1, 1]), 1e-12)
+    cw_h = (xtx_inv_h[1] @ X_h.T).astype(float)
+    var_amb_h = float(amb_h_vec.to_numpy(dtype=float) @ (cw_h**2))
+    se_h = math.sqrt(max(s2_comb * cov_c_h + var_amb_h, 1e-18))
+    t_h = h_est / se_h
+    h_p = float(2.0 * student_t.sf(abs(t_h), df=max(1.0, df_tot)))
+    return h_est, h_p, True, "ok"
+
+
 def holdout_target_test(
     acc: pd.DataFrame,
     sample_level: Mapping[str, str],
@@ -413,114 +534,18 @@ def holdout_target_test(
     target_group_id: str,
     *,
     sample_batch: Mapping[str, str] | None = None,
+    covariates: pd.DataFrame | Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[float | None, float | None, bool]:
-    """Evaluate a single queried hypothesis ``target_group_id`` on the ``holdout`` partition.
-
-    Borrows the empirical-Bayes moderated variance estimate from ``discovery`` so even a ``1 vs 1``
-    independent biological holdout (from a ``4 vs 4`` cohort) is tested against between-replicate
-    biological + technical variance rather than Poisson-only variance, without computing or exposing
-    holdout p-values for unqueried groups.
-    """
-    a, b = contrast
-    eff_h, var_h = group_matrix(acc, partition="holdout")
-    if eff_h.empty or target_group_id not in eff_h.index:
-        return None, None, False
-    sa_h = [s for s in eff_h.columns if sample_level.get(s) == a and float(eff_h[s].sum()) > 0.0]
-    sb_h = [s for s in eff_h.columns if sample_level.get(s) == b and float(eff_h[s].sum()) > 0.0]
-    if not sa_h or not sb_h:
-        return None, None, False
-
-    tot_target_h = float(eff_h.loc[target_group_id, sa_h + sb_h].sum())
-    if tot_target_h < 2.0:
-        return None, None, False
-
-    scale_h = 1.0 / size_factors(eff_h[sa_h + sb_h])
-    norm_h = eff_h[sa_h + sb_h] * scale_h
-    ln2_sq = math.log(2.0) ** 2
-    y_h = np.log2(norm_h.loc[target_group_id] + 0.5)
-    tech_h_g = float(
-        (
-            (var_h.loc[target_group_id, sa_h + sb_h] + eff_h.loc[target_group_id, sa_h + sb_h])
-            * (scale_h**2)
-            / ((norm_h.loc[target_group_id] + 0.5) ** 2 * ln2_sq)
-        ).mean()
+    """Evaluate a single queried hypothesis ``target_group_id`` strictly on the ``holdout`` partition."""
+    h_est, h_p, h_avail, _ = holdout_target_test_detailed(
+        acc,
+        sample_level,
+        contrast,
+        target_group_id,
+        sample_batch=sample_batch,
+        covariates=covariates,
     )
-    amb_h_vec = (
-        var_h.loc[target_group_id, sa_h + sb_h]
-        * (scale_h**2)
-        / ((norm_h.loc[target_group_id] + 0.5) ** 2 * ln2_sq)
-    )
-
-    # Borrow discovery biological variance prior for target_group_id
-    eff_d, var_d = group_matrix(acc, partition="discovery")
-    sa_d = [s for s in eff_d.columns if sample_level.get(s) == a]
-    sb_d = [s for s in eff_d.columns if sample_level.get(s) == b]
-    bio_var_prior = 0.0
-    df_prior = 0.0
-    if not eff_d.empty and len(sa_d) >= 2 and len(sb_d) >= 2 and target_group_id in eff_d.index:
-        scale_d = 1.0 / size_factors(eff_d)
-        norm_d = eff_d * scale_d
-        keep_d = ((norm_d[sa_d].mean(axis=1) + norm_d[sb_d].mean(axis=1)) / 2.0) >= 1.0
-        keep_d.loc[target_group_id] = True
-        norm_dk = norm_d.loc[keep_d]
-        eff_dk = eff_d.loc[keep_d]
-        var_dk = var_d.loc[keep_d]
-        l2_d = np.log2(norm_dk + 0.5)
-        samps_d = sa_d + sb_d
-        X_d, conf_d = _build_contrast_design(samps_d, len(sa_d), sample_batch, None)
-        if not conf_d:
-            Y_d = l2_d[samps_d].to_numpy(dtype=float)
-            beta_d, _, rank_d, _ = np.linalg.lstsq(X_d, Y_d.T, rcond=None)
-            df_d = len(samps_d) - int(rank_d)
-            if df_d >= 1:
-                resid_d = Y_d - (X_d @ beta_d).T
-                s2_d = np.sum(resid_d**2, axis=1) / float(df_d)
-                tech_dk = (var_dk + eff_dk).mul(scale_d**2, axis=1) / ((norm_dk + 0.5) ** 2 * ln2_sq)
-                d0_d, s02_d = fit_f_dist_trend(
-                    s2_d,
-                    Y_d.mean(axis=1),
-                    float(df_d),
-                    fallback_var=tech_dk[samps_d].mean(axis=1).to_numpy(dtype=float),
-                )
-                idx_t = int(list(norm_dk.index).index(target_group_id))
-                s2_post_d = (d0_d * float(s02_d[idx_t]) + float(df_d) * float(s2_d[idx_t])) / (d0_d + float(df_d))
-                tech_d_g = float(tech_dk.loc[target_group_id, samps_d].mean())
-                bio_var_prior = max(0.0, s2_post_d - tech_d_g)
-                df_prior = float(df_d) + d0_d
-
-    samps_h = sa_h + sb_h
-    nh_a, nh_b = len(sa_h), len(sb_h)
-    y_vec = y_h[samps_h].to_numpy(dtype=float)
-    X_h, conf_h = _build_contrast_design(samps_h, nh_a, None if (nh_a < 2 or nh_b < 2) else sample_batch, None)
-    if conf_h:
-        X_h = np.column_stack([np.ones(len(samps_h)), np.array([1.0] * nh_a + [0.0] * nh_b)])
-    beta_h, _, rank_h, _ = np.linalg.lstsq(X_h, y_vec, rcond=None)
-    h_est = float(beta_h[1])
-    df_h = len(samps_h) - int(rank_h)
-
-    prior_s2_h = bio_var_prior + tech_h_g
-    if df_h >= 1 and nh_a >= 2 and nh_b >= 2:
-        s2_h_obs = float(np.sum((y_vec - X_h @ beta_h) ** 2) / float(df_h))
-        if df_prior > 0.0:
-            df_tot = float(df_h) + df_prior
-            s2_comb = (df_prior * prior_s2_h + float(df_h) * s2_h_obs) / df_tot
-        else:
-            df_tot = float(df_h)
-            s2_comb = max(s2_h_obs, tech_h_g)
-    elif df_prior > 0.0:
-        df_tot = df_prior
-        s2_comb = prior_s2_h
-    else:
-        return h_est, None, False
-
-    xtx_inv_h = np.linalg.pinv(X_h.T @ X_h)
-    cov_c_h = max(float(xtx_inv_h[1, 1]), 1e-12)
-    cw_h = (xtx_inv_h[1] @ X_h.T).astype(float)
-    var_amb_h = float(amb_h_vec[samps_h].to_numpy(dtype=float) @ (cw_h**2))
-    se_h = math.sqrt(max(s2_comb * cov_c_h + var_amb_h, 1e-18))
-    t_h = h_est / se_h
-    h_p = float(2.0 * student_t.sf(abs(t_h), df=max(1.0, df_tot)))
-    return h_est, h_p, True
+    return h_est, h_p, h_avail
 
 
 def hudson_fst(ref_a: np.ndarray, alt_a: np.ndarray, ref_b: np.ndarray, alt_b: np.ndarray) -> float:
@@ -537,6 +562,22 @@ def hudson_fst(ref_a: np.ndarray, alt_a: np.ndarray, ref_b: np.ndarray, alt_b: n
     return float(num.sum() / den.sum())
 
 
+def min_attainable_fst_perm_p(n_a: int, n_b: int) -> float:
+    """Exact minimum attainable label-permutation p-value for symmetric two-group Hudson F_ST."""
+    ia, ib = int(n_a), int(n_b)
+    if ia < 1 or ib < 1:
+        return 1.0
+    n_tot = ia + ib
+    if n_tot > 28:
+        return 0.0
+    n_ways = math.comb(n_tot, ia)
+    if n_ways <= 0:
+        return 1.0
+    # Hudson F_ST is invariant under swapping group A and group B when arm sizes match
+    sym_mult = 2.0 if ia == ib else 1.0
+    return min(1.0, sym_mult / float(n_ways))
+
+
 def fst_permutation(
     alleles: pd.DataFrame,
     sample_level: Mapping[str, str],
@@ -544,7 +585,7 @@ def fst_permutation(
     n_perm: int = 199,
     seed: int = 7,
 ) -> tuple[float, float]:
-    """F_ST between contrast groups (sample-pooled) with a label-permutation p-value."""
+    """F_ST between contrast groups (sample-pooled) with exact or Monte Carlo label-permutation p-value."""
     a, b = contrast
     samples = sorted(s for s in alleles["sample"].unique() if sample_level.get(s) in (a, b))
     if not samples:
@@ -560,24 +601,41 @@ def fst_permutation(
         .fillna(0)
     )
     labels = [sample_level[s] for s in samples]
+    n_a = sum(1 for x in labels if x == a)
+    n_b = sum(1 for x in labels if x == b)
+    if n_a < 1 or n_b < 1:
+        return float("nan"), 1.0
+    r_mat, t_mat = ref.to_numpy(), alt.to_numpy()
+    n_tot = len(samples)
 
-    def stat(lab: list[str]) -> float:
-        ia = [i for i, x in enumerate(lab) if x == a]
-        ib = [i for i, x in enumerate(lab) if x == b]
-        if not ia or not ib:
-            return float("nan")
-        r, t = ref.to_numpy(), alt.to_numpy()
-        return hudson_fst(r[:, ia].sum(1), t[:, ia].sum(1), r[:, ib].sum(1), t[:, ib].sum(1))
+    def stat_idx(ia_seq: Sequence[int]) -> float:
+        ia_set = set(ia_seq)
+        ia = list(ia_seq)
+        ib = [i for i in range(n_tot) if i not in ia_set]
+        return hudson_fst(r_mat[:, ia].sum(1), t_mat[:, ia].sum(1), r_mat[:, ib].sum(1), t_mat[:, ib].sum(1))
 
-    obs = stat(labels)
+    obs_ia = [i for i, x in enumerate(labels) if x == a]
+    obs = stat_idx(obs_ia)
     if math.isnan(obs):
         return obs, 1.0
+
+    # Use exact enumeration whenever comb(N, n_a) is tractable so small-sample p-values hit exact floors
+    if n_tot <= 24 and math.comb(n_tot, n_a) <= max(int(n_perm) + 1, 252):
+        n_ways = 0
+        exact_ge = 0
+        for comb_ia in combinations(range(n_tot), n_a):
+            n_ways += 1
+            v = stat_idx(comb_ia)
+            if math.isnan(v) or v >= obs - 1e-12:
+                exact_ge += 1
+        return obs, float(exact_ge) / float(max(1, n_ways))
+
     rng = random.Random(seed)
     ge = 1
+    all_idx = list(range(n_tot))
     for _ in range(n_perm):
-        lab = labels[:]
-        rng.shuffle(lab)
-        v = stat(lab)
+        rng.shuffle(all_idx)
+        v = stat_idx(all_idx[:n_a])
         if not math.isnan(v) and v >= obs - 1e-12:
             ge += 1
     return obs, ge / (n_perm + 1)

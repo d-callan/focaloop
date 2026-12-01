@@ -1,5 +1,5 @@
-# Pinned conda environment for Focaloop 0.5.0 (ghcr.io/nekrut/focaloop:0.5.0 / focaloop_0.5.0.sif)
-# See DATA_LICENSES.md for upstream licenses (LicenseRef-Mixed-MIT-GPL-CCBY).
+# Pinned conda environment for Focaloop 0.5.1 (ghcr.io/nekrut/focaloop:0.5.1 / focaloop_0.5.1.sif)
+# See DATA_LICENSES.md for upstream licenses (LicenseRef-Mixed-MIT-GPL-CCBY-NC).
 name: focaloop
 channels:
   - conda-forge
@@ -36,7 +36,7 @@ dependencies:
   - hisat2=2.2.3
   - salmon=2.12.0
   - piscem=0.25.0
-  - kallisto=0.43.0
+  # kallisto==0.51.1 is installed from the official standalone v0.51.1 Linux binary in Dockerfile and CI so bioconda hdf5 1.14.3 cannot conflict with h5py=3.16.0 and pyarrow=26.0.1
   - samtools=1.25
   - bcftools=1.25
   - htslib=1.25

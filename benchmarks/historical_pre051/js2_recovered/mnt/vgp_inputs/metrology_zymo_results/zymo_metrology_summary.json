@@ -1,0 +1,20 @@
+{
+  "benchmark": "ZymoBIOMICS_D6300_and_D6331_Metrology",
+  "stages": {
+    "J6a_D6300_16S": {
+      "wall_seconds": 159.17,
+      "samples": 4
+    },
+    "J6b_D6300_Shotgun_and_MAG": {
+      "reads_per_mate": 1500000,
+      "shotgun_wall_seconds": 148.2,
+      "mag_wall_seconds": 303.19,
+      "recovered_mag_bins": 4
+    },
+    "J7_D6331_21Strain_Gut_and_HostDepletion": {
+      "shotgun_wall_seconds": 71.13,
+      "mag_wall_seconds": 59.68,
+      "recovered_mag_bins": 0
+    }
+  }
+}

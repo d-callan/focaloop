@@ -10,4 +10,7 @@ uv.lock
 *.tar.zst.tmp
 *.so
 *.dylib
+benchmarks/figures/fig*.pdf
+benchmarks/figures/fig*.png
+benchmarks/figures/fig*.svg
 

@@ -91,6 +91,7 @@ class SynthParams:
     enable_rna_orf_bridged: bool = True
     threads: int = 8
     strict_retrocopy_scan: bool = True
+    clade: str = ""
 
 
 _LOWER_ASCII = b"abcdefghijklmnopqrstuvwxyz"
@@ -637,8 +638,12 @@ def generate_candidates(
         if validated is None:
             continue
         t_cds, eff_ph, partial_edge = validated
-        c = Cand(t.contig, t.strand, t_cds, {"tiberius"}, cds_phase=eff_ph)
-        c.feats["tib_valid"] = True
+        is_scout_seed = t.source == "orf_scout" or t.attrs.get("orf_scout") == "1"
+        c = Cand(t.contig, t.strand, t_cds, {"orf_scout"} if is_scout_seed else {"tiberius"}, cds_phase=eff_ph)
+        if is_scout_seed:
+            c.feats["orf_scout"] = True
+        else:
+            c.feats["tib_valid"] = True
         if partial_edge:
             c.feats["partial_edge"] = True
         if t.source == "tiberius_backfill" or t.attrs.get("backfill") == "1":
@@ -652,15 +657,76 @@ def generate_candidates(
         if h.quality >= p.hit_candidate_min_quality and h.frameshift == 0:
             hs_by_cs[(h.contig, h.strand)].append(h)
 
+    is_fungi_clade = str(p.clade or "").strip().lower() == "fungi"
+    tib_intron_lookup: set[tuple[str, str, int, int]] = set()
+    if is_fungi_clade:
+        for t_f in tiberius:
+            if t_f.source != "orf_scout" and t_f.attrs.get("orf_scout") != "1":
+                for ia_f, ib_f in t_f.cds_introns:
+                    tib_intron_lookup.add((t_f.contig, t_f.strand, ia_f, ib_f))
+
+    def _fungal_intron_has_consensus(ctg_f: str, st_f: str, ia_f: int, ib_f: int) -> bool:
+        if ib_f - ia_f < 20 or ib_f - ia_f > 3000:
+            return False
+        if st_f != "-":
+            don6 = genome.fetch(ctg_f, ia_f, ia_f + 6).upper()
+            acc2 = genome.fetch(ctg_f, ib_f - 2, ib_f).upper()
+            bp_win = genome.fetch(ctg_f, max(ia_f + 6, ib_f - 95), ib_f - 2).upper()
+        else:
+            don6 = revcomp(genome.fetch(ctg_f, ib_f - 6, ib_f)).upper()
+            acc2 = revcomp(genome.fetch(ctg_f, ia_f, ia_f + 2)).upper()
+            bp_win = revcomp(genome.fetch(ctg_f, ia_f + 2, min(ib_f - 6, ia_f + 95))).upper()
+        if len(don6) < 6 or acc2 != "AG" or don6[:2] != "GT":
+            return False
+        strong_don = don6 in ("GTATGT", "GTAAGT", "GTGAGT", "GTACGT", "GTTAGT", "GTCAGT")
+        has_bp = any(m_bp in bp_win for m_bp in ("TACTAAC", "AACTAAC", "GACTAAC", "CACTAAC", "TACTAAT", "CTAAC"))
+        return strong_don and has_bp
+
+    def _collapse_fungal_hit_gap_introns(h_in: ProteinHit) -> list[tuple[int, int]]:
+        blks = [list(x) for x in sorted(h_in.cds)]
+        if not is_fungi_clade or len(blks) < 2:
+            return [tuple(x) for x in blks]
+        merged_b: list[list[int]] = [blks[0]]
+        for nxt_b in blks[1:]:
+            ia_g, ib_g = merged_b[-1][1], nxt_b[0]
+            j_sup_g = junctions.support((h_in.contig, ia_g, ib_g)) if junctions is not None else 0
+            in_tib_g = (h_in.contig, h_in.strand, ia_g, ib_g) in tib_intron_lookup
+            if (
+                j_sup_g < max(3, p.min_support)
+                and not in_tib_g
+                and (ib_g - ia_g) <= 450
+                and ((ib_g - ia_g) % 3) == 0
+                and not _fungal_intron_has_consensus(h_in.contig, h_in.strand, ia_g, ib_g)
+            ):
+                trial = merged_b[:-1] + [[merged_b[-1][0], nxt_b[1]]]
+                seq_tr = genome.spliced(h_in.contig, h_in.strand, [tuple(x) for x in trial]).upper()
+                rem_tr = len(seq_tr) - (len(seq_tr) % 3)
+                if rem_tr >= 9 and not any(seq_tr[k_c : k_c + 3] in STOP_CODONS for k_c in range(0, rem_tr - 3, 3)):
+                    merged_b[-1][1] = nxt_b[1]
+                    continue
+            merged_b.append(nxt_b)
+        return [tuple(x) for x in merged_b]
+
     def flush(cl: list[ProteinHit]):
         for h in sorted(cl, key=lambda h: -(h.quality * (1 + 0.05 * min(h.n_proteins, 20))))[: p.max_hit_candidates_per_cluster]:
             u5 = int(getattr(h, "unaligned_5p_aa", 0) or 0)
             u3 = int(getattr(h, "unaligned_3p_aa", 0) or 0)
+            h_cds_work = _collapse_fungal_hit_gap_introns(h)
+            raw_h_seq = genome.spliced(h.contig, h.strand, h_cds_work).upper()
+            had_raw_stop = len(raw_h_seq) >= 3 and raw_h_seq[-3:] in STOP_CODONS
             cds = None
-            if u5 <= 15 and u3 <= 15:
+            if u5 <= 15 and u3 <= 30:
+                ext_lim = min(90, max(15, 3 * max(u5, u3) + 15))
                 cds = repair_orf(
-                    genome, h.contig, h.strand, list(h.cds), partial_edge=True, junctions=junctions
+                    genome, h.contig, h.strand, list(h_cds_work), max_ext=ext_lim, partial_edge=True, junctions=junctions
                 )
+                if cds is not None and not had_raw_stop and u3 >= 10:
+                    orig_3p = h_cds_work[-1][1] if h.strand != "-" else h_cds_work[0][0]
+                    new_3p = cds[-1][1] if h.strand != "-" else cds[0][0]
+                    ext_3p_bp = (new_3p - orig_3p) if h.strand != "-" else (orig_3p - new_3p)
+                    # Reject accidental premature intronic stop when query protein still has >=10 aa unaligned at 3'
+                    if ext_3p_bp < 3 * max(2, u3 // 2):
+                        cds = None
             if cds is not None:
                 c = Cand(h.contig, h.strand, tuple(cds), {"miniprot"}, hit=h)
                 st_rep = orf_status(genome.spliced(h.contig, h.strand, cds))
@@ -673,7 +739,13 @@ def generate_candidates(
                 _add(cands, c)
             else:
                 prep = prepare_partial_cds(
-                    genome, h.contig, h.strand, list(h.cds), min_cds_bp=150, junctions=junctions
+                    genome,
+                    h.contig,
+                    h.strand,
+                    list(h_cds_work),
+                    min_cds_bp=150,
+                    junctions=junctions,
+                    allow_3p_ext=(u3 <= 12),
                 )
                 if prep is None:
                     continue
@@ -739,9 +811,10 @@ class EvidenceView:
         self.readthrough_targets = readthrough_targets or set()
         self.viable_tib_keys: set[tuple[str, str, tuple[tuple[int, int], ...]]] | None = None
         self.viable_hit_keys: set[tuple[str, str, tuple[tuple[int, int], ...]]] | None = None
-        self.all_tiberius_cds = [t for t in tiberius if t.cds]
+        real_tib = [t for t in tiberius if t.source != "orf_scout" and t.attrs.get("orf_scout") != "1"]
+        self.all_tiberius_cds = [t for t in real_tib if t.cds]
         valid: list[Transcript] = []
-        for t in tiberius:
+        for t in real_tib:
             if not t.cds:
                 continue
             if genome is None:
@@ -1235,10 +1308,18 @@ def score(c: Cand, ev: EvidenceView) -> float:
     f = c.feats
     s = -p.gene_cost
     s += p.w_tib_exact * f["tib_exact"] + p.w_tib_intron * f["tib_introns"]
+    if f.get("orf_scout"):
+        s += p.w_tib_exact * 0.85
     s -= p.w_tib_conflict * f.get("n_tib_conflict", 0)
     s -= p.w_tib_frag * f.get("n_tib_frag_breaks", 0)
     s += p.w_hom_exact * f["hom_exact_q"] + p.w_hom_intron * f["hom_introns"] + p.w_hom_overlap * f["hom_overlap_q"]
-    coding_ev = f["tib_exact"] or f["tib_introns"] > 0 or f["hom_overlap_q"] > 0.3 or f["hom_introns"] > 0
+    coding_ev = (
+        f["tib_exact"]
+        or bool(f.get("orf_scout"))
+        or f["tib_introns"] > 0
+        or f["hom_overlap_q"] > 0.3
+        or f["hom_introns"] > 0
+    )
     unsup_delta = 0
     if ev.has_rna:
         s += p.w_rna_sup * f["n_sup"]
@@ -1284,6 +1365,57 @@ def score(c: Cand, ev: EvidenceView) -> float:
         c.score = -1.0
         f["score_pre_excuse"] = -1.0
         return -1.0
+    if str(p.clade or "").strip().lower() == "fungi" and c.introns and ev.genome is not None:
+        g_ev = ev.genome
+        is_rna_only_c = not ("tiberius" in c.sources or "miniprot" in c.sources)
+        for ia_c, ib_c in c.introns:
+            int_len_c = ib_c - ia_c
+            if int_len_c < 20 or int_len_c > 3000:
+                c.score = -1.0
+                f["score_pre_excuse"] = -1.0
+                return -1.0
+            if c.strand != "-":
+                don6_c = g_ev.fetch(c.contig, ia_c, ia_c + 6).upper()
+                acc2_c = g_ev.fetch(c.contig, ib_c - 2, ib_c).upper()
+                bp_w_c = g_ev.fetch(c.contig, max(ia_c + 6, ib_c - 95), ib_c - 2).upper()
+            else:
+                don6_c = revcomp(g_ev.fetch(c.contig, ib_c - 6, ib_c)).upper()
+                acc2_c = revcomp(g_ev.fetch(c.contig, ia_c, ia_c + 2)).upper()
+                bp_w_c = revcomp(g_ev.fetch(c.contig, ia_c + 2, min(ib_c - 6, ia_c + 95))).upper()
+            # Intron-poor fungi (<5% spliced genes): strictly require canonical GT-AG splice dinucleotides
+            if len(don6_c) < 6 or don6_c[:2] != "GT" or acc2_c != "AG":
+                c.score = -1.0
+                f["score_pre_excuse"] = -1.0
+                return -1.0
+            in_tib_c = (c.contig, c.strand, ia_c, ib_c) in ev.tib_introns
+            psup_c = 0
+            if ev.has_rna:
+                psup_c = ev.junc.poisson_support((c.contig, ia_c, ib_c))
+                if (ia_c, ib_c) in c.micro_parent:
+                    psup_c = max(psup_c, ev.junc.poisson_support((c.contig, *c.micro_parent[(ia_c, ib_c)])))
+            strong_fungal_don = don6_c in (
+                "GTATGT", "GTAAGT", "GTGAGT", "GTACGT", "GTTAGT", "GTCAGT", "GTAAGA", "GTGAGA"
+            )
+            has_fungal_bp = any(
+                m_b in bp_w_c for m_b in ("TACTAAC", "AACTAAC", "GACTAAC", "CACTAAC", "TACTAAT", "CTAAC")
+            )
+            if is_rna_only_c:
+                if psup_c < 5 or not strong_fungal_don:
+                    c.score = -1.0
+                    f["score_pre_excuse"] = -1.0
+                    return -1.0
+            elif not in_tib_c:
+                has_rna_ok = psup_c >= 3 and (strong_fungal_don or psup_c >= 8)
+                has_hom_ok = (
+                    "miniprot" in c.sources
+                    and float(f.get("hom_identity", 0.0)) >= 0.45
+                    and strong_fungal_don
+                    and (has_fungal_bp or float(f.get("hom_identity", 0.0)) >= 0.70)
+                )
+                if not (has_rna_ok or has_hom_ok):
+                    c.score = -1.0
+                    f["score_pre_excuse"] = -1.0
+                    return -1.0
     f["score_pre_excuse"] = s - p.w_rna_unsup * unsup_delta
     c.score = s
     return s
@@ -1574,28 +1706,63 @@ def parent_intron_counts(
             continue
         f["seen"].add(mi)
         ni = len(mc.introns)
-        if ni:
+        if ni >= 2:
             f["multi"] += 1
             f["max_introns"] = max(f["max_introns"], ni)
-        else:
+        elif ni == 0:
             f["single"] += 1
-    # Also corroborate shared miniprot query targets between intronless candidates and non-overlapping multi-exon models
+    # O(N) inverted query-target index across single-exon and >=2-intron multi-exon partners
+    single_by_tgt: dict[str, list[int]] = defaultdict(list)
+    single_tgts_list: list[set[str]] = []
     for qi, sc in enumerate(single):
-        sc_tgts = set(sc.hit.targets or ([sc.hit.target] if sc.hit.target else [])) if sc.hit is not None else set()
-        if not sc_tgts:
+        tgts_s = set(sc.hit.targets or ([sc.hit.target] if sc.hit.target else [])) if sc.hit is not None else set()
+        single_tgts_list.append(tgts_s)
+        for t_id in tgts_s:
+            single_by_tgt[t_id].append(qi)
+
+    multi2_by_tgt: dict[str, list[int]] = defaultdict(list)
+    for m_off, mc in enumerate(multi):
+        if len(mc.introns) < 2 or mc.hit is None or float(mc.hit.coverage) < 0.70:
             continue
-        for m_off, mc in enumerate(multi):
-            mi = len(single) + m_off
-            if sc.contig == mc.contig and _cds_overlap_bp(sc.cds, mc.cds) > 0:
+        for t_id in set(mc.hit.targets or ([mc.hit.target] if mc.hit.target else [])):
+            multi2_by_tgt[t_id].append(m_off)
+
+    for qi, sc in enumerate(single):
+        sc_tgts = single_tgts_list[qi]
+        if not sc_tgts or sc.hit is None:
+            continue
+        cand_sjs: set[int] = set()
+        cand_moffs: set[int] = set()
+        for t_id in sc_tgts:
+            cand_sjs.update(single_by_tgt.get(t_id, ()))
+            cand_moffs.update(multi2_by_tgt.get(t_id, ()))
+        cand_sjs.discard(qi)
+        for sj in cand_sjs:
+            s_other = single[sj]
+            if sc.contig == s_other.contig and _cds_overlap_bp(sc.cds, s_other.cds) > 0:
                 continue
-            mc_tgts = set(mc.hit.targets or ([mc.hit.target] if mc.hit.target else [])) if mc.hit is not None else set()
-            if sc_tgts & mc_tgts:
+            f = fam.setdefault(qi, {"multi": 0, "single": 0, "max_introns": 0, "seen": set()})
+            if sj not in f["seen"]:
+                f["seen"].add(sj)
+                f["single"] += 1
+        if float(sc.hit.identity) >= 0.65:
+            for m_off in cand_moffs:
+                mc = multi[m_off]
+                mi = len(single) + m_off
+                if sc.contig == mc.contig and _cds_overlap_bp(sc.cds, mc.cds) > 0:
+                    continue
+                len_ratio = float(sc.cds_len) / float(max(1, mc.cds_len))
+                if not (0.60 <= len_ratio <= 1.35):
+                    continue
                 f = fam.setdefault(qi, {"multi": 0, "single": 0, "max_introns": 0, "seen": set()})
                 if mi not in f["seen"]:
                     f["seen"].add(mi)
                     f["multi"] += 1
                     f["max_introns"] = max(f["max_introns"], len(mc.introns))
-    return {qi: (f["max_introns"] if f["multi"] > f["single"] else 0) for qi, f in fam.items()}, diamond_cpu_s, False
+    return {
+        qi: (f["max_introns"] if (f["multi"] > f["single"] and f["max_introns"] >= 2) else 0)
+        for qi, f in fam.items()
+    }, diamond_cpu_s, False
 
 
 def _overlaps_bait(
@@ -1711,6 +1878,7 @@ def retrocopy_filter(
             has_histone_stem_loop=stem_loop,
             miniprot_coverage=hom_cov,
             tiberius_evaluated=tib_eval,
+            orf_scout_seeded=bool(c.feats.get("orf_scout")),
         )
         call = classify_single_exon_candidate(sec)
         emit_pseudo = (
@@ -1744,8 +1912,67 @@ def compatible(t_exons: tuple, cds: tuple) -> bool:
     return tuple(merge_intervals(clipped)) == tuple(cds) and t_exons[0][0] <= a0 and t_exons[-1][1] >= b0
 
 
-def _best_utr_exons(c: Cand, rna_index: LocusIndex | None) -> tuple[tuple[int, int], ...]:
-    """Attach the highest-coverage compatible empirical RNA UTR exons, or fall back to c's own exons/CDS."""
+def _utr_exons_valid(
+    ex: tuple[tuple[int, int], ...],
+    c: Cand,
+    *,
+    genome: Genome | None = None,
+    junc: JunctionStore | None = None,
+    p: SynthParams | None = None,
+    selected_primaries_index: LocusIndex | None = None,
+    owner_sel: Cand | None = None,
+) -> bool:
+    """Reject chimeric read-through UTRs overlapping neighbor CDSs or introducing unsupported UTR introns."""
+    if not compatible(ex, c.cds):
+        return False
+    is_fungi = p is not None and str(p.clade or "").strip().lower() == "fungi"
+    if is_fungi:
+        if (c.cds[0][0] - ex[0][0]) > 1500 or (ex[-1][1] - c.cds[-1][1]) > 1500:
+            return False
+    if selected_primaries_index is not None:
+        anchor_owner = owner_sel if owner_sel is not None else c
+        for other in selected_primaries_index.overlapping(c.contig, ex[0][0], ex[-1][1]):
+            if other is c or other is anchor_owner:
+                continue
+            if (other.strand == c.strand or is_fungi) and _cds_overlap_bp(ex, other.cds) > 0:
+                return False
+    c_introns = set(c.introns)
+    min_sup_u = int(p.min_support) if p is not None else 2
+    for i_e in range(len(ex) - 1):
+        ia_u, ib_u = ex[i_e][1], ex[i_e + 1][0]
+        if (ia_u, ib_u) in c_introns:
+            continue
+        if ib_u - ia_u < 20 or (is_fungi and ib_u - ia_u > 1500):
+            return False
+        if genome is not None:
+            if c.strand != "-":
+                d2 = genome.fetch(c.contig, ia_u, ia_u + 2).upper()
+                a2 = genome.fetch(c.contig, ib_u - 2, ib_u).upper()
+            else:
+                d2 = revcomp(genome.fetch(c.contig, ib_u - 2, ib_u)).upper()
+                a2 = revcomp(genome.fetch(c.contig, ia_u, ia_u + 2)).upper()
+            ok_splice = (d2 == "GT" and a2 == "AG") if is_fungi else (d2 in ("GT", "GC") and a2 == "AG")
+            if not ok_splice:
+                return False
+        if junc is not None:
+            if junc.support((c.contig, ia_u, ib_u)) < min_sup_u:
+                return False
+            if is_fungi and junc.poisson_support((c.contig, ia_u, ib_u)) < 5:
+                return False
+    return True
+
+
+def _best_utr_exons(
+    c: Cand,
+    rna_index: LocusIndex | None,
+    *,
+    genome: Genome | None = None,
+    junc: JunctionStore | None = None,
+    p: SynthParams | None = None,
+    selected_primaries_index: LocusIndex | None = None,
+    owner_sel: Cand | None = None,
+) -> tuple[tuple[int, int], ...]:
+    """Attach the highest-coverage splice-valid empirical RNA UTR exons, or fall back to c's own exons/CDS."""
     if rna_index is not None:
         best_ex = None
         best_cov = -1.0
@@ -1753,14 +1980,30 @@ def _best_utr_exons(c: Cand, rna_index: LocusIndex | None) -> tuple[tuple[int, i
             if t.strand not in (c.strand, "."):
                 continue
             ex = tuple(sorted(t.exons))
-            if compatible(ex, c.cds):
+            if _utr_exons_valid(
+                ex,
+                c,
+                genome=genome,
+                junc=junc,
+                p=p,
+                selected_primaries_index=selected_primaries_index,
+                owner_sel=owner_sel,
+            ):
                 cov = float(t.attrs.get("cov", 0) or 0)
                 if cov > best_cov:
                     best_cov = cov
                     best_ex = ex
         if best_ex is not None:
             return best_ex
-    if c.exons and compatible(c.exons, c.cds):
+    if c.exons and _utr_exons_valid(
+        tuple(sorted(c.exons)),
+        c,
+        genome=genome,
+        junc=junc,
+        p=p,
+        selected_primaries_index=selected_primaries_index,
+        owner_sel=owner_sel,
+    ):
         return tuple(sorted(c.exons))
     return c.cds
 
@@ -1919,9 +2162,24 @@ def attach_transcripts(
     junc: JunctionStore | None,
     p: SynthParams,
     selected_primaries_index: LocusIndex | None = None,
+    genome: Genome | None = None,
 ) -> list[tuple[tuple, tuple, Cand]]:
     """Return [(exons, cds, owner_cand)] isoforms for one selected CDS model (primary first, deduplicated per CDS)."""
-    out: list[tuple[tuple, tuple, Cand]] = [(_best_utr_exons(sel, rna_index), sel.cds, sel)]
+    out: list[tuple[tuple, tuple, Cand]] = [
+        (
+            _best_utr_exons(
+                sel,
+                rna_index,
+                genome=genome,
+                junc=junc,
+                p=p,
+                selected_primaries_index=selected_primaries_index,
+                owner_sel=sel,
+            ),
+            sel.cds,
+            sel,
+        )
+    ]
     seen_cds = {sel.cds}
     if all_cands_index is not None and junc is not None and p.max_isoforms > 1:
         alts: list[Cand] = []
@@ -1947,7 +2205,21 @@ def attach_transcripts(
             if c.cds in seen_cds:
                 continue
             seen_cds.add(c.cds)
-            out.append((_best_utr_exons(c, rna_index), c.cds, c))
+            out.append(
+                (
+                    _best_utr_exons(
+                        c,
+                        rna_index,
+                        genome=genome,
+                        junc=junc,
+                        p=p,
+                        selected_primaries_index=selected_primaries_index,
+                        owner_sel=sel,
+                    ),
+                    c.cds,
+                    c,
+                )
+            )
             if len(out) >= p.max_isoforms:
                 break
     return out
@@ -2341,7 +2613,10 @@ def synthesize(
     retro_scan_failed = False
     eff_threads = int(threads if threads is not None else p.threads)
     if zoom:
-        eff_retro_wins = eff_scanned_wins if eff_scanned_wins is not None else ([] if not tiberius else None)
+        real_tib_list = [
+            t for t in (tiberius or ()) if t.source != "orf_scout" and t.attrs.get("orf_scout") != "1"
+        ]
+        eff_retro_wins = eff_scanned_wins if eff_scanned_wins is not None else ([] if not real_tib_list else None)
         if work is not None:
             selected, retro_calls, d1_cands, diamond_cpu_s, retro_scan_failed = retrocopy_filter(
                 selected,
@@ -2375,7 +2650,7 @@ def synthesize(
     selected_sorted = sorted(selected, key=lambda c: (c.contig, c.start, c.end, c.strand))
     prim_index = LocusIndex([(c.contig, c.start, c.end, c) for c in selected_sorted]) if rna_tx else None
     raw_isos_list = [
-        attach_transcripts(c, rna_index, cand_index, junctions, p, selected_primaries_index=prim_index)
+        attach_transcripts(c, rna_index, cand_index, junctions, p, selected_primaries_index=prim_index, genome=genome)
         for c in selected_sorted
     ]
     unified_groups = _unify_bridged_coding_groups(

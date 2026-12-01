@@ -1,5 +1,5 @@
 <macros>
-    <token name="@TOOL_VERSION@">0.5.0</token>
+    <token name="@TOOL_VERSION@">0.5.1</token>
     <token name="@VERSION_SUFFIX@">0</token>
     <token name="@PROFILE@">25.0</token>
     <token name="@THREADS@">--threads \${GALAXY_SLOTS:-1}</token>
@@ -15,6 +15,7 @@
         <requirements>
             <requirement type="package" version="@TOOL_VERSION@">focaloop</requirement>
             <yield/>
+            <!-- xsra 0.2.29 and standalone kallisto 0.51.1 are bundled in the container image and optional under conda where tools fall back to ENA HTTPS byte-range streaming and piscem/salmon -->
             <!-- Drop explicit container tag in tools-iuc PR once Bioconda BioContainer is live -->
             <container type="docker">ghcr.io/nekrut/focaloop:@TOOL_VERSION@</container>
         </requirements>
@@ -22,111 +23,113 @@
 
     <xml name="expressionloop_requirements">
         <expand macro="requirements">
-            <requirement type="package" version="0.4.12">pydeseq2</requirement>
-            <requirement type="package" version="1.10.3">salmon</requirement>
+            <requirement type="package" version="0.7.0">pydeseq2</requirement>
+            <requirement type="package" version="2.12.0">salmon</requirement>
             <requirement type="package" version="0.51.1">kallisto</requirement>
             <requirement type="package" version="0.25.0">piscem</requirement>
-            <requirement type="package" version="2.28">minimap2</requirement>
-            <requirement type="package" version="0.15.0">strobealign</requirement>
-            <requirement type="package" version="2.2.1">bwa-mem2</requirement>
+            <requirement type="package" version="2.31">minimap2</requirement>
+            <requirement type="package" version="0.20.0">strobealign</requirement>
+            <requirement type="package" version="2.3">bwa-mem2</requirement>
             <requirement type="package" version="0.7.19">bwa</requirement>
-            <requirement type="package" version="2.5.4">bowtie2</requirement>
-            <requirement type="package" version="1.21">samtools</requirement>
-            <requirement type="package" version="1.21">htslib</requirement>
-            <requirement type="package" version="0.2.29">xsra</requirement>
+            <requirement type="package" version="2.5.5">bowtie2</requirement>
+            <requirement type="package" version="1.25">samtools</requirement>
+            <requirement type="package" version="1.25">htslib</requirement>
+            <requirement type="package" version="1.5.7">zstd</requirement>
         </expand>
     </xml>
 
     <xml name="variationloop_requirements">
         <expand macro="requirements">
-            <requirement type="package" version="1.21">samtools</requirement>
-            <requirement type="package" version="1.21">bcftools</requirement>
-            <requirement type="package" version="1.21">htslib</requirement>
-            <requirement type="package" version="2.28">minimap2</requirement>
-            <requirement type="package" version="0.15.0">strobealign</requirement>
-            <requirement type="package" version="2.2.1">bwa-mem2</requirement>
+            <requirement type="package" version="1.25">samtools</requirement>
+            <requirement type="package" version="1.25">bcftools</requirement>
+            <requirement type="package" version="1.25">htslib</requirement>
+            <requirement type="package" version="2.31">minimap2</requirement>
+            <requirement type="package" version="0.20.0">strobealign</requirement>
+            <requirement type="package" version="2.3">bwa-mem2</requirement>
             <requirement type="package" version="0.7.19">bwa</requirement>
-            <requirement type="package" version="0.2.29">xsra</requirement>
+            <requirement type="package" version="1.5.7">zstd</requirement>
         </expand>
     </xml>
 
     <xml name="geneloop_requirements">
         <expand macro="requirements">
-            <requirement type="package" version="0.13">miniprot</requirement>
-            <requirement type="package" version="2.2.1">hisat2</requirement>
-            <requirement type="package" version="2.28">minimap2</requirement>
-            <requirement type="package" version="2.2.3">stringtie</requirement>
-            <requirement type="package" version="1.21">samtools</requirement>
-            <requirement type="package" version="1.21">htslib</requirement>
-            <requirement type="package" version="2.0.12">trnascan-se</requirement>
+            <requirement type="package" version="0.18">miniprot</requirement>
+            <requirement type="package" version="2.2.9">diamond</requirement>
+            <requirement type="package" version="51">tantan</requirement>
+            <requirement type="package" version="2.2.3">hisat2</requirement>
+            <requirement type="package" version="2.31">minimap2</requirement>
+            <requirement type="package" version="2.1.7">stringtie</requirement>
+            <requirement type="package" version="1.25">samtools</requirement>
+            <requirement type="package" version="1.25">htslib</requirement>
+            <requirement type="package" version="2.0.13">trnascan-se</requirement>
             <requirement type="package" version="1.1.5">infernal</requirement>
             <requirement type="package" version="0.9">barrnap</requirement>
             <requirement type="package" version="3.4">hmmer</requirement>
-            <requirement type="package" version="0.2.29">xsra</requirement>
         </expand>
     </xml>
 
     <xml name="assemblyloop_requirements">
         <expand macro="requirements">
+            <!-- Standalone container bundles the single-pass streaming hifiasm fork while stock Bioconda 0.25.0 runs via non-streaming fallback -->
             <requirement type="package" version="0.25.0">hifiasm</requirement>
             <requirement type="package" version="0.1">yak</requirement>
             <requirement type="package" version="1.2.2">yahs</requirement>
             <requirement type="package" version="0.2.10">compleasm</requirement>
-            <requirement type="package" version="0.13">miniprot</requirement>
+            <requirement type="package" version="0.18">miniprot</requirement>
             <requirement type="package" version="3.4">hmmer</requirement>
-            <requirement type="package" version="2.2.1">bwa-mem2</requirement>
-            <requirement type="package" version="0.15.0">strobealign</requirement>
-            <requirement type="package" version="2.28">minimap2</requirement>
-            <requirement type="package" version="1.5">fastga</requirement>
-            <requirement type="package" version="0.1.9">pretextmap</requirement>
-            <requirement type="package" version="1.21">samtools</requirement>
-            <requirement type="package" version="0.2.29">xsra</requirement>
+            <requirement type="package" version="2.3">bwa-mem2</requirement>
+            <requirement type="package" version="0.20.0">strobealign</requirement>
+            <requirement type="package" version="2.31">minimap2</requirement>
+            <requirement type="package" version="1.5.20260729">fastga</requirement>
+            <requirement type="package" version="2.1.3">kraken2</requirement>
+            <requirement type="package" version="0.2.4">pretextmap</requirement>
+            <requirement type="package" version="1.25">samtools</requirement>
         </expand>
     </xml>
 
     <xml name="chrom_align_requirements">
         <expand macro="requirements">
-            <requirement type="package" version="1.5">fastga</requirement>
-            <requirement type="package" version="2.28">minimap2</requirement>
+            <requirement type="package" version="1.5.20260729">fastga</requirement>
+            <requirement type="package" version="2.31">minimap2</requirement>
         </expand>
     </xml>
 
     <xml name="chromatinloop_requirements">
         <expand macro="requirements">
-            <requirement type="package" version="2.5.4">bowtie2</requirement>
-            <requirement type="package" version="0.15.0">strobealign</requirement>
-            <requirement type="package" version="2.2.1">bwa-mem2</requirement>
-            <requirement type="package" version="2.28">minimap2</requirement>
-            <requirement type="package" version="1.21">samtools</requirement>
-            <requirement type="package" version="0.4.12">pydeseq2</requirement>
-            <requirement type="package" version="0.10.3">cooler</requirement>
-            <requirement type="package" version="3.12.1">h5py</requirement>
-            <requirement type="package" version="0.1.9">pretextmap</requirement>
-            <requirement type="package" version="472">ucsc-bedgraphtobigwig</requirement>
+            <requirement type="package" version="2.5.5">bowtie2</requirement>
+            <requirement type="package" version="0.20.0">strobealign</requirement>
+            <requirement type="package" version="2.3">bwa-mem2</requirement>
+            <requirement type="package" version="2.31">minimap2</requirement>
+            <requirement type="package" version="1.25">samtools</requirement>
+            <requirement type="package" version="0.7.0">pydeseq2</requirement>
+            <requirement type="package" version="0.12.1">cooler</requirement>
+            <requirement type="package" version="3.16.0">h5py</requirement>
+            <requirement type="package" version="0.2.4">pretextmap</requirement>
+            <requirement type="package" version="482">ucsc-bedgraphtobigwig</requirement>
             <requirement type="package" version="482">ucsc-bigwigtowig</requirement>
-            <requirement type="package" version="0.3.23">pybigwig</requirement>
+            <requirement type="package" version="0.3.30">pybigwig</requirement>
         </expand>
     </xml>
 
     <xml name="metaloop_requirements">
         <expand macro="requirements">
-            <requirement type="package" version="2.28">minimap2</requirement>
+            <requirement type="package" version="2.31">minimap2</requirement>
             <requirement type="package" version="1.2.9">megahit</requirement>
-            <requirement type="package" version="4.0.0">spades</requirement>
-            <requirement type="package" version="2.17">metabat2</requirement>
-            <requirement type="package" version="0.8.0">sylph</requirement>
+            <requirement type="package" version="4.3.0">spades</requirement>
+            <requirement type="package" version="2.12.1">metabat2</requirement>
+            <requirement type="package" version="1.0.0">sylph</requirement>
             <requirement type="package" version="2.1.3">kraken2</requirement>
-            <requirement type="package" version="0.2.2">skani</requirement>
-            <requirement type="package" version="15.6f452">mmseqs2</requirement>
-            <requirement type="package" version="7.525">mafft</requirement>
-            <requirement type="package" version="2.1.11">fasttree</requirement>
-            <requirement type="package" version="3.6.3">pyrodigal</requirement>
-            <requirement type="package" version="0.10.15">pyhmmer</requirement>
-            <requirement type="package" version="2.1.16">biom-format</requirement>
-            <requirement type="package" version="1.5.2">scikit-learn</requirement>
-            <requirement type="package" version="0.14.4">statsmodels</requirement>
-            <requirement type="package" version="0.11.2">rdata</requirement>
-            <requirement type="package" version="3.12.1">h5py</requirement>
+            <requirement type="package" version="0.4.0">skani</requirement>
+            <requirement type="package" version="20.ae60e">mmseqs2</requirement>
+            <requirement type="package" version="7.526">mafft</requirement>
+            <requirement type="package" version="2.2.0">fasttree</requirement>
+            <requirement type="package" version="3.7.1">pyrodigal</requirement>
+            <requirement type="package" version="0.12.3">pyhmmer</requirement>
+            <requirement type="package" version="2.1.18">biom-format</requirement>
+            <requirement type="package" version="1.9.1">scikit-learn</requirement>
+            <requirement type="package" version="0.15.0">statsmodels</requirement>
+            <requirement type="package" version="1.1.0">rdata</requirement>
+            <requirement type="package" version="3.16.0">h5py</requirement>
             <requirement type="package" version="1.0.8">bzip2</requirement>
         </expand>
     </xml>

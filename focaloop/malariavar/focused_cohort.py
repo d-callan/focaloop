@@ -278,8 +278,11 @@ class FetchJob:
     """CRAM header + the chosen containers, written contiguously into <path>.part with 1 MB range GETs on the
     shared keep-alive pool, then the CRAM 3.0 EOF container; renamed when the last piece lands."""
 
-    def __init__(self, sample, url, hdr_end, ranges, path, on_end):
+    def __init__(self, sample, url, hdr_end, ranges, path, on_end, *, disallow_loopback: bool = False, allow_private: bool = False):
+        ST._validate_remote_url(url, disallow_loopback=disallow_loopback, allow_private=allow_private, field_name="cram_url")
         self.sample, self.url, self.path = sample, url, Path(path)
+        self.disallow_loopback = bool(disallow_loopback)
+        self.allow_private = bool(allow_private)
         self.part = Path(str(path) + ".part")
         pieces, dst = [], 0
         for a, b in [(0, hdr_end)] + list(ranges):
@@ -305,7 +308,15 @@ class FetchJob:
         err = None
         if self.failed is None:
             try:
-                ST.pull_range(self.url, self.fd, a, b, shift=shift)
+                ST.pull_range(
+                    self.url,
+                    self.fd,
+                    a,
+                    b,
+                    shift=shift,
+                    disallow_loopback=self.disallow_loopback,
+                    allow_private=self.allow_private,
+                )
             except Exception as e:
                 err = e
         with self.lock:

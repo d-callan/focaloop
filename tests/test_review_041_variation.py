@@ -1454,13 +1454,26 @@ def test_per_sample_remote_fastq_cleanup_and_minor_helpers(tmp_path: Path) -> No
             f"remB\tg2\thttp://127.0.0.1:{port}/remB_1.fastq.gz\thttp://127.0.0.1:{port}/remB_2.fastq.gz\n",
             encoding="utf-8",
         )
-        VG.run_varloop_fastq = _spy_run_fq
-        try:
+        # Default allow_local_manifest_paths=False strictly blocks loopback 127.0.0.1 SSRF
+        with pytest.raises(ValueError, match="loopback"):
             RV.run_variationloop_galaxy(
                 manifest_path=man,
                 logan_mode="off",
                 ref_fasta=TEST_DATA / "ref_chr20_mini.fa",
                 threads=2,
+                allow_local_manifest_paths=False,
+                state_dir=tmp_path / "st_rem_fq_blocked",
+                out_variants=tmp_path / "rem_blocked.tsv",
+                out_report=tmp_path / "rem_blocked.html",
+            )
+        VG.run_varloop_fastq = _spy_run_fq
+        try:
+            rem_meta = RV.run_variationloop_galaxy(
+                manifest_path=man,
+                logan_mode="off",
+                ref_fasta=TEST_DATA / "ref_chr20_mini.fa",
+                threads=2,
+                allow_local_manifest_paths=True,
                 state_dir=tmp_path / "st_rem_fq",
                 out_variants=tmp_path / "rem.tsv",
                 out_report=tmp_path / "rem.html",
@@ -1469,6 +1482,8 @@ def test_per_sample_remote_fastq_cleanup_and_minor_helpers(tmp_path: Path) -> No
             VG.run_varloop_fastq = orig_run_fq
         # At most 1 sample's R1+R2 (2 files) may exist in work_dir/fq at any time (#43)!
         assert max_fq_files_seen[0] == 2
+        assert int(rem_meta["summary"]["bytes_downloaded"]) > 0
+        assert int(rem_meta["summary"]["bytes_processed"]) > 0
     finally:
         srv.shutdown()
 
@@ -1547,3 +1562,59 @@ def test_state_store_dedup_portable_warm_and_xml_dedup_param(tmp_path: Path, mon
     assert opts == ["auto", "on", "off"]
     cmd_txt = root.find("command").text or ""
     assert "lstrip(\"-\")" in cmd_txt
+
+
+def test_r3_stream_sam_paired_in_ram_edge_cases_and_ragged_manifest(tmp_path: Path) -> None:
+    ref_seq = _make_random_dna(3000, seed=99001)
+    ref_fa = tmp_path / "ram_pair.fa"
+    ref_fa.write_text(f">chrA\n{ref_seq}\n>chrB\n{ref_seq}\n", encoding="ascii")
+    g = G.from_fasta(ref_fa, need_core=False)
+
+    q100 = "I" * 100
+    s_a1 = ref_seq[200:300]
+    s_a2 = ref_seq[450:550]
+    s_b1 = ref_seq[800:900]
+    s_b2 = ref_seq[1050:1150]
+    # Exercise:
+    #  - @SQ headers
+    #  - `/1` & `/2` QNAME stems + 0-based `.0` & `.1` QNAME stems interleaved across other reads
+    #  - malformed non-integer FLAG row (skipped gracefully)
+    #  - inter-chromosomal chimeric read (chrA -> chrB, flushed immediately without stalling)
+    #  - unpaired single-end read (flag=0, flushed immediately)
+    #  - duplicate same-mate-bit line (flag=99 twice)
+    #  - final line WITHOUT trailing newline
+    raw_sam = (
+        f"@HD\tVN:1.6\n@SQ\tSN:chrA\tLN:3000\n@SQ\tSN:chrB\tLN:3000\n"
+        f"mol_slash/1\t99\tchrA\t201\t60\t100M\t=\t451\t350\t{s_a1}\t{q100}\tNM:i:0\n"
+        f"bad_flag_read\tNOT_AN_INT\tchrA\t100\t60\t100M\t*\t0\t0\t{s_a1}\t{q100}\n"
+        f"SRR999.7.0\t99\tchrA\t801\t60\t100M\t=\t1051\t350\t{s_b1}\t{q100}\tNM:i:0\n"
+        f"chim_pair\t97\tchrA\t301\t60\t100M\tchrB\t601\t0\t{s_a1}\t{q100}\tNM:i:0\n"
+        f"se_unpaired\t0\tchrA\t1501\t60\t100M\t*\t0\t0\t{ref_seq[1500:1600]}\t{q100}\tNM:i:0\n"
+        f"dup_bit\t99\tchrA\t1801\t60\t100M\t=\t2051\t350\t{ref_seq[1800:1900]}\t{q100}\tNM:i:0\n"
+        f"dup_bit\t99\tchrA\t1801\t60\t100M\t=\t2051\t350\t{ref_seq[1800:1900]}\t{q100}\tNM:i:0\n"
+        f"mol_slash/2\t147\tchrA\t451\t60\t100M\t=\t201\t-350\t{s_a2}\t{q100}\tNM:i:0\n"
+        f"SRR999.7.1\t147\tchrA\t1051\t60\t100M\t=\t801\t-350\t{s_b2}\t{q100}\tNM:i:0"
+    ).encode("ascii")
+
+    # Feed SAM line iterator with tight max_waiting bound + EOF flush on missing trailing newline
+    import io
+    stream_src = io.BytesIO(raw_sam)
+    with VG.PagedContigAccumulator(g, VG.DiploidParams(dedup_bits=10, n_shards=1)) as acc_ram:
+        VG._stream_sam_paired_in_ram(stream_src, acc_ram, max_waiting=4)
+        summ = acc_ram.summary()
+    # bad_flag_read dropped; 8 valid SAM lines -> 8 primary mapped, chim_pair (flag=97) + 2nd dup_bit filtered -> 6 counted!
+    assert int(summ["stats"][0]) == 8
+    assert int(summ["stats"][1]) == 8
+    assert int(summ["stats"][10]) == 1
+    assert int(summ["stats"][2]) == 6
+
+    # Ragged trailing-tab manifest lines are accepted when extra cells are empty, rejected when non-empty
+    ok_man = tmp_path / "trailing_tabs.tsv"
+    ok_man.write_text("sample_id\tgroup\tsource\ns1\tg1\tSRR123456\t\t\n", encoding="utf-8")
+    rows_ok = RV._read_manifest_table(ok_man)
+    assert len(rows_ok) == 1 and rows_ok[0]["source"] == "SRR123456"
+
+    bad_man = tmp_path / "nonempty_overflow.tsv"
+    bad_man.write_text("sample_id\tgroup\tsource\ns1\tg1\tSRR123456\textra_unquoted_col\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="columns"):
+        RV._read_manifest_table(bad_man)

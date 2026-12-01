@@ -627,9 +627,19 @@ def compute_kmer_qv_and_completeness(
                     raw_qv: float | None = None
                     adj_qv: float | None = None
                     cov_val: float | None = None
+                    solid_tot = 0
+                    solid_asm = 0
                     for ln in res.stdout.splitlines():
                         cols = ln.split("\t")
-                        if len(cols) >= 2 and cols[0] == "CV":
+                        if len(cols) >= 4 and cols[0] == "CT":
+                            try:
+                                k_mult = int(cols[1])
+                                if k_mult >= 3:
+                                    solid_tot += int(cols[2])
+                                    solid_asm += int(cols[3])
+                            except ValueError:
+                                pass
+                        elif len(cols) >= 2 and cols[0] == "CV":
                             try:
                                 cov_val = float(cols[1])
                             except ValueError:
@@ -644,23 +654,53 @@ def compute_kmer_qv_and_completeness(
                         (cov_val is None or not math.isfinite(cov_val) or cov_val <= 0.0)
                         and (adj_qv is None or not math.isfinite(adj_qv) or adj_qv < 0.0)
                         and (raw_qv is None or (math.isfinite(raw_qv) and raw_qv <= 0.0))
+                        and solid_tot == 0
                     )
                     if not empty_bloom_db and (adj_qv is not None or raw_qv is not None):
                         qv_val = adj_qv if (adj_qv is not None and math.isfinite(adj_qv) and adj_qv > 0) else (raw_qv if raw_qv is not None else 0.0)
                         if not math.isfinite(qv_val):
                             qv_val = 60.0
-                        # Compute solid k-mer completeness via lightweight FracMinHash when reads are available
-                        comp_pct = None
-                        if eff_reads:
-                            sub = _fracminhash_merqury_qc(prim_p, eff_reads, hap2_fasta=hap2_fasta, k=k)
-                            if sub:
-                                comp_pct = sub.get("kmer_completeness_pct")
-                        return {
+                        comp_pct: float | None = None
+                        if solid_tot > 0:
+                            comp_pct = round(min(100.0, max(0.0, 100.0 * float(solid_asm) / float(solid_tot))), 2)
+                        elif cov_val is not None and math.isfinite(cov_val) and cov_val > 0.0:
+                            comp_pct = round(min(100.0, max(0.0, 100.0 * cov_val)), 2)
+                        dual_comp_pct: float | None = None
+                        if hap2_fasta and Path(hap2_fasta).is_file() and Path(hap2_fasta).stat().st_size > 0:
+                            comb_fa = Path(td) / "dual_hap.fa"
+                            with open(comb_fa, "wb") as f_dual:
+                                with open(prim_p, "rb") as f1_b:
+                                    shutil.copyfileobj(f1_b, f_dual)
+                                with open(hap2_fasta, "rb") as f2_b:
+                                    shutil.copyfileobj(f2_b, f_dual)
+                            res_d = subprocess.run(
+                                [yak_bin, "qv", "-t", str(max(1, threads)), "-p", str(db_p), str(comb_fa)],
+                                capture_output=True,
+                                text=True,
+                            )
+                            if res_d.returncode == 0:
+                                d_tot = 0
+                                d_asm = 0
+                                for ln_d in res_d.stdout.splitlines():
+                                    cs_d = ln_d.split("\t")
+                                    if len(cs_d) >= 4 and cs_d[0] == "CT":
+                                        try:
+                                            if int(cs_d[1]) >= 3:
+                                                d_tot += int(cs_d[2])
+                                                d_asm += int(cs_d[3])
+                                        except ValueError:
+                                            pass
+                                if d_tot > 0:
+                                    dual_comp_pct = round(min(100.0, max(0.0, 100.0 * float(d_asm) / float(d_tot))), 2)
+                        out_yk: dict[str, Any] = {
                             "method": "yak_qv",
                             "k": 31,
                             "kmer_qv": round(min(70.0, max(0.0, qv_val)), 2),
                             "kmer_completeness_pct": comp_pct,
                         }
+                        if dual_comp_pct is not None:
+                            out_yk["kmer_dual_completeness_pct"] = dual_comp_pct
+                        return out_yk
         except Exception:
             pass
 

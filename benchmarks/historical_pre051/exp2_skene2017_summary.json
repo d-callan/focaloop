@@ -1,0 +1,219 @@
+{
+  "experiment": "Exp2_ChromatinLoop_SkeneHenikoff2017_K562_CUTandRUN",
+  "paper": "Skene & Henikoff, eLife (2017), DOI 10.7554/eLife.21856, PMC5310842",
+  "condensed_iwc_steps": "43 -> 1",
+  "intermediate_bam_bytes": 0,
+  "download_wall_seconds": 0.01,
+  "pass2a_ctcf_tf120_wall_seconds": 5677.4,
+  "pass2b_h3k27me3_broad_wall_seconds": 7814.06,
+  "ctcf_tf120_summary": {
+    "n_consensus_peaks": 76952,
+    "median_peak_width_bp": 273.0,
+    "mean_frip": 0.4586237142857143,
+    "mean_tss_enrichment": 6.294771428571428,
+    "peak_vs_background_signal_to_noise_fold": {},
+    "ctcf_core_motif_enrichment": {
+      "tested_top_peaks": 2000,
+      "peak_center_150bp_motif_pct": 1.2,
+      "matched_2kb_flank_motif_pct": 0.0,
+      "motif_fold_enrichment": 2.4
+    },
+    "cell_titration_600k_to_10M": {
+      "pearson_r_600k_vs_10M": 0.6757,
+      "pearson_r_2_5M_vs_10M": 0.7435,
+      "spearman_rho_600k_vs_10M": 0.693,
+      "peaks_detected_at_600k_ge5_reads": 17004,
+      "peaks_detected_at_10M_ge5_reads": 28829,
+      "recall_600k_of_10M_peaks_pct": 75.2
+    },
+    "per_sample_spikein_and_fragment_metrics": [
+      {
+        "condition": "titration",
+        "dedup_fragments": 732189,
+        "discovery_fragments": 659128,
+        "holdout_fragments": 73061,
+        "sample": "CTCF_600k",
+        "sample_id": "CTCF_600k",
+        "spike_dedup_fragments": 24239
+      },
+      {
+        "condition": "titration",
+        "dedup_fragments": 1184136,
+        "discovery_fragments": 1066181,
+        "holdout_fragments": 117955,
+        "sample": "CTCF_2_5M",
+        "sample_id": "CTCF_2_5M",
+        "spike_dedup_fragments": 8554
+      },
+      {
+        "condition": "titration",
+        "dedup_fragments": 1111836,
+        "discovery_fragments": 1001155,
+        "holdout_fragments": 110681,
+        "sample": "CTCF_10M",
+        "sample_id": "CTCF_10M",
+        "spike_dedup_fragments": 1554
+      },
+      {
+        "condition": "kinetics_short",
+        "dedup_fragments": 392976,
+        "discovery_fragments": 353500,
+        "holdout_fragments": 39476,
+        "sample": "CTCF_15s",
+        "sample_id": "CTCF_15s",
+        "spike_dedup_fragments": 527968
+      },
+      {
+        "condition": "kinetics_short",
+        "dedup_fragments": 783602,
+        "discovery_fragments": 705478,
+        "holdout_fragments": 78124,
+        "sample": "CTCF_45s",
+        "sample_id": "CTCF_45s",
+        "spike_dedup_fragments": 566707
+      },
+      {
+        "condition": "kinetics_long",
+        "dedup_fragments": 1011451,
+        "discovery_fragments": 910663,
+        "holdout_fragments": 100788,
+        "sample": "CTCF_3min",
+        "sample_id": "CTCF_3min",
+        "spike_dedup_fragments": 405877
+      },
+      {
+        "condition": "kinetics_long",
+        "dedup_fragments": 1593826,
+        "discovery_fragments": 1434300,
+        "holdout_fragments": 159526,
+        "sample": "CTCF_9min",
+        "sample_id": "CTCF_9min",
+        "spike_dedup_fragments": 340656
+      }
+    ]
+  },
+  "h3k27me3_vs_ctcf_broad_summary": {
+    "n_consensus_domains": 135607,
+    "median_domain_width_bp": 1891.0,
+    "p90_domain_width_bp": 7238.0,
+    "n_differential_domains_fdr05": 66744,
+    "n_h3k27me3_enriched_fdr05": 0,
+    "n_ctcf_enriched_fdr05": 66744
+  },
+  "warm_queries_0B": {
+    "q1_ctcf_titration_vs_short_digestion": {
+      "alpha_spent": 0.0045,
+      "assay": "cutandrun",
+      "command": "query",
+      "contrast": {
+        "a": "titration",
+        "b": "kinetics_short",
+        "design": "~condition",
+        "field": "condition"
+      },
+      "diff_method": "PyDESeq2",
+      "engine": "chromatinloop",
+      "headline_detail": "Top: consensus_peak_66848 (log2FC=12.40, p=1.53e-11)",
+      "headline_metric": "69,198 DARs (PyDESeq2 FDR < 0.05)",
+      "mode": "contrast",
+      "n_dar_fdr05": 69198,
+      "n_peaks": 76952,
+      "network_sockets_blocked": true,
+      "new_bytes": 0,
+      "tool": "focaloop",
+      "top_peak": "consensus_peak_66848",
+      "verdict": {
+        "actor": "human",
+        "alpha_allocated": 0.0045,
+        "alpha_wealth_after": 0.0805,
+        "confirmed": true,
+        "discovery_estimate": 12.39761865016836,
+        "discovery_pvalue": 1.5310793771753187e-11,
+        "holdout_available": true,
+        "holdout_estimate": 11.282363272331198,
+        "holdout_pvalue": 0.0001694659512808495,
+        "hypothesis_spec": "condition:titration_vs_kinetics_short:peak=consensus_peak_66848",
+        "query_id": "q0002",
+        "query_index": 2
+      },
+      "wall_seconds": 435.031,
+      "wealth_after": 0.0805
+    },
+    "q2_ctcf_long_vs_short_digestion": {
+      "alpha_spent": 0.0045,
+      "assay": "cutandrun",
+      "command": "query",
+      "contrast": {
+        "a": "kinetics_long",
+        "b": "kinetics_short",
+        "design": "~condition",
+        "field": "condition"
+      },
+      "diff_method": "PyDESeq2",
+      "engine": "chromatinloop",
+      "headline_detail": "Top: consensus_peak_7968 (log2FC=6.96, p=3.41e-03)",
+      "headline_metric": "0 DARs (PyDESeq2 FDR < 0.05)",
+      "mode": "contrast",
+      "n_dar_fdr05": 0,
+      "n_peaks": 76952,
+      "network_sockets_blocked": true,
+      "new_bytes": 0,
+      "tool": "focaloop",
+      "top_peak": "consensus_peak_7968",
+      "verdict": {
+        "actor": "human",
+        "alpha_allocated": 0.0045,
+        "alpha_wealth_after": 0.0405,
+        "confirmed": false,
+        "discovery_estimate": 6.959304324898271,
+        "discovery_pvalue": 0.003413678274997747,
+        "holdout_available": true,
+        "holdout_estimate": 3.6244048329659897,
+        "holdout_pvalue": 0.2819410829874376,
+        "hypothesis_spec": "condition:kinetics_long_vs_kinetics_short:peak=consensus_peak_7968",
+        "query_id": "q0002",
+        "query_index": 2
+      },
+      "wall_seconds": 439.67,
+      "wealth_after": 0.0405
+    },
+    "q3_h3k27me3_vs_ctcf_domains": {
+      "alpha_spent": 0.008499999999999999,
+      "assay": "cutandrun",
+      "command": "query",
+      "contrast": {
+        "a": "H3K27me3",
+        "b": "CTCF",
+        "design": "~condition",
+        "field": "condition"
+      },
+      "diff_method": "PyDESeq2",
+      "engine": "chromatinloop",
+      "headline_detail": "Top: consensus_peak_11316 (log2FC=-27.23, p=3.23e-19)",
+      "headline_metric": "66,744 DARs (PyDESeq2 FDR < 0.05)",
+      "mode": "contrast",
+      "n_dar_fdr05": 66744,
+      "n_peaks": 135607,
+      "network_sockets_blocked": true,
+      "new_bytes": 0,
+      "tool": "focaloop",
+      "top_peak": "consensus_peak_11316",
+      "verdict": {
+        "actor": "human",
+        "alpha_allocated": 0.008499999999999999,
+        "alpha_wealth_after": 0.11649999999999999,
+        "confirmed": true,
+        "discovery_estimate": -27.230848303702405,
+        "discovery_pvalue": 3.2257767434735355e-19,
+        "holdout_available": true,
+        "holdout_estimate": -7.654187053243799,
+        "holdout_pvalue": 0.018106384707381556,
+        "hypothesis_spec": "condition:H3K27me3_vs_CTCF:peak=consensus_peak_11316",
+        "query_id": "q0002",
+        "query_index": 2
+      },
+      "wall_seconds": 1125.371,
+      "wealth_after": 0.11649999999999999
+    }
+  }
+}

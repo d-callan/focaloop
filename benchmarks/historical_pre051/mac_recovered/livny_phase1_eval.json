@@ -1,0 +1,319 @@
+{
+  "phase1a": {
+    "n_matched_samples": 18,
+    "median_pearson_log1p": 0.9417,
+    "min_pearson_log1p": 0.933,
+    "median_spearman": 0.9482,
+    "cip_vs_water_sig_genes": 1493,
+    "contrast_parity": {
+      "cip_vs_water": {
+        "sig_genes": 1493,
+        "n_expressed_compared": 5301,
+        "pearson_lfc_expressed": 0.9393,
+        "pearson_lfc_sig": 0.9633,
+        "sign_agreement_sig": 0.9584
+      },
+      "col_vs_water": {
+        "sig_genes": 3648,
+        "n_expressed_compared": 5450,
+        "pearson_lfc_expressed": 0.9337,
+        "pearson_lfc_sig": 0.9499,
+        "sign_agreement_sig": 0.9594
+      },
+      "ami_vs_water": {
+        "sig_genes": 3722,
+        "n_expressed_compared": 5362,
+        "pearson_lfc_expressed": 0.9262,
+        "pearson_lfc_sig": 0.9466,
+        "sign_agreement_sig": 0.9626
+      },
+      "pa0918_vs_dmso": {
+        "sig_genes": 3894,
+        "n_expressed_compared": 5428,
+        "pearson_lfc_expressed": 0.9251,
+        "pearson_lfc_sig": 0.9446,
+        "sign_agreement_sig": 0.9261
+      }
+    },
+    "per_sample": [
+      {
+        "gsm": "GSM7985009",
+        "title": "MOC_1430:ami:4.50000uM:90min:PA14:MOC_1430_1:r1",
+        "truth_cols": [
+          "MOC_1430:ami:4.50000uM:90min:r1:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9369,
+        "spearman": 0.9456
+      },
+      {
+        "gsm": "GSM7985010",
+        "title": "MOC_1430:ami:4.50000uM:90min:PA14:MOC_1430_1:r2",
+        "truth_cols": [
+          "MOC_1430:ami:4.50000uM:90min:r2:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9357,
+        "spearman": 0.9437
+      },
+      {
+        "gsm": "GSM7985011",
+        "title": "MOC_1430:ami:4.50000uM:90min:PA14:MOC_1430_1:r3",
+        "truth_cols": [
+          "MOC_1430:ami:4.50000uM:90min:r3:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9355,
+        "spearman": 0.9413
+      },
+      {
+        "gsm": "GSM7985039",
+        "title": "MOC_1430:cip:0.75000uM:90min:PA14:MOC_1430_1:r1",
+        "truth_cols": [
+          "MOC_1430:cip:0.75000uM:90min:r1:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9429,
+        "spearman": 0.9492
+      },
+      {
+        "gsm": "GSM7985040",
+        "title": "MOC_1430:cip:0.75000uM:90min:PA14:MOC_1430_1:r2",
+        "truth_cols": [
+          "MOC_1430:cip:0.75000uM:90min:r2:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9391,
+        "spearman": 0.9482
+      },
+      {
+        "gsm": "GSM7985041",
+        "title": "MOC_1430:cip:0.75000uM:90min:PA14:MOC_1430_1:r3",
+        "truth_cols": [
+          "MOC_1430:cip:0.75000uM:90min:r3:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9406,
+        "spearman": 0.9489
+      },
+      {
+        "gsm": "GSM7985063",
+        "title": "MOC_1430:col:3.00000uM:90min:PA14:MOC_1430_1:r1",
+        "truth_cols": [
+          "MOC_1430:col:3.00000uM:90min:r1:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9457,
+        "spearman": 0.9482
+      },
+      {
+        "gsm": "GSM7985064",
+        "title": "MOC_1430:col:3.00000uM:90min:PA14:MOC_1430_1:r2",
+        "truth_cols": [
+          "MOC_1430:col:3.00000uM:90min:r2:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9373,
+        "spearman": 0.9427
+      },
+      {
+        "gsm": "GSM7985065",
+        "title": "MOC_1430:col:3.00000uM:90min:PA14:MOC_1430_1:r3",
+        "truth_cols": [
+          "MOC_1430:col:3.00000uM:90min:r3:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9433,
+        "spearman": 0.9453
+      },
+      {
+        "gsm": "GSM7985075",
+        "title": "MOC_1430:dmso:0.50000%:90min:PA14:MOC_1430_1:r1",
+        "truth_cols": [
+          "MOC_1430:dmso:0.50000%:90min:r1:PA14:PA14:A",
+          "MOC_1430:dmso:0.50000%:90min:r1:PA14:PA14:B"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9481,
+        "spearman": 0.954
+      },
+      {
+        "gsm": "GSM7985076",
+        "title": "MOC_1430:dmso:0.50000%:90min:PA14:MOC_1430_1:r2",
+        "truth_cols": [
+          "MOC_1430:dmso:0.50000%:90min:r2:PA14:PA14:A",
+          "MOC_1430:dmso:0.50000%:90min:r2:PA14:PA14:B"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9498,
+        "spearman": 0.9518
+      },
+      {
+        "gsm": "GSM7985077",
+        "title": "MOC_1430:dmso:0.50000%:90min:PA14:MOC_1430_1:r3",
+        "truth_cols": [
+          "MOC_1430:dmso:0.50000%:90min:r3:PA14:PA14:A",
+          "MOC_1430:dmso:0.50000%:90min:r3:PA14:PA14:B"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9471,
+        "spearman": 0.9508
+      },
+      {
+        "gsm": "GSM7985180",
+        "title": "MOC_1430:pa0918:250.00000uM:90min:PA14:MOC_1430_1:r1",
+        "truth_cols": [
+          "MOC_1430:pa0918:250.00000uM:90min:r1:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9374,
+        "spearman": 0.9413
+      },
+      {
+        "gsm": "GSM7985181",
+        "title": "MOC_1430:pa0918:250.00000uM:90min:PA14:MOC_1430_1:r2",
+        "truth_cols": [
+          "MOC_1430:pa0918:250.00000uM:90min:r2:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9356,
+        "spearman": 0.9387
+      },
+      {
+        "gsm": "GSM7985182",
+        "title": "MOC_1430:pa0918:250.00000uM:90min:PA14:MOC_1430_1:r3",
+        "truth_cols": [
+          "MOC_1430:pa0918:250.00000uM:90min:r3:PA14:PA14:A"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.933,
+        "spearman": 0.9367
+      },
+      {
+        "gsm": "GSM7985264",
+        "title": "MOC_1430:water:0.50000%:90min:PA14:MOC_1430_1:r1",
+        "truth_cols": [
+          "MOC_1430:water:0.50000%:90min:r1:PA14:PA14:A",
+          "MOC_1430:water:0.50000%:90min:r1:PA14:PA14:B"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9492,
+        "spearman": 0.9548
+      },
+      {
+        "gsm": "GSM7985265",
+        "title": "MOC_1430:water:0.50000%:90min:PA14:MOC_1430_1:r2",
+        "truth_cols": [
+          "MOC_1430:water:0.50000%:90min:r2:PA14:PA14:A",
+          "MOC_1430:water:0.50000%:90min:r2:PA14:PA14:B"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9472,
+        "spearman": 0.9498
+      },
+      {
+        "gsm": "GSM7985266",
+        "title": "MOC_1430:water:0.50000%:90min:PA14:MOC_1430_1:r3",
+        "truth_cols": [
+          "MOC_1430:water:0.50000%:90min:r3:PA14:PA14:A",
+          "MOC_1430:water:0.50000%:90min:r3:PA14:PA14:B"
+        ],
+        "n_genes": 5617,
+        "pearson_log1p": 0.9461,
+        "spearman": 0.9508
+      }
+    ]
+  },
+  "phase1b": [
+    {
+      "cohort_id": "Ec_Mero",
+      "species": "Escherichia coli",
+      "drug": "Mero",
+      "S_peak_sig_genes": 1046,
+      "R_peak_sig_genes": 0,
+      "t0_sanity_sig_genes": 0,
+      "expressed_amr_genes": {
+        "aac(6')-Ib": {
+          "R_mean": 8607.6,
+          "S_mean": 7.1
+        },
+        "blaCMY-2": {
+          "R_mean": 7044.0,
+          "S_mean": 6.1
+        },
+        "blaCTX-M-15": {
+          "R_mean": 16858.9,
+          "S_mean": 22149.1
+        },
+        "blaNDM-1": {
+          "R_mean": 2057.8,
+          "S_mean": 3.7
+        },
+        "blaTEM-1": {
+          "R_mean": 13419.9,
+          "S_mean": 15.2
+        }
+      }
+    },
+    {
+      "cohort_id": "Kp_Cip",
+      "species": "Klebsiella pneumoniae",
+      "drug": "Cip",
+      "S_peak_sig_genes": 926,
+      "R_peak_sig_genes": 0,
+      "t0_sanity_sig_genes": 0,
+      "expressed_amr_genes": {
+        "aac(6')-Ib": {
+          "R_mean": 13034.7,
+          "S_mean": 8.0
+        }
+      }
+    },
+    {
+      "cohort_id": "Ab_Cip",
+      "species": "Acinetobacter baumannii",
+      "drug": "Cip",
+      "S_peak_sig_genes": 220,
+      "R_peak_sig_genes": 0,
+      "t0_sanity_sig_genes": 0,
+      "expressed_amr_genes": {}
+    },
+    {
+      "cohort_id": "Ab_Gent",
+      "species": "Acinetobacter baumannii",
+      "drug": "Gent",
+      "S_peak_sig_genes": 1290,
+      "R_peak_sig_genes": 0,
+      "t0_sanity_sig_genes": 0,
+      "expressed_amr_genes": {
+        "blaOXA-23": {
+          "R_mean": 367.7,
+          "S_mean": 0.8
+        }
+      }
+    },
+    {
+      "cohort_id": "Ab_Mero",
+      "species": "Acinetobacter baumannii",
+      "drug": "Mero",
+      "S_peak_sig_genes": 96,
+      "R_peak_sig_genes": 0,
+      "t0_sanity_sig_genes": 0,
+      "expressed_amr_genes": {
+        "blaTEM-1": {
+          "R_mean": 2862.4,
+          "S_mean": 0.2
+        }
+      }
+    },
+    {
+      "cohort_id": "Pa_Cip",
+      "species": "Pseudomonas aeruginosa",
+      "drug": "Cip",
+      "S_peak_sig_genes": 1233,
+      "R_peak_sig_genes": 0,
+      "t0_sanity_sig_genes": 0,
+      "expressed_amr_genes": {}
+    }
+  ]
+}

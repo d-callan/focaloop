@@ -140,6 +140,7 @@ focaloop expressionloop
     #end if
     --contrast '$contrast'
     --design '$design'
+    $enable_bio_holdout
     #if str($stopping_options.budget_preset.preset) == "auto"
         #if str($input_source.source_type) == "manifest_insdc"
             --max-byte-fraction 0.12
@@ -390,6 +391,7 @@ ${gb_id}__${el_id}	${gb}
             </sanitizer>
             <validator type="regex" message="Formula must start with ~ followed by additive sample sheet column names joined by + (for example, ~condition, ~batch + condition, or ~C(batch) + condition)">^~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*$</validator>
         </param>
+        <param argument="--enable-bio-holdout" type="boolean" truevalue="--enable-bio-holdout" falsevalue="--no-bio-holdout" checked="false" label="Hold out biological replicates for sequential confirmation (requires >=6 replicates per arm and design cell)" help="Off by default so primary differential expression tables fit 100% of samples with full statistical power. Enable on cohorts with at least 6 biological replicates per arm (and per categorical design cell such as each batch-by-condition stratum) to reserve at least 2 biological replicates per arm for independent confirmation in Focaloop Query."/>
 
         <section name="secondary_reference" title="Additional reference genomes and multi-strain pan-transcriptome (optional)" expanded="false">
             <param argument="--primary-label" type="text" value="primary" label="Primary reference label" help="Short identifier for your primary reference recorded in outputs and the saved state bundle when quantifying across multiple genomes.">
@@ -488,10 +490,10 @@ ${gb_id}__${el_id}	${gb}
                 <option value="eukaryotic">Eukaryote (spliced transcripts with intronic decoys)</option>
                 <option value="prokaryotic">Prokaryote (unspliced coding sequences)</option>
             </param>
-            <param argument="--source-mode" type="select" label="Remote archive transport" help="Auto reads Galaxy History files locally or chooses the fastest partial-file streaming route for public SRA/ENA accessions.">
+            <param argument="--source-mode" type="select" label="Remote archive transport" help="Auto reads Galaxy History files locally or chooses the fastest available partial-file streaming route for public SRA/ENA accessions (using xsra in the standalone container and ENA HTTPS byte-range streaming under conda).">
                 <option value="auto" selected="true">Auto (History files, AWS Open Data, or ENA partial streaming)</option>
                 <option value="http_range">ENA HTTPS partial-file streaming</option>
-                <option value="sra_odp">AWS SRA Open Data partial-block streaming</option>
+                <option value="sra_odp">AWS SRA Open Data partial-block streaming (requires container xsra)</option>
                 <option value="local_bytes">Local Galaxy History files only</option>
             </param>
             <param argument="--tournament-reads" type="integer" min="100" max="200000" value="25000" label="Pilot reads sampled for aligner selection" help="Number of reads sampled from the first run to benchmark available aligners on mapping rate, paralog tie handling, and simulated test reads."/>
@@ -843,7 +845,7 @@ ${gb_id}__${el_id}	${gb}
 
 **What is saved in the state bundle (biological sample holdout vs. technical split)**
 
-The `.focaloop.tar.zst` archive stores the transcript catalog, per-sample gene and transcript counts, placement uncertainty estimates, sample metadata, holdout counts, and an online alpha-spending ledger. When each comparison arm has `n >= 4` biological replicates, sample-level biological holdout supports `confirmed=true` follow-up validation in **Focaloop Query**. For smaller studies (`n < 4` replicates per arm), within-sample held-out read slices serve strictly as a technical concordance check (`technical_concordant`, never biological confirmation). Pass this bundle directly to **Focaloop Query** to test additional group comparisons or alternative model formulas in seconds without re-reading any FASTQ files.
+The `.focaloop.tar.zst` archive stores the transcript catalog, per-sample gene and transcript counts, placement uncertainty estimates, sample metadata, holdout counts, and an online alpha-spending ledger. By default (`--no-bio-holdout`), the primary differential expression table uses 100% of samples so no replicates or statistical power are withheld. When **Hold out biological replicates for sequential confirmation** (`--enable-bio-holdout`) is enabled on studies where each comparison arm (and each categorical design cell, such as each batch-by-condition stratum) has `n >= 6` biological replicates, ExpressionLoop reserves at least 2 biological replicates per arm (`>= 4` discovery replicates per arm) to support independent `confirmed=true` follow-up validation in **Focaloop Query**. When biological sample holdout is disabled or `n < 6` replicates per arm or design cell are available, all samples remain in discovery and within-sample held-out read slices serve strictly as a technical concordance check (`technical_concordant`, never biological confirmation). Pass this bundle directly to **Focaloop Query** to test additional group comparisons or alternative model formulas in seconds without re-reading any FASTQ files.
 
 -----
 
@@ -970,7 +972,11 @@ Key columns in `de_results.tsv`:
 | `pvalue`, `padj` | Raw p-value and Benjamini-Hochberg adjusted p-value (FDR) |
 | `placement_var_frac`, `tech_var_frac` | Fraction of variance from multi-mapping ambiguity and from total technical sequencing noise |
 | `streamed_reads` | Total reads assigned to this gene across the study |
+| `dna_present_prob` | Posterior probability that the gene locus is genetically present in the cohort |
 | `zoomed`, `status` | Whether the gene received extra borderline-scan reads and its final call status |
+| `se_source` | Variance estimator used for standard errors (`pydeseq2` or small-sample fallback) |
+| `present_in_all_strains` | Whether the ortholog group is annotated across every reference assembly in the catalog |
+| `stop_reason`, `converged` | Loop termination reason and whether wave-stopping criteria converged |
 
 -----
 
@@ -989,7 +995,9 @@ Key columns in `de_results.tsv`:
         <citation type="doi">10.1038/nbt.3519</citation>
         <citation type="doi">10.12688/f1000research.7563.2</citation>
         <citation type="doi">10.1093/bioinformatics/bty191</citation>
-        <citation type="doi">10.1186/s13059-022-02823-7</citation>
+        <citation type="doi">10.1186/s13059-022-02831-7</citation>
         <citation type="doi">10.1109/IPDPS.2019.00041</citation>
+        <citation type="doi">10.1093/bioinformatics/btp324</citation>
+        <citation type="doi">10.1007/978-3-031-29119-7_2</citation>
     </expand>
 </tool>

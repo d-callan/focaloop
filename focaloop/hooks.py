@@ -11,17 +11,26 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+import fcntl
 import hashlib
+import json
 import math
+import os
 from pathlib import Path
+import re
+import stat
 import sys
-from typing import Iterable, Literal, Protocol, Sequence, runtime_checkable
+import threading
+from typing import Any, Iterable, Iterator, Literal, Mapping, Protocol, Sequence, runtime_checkable
+import warnings
 
 import numpy as np
 import pyarrow as pa
 
 from . import blueprint as _blueprint_mod
+from ._native_cache import _ensure_private_dir, resolve_user_cache_dir
 from .state import (
     BAIT_PREFILTER_SCHEMA,
     FocaloopStateStore,
@@ -481,16 +490,19 @@ def is_holdout_block(run_id: str, block_index: int, holdout_fraction: float = 0.
 def partition_biological_holdout(
     samples_by_group: dict[str, Sequence[str]],
     *,
-    min_per_arm: int = 4,
-    holdout_fraction: float = 0.25,
+    min_per_arm: int = 6,
+    holdout_fraction: float = 0.34,
     salt: str = "focaloop-bio-v1",
+    sample_strata: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, list[str]], dict[str, list[str]], str]:
     """Deterministically partition biological replicates per condition into discovery and biological holdout.
 
-    When every condition in `samples_by_group` has at least `min_per_arm` (default 4) distinct biological
-    samples, holds out `max(1, round(holdout_fraction * n_g))` biological samples per arm (leaving at least 2,
-    and >=3 when `min_per_arm >= 4`, discovery samples per arm) and returns `holdout_kind='biological_sample'`.
-    When any arm has fewer than `min_per_arm` samples, keeps all samples in discovery and returns
+    When every condition in `samples_by_group` has at least `min_per_arm` (default 6, minimum 6) distinct
+    biological samples, holds out at least 2 biological samples per arm while leaving at least 3 (and >=4 at
+    6 per arm) discovery samples per arm and returns `holdout_kind='biological_sample'`.
+    When `sample_strata` (e.g. batch or categorical covariate labels) has >=2 strata within an arm,
+    stratifies holdout selection proportionally across strata so holdout and discovery preserve batch balance.
+    When any arm has fewer than 6 biological samples, keeps all samples in discovery and returns
     `holdout_kind='technical_split'`.
     """
     cleaned: dict[str, list[str]] = {}
@@ -498,7 +510,8 @@ def partition_biological_holdout(
         uniq = [str(s) for s in dict.fromkeys(sids) if str(s)]
         if uniq:
             cleaned[str(grp)] = uniq
-    if len(cleaned) < 2 or any(len(v) < max(3, int(min_per_arm)) for v in cleaned.values()):
+    eff_min = max(6, int(min_per_arm))
+    if len(cleaned) < 2 or any(len(v) < eff_min for v in cleaned.values()):
         return (
             {g: list(v) for g, v in cleaned.items()},
             {g: [] for g in cleaned},
@@ -507,15 +520,314 @@ def partition_biological_holdout(
     disc_out: dict[str, list[str]] = {}
     hold_out: dict[str, list[str]] = {}
     for grp, sids in cleaned.items():
+        n_hold = max(2, min(len(sids) - 3, int(round(len(sids) * float(holdout_fraction)))))
         ranked = sorted(
             sids,
             key=lambda sid: hashlib.blake2b(f"{salt}:{grp}:{sid}".encode("utf-8"), digest_size=8).digest(),
         )
-        n_hold = max(1, min(len(ranked) - 2, int(round(len(ranked) * float(holdout_fraction)))))
-        hold_set = set(ranked[:n_hold])
+        by_stratum: dict[str, list[str]] = {}
+        if sample_strata:
+            for sid in ranked:
+                st_lbl = str(sample_strata.get(sid, "") or "").strip()
+                by_stratum.setdefault(st_lbl, []).append(sid)
+        non_empty_strata = [k for k in by_stratum if k]
+        if sample_strata and len(by_stratum) >= 2 and len(non_empty_strata) >= 1:
+            ordered_st = sorted(by_stratum.keys())
+            n_tot = len(sids)
+            # Maximum holdout from each stratum leaves >=1 discovery sample whenever the stratum has >=2 samples
+            caps = {st: (len(by_stratum[st]) - 1 if len(by_stratum[st]) >= 2 else 1) for st in ordered_st}
+            quotas = {st: (len(by_stratum[st]) * n_hold) / float(n_tot) for st in ordered_st}
+            alloc = {st: min(caps[st], int(math.floor(quotas[st]))) for st in ordered_st}
+            rem_need = n_hold - sum(alloc.values())
+            if rem_need > 0:
+                rem_order = sorted(
+                    ordered_st,
+                    key=lambda st: (
+                        -(quotas[st] - alloc[st]),
+                        -len(by_stratum[st]),
+                        hashlib.blake2b(f"{salt}:{grp}:stratum:{st}".encode("utf-8"), digest_size=8).digest(),
+                    ),
+                )
+                for st in rem_order:
+                    if rem_need <= 0:
+                        break
+                    if alloc[st] < caps[st]:
+                        alloc[st] += 1
+                        rem_need -= 1
+            if rem_need > 0:
+                for st in ordered_st:
+                    while rem_need > 0 and alloc[st] < len(by_stratum[st]):
+                        alloc[st] += 1
+                        rem_need -= 1
+            hold_set: set[str] = set()
+            for st in ordered_st:
+                hold_set.update(by_stratum[st][: alloc[st]])
+        else:
+            hold_set = set(ranked[:n_hold])
         hold_out[grp] = [s for s in sids if s in hold_set]
         disc_out[grp] = [s for s in sids if s not in hold_set]
     return disc_out, hold_out, "biological_sample"
+
+
+def _canon_level_side(side: str) -> str:
+    toks = sorted({t.strip() for t in str(side).split(",") if t.strip()})
+    return ",".join(toks) if toks else str(side).strip()
+
+
+def canonicalize_hypothesis_spec(spec: str) -> str:
+    """Canonicalize contrast level order, subset clauses, and additive design terms for reward tracking.
+
+    Ensures reversing ``treated:control`` to ``control:treated`` or permuting ``subset`` / ``design``
+    clauses maps to the exact same canonical hypothesis key and cannot re-earn ``discovery_reward``.
+    """
+    raw = str(spec or "").strip()
+    if not raw or raw.endswith((":primary_discovery", ":logan_primary")):
+        return raw
+
+    parts = [p.strip() for p in raw.split("|") if p.strip()]
+    if not parts:
+        return ""
+    head = parts[0]
+    focal_fac = ""
+    raw_mods: list[str] = list(parts[1:])
+
+    # Form 1: FUNC(inner) [tail], e.g. F_ST(site: Ghana vs Mali) > 0, meta_assoc(cond:A_vs_B:feat)
+    m_fn = re.match(r"^([A-Za-z0-9_]+)\((.+)\)(.*)$", head)
+    if m_fn:
+        fn_name, inner, fn_tail = m_fn.group(1).strip(), m_fn.group(2).strip(), m_fn.group(3).strip()
+        if ":" in inner:
+            fac_part, rest_in = inner.split(":", 1)
+            focal_fac = fac_part.strip()
+            if "_vs_" in rest_in:
+                pair_part, *extra_in = rest_in.split(":")
+                sa, sb = pair_part.split("_vs_", 1)
+                c_pair = "_vs_".join(sorted((_canon_level_side(sa), _canon_level_side(sb))))
+                inner_c = ":".join([focal_fac, c_pair, *[e.strip() for e in extra_in if e.strip()]])
+                head = f"{fn_name}({inner_c}){(' ' + fn_tail) if fn_tail else ''}".strip()
+            elif " vs " in rest_in:
+                sa, sb = rest_in.split(" vs ", 1)
+                c_pair = " vs ".join(sorted((_canon_level_side(sa), _canon_level_side(sb))))
+                head = f"{fn_name}({focal_fac}: {c_pair}){(' ' + fn_tail) if fn_tail else ''}".strip()
+    elif ":" in head:
+        # Form 2a: fac=A:B[:target...] or Form 2b: fac:A_vs_B[:target...] or Form 2c: A:B[:target...]
+        h_toks = [t.strip() for t in head.split(":") if t.strip()]
+        canon_h: list[str] = []
+        idx_t = 0
+        if len(h_toks) >= 2 and "=" in h_toks[0] and not h_toks[0].startswith(("subset=", "design=", "hypothesis=", "group=", "target=")):
+            fac_raw, sa = h_toks[0].split("=", 1)
+            sb = h_toks[1]
+            focal_fac = fac_raw.strip()
+            canon_h.append(focal_fac)
+            canon_h.append("_vs_".join(sorted((_canon_level_side(sa), _canon_level_side(sb)))))
+            idx_t = 2
+        elif len(h_toks) >= 2 and "_vs_" in h_toks[1]:
+            focal_fac = h_toks[0]
+            sa, sb = h_toks[1].split("_vs_", 1)
+            canon_h.append(focal_fac)
+            canon_h.append("_vs_".join(sorted((_canon_level_side(sa), _canon_level_side(sb)))))
+            idx_t = 2
+        elif len(h_toks) >= 1 and "_vs_" in h_toks[0]:
+            sa, sb = h_toks[0].split("_vs_", 1)
+            canon_h.append("_vs_".join(sorted((_canon_level_side(sa), _canon_level_side(sb)))))
+            idx_t = 1
+        elif (
+            len(h_toks) >= 2
+            and "=" not in h_toks[0]
+            and "=" not in h_toks[1]
+            and len(h_toks) >= 3
+            and h_toks[2].startswith(("group=", "target=", "subset=", "design=", "hypothesis=", "log2fc"))
+        ):
+            sa, sb = h_toks[0], h_toks[1]
+            canon_h.append("_vs_".join(sorted((_canon_level_side(sa), _canon_level_side(sb)))))
+            idx_t = 2
+
+        for ht_s in h_toks[idx_t:]:
+            if ht_s.startswith(("subset=", "design=", "hypothesis=")):
+                raw_mods.append(ht_s)
+            else:
+                canon_h.append(ht_s)
+        head = ":".join(canon_h)
+
+    mod_out: list[str] = []
+    for mod in raw_mods:
+        if mod.startswith("subset="):
+            sub_body = mod[len("subset=") :].strip()
+            by_col: dict[str, set[str]] = {}
+            for clause in re.split(r"[\s&]+", sub_body):
+                if "=" not in clause:
+                    continue
+                ck, cv = clause.split("=", 1)
+                ck_s = ck.strip()
+                vals_s = {v.strip() for v in cv.split(",") if v.strip()}
+                if ck_s and vals_s:
+                    by_col.setdefault(ck_s, set()).update(vals_s)
+            if by_col:
+                mod_out.append("subset=" + "&".join(f"{k}={','.join(sorted(by_col[k]))}" for k in sorted(by_col)))
+        elif mod.startswith("design="):
+            d_body = mod[len("design=") :].strip()
+            if d_body.startswith("~") and "*" not in d_body and ":" not in d_body:
+                d_terms = sorted({re.sub(r"\s+", "", t) for t in d_body[1:].split("+") if t.strip()})
+                if d_terms and not (len(d_terms) == 1 and focal_fac and d_terms[0] == focal_fac):
+                    mod_out.append("design=~" + "+".join(d_terms))
+            elif d_body:
+                mod_out.append("design=" + re.sub(r"\s+", "", d_body))
+        elif mod.startswith("hypothesis="):
+            h_val = mod[len("hypothesis=") :].strip()
+            if h_val:
+                mod_out.append(f"hypothesis={h_val}")
+        else:
+            mod_out.append(mod)
+
+    mod_out.sort()
+    return "|".join([head, *mod_out])
+
+
+_LINEAGE_LOCK = threading.Lock()
+
+
+def _is_inside_tmpdir(cand: Path) -> bool:
+    raw_tmp = os.environ.get("TMPDIR", "").strip()
+    if not raw_tmp:
+        return False
+    try:
+        tmp_r = Path(raw_tmp).resolve()
+        cand_r = cand.resolve()
+        return cand_r == tmp_r or tmp_r in cand_r.parents
+    except OSError:
+        return False
+
+
+def _lineage_registry_path() -> Path | None:
+    """Resolve a durable per-user 0700 lineage directory unaffected by per-job ``TMPDIR`` overrides."""
+    explicit = os.environ.get("FOCALOOP_LEDGER_LINEAGE_DIR", "").strip()
+    if explicit:
+        try:
+            return _ensure_private_dir(Path(explicit)) / "ledger_lineage.json"
+        except OSError:
+            return None
+
+    uid = os.geteuid()
+    candidates: list[Path] = []
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg:
+        xdg_p = Path(xdg) / "focaloop" / "ledger_lineage"
+        if not _is_inside_tmpdir(xdg_p):
+            candidates.append(xdg_p)
+    try:
+        home_p = Path.home() / ".cache" / "focaloop" / "ledger_lineage"
+        if not _is_inside_tmpdir(home_p):
+            candidates.append(home_p)
+    except (RuntimeError, OSError):
+        pass
+    candidates.append(Path(f"/var/tmp/focaloop_lineage_{uid}"))
+
+    for cand in candidates:
+        try:
+            return _ensure_private_dir(cand) / "ledger_lineage.json"
+        except OSError:
+            continue
+
+    try:
+        reg_dir = resolve_user_cache_dir("ledger_lineage", env_vars=("FOCALOOP_LEDGER_LINEAGE_DIR",))
+        return reg_dir / "ledger_lineage.json"
+    except OSError:
+        return None
+
+
+@contextmanager
+def _locked_lineage_registry(reg_path: Path) -> Iterator[None]:
+    """Serialize lineage registry access across both threads and OS processes via ``fcntl.flock``."""
+    lock_path = reg_path.parent / ".ledger_lineage.lock"
+    with _LINEAGE_LOCK:
+        lock_fd: int | None = None
+        try:
+            flags = os.O_RDWR | os.O_CREAT
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            lock_fd = os.open(str(lock_path), flags, 0o600)
+            os.fchmod(lock_fd, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except OSError:
+            if lock_fd is not None:
+                try:
+                    os.close(lock_fd)
+                except OSError:
+                    pass
+                lock_fd = None
+        try:
+            yield
+        finally:
+            if lock_fd is not None:
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                try:
+                    os.close(lock_fd)
+                except OSError:
+                    pass
+
+
+def _read_lineage_registry(reg_path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        lst = reg_path.lstat()
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return {}
+    if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):
+        return {}
+    if lst.st_uid not in (os.geteuid(), os.getuid()) or (lst.st_mode & 0o077) != 0:
+        return {}
+    try:
+        raw = json.loads(reg_path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_lineage_registry(reg_path: Path, data: dict[str, dict[str, Any]]) -> None:
+    tmp_path = reg_path.parent / f".ledger_lineage.{os.getpid()}.{threading.get_ident()}.json.tmp"
+    try:
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, sort_keys=True)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, reg_path)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _collect_ancestor_chain(
+    parent_sha: str,
+    prior_shas: Sequence[str],
+    reg_data: dict[str, dict[str, Any]],
+) -> list[str]:
+    """Collect deduplicated ordered chain of ``parent_sha`` and all known ancestor archive SHAs."""
+    chain: list[str] = []
+    seen: set[str] = set()
+
+    def _push(s: str) -> None:
+        if s and s not in seen:
+            seen.add(s)
+            chain.append(s)
+
+    _push(parent_sha)
+    for anc in reversed(list(prior_shas)):
+        _push(str(anc).strip())
+    idx = 0
+    while idx < len(chain) and len(chain) < 1024:
+        cur = chain[idx]
+        idx += 1
+        ent = reg_data.get(cur)
+        if isinstance(ent, dict):
+            up = str(ent.get("parent_sha") or "").strip()
+            if up:
+                _push(up)
+    return chain
 
 
 @dataclass(frozen=True)
@@ -537,6 +849,7 @@ class QueryVerdict:
     n_candidates_selected_from: int = 1
     selection_adjusted_pvalue: float | None = None
     parent_bundle_sha256: str = ""
+    fork_detected: bool = False
 
 
 class HypothesisLedger:
@@ -546,17 +859,26 @@ class HypothesisLedger:
         self,
         alpha_budget: float = 0.05,
         spend_fraction: float = 0.10,
-        discovery_reward: float = 0.04,
+        discovery_reward: float | None = None,
         holdout_alpha: float = 0.05,
     ) -> None:
         if not (0.0 < alpha_budget < 1.0):
             raise ValueError("alpha_budget must be in (0, 1)")
-        self.wealth = alpha_budget
-        self.spend_fraction = spend_fraction
-        self.discovery_reward = discovery_reward
-        self.holdout_alpha = holdout_alpha
+        self.alpha_budget = float(alpha_budget)
+        self.wealth = float(alpha_budget)
+        self.spend_fraction = float(spend_fraction)
+        if discovery_reward is None:
+            raw_reward = 0.04 * (self.alpha_budget / 0.05) if self.alpha_budget < 0.05 else 0.04
+        else:
+            raw_reward = float(discovery_reward)
+            if raw_reward < 0.0:
+                raise ValueError("discovery_reward must be >= 0")
+        self.discovery_reward = min(raw_reward, self.alpha_budget)
+        self.holdout_alpha = float(holdout_alpha)
         self._query_index = 0
         self._seen_specs: set[str] = set()
+        self._seen_parent_hashes: set[str] = set()
+        self._ancestor_shas: list[str] = []
         self.last_parent_bundle_sha256: str = ""
 
     @classmethod
@@ -574,11 +896,18 @@ class HypothesisLedger:
                     ledger._query_index = int(q_last)
                 for s in tbl.column("hypothesis_spec").to_pylist():
                     if s:
-                        ledger._seen_specs.add(str(s).strip())
+                        s_raw = str(s).strip()
+                        if s_raw and not s_raw.endswith((":primary_discovery", ":logan_primary")):
+                            ledger._seen_specs.add(canonicalize_hypothesis_spec(s_raw))
                 if "parent_bundle_sha256" in tbl.column_names:
-                    p_last = tbl.column("parent_bundle_sha256")[-1].as_py()
-                    if p_last:
-                        ledger.last_parent_bundle_sha256 = str(p_last)
+                    for p_val in tbl.column("parent_bundle_sha256").to_pylist():
+                        if p_val:
+                            p_s = str(p_val).strip()
+                            if p_s:
+                                if p_s not in ledger._seen_parent_hashes:
+                                    ledger._ancestor_shas.append(p_s)
+                                ledger._seen_parent_hashes.add(p_s)
+                                ledger.last_parent_bundle_sha256 = p_s
         return ledger
 
     def evaluate_query(
@@ -595,12 +924,15 @@ class HypothesisLedger:
         holdout_available: bool = True,
         allow_reward: bool = True,
         holdout_kind: str = "technical_split",
+        holdout_non_inferential: bool = False,
         n_candidates_selected_from: int = 1,
         parent_bundle_sha256: str = "",
     ) -> QueryVerdict:
         self._query_index += 1
         spec_norm = str(hypothesis_spec or "").strip()
-        is_repeat_spec = bool(spec_norm and spec_norm in self._seen_specs)
+        spec_canon = canonicalize_hypothesis_spec(spec_norm)
+        parent_sha = str(parent_bundle_sha256 or "").strip()
+        prev_last_parent = self.last_parent_bundle_sha256
         is_primary_seed = (
             str(query_id) == "q0001"
             and str(actor).startswith("focaloop-")
@@ -616,8 +948,8 @@ class HypothesisLedger:
         )
 
         if eff_kind == "non_inferential":
-            if spec_norm:
-                self._seen_specs.add(spec_norm)
+            if spec_canon:
+                self._seen_specs.add(spec_canon)
             verdict = QueryVerdict(
                 query_index=self._query_index,
                 query_id=query_id,
@@ -635,7 +967,8 @@ class HypothesisLedger:
                 technical_concordant=False,
                 n_candidates_selected_from=1,
                 selection_adjusted_pvalue=None,
-                parent_bundle_sha256=str(parent_bundle_sha256 or ""),
+                parent_bundle_sha256=parent_sha,
+                fork_detected=False,
             )
             if store is not None:
                 store.append(
@@ -657,10 +990,42 @@ class HypothesisLedger:
                         "n_candidates_selected_from": [1],
                         "selection_adjusted_pvalue": [None],
                         "parent_bundle_sha256": [verdict.parent_bundle_sha256],
+                        "fork_detected": [False],
                     },
                     schema=HYPOTHESIS_LEDGER_SCHEMA,
                 )
             return verdict
+
+        fork_detected = False
+        reg_path: Path | None = None
+        if parent_sha and not is_primary_seed:
+            if parent_sha in self._seen_parent_hashes:
+                fork_detected = True
+            reg_path = _lineage_registry_path()
+            if reg_path is not None:
+                with _locked_lineage_registry(reg_path):
+                    reg_data = _read_lineage_registry(reg_path)
+                    prev_entry = reg_data.get(parent_sha)
+                    if isinstance(prev_entry, dict):
+                        if int(prev_entry.get("count", 0)) >= 1:
+                            fork_detected = True
+                        prev_w = prev_entry.get("min_wealth_after")
+                        if isinstance(prev_w, (int, float)) and math.isfinite(float(prev_w)):
+                            self.wealth = min(self.wealth, max(0.0, float(prev_w)))
+                        for s_prev in prev_entry.get("seen_specs") or ():
+                            if s_prev:
+                                self._seen_specs.add(str(s_prev))
+            if fork_detected:
+                warnings.warn(
+                    f"State archive sha256={parent_sha[:16]}... was already queried previously. "
+                    "Re-querying an ancestor archive forks the alpha-wealth lineage, so discovery rewards are "
+                    "suppressed and remaining wealth carries forward from the prior spend. Pass each query's "
+                    "--out-state-archive into the next query instead.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+
+        is_repeat_spec = bool(spec_canon and spec_canon in self._seen_specs)
 
         d_p = (
             float(discovery_pvalue)
@@ -671,6 +1036,7 @@ class HypothesisLedger:
 
         eff_holdout_avail = bool(
             holdout_available
+            and not holdout_non_inferential
             and not is_primary_seed
             and holdout_estimate is not None
             and holdout_pvalue is not None
@@ -686,16 +1052,39 @@ class HypothesisLedger:
             h_est_out: float | None = None
             h_p_out: float | None = None
             eff_kind = "primary_seed"
+        elif holdout_non_inferential:
+            alpha_j = self.wealth * self.spend_fraction
+            confirmed = False
+            tech_conc = False
+            reward = 0.0
+            h_est_out = (
+                float(holdout_estimate)
+                if holdout_estimate is not None and math.isfinite(float(holdout_estimate))
+                else None
+            )
+            h_p_out = None
+            eff_kind = "non_inferential"
         else:
             alpha_j = self.wealth * self.spend_fraction
             if eff_holdout_avail:
                 h_est_f = float(holdout_estimate)  # type: ignore[arg-type]
                 h_p_f = float(holdout_pvalue)  # type: ignore[arg-type]
                 same_sign = (d_est > 0.0 and h_est_f > 0.0) or (d_est < 0.0 and h_est_f < 0.0)
-                tech_conc = bool((d_p_adj <= alpha_j) and (h_p_f <= self.holdout_alpha) and same_sign)
-                is_bio_holdout = eff_kind in ("biological_sample", "site_panel")
-                confirmed = bool(tech_conc and is_bio_holdout)
-                reward = self.discovery_reward if (confirmed and allow_reward and not is_repeat_spec) else 0.0
+                is_bio_holdout = eff_kind in ("biological_sample",)
+                if is_bio_holdout:
+                    # One-sided directional holdout test at budgeted alpha_j:
+                    # P(same_sign and two_sided_p <= 2 * alpha_j | D) = alpha_j under independent symmetric null.
+                    h_alpha_eff = min(self.holdout_alpha, 2.0 * alpha_j)
+                    confirmed = bool((d_p <= 0.05) and (h_p_f <= h_alpha_eff) and same_sign)
+                    tech_conc = bool(confirmed or ((d_p_adj <= alpha_j) and (h_p_f <= self.holdout_alpha) and same_sign))
+                else:
+                    confirmed = False
+                    tech_conc = bool((d_p_adj <= alpha_j) and (h_p_f <= self.holdout_alpha) and same_sign)
+                reward = (
+                    self.discovery_reward
+                    if (confirmed and allow_reward and not is_repeat_spec and not fork_detected)
+                    else 0.0
+                )
                 h_est_out = h_est_f
                 h_p_out = h_p_f
             else:
@@ -705,9 +1094,42 @@ class HypothesisLedger:
                 h_est_out = None
                 h_p_out = None
 
-        if spec_norm:
-            self._seen_specs.add(spec_norm)
+        if spec_canon and not is_primary_seed:
+            self._seen_specs.add(spec_canon)
         self.wealth = max(0.0, self.wealth - alpha_j + reward)
+
+        if parent_sha and not is_primary_seed:
+            prior_ancs = list(self._ancestor_shas)
+            if parent_sha not in self._seen_parent_hashes:
+                self._ancestor_shas.append(parent_sha)
+            self._seen_parent_hashes.add(parent_sha)
+            self.last_parent_bundle_sha256 = parent_sha
+            if reg_path is not None:
+                with _locked_lineage_registry(reg_path):
+                    reg_data = _read_lineage_registry(reg_path)
+                    cur_ent = dict(reg_data.get(parent_sha)) if isinstance(reg_data.get(parent_sha), dict) else {}
+                    if prev_last_parent and prev_last_parent != parent_sha and not cur_ent.get("parent_sha"):
+                        cur_ent["parent_sha"] = prev_last_parent
+                    cur_ent["count"] = int(cur_ent.get("count", 0)) + 1
+                    reg_data[parent_sha] = cur_ent
+
+                    anc_chain = _collect_ancestor_chain(parent_sha, prior_ancs, reg_data)
+                    for anc_sha in anc_chain:
+                        ent_a = dict(reg_data.get(anc_sha)) if isinstance(reg_data.get(anc_sha), dict) else {}
+                        prev_min_w = ent_a.get("min_wealth_after")
+                        new_min_w = (
+                            min(float(prev_min_w), self.wealth)
+                            if isinstance(prev_min_w, (int, float)) and math.isfinite(float(prev_min_w))
+                            else self.wealth
+                        )
+                        ent_a["min_wealth_after"] = float(new_min_w)
+                        ent_a["count"] = int(ent_a.get("count", 0))
+                        seen_a = set(ent_a.get("seen_specs") or ())
+                        seen_a.update(self._seen_specs)
+                        if len(seen_a) <= 2048:
+                            ent_a["seen_specs"] = sorted(seen_a)
+                        reg_data[anc_sha] = ent_a
+                    _write_lineage_registry(reg_path, reg_data)
 
         verdict = QueryVerdict(
             query_index=self._query_index,
@@ -726,7 +1148,8 @@ class HypothesisLedger:
             technical_concordant=tech_conc,
             n_candidates_selected_from=n_cand,
             selection_adjusted_pvalue=d_p_adj,
-            parent_bundle_sha256=str(parent_bundle_sha256 or ""),
+            parent_bundle_sha256=parent_sha,
+            fork_detected=fork_detected,
         )
         if store is not None:
             store.append(
@@ -748,6 +1171,7 @@ class HypothesisLedger:
                     "n_candidates_selected_from": [verdict.n_candidates_selected_from],
                     "selection_adjusted_pvalue": [verdict.selection_adjusted_pvalue],
                     "parent_bundle_sha256": [verdict.parent_bundle_sha256],
+                    "fork_detected": [verdict.fork_detected],
                 },
                 schema=HYPOTHESIS_LEDGER_SCHEMA,
             )

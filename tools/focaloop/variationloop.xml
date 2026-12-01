@@ -93,6 +93,7 @@ FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
     --cram-pad-bp $streaming_options.cram_pad_bp
     --subsample-fraction $streaming_options.subsample_fraction
     --max-byte-fraction $streaming_options.max_byte_fraction
+    $streaming_options.adaptive_stop
     --mapper '$streaming_options.mapper'
     $calling_options.reassembly
     --min-mapq $calling_options.min_mapq
@@ -258,7 +259,8 @@ ${a}	${gname}	${a}
             </param>
             <param argument="--cram-pad-bp" type="integer" min="0" max="50000" value="1000" label="Flanking padding around BED targets for CRAM slicing (bp)" help="Extra bases included on both sides of each BED interval when selecting compressed CRAM containers (applies to indexed CRAM inputs only)."/>
             <param argument="--subsample-fraction" type="float" min="0.01" max="1.0" value="1.0" label="Read subsampling fraction (raw FASTQ only, 1.0 = all reads)" help="Deterministically retains this fraction of paired FASTQ reads before alignment (ignored for BAM/CRAM and Logan unitig inputs). Leave at 1.0 to analyze every read."/>
-            <param argument="--max-byte-fraction" type="float" min="0.01" max="1.0" value="1.0" label="Maximum fraction of each input stream to read (1.0 = full budget)" help="Upper cap on the fraction of each sequencing stream processed across adaptive calling waves (0.01 to 1.0, default 1.0)."/>
+            <param argument="--max-byte-fraction" type="float" min="0.01" max="1.0" value="1.0" label="Maximum fraction of each input stream to read (1.0 = up to 100% stream cap)" help="Upper cap on the fraction of each sequencing stream available across calling waves (0.01 to 1.0, default 1.0). When adaptive wave stopping is enabled, calling may stop below this cap once genotypes converge. Turn off adaptive wave stopping below for an unstopped 100% baseline pass."/>
+            <param argument="--adaptive-stop" type="boolean" truevalue="--adaptive-stop" falsevalue="--no-adaptive-stop" checked="true" label="Enable adaptive wave stopping" help="Halts raw FASTQ streaming waves early once genotype concordance across cumulative waves saturates. Turn off to process 100% of the configured stream budget without early wave stopping."/>
             <param argument="--mapper" type="select" label="Read and unitig aligner" help="Auto selects the fastest working aligner installed on the server (BWA-MEM2 preferred for Logan unitigs, strobealign/minimap2/BWA-MEM2 for raw FASTQ).">
                 <option value="auto" selected="true">Auto (recommended)</option>
                 <option value="strobealign">strobealign</option>
@@ -575,6 +577,7 @@ sample_2	site_B	https://example.org/alignments/sample_2.cram	https://example.org
 - **Pre-assembled Logan unitig streaming (`--logan-mode`):** Enabled in **Automatic** mode for public SRA/ENA accessions. Uses compact pre-assembled unitig graphs (~10-20x smaller than raw reads) when available in Logan and falls back seamlessly to raw reads otherwise.
 - **Host and off-target pre-filtering (`--host-depletion-mode`):** Under **Automatic**, builds a fast 15-mer filter for Logan unitigs (up to 50 Mb target/reference) and a 31-mer filter for BED-targeted FASTQs (up to 45 Mb), while skipping pre-filtering on whole-genome FASTQ runs.
 - **Local haplotype reassembly (`--reassembly`):** Enabled by default. Reassembles active regions around indels and clustered variants before calling.
+- **Adaptive wave stopping (`--adaptive-stop` / `--no-adaptive-stop`):** Enabled by default on raw FASTQ streams to halt once cumulative-wave genotype concordance saturates. Disable it (`--no-adaptive-stop`) alongside `--max-byte-fraction 1.0` to run an exhaustive 100% baseline pass.
 - **Quality thresholds (`--min-mapq`, `--min-bq`, `--snv-min-qual`, `--indel-min-qual`):** Default MAPQ 20, Phred base quality 13, SNV QUAL 20, and indel QUAL 15 provide a balanced sensitivity/precision operating point across microbial, pathogen, and diploid eukaryotic genomes.
 
 -----
@@ -594,12 +597,14 @@ sample_2	site_B	https://example.org/alignments/sample_2.cram	https://example.org
 - **Target pre-filter memory cap exceeded:** The 31-mer raw-FASTQ pre-filter supports target spans up to 45 Mb. For large whole genomes, either provide a BED file covering your genes/panels of interest or leave **Host and off-target pre-filtering** on **Automatic** or **Off**.
 - **Logan unitigs unavailable for a newly deposited run:** Keep **Pre-assembled Logan unitig streaming** on **Automatic** so VariationLoop streams raw reads cleanly for any run not yet indexed in Logan.
 - **Reference contig naming:** Ensure contig names in your optional BED file and BAM/CRAM header match the selected reference genome (for example, `chr1` vs. `1`).
+- **Scope note on viral amplicon and functional annotation workflows:** VariationLoop calls reference-aligned SNVs, indels, and continuous haploid or mixed-clone `FORMAT/WSAF` allele fractions (`>= 0.05`), whereas tiled amplicon primer-scheme clipping, consensus genome FASTA generation, viral clade typing, and `SnpEff` protein-effect annotation require dedicated downstream tools.
     ]]></help>
     <expand macro="citations">
         <citation type="doi">10.1093/bioinformatics/bty191</citation>
         <citation type="doi">10.1093/gigascience/giab008</citation>
         <citation type="doi">10.1101/2024.07.30.605881</citation>
-        <citation type="doi">10.1186/s13059-022-02823-7</citation>
+        <citation type="doi">10.1186/s13059-022-02831-7</citation>
         <citation type="doi">10.1109/IPDPS.2019.00041</citation>
+        <citation type="doi">10.1093/bioinformatics/btp324</citation>
     </expand>
 </tool>

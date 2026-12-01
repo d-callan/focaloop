@@ -296,11 +296,35 @@ def _wsaf_qual(ac: float, rc: float, err: float = 0.005) -> float:
     return min(999.0, 10.0 * llr / math.log(10.0))
 
 
-def _genotype_and_gq(ad_non_alt: float, ad_alt: float, err: float = 0.005) -> tuple[str, int]:
-    """Compute diploid genotype (0/0, 0/1, or 1/1) and Phred GQ from weighted non-alt/alt depths."""
-    l00 = ad_non_alt * math.log(1.0 - err) + ad_alt * math.log(err)
-    l01 = (ad_non_alt + ad_alt) * math.log(0.5)
-    l11 = ad_non_alt * math.log(err) + ad_alt * math.log(1.0 - err)
+def _bb_cont_loglik(k: float, n: float, mu: float, kappa: float) -> float:
+    from scipy.special import gammaln
+
+    k_c = max(0.0, float(k))
+    r_c = max(0.0, float(n) - k_c)
+    n_c = k_c + r_c
+    a = max(1e-6, float(mu) * float(kappa))
+    b = max(1e-6, (1.0 - float(mu)) * float(kappa))
+    return float(
+        gammaln(n_c + 1.0) - gammaln(k_c + 1.0) - gammaln(r_c + 1.0)
+        + gammaln(k_c + a) + gammaln(r_c + b) - gammaln(n_c + a + b)
+        + gammaln(a + b) - gammaln(a) - gammaln(b)
+    )
+
+
+def _genotype_and_gq(ad_non_alt: float, ad_alt: float, err: float = 0.008) -> tuple[str, int]:
+    """Compute diploid genotype (0/0, 0/1, or 1/1) and calibrated Phred GQ from Logan k-mer abundance (`ka:f:`).
+
+    `ka:f:` is correlated 31-mer multiplicity rather than independent Bernoulli reads, so scale to effective
+    independent fragment support (`0.45 * ka`) under an overdispersed Beta-Binomial (`kappa_het=22`).
+    """
+    eff_scale = 0.45
+    r_eff = max(0.0, float(ad_non_alt) * eff_scale)
+    a_eff = max(0.0, float(ad_alt) * eff_scale)
+    n_eff = r_eff + a_eff
+    mu_err = min(0.20, max(1e-4, float(err)))
+    l00 = _bb_cont_loglik(a_eff, n_eff, mu_err, 120.0)
+    l01 = _bb_cont_loglik(a_eff, n_eff, 0.5, 22.0)
+    l11 = _bb_cont_loglik(r_eff, n_eff, mu_err, 120.0)
     scores = sorted([("0/0", l00), ("0/1", l01), ("1/1", l11)], key=lambda kv: kv[1], reverse=True)
     best_gt, best_ll = scores[0]
     second_ll = scores[1][1]
@@ -308,15 +332,20 @@ def _genotype_and_gq(ad_non_alt: float, ad_alt: float, err: float = 0.005) -> tu
     return best_gt, gq
 
 
-def _multiallelic_diploid_gt(ad_ref: float, ad_alt1: float, ad_alt2: float, err: float = 0.005) -> tuple[str, int]:
-    """Evaluate 0/1, 0/2, 1/1, 2/2, and 1/2 log-likelihoods for two co-located alt alleles (L33)."""
-    tot = ad_ref + ad_alt1 + ad_alt2
-    l00 = ad_ref * math.log(1.0 - err) + (ad_alt1 + ad_alt2) * math.log(err)
-    l01 = (ad_ref + ad_alt1) * math.log(0.5) + ad_alt2 * math.log(err)
-    l11 = (tot - ad_alt1) * math.log(err) + ad_alt1 * math.log(1.0 - err)
-    l02 = (ad_ref + ad_alt2) * math.log(0.5) + ad_alt1 * math.log(err)
-    l22 = (tot - ad_alt2) * math.log(err) + ad_alt2 * math.log(1.0 - err)
-    l12 = (ad_alt1 + ad_alt2) * math.log(0.5) + ad_ref * math.log(err)
+def _multiallelic_diploid_gt(ad_ref: float, ad_alt1: float, ad_alt2: float, err: float = 0.008) -> tuple[str, int]:
+    """Evaluate 0/1, 0/2, 1/1, 2/2, and 1/2 log-likelihoods for two co-located alt alleles under `ka:f:` scaling."""
+    eff_scale = 0.45
+    r_e = max(0.0, float(ad_ref) * eff_scale)
+    a1_e = max(0.0, float(ad_alt1) * eff_scale)
+    a2_e = max(0.0, float(ad_alt2) * eff_scale)
+    tot = r_e + a1_e + a2_e
+    mu_err = min(0.20, max(1e-4, float(err)))
+    l00 = _bb_cont_loglik(a1_e + a2_e, tot, mu_err, 120.0)
+    l01 = _bb_cont_loglik(a1_e, r_e + a1_e, 0.5, 22.0) + _bb_cont_loglik(a2_e, tot, mu_err, 120.0)
+    l11 = _bb_cont_loglik(tot - a1_e, tot, mu_err, 120.0)
+    l02 = _bb_cont_loglik(a2_e, r_e + a2_e, 0.5, 22.0) + _bb_cont_loglik(a1_e, tot, mu_err, 120.0)
+    l22 = _bb_cont_loglik(tot - a2_e, tot, mu_err, 120.0)
+    l12 = _bb_cont_loglik(a1_e, a1_e + a2_e, 0.5, 22.0) + _bb_cont_loglik(r_e, tot, mu_err, 120.0)
     scores = sorted(
         [("0/0", l00), ("0/1", l01), ("1/1", l11), ("0/2", l02), ("2/2", l22), ("1/2", l12)],
         key=lambda kv: kv[1],

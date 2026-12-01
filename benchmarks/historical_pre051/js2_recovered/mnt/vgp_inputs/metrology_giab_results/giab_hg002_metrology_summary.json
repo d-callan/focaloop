@@ -1,0 +1,14 @@
+{
+  "benchmark": "NIST_GIAB_HG002_ChromatinLoop_Metrology",
+  "stages": {
+    "J8_HG002_1D_ATAC": {
+      "grch38_wall_seconds": 2826.24,
+      "t2t_hg002_wall_seconds": 4653.0,
+      "grch38_consensus_peaks": 7272,
+      "t2t_hg002_consensus_peaks": 62
+    },
+    "J9_HG002_3D_HiC": {
+      "wall_seconds": 2360.95
+    }
+  }
+}

@@ -61,11 +61,12 @@ def xsra_runnable() -> bool:
 
 
 def odp_available(accession: str, timeout: float = 10.0) -> bool:
-    """HTTPS HEAD on the public bucket object (IPv4-agnostic, no credentials)."""
-    req = urllib.request.Request(ODP_URL.format(acc=accession), method="HEAD")
+    """HTTPS HEAD on the public bucket object (SSRF redirect-safe, no credentials)."""
+    from ..streamer import _open_verified_url
+
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status == 200
+        with _open_verified_url(ODP_URL.format(acc=accession), method="HEAD", timeout=timeout, disallow_loopback=True) as r:
+            return getattr(r, "status", 200) == 200
     except Exception:
         return False
 
@@ -169,9 +170,19 @@ def xsra_dump_command(accession: str, n_spots: int | None = None, threads: int =
 
 
 def _spot_and_segment(name: str) -> tuple[int, int]:
-    """xsra read names are <accession>.<spot>.<segment>."""
-    parts = name.split()[0].rsplit(".", 2)
-    return int(parts[1]), int(parts[2])
+    """Parse spot and segment from xsra (<acc>.<spot>.<seg>) or /1,/2 FASTQ read names."""
+    tok = name.split()[0].lstrip("@")
+    if tok.endswith("/1") or tok.endswith("/2"):
+        seg = int(tok[-1]) - 1
+        stem = tok[:-2]
+        sp_s = stem.rsplit(".", 1)[-1]
+        return (int(sp_s) if sp_s.isdigit() else 0), seg
+    parts = tok.rsplit(".", 2)
+    if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+        return int(parts[1]), int(parts[2])
+    if len(parts) >= 2 and parts[-1].isdigit():
+        return int(parts[-1]), 0
+    return 0, 0
 
 
 def split_mates(records: list[tuple[str, str, str]], paired: bool):

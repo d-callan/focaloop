@@ -35,12 +35,14 @@ import threading
 import time
 from typing import IO, Any, Sequence
 
+from . import __version__ as _FOCALOOP_VERSION
 from .archive import materialize_state, pack_state
 from .assemblyloop.chrom_align import run_chrom_to_chrom_alignability
 from .assemblyloop.contig import (
     _terminate_proc_group,
     allow_toy_fallback,
     fasta_contiguity_stats,
+    parse_gfa_segment_depths,
     probe_hifiasm_streaming,
     purge_redundant_haplotigs,
     run_contig_assembly,
@@ -1179,6 +1181,22 @@ def run_assemblyloop_galaxy(
                 agp1 = validated["primary_agp"]
                 ctg1 = _safe_state_member_path(state_root, "hap1_contigs.fa", "hap1_contigs.fa")
                 lowq1 = _safe_state_member_path(state_root, "hap1_scaffolds.lowQ.bed", "hap1_scaffolds.lowQ.bed")
+                base_fa2 = validated["hap2_fasta_in_state"]
+                agp2 = validated["hap2_agp"]
+                ctg2 = _safe_state_member_path(state_root, "hap2_contigs.fa", "hap2_contigs.fa")
+                lowq2 = _safe_state_member_path(state_root, "hap2_scaffolds.lowQ.bed", "hap2_scaffolds.lowQ.bed")
+                is_dip_resume = bool(prev_meta.get("is_diploid")) and base_fa2.is_file()
+                alt_state = validated["alternate_fasta_in_state"]
+                org_state = validated["organelle_fasta_in_state"]
+
+                orig_fa1_snap = work / "hap1_pre_zoom_snap.fa"
+                if base_fa1.is_file():
+                    shutil.copy2(base_fa1, orig_fa1_snap)
+
+                extra_refs_1 = [
+                    p for p in (base_fa2 if is_dip_resume else None, alt_state, org_state)
+                    if p is not None and p.is_file() and p.stat().st_size > 0
+                ]
                 if supp_reads:
                     zoom1 = close_gaps_with_long_reads(
                         base_fa1,
@@ -1192,22 +1210,22 @@ def run_assemblyloop_galaxy(
                         threads=threads,
                         store=store,
                         assembly_label="hap1",
+                        extra_ref_fastas=extra_refs_1 or None,
                     )
                     shutil.copy2(out_primary, base_fa1)
                 else:
                     shutil.copy2(base_fa1, out_primary)
                     zoom1 = {"n_gaps_total": 0, "n_baited_reads": 0, "n_gaps_closed": 0, "filled_bp": 0}
 
-                base_fa2 = validated["hap2_fasta_in_state"]
-                agp2 = validated["hap2_agp"]
-                ctg2 = _safe_state_member_path(state_root, "hap2_contigs.fa", "hap2_contigs.fa")
-                lowq2 = _safe_state_member_path(state_root, "hap2_scaffolds.lowQ.bed", "hap2_scaffolds.lowQ.bed")
-                is_dip_resume = bool(prev_meta.get("is_diploid")) and base_fa2.is_file()
                 zoom2: dict[str, Any] | None = None
                 hap2_stats = prev_meta.get("hap2_stats")
 
                 if is_dip_resume:
                     tmp_hap2_out = work / "hap2_resumed.fa"
+                    extra_refs_2 = [
+                        p for p in (orig_fa1_snap if orig_fa1_snap.is_file() else base_fa1, alt_state, org_state)
+                        if p is not None and p.is_file() and p.stat().st_size > 0
+                    ]
                     if supp_reads:
                         zoom2 = close_gaps_with_long_reads(
                             base_fa2,
@@ -1221,6 +1239,7 @@ def run_assemblyloop_galaxy(
                             threads=threads,
                             store=None,
                             assembly_label="hap2",
+                            extra_ref_fastas=extra_refs_2 or None,
                         )
                         shutil.copy2(tmp_hap2_out, base_fa2)
                     else:
@@ -1232,14 +1251,12 @@ def run_assemblyloop_galaxy(
                 else:
                     shutil.copy2(out_primary, hap_dir / "primary.fasta")
 
-                alt_state = validated["alternate_fasta_in_state"]
                 if alt_state.is_file() and alt_state.stat().st_size > 0:
                     shutil.copy2(alt_state, hap_dir / "alternate.fasta")
                 purged_state = validated["purged_haplotigs_in_state"]
                 if purged_state.is_file() and purged_state.stat().st_size > 0:
                     shutil.copy2(purged_state, hap_dir / "purged_haplotigs.fasta")
 
-                org_state = validated["organelle_fasta_in_state"]
                 if org_state.is_file():
                     shutil.copy2(org_state, out_organelle)
                 else:
@@ -1276,17 +1293,26 @@ def run_assemblyloop_galaxy(
                     ref_aligner=ref_aligner,
                     out_chrom_align=out_chrom_align,
                 )
-                kmer_qc_res = compute_kmer_qv_and_completeness(
-                    out_primary,
-                    supp_reads,
-                    hap2_fasta=base_fa2 if is_dip_resume else None,
-                    threads=threads,
-                ) or prev_meta.get("kmer_qc")
+                prev_kmer_qc = prev_meta.get("kmer_qc")
+                if prev_kmer_qc and prev_meta.get("tech") == "hifi" and ul_reads and not long_reads:
+                    # Preserve HiFi k-mer QV rather than overwriting with noisy UL-ONT k-mer error rates
+                    kmer_qc_res = prev_kmer_qc
+                else:
+                    new_kqc = compute_kmer_qv_and_completeness(
+                        out_primary,
+                        supp_reads,
+                        hap2_fasta=base_fa2 if is_dip_resume else None,
+                        threads=threads,
+                    )
+                    if prev_kmer_qc and new_kqc and float(new_kqc.get("kmer_qv", 0.0)) + 5.0 < float(prev_kmer_qc.get("kmer_qv", 0.0)):
+                        kmer_qc_res = prev_kmer_qc
+                    else:
+                        kmer_qc_res = new_kqc or prev_kmer_qc
                 closed_tot = int(zoom1["n_gaps_closed"]) + (int(zoom2["n_gaps_closed"]) if zoom2 else 0)
                 gaps_tot = int(zoom1["n_gaps_total"]) + (int(zoom2["n_gaps_total"]) if zoom2 else 0)
                 meta = {
                     **prev_meta,
-                    "version": "0.5.0",
+                    "version": _FOCALOOP_VERSION,
                     "effective_mode": "resume_gapfill",
                     "memory_max_gib": eff_memory_max_gib,
                     "stop_reason": f"RESIDUAL_ZOOM_CLOSED({closed_tot}/{gaps_tot})",
@@ -1690,6 +1716,7 @@ def run_assemblyloop_galaxy(
         saved_pre_dir.mkdir(parents=True, exist_ok=True)
         kraken2_status = "SKIP_NO_KRAKEN2_DB"
 
+        stage4_inputs_by_hap: dict[str, tuple[Path, Path, Path, Path | None]] = {}
         for hkey, hres in hap_results.items():
             fa_key = "hap1_fa" if hkey == "hap1" else "hap2_fa"
             scaf_agp: Path = hres["scaffolds_agp"]
@@ -1726,6 +1753,27 @@ def run_assemblyloop_galaxy(
             adap_tsv = state_root / f"{hkey}_adapters.tsv"
             nuc_agp = state_root / f"{hkey}.agp"
 
+            gfa_key_h = "hap1_gfa" if hkey == "hap1" else "hap2_gfa"
+            scaf_depth_map: dict[str, float] = {}
+            raw_gfa_h = ctg_out.get(gfa_key_h)
+            if raw_gfa_h and Path(raw_gfa_h).is_file():
+                ctg_depths_h = parse_gfa_segment_depths(raw_gfa_h)
+                if ctg_depths_h:
+                    scaf_w_sum: dict[str, float] = {}
+                    scaf_bp_sum: dict[str, int] = {}
+                    for arow in parse_agp_rows(scaf_agp):
+                        if arow["part_type"] == "W":
+                            cid_c = str(arow["component_id"])
+                            if cid_c in ctg_depths_h:
+                                s_obj = str(arow["object"])
+                                span_c = max(1, int(arow["component_end"]) - int(arow["component_beg"]) + 1)
+                                scaf_w_sum[s_obj] = scaf_w_sum.get(s_obj, 0.0) + ctg_depths_h[cid_c] * float(span_c)
+                                scaf_bp_sum[s_obj] = scaf_bp_sum.get(s_obj, 0) + span_c
+                    scaf_depth_map = {
+                        s_obj: scaf_w_sum[s_obj] / float(max(1, scaf_bp_sum[s_obj]))
+                        for s_obj in scaf_w_sum
+                    }
+
             decs = run_sensor_and_partition_fasta(
                 hres["scaffolds_fa"],
                 nuc_fa,
@@ -1736,6 +1784,7 @@ def run_assemblyloop_galaxy(
                 trans_macro_per_kb_map=hres["contacts_map"],
                 compleasm_map=scaf_compleasm,
                 kraken2_microbial_set=krak_hits,
+                depth_map=scaf_depth_map or None,
                 out_adaptor_tsv=adap_tsv,
                 in_agp=scaf_agp,
                 out_agp=nuc_agp,
@@ -1749,7 +1798,16 @@ def run_assemblyloop_galaxy(
                     for d in decs:
                         if d.verdict in ("ORGANELLE_MITO", "ORGANELLE_PLASTID"):
                             decon_counts[d.verdict] = decon_counts.get(d.verdict, 0) + 1
+            stage4_inputs_by_hap[hkey] = (nuc_fa, nuc_agp, state_ctg_fa, lifted_lowq)
 
+        alt_cand_fa = ctg_out.get("alt_fa")
+        for hkey, hres in hap_results.items():
+            nuc_fa, nuc_agp, state_ctg_fa, lifted_lowq = stage4_inputs_by_hap[hkey]
+            sibling_nuc = work / ("hap2_nuclear.fa" if hkey == "hap1" else "hap1_nuclear.fa")
+            extra_refs_h = [
+                p for p in (sibling_nuc if sibling_nuc in [v[0] for v in stage4_inputs_by_hap.values()] else None, alt_cand_fa, org_collected)
+                if p is not None and Path(p).is_file() and Path(p).stat().st_size > 0
+            ]
             # Stage 4: Opt-in Whole-Assembly Consensus Gap Closer (runs ONLY when --enable-gap-closing or --ul-reads is supplied!)
             has_agp_gaps = any(r["part_type"] in ("N", "U") for r in parse_agp_rows(nuc_agp))
             zoom_inputs = list(ul_reads or []) or ([str(p) for p in lr_list] if (enable_gap_closing and has_agp_gaps) else [])
@@ -1767,6 +1825,7 @@ def run_assemblyloop_galaxy(
                     threads=threads,
                     store=store if hkey == "hap1" else None,
                     assembly_label=hkey,
+                    extra_ref_fastas=extra_refs_h or None,
                 )
                 final_hap_fastas[hkey] = zoomed_fa
             else:
@@ -1847,7 +1906,7 @@ def run_assemblyloop_galaxy(
 
         meta = {
             "engine": "assemblyloop",
-            "version": "0.5.0",
+            "version": _FOCALOOP_VERSION,
             "sample_name": sample_name,
             "tech": tech,
             "effective_mode": eff_mode,
@@ -1936,6 +1995,9 @@ def _write_summary_tsv(out_tsv: str | Path, meta: dict[str, Any]) -> Path:
         ("decon_host_rescued", decon.get("HOST_RESCUED", 0)),
         ("decon_confirmed_cobionts", decon.get("CONFIRMED_COBIONT", 0)),
         ("decon_organelles", org_count),
+        ("gaps_total", int((meta.get("zoom_summary") or {}).get("n_gaps_total", 0))),
+        ("gaps_closed", int((meta.get("zoom_summary") or {}).get("n_gaps_closed", 0))),
+        ("gaps_filled_bp", int((meta.get("zoom_summary") or {}).get("filled_bp", 0))),
         ("wall_seconds", meta["wall_seconds"]),
     ]
     comp = meta.get("compleasm")

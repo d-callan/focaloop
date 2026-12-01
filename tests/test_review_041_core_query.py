@@ -164,9 +164,13 @@ def _make_expression_state(
     ]
     bio_hold_samples = [
         {"run_id": "h1", "sample": "h1", "condition": "control", "drug": "none", "plate": "p1"},
-        {"run_id": "h2", "sample": "h2", "condition": "control", "drug": "none", "plate": "p2"},
-        {"run_id": "h3", "sample": "h3", "condition": "treated", "drug": "cip", "plate": "p1"},
-        {"run_id": "h4", "sample": "h4", "condition": "treated", "drug": "cip", "plate": "p2"},
+        {"run_id": "h2", "sample": "h2", "condition": "control", "drug": "none", "plate": "p1"},
+        {"run_id": "h3", "sample": "h3", "condition": "control", "drug": "none", "plate": "p2"},
+        {"run_id": "h4", "sample": "h4", "condition": "control", "drug": "none", "plate": "p2"},
+        {"run_id": "h5", "sample": "h5", "condition": "treated", "drug": "cip", "plate": "p1"},
+        {"run_id": "h6", "sample": "h6", "condition": "treated", "drug": "cip", "plate": "p1"},
+        {"run_id": "h7", "sample": "h7", "condition": "treated", "drug": "cip", "plate": "p2"},
+        {"run_id": "h8", "sample": "h8", "condition": "treated", "drug": "cip", "plate": "p2"},
     ]
     samples = disc_samples + (bio_hold_samples if (with_holdout and biological_holdout) else [])
     pd.DataFrame(samples).to_parquet(state_dir / "sample_metadata.parquet", index=False)
@@ -216,27 +220,28 @@ def _make_expression_state(
 
     if with_holdout:
         hold_src = bio_hold_samples if biological_holdout else disc_samples
-        for sm in hold_src:
+        for hi, sm in enumerate(hold_src):
             is_a = sm["condition"] == "treated"
             in_p1 = sm["plate"] == "p1"
             lib_mult = holdout_depth_ratio_a_over_b if is_a else 1.0
             for tgt in prim_tgts:
                 gi = gid_rank[tgt.gene_id]
+                rep_jitter = 1.0 + 0.03 * float(((gi * 7 + hi * 3) % 5) - 2)
                 n_iso = sum(1 for x in prim_tgts if x.gene_id == tgt.gene_id)
                 if gi == 0:
                     if holdout_reads_g0 < 4:
                         h_eff = ((float(holdout_reads_g0) / max(1, len(hold_src) // 2)) if is_a else 0.0) / n_iso
                     else:
-                        base_b = max(1.0, holdout_reads_g0 / float(len(hold_src))) / n_iso
+                        base_b = max(4.0, holdout_reads_g0 / float(max(1, len(hold_src) // 2))) / n_iso
                         fc_lin = 2.0 ** holdout_true_lfc_g0
                         if in_p1:
-                            h_eff = base_b * fc_lin * lib_mult if is_a else base_b
+                            h_eff = (base_b * fc_lin * lib_mult if is_a else base_b) * rep_jitter
                         else:
-                            h_eff = base_b * lib_mult if is_a else base_b * 4.0
+                            h_eff = (base_b * lib_mult if is_a else base_b * 4.0) * rep_jitter
                 elif gi == 2:
-                    h_eff = (60.0 * lib_mult) / n_iso
+                    h_eff = (60.0 * lib_mult * rep_jitter) / n_iso
                 else:
-                    h_eff = (200.0 * lib_mult) / n_iso
+                    h_eff = (200.0 * lib_mult * rep_jitter) / n_iso
                 hold_rows.append(
                     {
                         "run_id": sm["run_id"],
@@ -288,6 +293,7 @@ def _make_expression_state(
         {
             "engine": "panexpr",
             "version": "0.5.0",
+            "fixture_dir": str(state_dir),
             "blueprint_id": "panexpr",
             "primary_contrast": ["condition", "treated", "control"],
             "design": "~condition",
@@ -466,8 +472,8 @@ def test_finding_67_holdout_non_condition_factor_subset_and_depth_normalization(
     df_tc = pq.read_table(tc_p).to_pandas()
     mask_g0_trt = (df_tc["gene_id"] == gids[0]) & (df_tc["condition"] == "treated")
     mask_g0_ctl = (df_tc["gene_id"] == gids[0]) & (df_tc["condition"] == "control")
-    df_tc.loc[mask_g0_ctl, ["unique_sense", "effective_count"]] = 260.0
-    df_tc.loc[mask_g0_trt, ["unique_sense", "effective_count"]] = 110.0
+    df_tc.loc[mask_g0_ctl, ["unique_sense", "effective_count"]] = 420.0
+    df_tc.loc[mask_g0_trt, ["unique_sense", "effective_count"]] = 90.0
     pq.write_table(pa.Table.from_pandas(df_tc, schema=TARGET_COUNTS_SCHEMA, preserve_index=False), tc_p, compression="zstd")
 
     # (a) Non-'condition' factor (`drug:cip:none` with `--design ~drug`) + `--subset plate=p1`
@@ -917,21 +923,27 @@ def test_finding_74_l98_l100_native_cache_security_and_isa(tmp_path, monkeypatch
     k3 = nc.compute_artifact_key(inline_sources=["int f(void){return 2;}"], flags=["-O3", "-msse4.2"])
     assert len({k1, k2, k3}) == 3
 
-    # L98: Per-user cache directory has strict 0700 mode and rejects symlinks
-    cache_target = tmp_path / "rt_cache"
-    monkeypatch.setenv("FOCALOOP_BUILD_NATIVE_DIR", str(cache_target))
+    # L98: Per-user runtime cache directory has strict 0700 mode while explicit build cache uses 0755 and rejects symlinks
+    monkeypatch.delenv("FOCALOOP_BUILD_NATIVE_DIR", raising=False)
+    xdg_root = tmp_path / "xdg_rt"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(xdg_root))
     resolved = nc.resolve_user_cache_dir()
-    assert resolved == cache_target
     assert (resolved.lstat().st_mode & 0o777) == 0o700
 
+    build_target = tmp_path / "build_cache"
+    monkeypatch.setenv("FOCALOOP_BUILD_NATIVE_DIR", str(build_target))
+    resolved_build = nc.resolve_user_cache_dir()
+    assert resolved_build == build_target
+    assert (resolved_build.lstat().st_mode & 0o777) == 0o755
+
     sym_dir = tmp_path / "sym_cache"
-    sym_dir.symlink_to(cache_target)
+    sym_dir.symlink_to(build_target)
     monkeypatch.setenv("FOCALOOP_BUILD_NATIVE_DIR", str(sym_dir))
     with pytest.raises(PermissionError, match="symlink"):
         nc.resolve_user_cache_dir()
 
     # L98: Atomic compile + verify_safe_artifact rejects world-writable / group-writable / symlinked .so
-    monkeypatch.setenv("FOCALOOP_BUILD_NATIVE_DIR", str(cache_target))
+    monkeypatch.delenv("FOCALOOP_BUILD_NATIVE_DIR", raising=False)
     so_path = nc.ensure_compiled_artifact(
         "tiny_add",
         inline_source="int focaloop_test_add(int a, int b) { return a + b; }\n",
@@ -974,7 +986,7 @@ def test_l102_sdist_and_wheel_include_makefile_scripts_and_packaged_blueprints(t
     shutil.copytree(
         REPO_ROOT,
         src_copy,
-        ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "build", "dist", "*.egg-info"),
+        ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "build", "dist", "*.egg-info", ".ruff_cache", ".pytest_cache"),
     )
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir()
@@ -1495,3 +1507,157 @@ def test_lesser_l95_l99_l101_wrapper_tests_containers_and_galaxy_setup(tmp_path)
     assert "ghcr.io/galaxyproject/focaloop" not in setup_sh
     assert "geneloop" in setup_sh
     assert "/media/" not in setup_sh and "/Users/" not in setup_sh
+
+
+def test_r3_metaloop_warm_query_subject_col_strata_and_manifest_hardening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify --subject-col passes strata to permanova_test in MetaLoop warm diversity query, plus ragged TSV and legacy malariavar SSRF guards."""
+    from focaloop.archive import pack_state
+    from focaloop.metaloop import amplicon as ml_amp
+    from focaloop.runners_expression import _init_empty_ledger
+    from focaloop.state import FocaloopStateStore
+
+    # 1. MetaLoop state bundle with repeated donor_id subjects across pre/post conditions
+    ml_dir = tmp_path / "ml_state"
+    ml_store = FocaloopStateStore(ml_dir)
+    _init_empty_ledger(ml_store, alpha_budget=0.05)
+
+    s_ids = [f"s_{i}" for i in range(1, 9)]
+    donors = ["D1", "D2", "D3", "D4", "D1", "D2", "D3", "D4"]
+    conds = ["pre"] * 4 + ["post"] * 4
+    sm_df = pd.DataFrame({"sample_id": s_ids, "condition": conds, "donor_id": donors})
+    sm_df.to_parquet(ml_dir / "sample_metadata.parquet", index=False)
+
+    fc_disc = pd.DataFrame(
+        {
+            "feature_id": ["ASV_1", "ASV_2", "ASV_3", "ASV_4"],
+            "s_1": [200, 50, 30, 20],
+            "s_2": [190, 55, 25, 30],
+            "s_3": [210, 45, 35, 15],
+            "s_4": [195, 60, 20, 25],
+            "s_5": [40, 210, 30, 20],
+            "s_6": [35, 205, 25, 35],
+            "s_7": [50, 195, 40, 15],
+            "s_8": [45, 220, 20, 25],
+        }
+    )
+    fc_hold = pd.DataFrame(
+        {
+            "feature_id": ["ASV_1", "ASV_2", "ASV_3", "ASV_4"],
+            "s_1": [22, 6, 4, 2],
+            "s_2": [20, 5, 3, 3],
+            "s_3": [24, 5, 4, 2],
+            "s_4": [21, 7, 2, 3],
+            "s_5": [5, 24, 3, 2],
+            "s_6": [4, 22, 3, 4],
+            "s_7": [6, 21, 5, 2],
+            "s_8": [5, 25, 2, 3],
+        }
+    )
+    fc_disc.to_parquet(ml_dir / "feature_counts_discovery.parquet", index=False)
+    fc_hold.to_parquet(ml_dir / "feature_counts_holdout.parquet", index=False)
+    (ml_dir / "focaloop_state.json").write_text(
+        json.dumps(
+            {
+                "engine": "metaloop",
+                "blueprint_id": "metaloop",
+                "holdout_kind": "technical_split",
+                "subject_col": "donor_id",
+            }
+        ),
+        encoding="utf-8",
+    )
+    ml_arc = pack_state(ml_dir, tmp_path / "ml.tar.zst")
+
+    real_permanova = ml_amp.permanova_test
+    captured_strata: list[list[str] | None] = []
+
+    def _spy_permanova(dist_df, groups, n_perm=999, seed=42, strata=None):
+        captured_strata.append(list(strata.astype(str)) if strata is not None else None)
+        return real_permanova(dist_df, groups, n_perm=n_perm, seed=seed, strata=strata)
+
+    monkeypatch.setattr(ml_amp, "permanova_test", _spy_permanova)
+
+    # 1a. Explicit CLI --subject-col donor_id threads through cli -> ops.run_query -> run_warm_engine_query -> permanova_test
+    q_div_tsv = tmp_path / "q_div.tsv"
+    q_div_json = tmp_path / "q_div.json"
+    rc_div = cli.main(
+        [
+            "query",
+            "--state-dir",
+            str(ml_arc),
+            "--contrast",
+            "condition:post:pre",
+            "--mode",
+            "diversity",
+            "--subject-col",
+            "donor_id",
+            "--actor",
+            "human",
+            "--out-table",
+            str(q_div_tsv),
+            "--out-verdict",
+            str(q_div_json),
+            "--out-state-archive",
+            str(tmp_path / "ml_q1.tar.zst"),
+        ]
+    )
+    assert rc_div == 0
+    assert len(captured_strata) >= 1
+    assert all(st == donors for st in captured_strata)
+    div_tbl = pd.read_csv(q_div_tsv, sep="\t")
+    assert len(div_tbl) >= 2
+    assert pd.notna(div_tbl.iloc[0]["holdout_pvalue"])
+    assert div_tbl.iloc[1:]["holdout_pvalue"].isna().all()
+
+    # 1b. Omitting --subject-col automatically reuses saved subject_col from focaloop_state.json
+    captured_strata.clear()
+    rc_div2 = cli.main(
+        [
+            "query",
+            "--state-dir",
+            str(tmp_path / "ml_q1.tar.zst"),
+            "--contrast",
+            "condition:post:pre",
+            "--mode",
+            "diversity",
+            "--actor",
+            "human",
+            "--out-table",
+            str(tmp_path / "q_div2.tsv"),
+            "--out-verdict",
+            str(tmp_path / "q_div2.json"),
+        ]
+    )
+    assert rc_div2 == 0
+    assert len(captured_strata) >= 1
+    assert all(st == donors for st in captured_strata)
+
+    # 2. Ragged TSV row (trailing tab producing DictReader key None) parses cleanly without AttributeError
+    ragged_tsv = tmp_path / "ragged.tsv"
+    ragged_tsv.write_text("sample_id\tcondition\trun_or_url\ns1\tA\tSRR000001\t\n", encoding="utf-8")
+    parsed_ragged = galaxy_runners._read_manifest_table(ragged_tsv)
+    assert len(parsed_ragged) == 1 and parsed_ragged[0]["sample_id"] == "s1"
+
+    ragged_nonempty = tmp_path / "ragged_bad.tsv"
+    ragged_nonempty.write_text("sample_id\tcondition\trun_or_url\ns1\tA\tSRR000001\textra_unheaded_val\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="unheadered extra column"):
+        galaxy_runners._read_manifest_table(ragged_nonempty)
+
+    # 3. Legacy run_malariavar_galaxy rejects local server paths when disallow_local_manifest_paths=True
+    mv_sheet = tmp_path / "mv_evil.tsv"
+    mv_sheet.write_text("sample_id\tgroup\tsource\tlayout\ns1\tG1\t/etc/passwd\tSE\n", encoding="utf-8")
+    ref_mini = tmp_path / "mini.fa"
+    ref_mini.write_text(">chr1\n" + "ACGT" * 250 + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="disallowed"):
+        galaxy_runners.run_malariavar_galaxy(
+            manifest_path=mv_sheet,
+            ref_fasta=ref_mini,
+            out_drm=tmp_path / "mv_drm.tsv",
+            out_variants=tmp_path / "mv_var.tsv",
+            out_report=tmp_path / "mv.html",
+            state_dir=tmp_path / "mv_st",
+            disallow_local_manifest_paths=True,
+        )
+

@@ -29,6 +29,9 @@ jobs:
           make -C /tmp/hifiasm -j"$(nproc)" CXXFLAGS="-g -O3 -msse4.2 -mpopcnt -fomit-frame-pointer -Wall"
           install -m 0755 /tmp/hifiasm/hifiasm "$CONDA_PREFIX/bin/hifiasm"
           rm -rf /tmp/hifiasm
+          micromamba create -y -n hifiasm-stock -c conda-forge -c bioconda --override-channels hifiasm=0.25.0
+          install -m 0755 "$MAMBA_ROOT_PREFIX/envs/hifiasm-stock/bin/hifiasm" "$CONDA_PREFIX/bin/hifiasm-vanilla"
+          micromamba env remove -y -n hifiasm-stock
           curl -sSL --fail --retry 5 "https://github.com/pachterlab/kallisto/releases/download/v0.51.1/kallisto_linux-v0.51.1.tar.gz" -o /tmp/kallisto.tar.gz
           tar -xzf /tmp/kallisto.tar.gz -C /tmp
           install -m 0755 /tmp/kallisto/kallisto "$CONDA_PREFIX/bin/kallisto"
@@ -39,6 +42,24 @@ jobs:
           make install-native PREFIX="$CONDA_PREFIX" PYTHON=python
           python -m pip install --no-build-isolation -e ".[engines,test]"
           python -m pip install "galaxy-tool-util>=26.1" "edam-ontology>=1.25"
+      - name: Dry-run Bioconda recipe dependency solve (including h5py 3.16.0 compatibility)
+        run: |
+          python - <<'PY'
+          import re, subprocess, yaml
+          raw = open("packaging/bioconda/meta.yaml", encoding="utf-8").read()
+          rendered = re.sub(r"\{%.*?%\}", "", raw).replace("{{ name|lower }}", "focaloop").replace("{{ version }}", "0.5.1")
+          rendered = re.sub(r"\{\{.*?\}\}", "conda_macro", rendered)
+          doc = yaml.safe_load(rendered)
+          specs = []
+          for item in doc["requirements"]["run"]:
+              s = str(item).strip()
+              specs.append("python>=3.10" if s == "python" else s.replace(" ", ""))
+          specs.append("h5py==3.16.0")
+          subprocess.run(
+              ["micromamba", "create", "--dry-run", "-n", "bioconda-dryrun", "-c", "conda-forge", "-c", "bioconda", "--override-channels", *specs],
+              check=True,
+          )
+          PY
       - name: Validate Galaxy XML wrappers (XSD + galaxy-tool-util lint) and UDTs
         run: |
           python - <<'PY'
@@ -60,7 +81,7 @@ jobs:
               assert sources, f"No tool source loaded from {p}"
               for _, ts in sources:
                   schema.assertValid(ts.xml_tree.getroot())
-                  assert lint_tool_source(ts, fail_level="ERROR"), f"Lint failed: {p}"
+                  assert lint_tool_source(ts, fail_level="WARN"), f"Lint failed: {p}"
 
           for udt in sorted(Path("blueprints").glob("*/galaxy_udt.yml")):
               errs = official_udt_errors(udt)
@@ -72,11 +93,14 @@ jobs:
           PY
       - name: Run full pytest suite
         run: |
-          pytest -q tests
+          HIFIASM_STREAM_BIN="$CONDA_PREFIX/bin/hifiasm" HIFIASM_VANILLA_BIN="$CONDA_PREFIX/bin/hifiasm-vanilla" pytest -q tests
 
   container:
     needs: test
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    concurrency:
+      group: ghcr-container-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -95,15 +119,37 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Guard immutable release version tag on GHCR
+        id: tag_guard
+        run: |
+          ver="${{ steps.pkg_ver.outputs.version }}"
+          short_sha="${GITHUB_SHA::12}"
+          echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
+          img="ghcr.io/${{ github.repository_owner }}/focaloop:${ver}"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            test "${GITHUB_REF_NAME}" = "v${ver}"
+            if inspect_out="$(docker manifest inspect "${img}" 2>&1)"; then
+              echo "Immutable release image ${img} is already published on GHCR - refusing to overwrite existing tag." >&2
+              exit 1
+            fi
+            if ! printf '%s\n' "${inspect_out}" | grep -qiE "no such manifest|manifest unknown|not found|name unknown"; then
+              echo "Failed verifying GHCR manifest state for ${img}: ${inspect_out}" >&2
+              exit 1
+            fi
+            echo "push_pkg_ver=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "workflow_dispatch on main publishes :sha-${short_sha} only - skipping :${ver} until git tag v${ver} is pushed."
+            echo "push_pkg_ver=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Extract metadata (tags, labels)
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/focaloop
           tags: |
-            type=semver,pattern={{version}}
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ steps.pkg_ver.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=sha-${{ steps.tag_guard.outputs.short_sha }}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && steps.tag_guard.outputs.push_pkg_ver == 'true' }}
+            type=raw,value=${{ steps.pkg_ver.outputs.version }},enable=${{ steps.tag_guard.outputs.push_pkg_ver == 'true' }}
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: Build and push container image

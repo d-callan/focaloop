@@ -53,8 +53,15 @@ def sniff_compression_and_kind(path: str | Path) -> tuple[str, str]:
     return "none", _classify_text_payload(head)
 
 
+_CIGAR_TOKEN_RE = re.compile(r"^(?:\*|(?:[0-9]+[MIDNSHP=X])+)$")
+
+
 def _is_juicer_strand(tok: str) -> bool:
     return tok in ("+", "-") or (bool(tok) and tok.lstrip("-").isdigit())
+
+
+def _is_cigar_token(tok: str) -> bool:
+    return bool(tok and _CIGAR_TOKEN_RE.match(tok))
 
 
 def _norm_juicer_strand(tok: str) -> str:
@@ -62,30 +69,59 @@ def _norm_juicer_strand(tok: str) -> str:
 
 
 def parse_hic_pair_record(
-    line: str, *, allow_minimal_5col: bool = True
+    line: str,
+    *,
+    allow_minimal_5col: bool = True,
+    valid_chroms: set[str] | None = None,
+    columns_spec: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[str, str, int, str, int, str, str, int, int] | None:
-    """Parse Juicer medium/short (space- or tab-delimited, any nonzero strand = '-') or 4DN `.pairs` row."""
+    """Parse 4DN `.pairs` or Juicer long (16-col `merged_nodups`), medium (9/11-col), or short (8/10-col) pair row."""
     f = line.split()
     if len(f) < 5:
         return None
-    # 1. Juicer medium with readID: <readID> <str1> <chr1> <pos1> <frag1> <str2> <chr2> <pos2> <frag2> [mapq1 mapq2 ...]
+
+    # 0. Explicit `#columns:` header specification when present in 4DN `.pairs`
+    if columns_spec and len(f) >= len(columns_spec):
+        cmap = {col_name: idx for idx, col_name in enumerate(columns_spec)}
+        req_k = ("chrom1", "pos1", "chrom2", "pos2")
+        if all(k in cmap for k in req_k):
+            p1_s, p2_s = f[cmap["pos1"]], f[cmap["pos2"]]
+            if p1_s.isdigit() and p2_s.isdigit():
+                pos1, pos2 = int(p1_s), int(p2_s)
+                if pos1 <= 0 or pos2 <= 0:
+                    return None
+                rid = f[cmap["readID"]] if "readID" in cmap else "."
+                st1_raw = f[cmap["strand1"]] if "strand1" in cmap else "+"
+                st2_raw = f[cmap["strand2"]] if "strand2" in cmap else "+"
+                st1 = "-" if st1_raw == "-" else "+"
+                st2 = "-" if st2_raw == "-" else "+"
+                mq1 = int(f[cmap["mapq1"]]) if ("mapq1" in cmap and f[cmap["mapq1"]].lstrip("-").isdigit()) else 30
+                mq2 = int(f[cmap["mapq2"]]) if ("mapq2" in cmap and f[cmap["mapq2"]].lstrip("-").isdigit()) else 30
+                return (rid, f[cmap["chrom1"]], pos1, f[cmap["chrom2"]], pos2, st1, st2, mq1, mq2)
+
+    # 1. Juicer `merged_nodups` 14-16 col long format:
+    #    <str1> <chr1> <pos1> <frag1> <str2> <chr2> <pos2> <frag2> <mapq1> <cigar1> <seq1> <mapq2> <cigar2> <seq2> [rname1 rname2]
     if (
-        len(f) >= 9
-        and _is_juicer_strand(f[1])
-        and f[3].isdigit()
-        and f[4].lstrip("-").isdigit()
-        and _is_juicer_strand(f[5])
-        and f[7].isdigit()
+        len(f) >= 14
+        and _is_juicer_strand(f[0])
+        and f[2].isdigit()
+        and f[3].lstrip("-").isdigit()
+        and _is_juicer_strand(f[4])
+        and f[6].isdigit()
+        and f[7].lstrip("-").isdigit()
         and f[8].lstrip("-").isdigit()
+        and _is_cigar_token(f[9])
+        and f[11].lstrip("-").isdigit()
+        and _is_cigar_token(f[12])
     ):
-        pos1, pos2 = int(f[3]), int(f[7])
+        pos1, pos2 = int(f[2]), int(f[6])
         if pos1 <= 0 or pos2 <= 0:
             return None
-        mq1 = int(f[9]) if (len(f) >= 11 and f[9].lstrip("-").isdigit()) else 30
-        mq2 = int(f[10]) if (len(f) >= 11 and f[10].lstrip("-").isdigit()) else 30
-        return (f[0], f[2], pos1, f[6], pos2, _norm_juicer_strand(f[1]), _norm_juicer_strand(f[5]), mq1, mq2)
+        rid = f[14] if len(f) >= 15 else "."
+        return (rid, f[1], pos1, f[5], pos2, _norm_juicer_strand(f[0]), _norm_juicer_strand(f[4]), int(f[8]), int(f[11]))
 
     # 2. 4DN .pairs: <readID> <chr1> <pos1> <chr2> <pos2> <strand1> <strand2> [pair_type] [mapq1 mapq2]
+    #    Checked BEFORE Juicer medium so numeric contigs ('1', '2') with +/- strands never misparse as Juicer strands.
     if (
         len(f) >= 7
         and f[2].isdigit()
@@ -106,17 +142,55 @@ def parse_hic_pair_record(
             mq1, mq2 = 30, 30
         return (f[0], f[1], pos1, f[3], pos2, st1, st2, mq1, mq2)
 
-    # 3. Juicer short / merged_nodups without readID: <str1> <chr1> <pos1> <frag1> <str2> <chr2> <pos2> <frag2> [mapq1 mapq2 ...]
-    if (
+    is_med_shape = (
+        len(f) >= 9
+        and _is_juicer_strand(f[1])
+        and f[2] not in ("+", "-", ".")
+        and f[3].isdigit()
+        and f[4].lstrip("-").isdigit()
+        and _is_juicer_strand(f[5])
+        and f[6] not in ("+", "-", ".")
+        and f[7].isdigit()
+        and f[8].lstrip("-").isdigit()
+    )
+    is_short_shape = (
         len(f) >= 8
         and _is_juicer_strand(f[0])
+        and f[1] not in ("+", "-", ".")
         and f[2].isdigit()
         and f[3].lstrip("-").isdigit()
         and _is_juicer_strand(f[4])
         and f[5] not in ("+", "-", ".")
         and f[6].isdigit()
         and f[7].lstrip("-").isdigit()
-    ):
+    )
+
+    if is_med_shape and is_short_shape:
+        if valid_chroms:
+            med_in = f[2] in valid_chroms and f[6] in valid_chroms
+            short_in = f[1] in valid_chroms and f[5] in valid_chroms
+            if short_in and not med_in:
+                is_med_shape = False
+            elif med_in and not short_in:
+                is_short_shape = False
+            elif len(f) in (8, 10):
+                is_med_shape = False
+        elif len(f) in (8, 10):
+            is_med_shape = False
+        elif f[0] in ("0", "16", "+", "-"):
+            is_med_shape = False
+
+    # 3. Juicer medium with readID: <readID> <str1> <chr1> <pos1> <frag1> <str2> <chr2> <pos2> <frag2> [mapq1 mapq2 ...]
+    if is_med_shape:
+        pos1, pos2 = int(f[3]), int(f[7])
+        if pos1 <= 0 or pos2 <= 0:
+            return None
+        mq1 = int(f[9]) if (len(f) >= 11 and f[9].lstrip("-").isdigit()) else 30
+        mq2 = int(f[10]) if (len(f) >= 11 and f[10].lstrip("-").isdigit()) else 30
+        return (f[0], f[2], pos1, f[6], pos2, _norm_juicer_strand(f[1]), _norm_juicer_strand(f[5]), mq1, mq2)
+
+    # 4. Juicer short without readID: <str1> <chr1> <pos1> <frag1> <str2> <chr2> <pos2> <frag2> [mapq1 mapq2]
+    if is_short_shape:
         pos1, pos2 = int(f[2]), int(f[6])
         if pos1 <= 0 or pos2 <= 0:
             return None
@@ -124,7 +198,7 @@ def parse_hic_pair_record(
         mq2 = int(f[9]) if (len(f) >= 10 and f[9].lstrip("-").isdigit()) else 30
         return (".", f[1], pos1, f[5], pos2, _norm_juicer_strand(f[0]), _norm_juicer_strand(f[4]), mq1, mq2)
 
-    # 4. Minimal 5-6 col pairs: <readID> <chr1> <pos1> <chr2> <pos2>
+    # 5. Minimal 5-6 col pairs: <readID> <chr1> <pos1> <chr2> <pos2>
     if allow_minimal_5col and 5 <= len(f) <= 6 and f[2].isdigit() and f[4].isdigit():
         pos1, pos2 = int(f[2]), int(f[4])
         if pos1 <= 0 or pos2 <= 0:
@@ -176,10 +250,55 @@ def open_text_auto(path: str | Path):
 
 def iter_fastq_records(path: str | Path, max_bytes: int | None = None) -> Iterator[tuple[str, str, str]]:
     """Stream `(name, seq, qual)` records from uncompressed, gzip, bzip2, or zstd FASTQ up to `max_bytes` compressed."""
+    import io
+
     p = Path(path)
     comp, _ = sniff_compression_and_kind(p)
     raw_fh = open(p, "rb")
     try:
+        if comp == "gzip" and max_bytes is not None:
+            # Decompress in small 4 KiB chunks so raw_fh.tell() tracks compressed byte offsets accurately
+            dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            rem = bytearray()
+            quad: list[bytes] = []
+            eof = False
+            while not eof:
+                if raw_fh.tell() >= max_bytes and not rem:
+                    break
+                blk = raw_fh.read(min(4096, max(512, max_bytes - raw_fh.tell())) if raw_fh.tell() < max_bytes else 0)
+                if not blk:
+                    try:
+                        rem.extend(dobj.flush())
+                    except zlib.error:
+                        pass
+                    eof = True
+                else:
+                    try:
+                        rem.extend(dobj.decompress(blk))
+                        while dobj.unused_data:
+                            un = dobj.unused_data
+                            dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                            rem.extend(dobj.decompress(un))
+                    except zlib.error:
+                        eof = True
+                if b"\n" in rem or eof:
+                    lines = rem.split(b"\n")
+                    rem = bytearray() if eof else bytearray(lines.pop())
+                    for raw_ln in lines:
+                        if eof and not raw_ln and not quad:
+                            continue
+                        ln_b = raw_ln[:-1] if raw_ln.endswith(b"\r") else raw_ln
+                        quad.append(ln_b)
+                        if len(quad) == 4:
+                            hb, sb, pb, qb = quad
+                            if hb.startswith(b"@") and pb.startswith(b"+") and len(sb) == len(qb) and len(sb) > 0:
+                                qname = hb[1:].decode("ascii", errors="replace").strip().split()[0]
+                                yield qname, sb.decode("ascii", errors="replace"), qb.decode("ascii", errors="replace")
+                                quad.clear()
+                            else:
+                                quad.pop(0)
+            return
+
         if comp == "gzip":
             stream = gzip.GzipFile(fileobj=raw_fh, mode="rb")
         elif comp == "bzip2":
@@ -191,9 +310,7 @@ def iter_fastq_records(path: str | Path, max_bytes: int | None = None) -> Iterat
         else:
             stream = raw_fh  # type: ignore[assignment]
 
-        import io
-
-        reader = io.BufferedReader(stream)  # type: ignore[arg-type]
+        reader = io.BufferedReader(stream, buffer_size=4096 if max_bytes is not None else 65536)  # type: ignore[arg-type]
         while True:
             if max_bytes is not None and raw_fh.tell() >= max_bytes and comp != "none":
                 break

@@ -162,14 +162,11 @@ def ensure_shared_lib(
                         require_exec=False,
                         expected_sha256=digest,
                     )
-                    if cand_name == unhashed_fname and min_mtime is not None and not has_artifact_stamp(cand):
+                    if cand_name == unhashed_fname and not has_artifact_stamp(cand):
                         rparent = cand.resolve().parent
-                        if (
-                            not _is_under_sys_prefix(rparent)
-                            and not _is_under_container_root(rparent)
-                            and os.access(rparent, os.W_OK)
-                            and cand.stat().st_mtime < min_mtime
-                        ):
+                        if min_mtime is not None and cand.stat().st_mtime < min_mtime and not _is_under_container_root(rparent):
+                            continue
+                        if not _is_under_container_root(rparent) and os.access(rparent, os.W_OK):
                             continue
                     if not _has_expected_symbol(cand, lib_stem):
                         continue

@@ -1,0 +1,2 @@
+Assembly	# contigs (>= 0 bp)	# contigs (>= 1000 bp)	# contigs (>= 5000 bp)	# contigs (>= 10000 bp)	# contigs	Largest contig	Total length	GC (%)	N50	N75	L50	L75	# N's per 100 kbp	assembler_used
+d6331_pure	5463	874	0	0	5463	3428	3619988	40.57	743	487	1581	3090	0.0	megahit

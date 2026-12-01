@@ -32,11 +32,15 @@ import time
 from typing import Any
 import urllib.parse
 
-import h5py
-import numpy as np
-import pandas as pd
-import requests
-import yaml
+if "--help" not in sys.argv and "-h" not in sys.argv:
+    try:
+        import h5py
+    except ImportError:
+        h5py = None  # type: ignore[assignment]
+    import numpy as np
+    import pandas as pd
+    import requests
+    import yaml
 
 FOCALOOP_REPO = Path(__file__).resolve().parent.parent
 _DEFAULT_DESK = (
@@ -47,6 +51,8 @@ _DEFAULT_DESK = (
 REPO_DESK = Path(os.environ.get("IWC_FOCALOOPS_DESK", str(_DEFAULT_DESK)))
 if str(FOCALOOP_REPO) not in sys.path:
     sys.path.insert(0, str(FOCALOOP_REPO))
+sys.path.insert(0, str(FOCALOOP_REPO / "benchmarks" / "scripts"))
+from _provenance import build_provenance, write_benchmark_json  # noqa: E402
 
 
 def discover_iwc_suites(
@@ -949,16 +955,28 @@ def run_existing_loop_smoke_case(
 
 
 def main() -> int:
+    default_map = FOCALOOP_REPO / "benchmarks" / "results" / "iwc_focaloop_mapping.json"
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--suite", default="epigenetics", help="Suite alias (epigenetics)")
     ap.add_argument("--engine", default="ChromatinLoop", help="ChromatinLoop | VariationLoop | ExpressionLoop | GeneLoop | all")
     ap.add_argument("--workflow", default="", help="Optional substring filter on workflow .ga path")
     ap.add_argument("--iwc-root", type=Path, default=REPO_DESK / "iwc_repo" / "workflows")
-    ap.add_argument("--mapping-json", type=Path, default=REPO_DESK / "data" / "iwc_focaloop_mapping.json")
+    ap.add_argument("--mapping-json", type=Path, default=default_map)
     ap.add_argument("--cache-dir", type=Path, default=REPO_DESK / "data" / "iwc_test_cache")
+    ap.add_argument("--container-image", default="", help="Optional container image tag for provenance recording")
+    ap.add_argument("--require-clean-git", action="store_true", help="Fail fast if git working tree has uncommitted tracked changes")
     ap.add_argument("--threads", type=int, default=16)
     ap.add_argument("--list-only", action="store_true", help="List discovered workflows and test cases without executing")
     ap.add_argument("--out-json", type=Path, default=None, help="Write detailed test execution report JSON")
     args = ap.parse_args()
+
+    prov = build_provenance(
+        repo=FOCALOOP_REPO,
+        container_image=args.container_image,
+        require_clean_git=args.require_clean_git,
+        conda_tools=("samtools", "bowtie2", "minimap2", "macs3", "bedtools"),
+        probe_tools=not args.list_only,
+    )
 
     suites = discover_iwc_suites(args.iwc_root, args.mapping_json, args.engine, args.workflow)
     tot_cases = sum(len(s["cases"]) for s in suites)
@@ -1007,6 +1025,9 @@ def main() -> int:
 
     executed = max(1, len(results) - n_skip)
     payload = {
+        "focaloop_version": prov["focaloop_version"],
+        "provenance": prov,
+        "suite": args.suite,
         "engine_filter": args.engine,
         "workflows_tested": len(suites),
         "cases_total": len(results),
@@ -1017,8 +1038,7 @@ def main() -> int:
         "results": results,
     }
     if args.out_json:
-        args.out_json.parent.mkdir(parents=True, exist_ok=True)
-        args.out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        write_benchmark_json(args.out_json.resolve(), payload, FOCALOOP_REPO)
 
     print(
         f"[iwc-harness] Summary: {n_pass}/{len(results)} PASSED, {n_skip} SKIPPED, {n_fail} FAILED "

@@ -358,21 +358,18 @@ static inline int bloom_and_bsearch(
     return 0;
 }
 
-static size_t extract_two_lowest_k31(
+static size_t extract_lowest_k31s(
     const char *seq,
     size_t len,
-    uint64_t *out_k1,
-    uint64_t *out_h1,
-    uint64_t *out_k2,
-    uint64_t *out_h2
+    uint64_t *out_k,
+    uint64_t *out_h,
+    size_t max_keep
 ) {
-    if (!seq || len < 31) return 0;
+    if (!seq || len < 31 || max_keep == 0) return 0;
     const uint64_t kmask = (1ULL << 62) - 1ULL;
     const int kshift = 60;
     uint64_t fk = 0, rk = 0;
     int valid = 0;
-    uint64_t h1 = ~0ULL, h2 = ~0ULL;
-    uint64_t k1 = 0, k2 = 0;
     size_t n_found = 0;
 
     for (size_t i = 0; i < len; ++i) {
@@ -387,29 +384,32 @@ static size_t extract_two_lowest_k31(
         if (++valid >= 31) {
             uint64_t ck = (fk < rk) ? fk : rk;
             uint64_t h = meta_splitmix64(ck);
-            if (n_found == 0) {
-                h1 = h;
-                k1 = ck;
-                n_found = 1;
-            } else if (ck == k1) {
-                continue;
-            } else if (h < h1) {
-                h2 = h1;
-                k2 = k1;
-                h1 = h;
-                k1 = ck;
-                n_found = 2;
-            } else if (n_found == 1 || (ck != k2 && h < h2)) {
-                h2 = h;
-                k2 = ck;
-                n_found = 2;
+            int dup = 0;
+            for (size_t z = 0; z < n_found; ++z) {
+                if (out_k[z] == ck) { dup = 1; break; }
+            }
+            if (dup) continue;
+            if (n_found < max_keep) {
+                size_t pos = n_found++;
+                while (pos > 0 && h < out_h[pos - 1]) {
+                    out_h[pos] = out_h[pos - 1];
+                    out_k[pos] = out_k[pos - 1];
+                    pos--;
+                }
+                out_h[pos] = h;
+                out_k[pos] = ck;
+            } else if (h < out_h[max_keep - 1]) {
+                size_t pos = max_keep - 1;
+                while (pos > 0 && h < out_h[pos - 1]) {
+                    out_h[pos] = out_h[pos - 1];
+                    out_k[pos] = out_k[pos - 1];
+                    pos--;
+                }
+                out_h[pos] = h;
+                out_k[pos] = ck;
             }
         }
     }
-    if (out_k1) *out_k1 = k1;
-    if (out_h1) *out_h1 = h1;
-    if (out_k2) *out_k2 = k2;
-    if (out_h2) *out_h2 = h2;
     return n_found;
 }
 
@@ -558,20 +558,28 @@ int meta_deplete_host_fastq(
                 }
             }
 
-            if (!has_r2 && (r1.seq_len < 115 || n_uniq == 1) && r1.seq_len >= 31) {
-                /* Short SE reads (75-108 bp) yield only 1 w=78 minimizer. Query the 2 lowest-hash
-                 * distinct 31-mers gated on hash density < 1/26 to keep bacterial FP < 0.5%. */
-                uint64_t k_low1 = 0, h_low1 = ~0ULL, k_low2 = 0, h_low2 = ~0ULL;
-                size_t n_low = extract_two_lowest_k31(r1.seq, r1.seq_len, &k_low1, &h_low1, &k_low2, &h_low2);
+            if (!has_r2 && (r1.seq_len < 130 || n_uniq <= 2) && r1.seq_len >= 31) {
+                /* Short SE reads (75-125 bp): test 3 lowest-hash canonical 31-mers gated on
+                 * hash density < 1/48 requiring >=2 Bloom hits (<0.3% bacterial FP). */
+                uint64_t k_low[3] = {0, 0, 0};
+                uint64_t h_low[3] = {~0ULL, ~0ULL, ~0ULL};
+                size_t n_low = extract_lowest_k31s(r1.seq, r1.seq_len, k_low, h_low, 3);
                 if (min_syncmer_hits == 1 && n_low >= 1) {
-                    if (meta_bloom_query_key(bloom_blocks, bloom_n_blocks, k_low1)) is_host = 1;
-                } else if (n_low >= 2 && h_low2 < (~0ULL / 26ULL)) {
-                    if (meta_bloom_query_key(bloom_blocks, bloom_n_blocks, k_low1) &&
-                        meta_bloom_query_key(bloom_blocks, bloom_n_blocks, k_low2)) {
+                    if (meta_bloom_query_key(bloom_blocks, bloom_n_blocks, k_low[0])) is_host = 1;
+                } else if (n_low >= 2) {
+                    int low_hits = 0;
+                    uint64_t h_cap = ~0ULL / 48ULL;
+                    for (size_t z = 0; z < n_low; ++z) {
+                        if (h_low[z] < h_cap && meta_bloom_query_key(bloom_blocks, bloom_n_blocks, k_low[z])) {
+                            low_hits++;
+                        }
+                    }
+                    if (low_hits >= 2) {
                         is_host = 1;
                     }
                 }
-            } else if (n_uniq > 0) {
+            }
+            if (!is_host && n_uniq > 0) {
                 int req_hits = 2;
                 if (min_syncmer_hits == 1) {
                     req_hits = 1;
@@ -612,17 +620,19 @@ int meta_deplete_host_fastq(
                 ns2 = meta_extract_open_syncmers(r2.seq, r2.seq_len, 31, 15, sbuf + ns1, sbuf_cap - ns1);
             }
             size_t ns_tot = ns1 + ns2;
-            int eff_req = (!has_r2 && r1.seq_len < 115 && ns_tot == 1) ? 1 : min_syncmer_hits;
+            /* Exact sorted 64-bit syncmer lookup has ~6e-10 random collision rate on 3 Gb host, so 1 exact 31-mer syncmer suffices on short SE reads */
+            int eff_req = (!has_r2 && r1.seq_len <= 135 && ns_tot >= 1) ? 1 : min_syncmer_hits;
             for (size_t i = 0; i < ns_tot; ++i) {
                 if (bloom_and_bsearch(bloom, BLOOM_MASK, host_syncmers, n_host_syncmers, sbuf[i])) {
                     if (++host_hits >= eff_req) break;
                 }
             }
-            if (ns_tot == 0 && !has_r2 && r1.seq_len >= 31 && r1.seq_len < 115) {
-                uint64_t k_low1 = 0, h_low1 = ~0ULL, k_low2 = 0, h_low2 = ~0ULL;
-                if (extract_two_lowest_k31(r1.seq, r1.seq_len, &k_low1, &h_low1, &k_low2, &h_low2) >= 1 &&
-                    bloom_and_bsearch(bloom, BLOOM_MASK, host_syncmers, n_host_syncmers, k_low1)) {
-                    host_hits = eff_req;
+            if (ns_tot == 0 && !has_r2 && r1.seq_len >= 31 && r1.seq_len <= 135) {
+                uint64_t k_low[2] = {0, 0};
+                uint64_t h_low[2] = {~0ULL, ~0ULL};
+                if (extract_lowest_k31s(r1.seq, r1.seq_len, k_low, h_low, 2) >= 1 &&
+                    bloom_and_bsearch(bloom, BLOOM_MASK, host_syncmers, n_host_syncmers, k_low[0])) {
+                    host_hits = eff_req > 0 ? eff_req : 1;
                 }
             }
             if (eff_req > 0 && host_hits >= eff_req) is_host = 1;

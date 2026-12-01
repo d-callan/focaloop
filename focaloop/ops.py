@@ -15,8 +15,14 @@ from .archive import _hash_file, materialize_state, pack_state
 from .engine import STATE_META, write_json
 from .hooks import BaitPrefilter, HypothesisLedger, SteeringMask
 from .state import FocaloopStateStore
-from .stats import contrast_table, fst_permutation, holdout_target_test
+from .stats import (
+    contrast_table,
+    fst_permutation,
+    holdout_target_test_detailed,
+    min_attainable_fst_perm_p,
+)
 from .streamer import FastqBlockReader, open_source, read_fasta
+import warnings
 
 LINEAGE_NOTE = (
     "Online alpha-wealth guarantees hold strictly along a single chained --out-state-archive "
@@ -63,6 +69,7 @@ def run_query(
     design: str | None = None,
     subset: str | None = None,
     out_fasta: str | Path | None = None,
+    subject_col: str | None = None,
 ) -> dict[str, Any]:
     t0 = time.time()
     ref_p = Path(state_ref)
@@ -118,6 +125,7 @@ def run_query(
                 out_state_archive=out_state_archive,
                 alpha_budget=alpha_budget,
                 parent_bundle_sha256=input_sha,
+                subject_col=subject_col,
             )
 
         store = FocaloopStateStore(state_dir)
@@ -133,6 +141,8 @@ def run_query(
         ledger = HypothesisLedger.from_store(store, alpha_budget=alpha_budget)
         n_cand = 1
         h_avail = True
+        holdout_non_inferential = False
+        min_hold_p_fst: float | None = None
 
         if mode == "fst":
             alleles = store.read("allele_counts").to_pandas()
@@ -154,26 +164,46 @@ def run_query(
             d_est, d_p = res["discovery"]
             h_est, h_p = res["holdout"]
             h_avail = not math.isnan(h_est) and not math.isnan(h_p)
+            hold_sub = alleles[alleles["partition"] == "holdout"]
+            h_samps = sorted(hold_sub["sample"].astype(str).unique()) if not hold_sub.empty else []
+            nh_a = sum(1 for s in h_samps if level.get(s) == a)
+            nh_b = sum(1 for s in h_samps if level.get(s) == b)
+            min_hold_p_fst = min_attainable_fst_perm_p(nh_a, nh_b)
+            if holdout_kind == "biological_sample" and h_avail:
+                h_alpha_req = min(ledger.holdout_alpha, 2.0 * ledger.wealth * ledger.spend_fraction)
+                if min_hold_p_fst > h_alpha_req + 1e-12:
+                    holdout_non_inferential = True
+                    h_avail = False
+                    warnings.warn(
+                        f"Holdout F_ST permutation test with ({nh_a}, {nh_b}) samples has minimum attainable "
+                        f"p-value {min_hold_p_fst:.4g} > required threshold {h_alpha_req:.4g}, marking holdout non_inferential.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
         else:
             acc = store.read("target_accumulators").to_pandas()
             disc = contrast_table(acc, level, (a, b), partition="discovery", sample_batch=sample_batch)
             if disc.empty:
                 raise ValueError("no testable groups on the discovery partition")
+            n_cand = max(1, int(disc["pvalue"].notna().sum()))
             if hypothesis and str(hypothesis).strip():
                 gid = hypothesis.split("=", 1)[1].strip() if "=" in hypothesis else str(hypothesis).strip()
                 hit = disc[disc["group_id"] == gid]
                 if hit.empty:
                     raise ValueError(f"hypothesis group {gid!r} not found in state")
                 row = hit.iloc[0]
-                n_cand = 1
             else:
                 row = disc.iloc[0]
-                n_cand = max(1, int(disc["pvalue"].notna().sum()))
             gid = str(row["group_id"])
             spec = f"{field}:{a}_vs_{b}:group={gid}:log2fc!=0"
             d_est = float(row["log2fc"]) if pd.notna(row["log2fc"]) else 0.0
             d_p = float(row["pvalue"]) if pd.notna(row["pvalue"]) else 1.0
-            h_est, h_p, h_avail = holdout_target_test(acc, level, (a, b), gid, sample_batch=sample_batch)
+            h_est, h_p, h_avail, h_status = holdout_target_test_detailed(
+                acc, level, (a, b), gid, sample_batch=sample_batch
+            )
+            if holdout_kind == "biological_sample" and h_status in ("confounded_batch", "saturated_design"):
+                holdout_non_inferential = True
+                h_avail = False
             # Never expose raw holdout p-values or fold changes across unqueried rows in out_table (S2)
             table = disc.rename(
                 columns={
@@ -195,17 +225,23 @@ def run_query(
             spec,
             clean_est,
             clean_dp,
-            h_est if (h_avail and h_est is not None and math.isfinite(float(h_est))) else None,
+            h_est if (h_est is not None and math.isfinite(float(h_est))) else None,
             h_p if (h_avail and h_p is not None and math.isfinite(float(h_p))) else None,
             store=store,
             holdout_available=h_avail,
             holdout_kind=holdout_kind,
+            holdout_non_inferential=holdout_non_inferential,
             n_candidates_selected_from=n_cand,
             parent_bundle_sha256=input_sha,
         )
         if mode != "fst":
-            gate_pass = bool(verdict.confirmed) if verdict.holdout_kind == "biological_sample" else bool(verdict.technical_concordant)
-            table["holdout_pass"] = [gate_pass if is_q else None for is_q in table["holdout_queried"]]
+            table["holdout_pass"] = [
+                (bool(verdict.confirmed) if verdict.confirmed is not None else None) if is_q else None
+                for is_q in table["holdout_queried"]
+            ]
+            table["technical_concordant"] = [
+                bool(verdict.technical_concordant) if is_q else None for is_q in table["holdout_queried"]
+            ]
         table.to_csv(out_table, sep="\t", index=False, float_format="%.6g")
         out = {
             "tool": "focaloop",
@@ -216,11 +252,14 @@ def run_query(
             "wall_seconds": round(time.time() - t0, 3),
             "holdout_available": verdict.holdout_available,
             "holdout_kind": verdict.holdout_kind,
+            "fork_detected": verdict.fork_detected,
             "parent_bundle_sha256": input_sha,
             "lineage_note": LINEAGE_NOTE,
             "verdict": verdict.__dict__,
             "blueprint_id": meta.get("blueprint_id"),
         }
+        if min_hold_p_fst is not None:
+            out["min_attainable_holdout_pvalue"] = round(float(min_hold_p_fst), 6)
         write_json(out_verdict, out)
         if out_report:
             from .reports import render_query_report

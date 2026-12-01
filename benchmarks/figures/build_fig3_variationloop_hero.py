@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Unified Hero Figure 3 — VariationLoop.
 
-100% data-driven from verified JSON archives under ./artifacts/ using portable relative paths:
-  Panel A (Top-Left):  Accuracy vs. CPU-s & Temp-BAM Disk (Human GIAB + MalariaGEN WG & .crai)
-  Panel B (Top-Right): Direct Disk & Wire Collapse (0 B BAMs vs 19.8-956 GB + 33-94x wire cuts)
+100% data-driven from verified JSON/Parquet archives under ../results/ and ../historical_pre051/:
+  Panel A (Top-Left):  Accuracy vs. CPU-s & Temp-BAM Disk (200-iso WG pair + 24-iso .crai pair + Human GIAB)
+  Panel B (Top-Right): Direct Disk & Wire Collapse (0 B BAMs vs 19.8-956 GB + 9.5-60x wire cuts)
   Panel C (Bot-Left):  Live usegalaxy.org Surveillance (10,073 isolates: PulseNet, CholGEN, C. albicans)
   Panel D (Bot-Mid):   Cryptic 8-50% TB Heteroresistance Across ALL 11 CRyPTIC Drugs (12,285 isolates)
   Panel E (Bot-Right): 60,000-Gen E. coli LTEE Clonal Interference (331 metagenomes, 12 populations)
@@ -21,6 +21,7 @@ import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
 from matplotlib.patches import FancyBboxPatch
 import numpy as np
+import pandas as pd
 
 mpl.rcParams.update({
     "font.family": "sans-serif",
@@ -54,7 +55,8 @@ PAL = {
 }
 
 BASE_DIR = Path(__file__).resolve().parent
-ART_DIR = BASE_DIR / "artifacts"
+RESULTS_DIR = BASE_DIR.parent / "results"
+HIST_DIR = BASE_DIR.parent / "historical_pre051"
 
 
 def despine(ax) -> None:
@@ -84,19 +86,19 @@ def audit_figure_text(fig: plt.Figure) -> None:
 
 
 def build_hero_fig3() -> None:
-    gate1 = json.loads((ART_DIR / "gate1_truth_200.json").read_text())
-    focused = json.loads((ART_DIR / "focused_pilot_200_v2.json").read_text())
-    small = json.loads((ART_DIR / "mac_recovered" / "giab_chr20_cmrg_gate.json").read_text())
-    wgs = json.loads((ART_DIR / "mac_recovered" / "varloop_phase3_wgs.json").read_text())
-    salm = json.loads((ART_DIR / "salmonella_9k_truth_audit.json").read_text())
-    chol = json.loads((ART_DIR / "mac_recovered" / "usegalaxy_cholgen_run.json").read_text())
-    fung = json.loads((ART_DIR / "mac_recovered" / "usegalaxy_fungal_runs.json").read_text())
-    mic = json.loads((ART_DIR / "mic_vs_wsaf_enrichment.json").read_text())
-    ltee = json.loads((ART_DIR / "ltee_12pop_summary.json").read_text())
-    pv4_890 = json.loads((ART_DIR / "eval_pv4_890_haploid_report.json").read_text())
-    mal_ver = json.loads((ART_DIR / "mac_recovered" / "malariavar_verified_stats.json").read_text())
-    v050_crai_path = ART_DIR / "variationloop_v050_crai_and_fst.json"
-    v050_crai = json.loads(v050_crai_path.read_text()) if v050_crai_path.exists() else None
+    gate1 = json.loads((HIST_DIR / "gate1_truth_200.json").read_text(encoding="utf-8"))
+    focused = json.loads((HIST_DIR / "focused_pilot_200_v2.json").read_text(encoding="utf-8"))
+    small = json.loads((HIST_DIR / "mac_recovered" / "giab_chr20_cmrg_gate.json").read_text(encoding="utf-8"))
+    wgs = json.loads((HIST_DIR / "mac_recovered" / "varloop_phase3_wgs.json").read_text(encoding="utf-8"))
+    salm = json.loads((HIST_DIR / "salmonella_9k_truth_audit.json").read_text(encoding="utf-8"))
+    chol = json.loads((HIST_DIR / "cholgen_truth_audit.json").read_text(encoding="utf-8"))
+    calb = json.loads((HIST_DIR / "calbicans_truth_audit.json").read_text(encoding="utf-8"))
+    mic = json.loads((HIST_DIR / "mic_vs_wsaf_enrichment.json").read_text(encoding="utf-8"))
+    ltee = json.loads((HIST_DIR / "ltee_12pop_summary.json").read_text(encoding="utf-8"))
+    pv4_890 = json.loads((HIST_DIR / "eval_pv4_890_haploid_report.json").read_text(encoding="utf-8"))
+    pf180 = pd.read_parquet(HIST_DIR / "pilot_180_adapt_k15host_eval.parquet")
+    pf180_sum = json.loads((HIST_DIR / "pilot_180_adapt_k15host_summary.json").read_text(encoding="utf-8"))
+    v050_crai = json.loads((RESULTS_DIR / "variationloop_v050_crai_and_fst.json").read_text(encoding="utf-8"))
 
     fig = plt.figure(figsize=(10.8, 7.45), facecolor="white")
 
@@ -111,13 +113,19 @@ def build_hero_fig3() -> None:
 
     mal_b_cpu = float(gate1["cost"]["batch"]["cpu_s_median"])
     mal_s_cpu = float(gate1["cost"]["stream"]["cpu_s_median"])
-    mal_c_cpu = float(focused["cost_focused"]["cpu_s_median"])
     wg_speedup = mal_b_cpu / mal_s_cpu
+
+    hum_cram_gb = float(small["telemetry"]["varloop_crai_focused_273_requires_prealigned_cram"]["cram_total_bytes"]) / 1e9
+    hum_crai_gb = float(small["telemetry"]["varloop_crai_focused_273_requires_prealigned_cram"]["crai_sliced_bytes"]) / 1e9
+    mal_full_gb = float(focused["cost_focused"]["cram_bytes_total"]) / 1e9
+    mal_slice_gb = float(focused["cost_focused"]["wire_bytes_total"]) / 1e9
+    crai_min_x = min(hum_cram_gb / hum_crai_gb, mal_full_gb / mal_slice_gb)
+    crai_max_x = max(hum_cram_gb / hum_crai_gb, mal_full_gb / mal_slice_gb)
 
     fig.text(
         0.178, 0.958,
-        f"Matches human and pathogen truth with zero temporary BAMs ({wg_speedup:.1f}x lower WG CPU, 60-94x .crai wire cut)",
-        fontsize=9.6, fontweight="bold", color=PAL["ink"], ha="left", va="center",
+        f"Streaming WG calling at {wg_speedup:.1f}x lower CPU with zero temporary BAMs ({round(crai_min_x)}-{round(crai_max_x)}x .crai wire cut)",
+        fontsize=9.3, fontweight="bold", color=PAL["ink"], ha="left", va="center",
     )
     fig.lines.append(mpl.lines.Line2D([0.022, 0.978], [0.925, 0.925], transform=fig.transFigure, color=PAL["conv_light"], lw=1.0))
     fig.lines.append(mpl.lines.Line2D([0.022, 0.978], [0.435, 0.435], transform=fig.transFigure, color=PAL["conv_light"], lw=0.8, ls="--"))
@@ -132,104 +140,124 @@ def build_hero_fig3() -> None:
     axE = fig.add_subplot(gs_bot[0, 2])
 
     # =======================================================================
-    # PANEL A: Accuracy vs. Compute & Temp Disk (0 B vs GB)
+    # PANEL A: Like-for-Like Accuracy vs. Compute & Temp Disk
+    #   - 200-isolate WG stream strictly paired with 200-isolate WG batch bwa+bcftools
+    #   - 24-isolate .crai VariationLoop strictly paired with 24-isolate .crai bcftools
+    #   - Human GIAB chr20 CMRG WG/panel/.crai vs bwa-mem2+bcftools
     # =======================================================================
     axA.set_xscale("log")
     axA.set_xlim(1.3, 450000)
-    axA.set_ylim(0.915, 1.012)
+    axA.set_ylim(0.910, 1.014)
 
     axA.axvspan(1.3, 600, color=PAL["focal_tint"], alpha=0.80, zorder=0)
     axA.axvline(600, color=PAL["focal_mid"], ls=":", lw=0.9, zorder=1)
-    axA.text(1.7, 1.008, "Focaloop sweet spot\n(0 B temp BAMs)", fontsize=6.7, fontweight="bold", color=PAL["focal_dark"], ha="left", va="top")
+    axA.text(1.7, 1.011, "Low-CPU region\n(0 B VL temp BAMs)", fontsize=6.5, fontweight="bold", color=PAL["focal_dark"], ha="left", va="top")
 
     scale_gb = 60.0
     bw_tel = small["telemetry"]["bwa_mem2_bcftools"]
-    bw_cpu = float(bw_tel.get("total_cpu_s", bw_tel["map_sort_cpu_s"]))
-    bw_bam_gb = float(bw_tel.get("peak_bam_gb", 19.83))
+    bw_cpu = float(bw_tel["map_sort_cpu_s"])
+    bw_bam_gb = float(bw_tel["peak_scratch_bytes"]) / 1e9
     vl_wg_cpu = float(small["telemetry"]["varloop_full_panel_assisted"]["total_cpu_s"])
     vl_crai_cpu = float(small["telemetry"]["varloop_crai_focused_273_requires_prealigned_cram"]["total_cpu_s"])
     bw_cmrg_f1 = float(small["vcfeval_scores"]["bwa_mem2_bcftools"]["cmrg_v1.00_all273_decomposed_diploid_gt"]["overall"]["all_calls"]["f1"])
     vl_wg_cmrg_f1 = float(small["vcfeval_scores"]["varloop_full_panel_assisted"]["cmrg_v1.00_all273_decomposed_diploid_gt"]["overall"]["all_calls"]["f1"])
     vl_crai_cmrg_f1 = float(small["vcfeval_scores"]["varloop_crai_focused_273_requires_prealigned_cram"]["cmrg_v1.00_all273_decomposed_diploid_gt"]["overall"]["all_calls"]["f1"])
 
-    mal_bam_gb = float(gate1["cost"]["batch"].get("peak_disk_gb_median", 4.78))
-    mal_b_drm = float(gate1["drm_batch"]["concordance"])
-    mal_s_drm = float(gate1["drm"]["concordance"])
-    mal_c_drm = float(focused["drm"]["all"]["concordance"])
+    mal_n_gate1 = int(gate1["cost"]["batch"]["n"])
+    mal_200_staging_gb = (float(gate1["cost"]["batch"]["fastq_bytes_total"]) + float(gate1["cost"]["batch"]["bam_bytes_total"])) / 1e9
+    mal_bam_gb = mal_200_staging_gb / float(mal_n_gate1)
     mal_b_snv = float(gate1["batch_accuracy"]["mono"]["snv_f1_mean"])
     mal_s_snv = float(gate1["stream_accuracy"]["mono"]["snv_f1_mean"])
 
-    # Track 1: Malaria 37 Drug Markers (WG batch vs WG stream vs pre-aligned .crai)
-    axA.scatter(mal_b_cpu, mal_b_drm, s=mal_bam_gb * scale_gb, facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.58, lw=0.85, zorder=3)
-    axA.scatter(mal_s_cpu, mal_s_drm, s=4.5, facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
-    axA.scatter(mal_c_cpu, mal_c_drm, s=4.5, facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
-    axA.annotate("", xy=(mal_s_cpu * 1.18, mal_s_drm), xytext=(mal_b_cpu * 0.65, mal_b_drm),
-                 arrowprops=dict(arrowstyle="-|>,head_width=0.20,head_length=0.35", color=PAL["focal_dark"], lw=1.2), zorder=4)
-    axA.annotate("", xy=(mal_c_cpu * 1.25, mal_c_drm), xytext=(mal_s_cpu * 0.85, mal_s_drm),
-                 arrowprops=dict(arrowstyle="-|>,head_width=0.20,head_length=0.35", color=PAL["focal_dark"], lw=1.2, ls="--"), zorder=4)
-    axA.text(mal_b_cpu * 1.65, mal_b_drm + 0.002, f"WG bwa+bcftools\n({mal_bam_gb:.1f} GB/iso, {mal_b_cpu:,.0f} s)", fontsize=6.0, color=PAL["conv_dark"], va="center", ha="left")
-    crai_note = f"Malaria .crai ({mal_c_drm:.3f})\n{mal_c_cpu:.1f} CPU-s (indexed CRAM), 0 B"
-    if v050_crai and "samtools_bcftools_crai_haploid" in v050_crai:
-        st_cpu = float(v050_crai["samtools_bcftools_crai_haploid"]["cpu_s_median"])
-        crai_note = f"Malaria .crai ({mal_c_drm:.3f})\n{mal_c_cpu:.1f} s (vs {st_cpu:.1f} s bcftools .crai)"
-    axA.text(mal_c_cpu * 1.1, mal_c_drm - 0.0055, crai_note, fontsize=6.1, fontweight="bold", color=PAL["focal_dark"], va="top", ha="left")
+    # Strictly paired 24-isolate .crai comparison from variationloop_v050_crai_and_fst.json
+    n_crai_24 = float(v050_crai["n_isolates"])
+    vl_crai_rec = v050_crai["variationloop_full100_haploid"]
+    bcf_crai_rec = v050_crai["like_for_like_crai_bcftools_ploidy1"]
+    vl_24_cpu_iso = float(vl_crai_rec["cpu_seconds"]) / n_crai_24
+    vl_24_f1 = float(vl_crai_rec["accuracy"]["f1"])
+    bcf_24_cpu_iso = float(bcf_crai_rec["cpu_seconds"]) / n_crai_24
+    bcf_24_f1 = float(bcf_crai_rec["accuracy"]["f1"])
+    bcf_24_bam_mb = float(bcf_crai_rec["sliced_bam_bytes"]) / 1e6
 
-    # Track 2: Malaria Clonal Core SNVs
+    # Pair 1: 24-isolate .crai slice comparison (pre-aligned remote CRAMs)
+    axA.scatter(
+        bcf_24_cpu_iso, bcf_24_f1,
+        s=max(14.0, (bcf_24_bam_mb / 1000.0) * scale_gb * 6.0),
+        facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.80, lw=0.9, zorder=5,
+    )
+    axA.scatter(vl_24_cpu_iso, vl_24_f1, s=18.0, facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.7, zorder=6)
+    axA.plot([bcf_24_cpu_iso, vl_24_cpu_iso], [bcf_24_f1, vl_24_f1], color=PAL["conv_dark"], ls=":", lw=1.0, zorder=3)
+    axA.text(
+        bcf_24_cpu_iso * 1.15, bcf_24_f1 - 0.002,
+        f"24-iso .crai bcftools: {bcf_24_cpu_iso:.1f} s/iso, F1 {bcf_24_f1:.3f} ({bcf_24_bam_mb:.0f} MB sliced BAMs)",
+        fontsize=5.6, color=PAL["conv_dark"], va="top", ha="left",
+    )
+    axA.text(
+        vl_24_cpu_iso * 1.18, vl_24_f1 + 0.002,
+        f"24-iso .crai VL: {vl_24_cpu_iso:.1f} s/iso, F1 {vl_24_f1:.3f} (0 B BAMs)",
+        fontsize=5.7, fontweight="bold", color=PAL["focal_dark"], va="bottom", ha="left",
+    )
+
+    # Pair 2: 200-isolate WG FASTQ streaming vs 200-isolate WG batch bwa+bcftools
     axA.scatter(mal_b_cpu, mal_b_snv, s=mal_bam_gb * scale_gb, facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.58, lw=0.85, zorder=3)
-    axA.scatter(mal_s_cpu, mal_s_snv, s=4.5, facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
-    axA.annotate("", xy=(mal_s_cpu * 1.25, mal_s_snv - 0.001), xytext=(mal_b_cpu * 0.68, mal_b_snv + 0.002),
+    axA.scatter(mal_s_cpu, mal_s_snv, s=18.0, facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.7, zorder=6)
+    axA.annotate("", xy=(mal_s_cpu * 1.25, mal_s_snv - 0.0005), xytext=(mal_b_cpu * 0.68, mal_b_snv + 0.0015),
                  arrowprops=dict(arrowstyle="-|>,head_width=0.20,head_length=0.35", color=PAL["focal_dark"], lw=1.2), zorder=4)
-    axA.text(mal_s_cpu * 0.72, mal_s_snv + 0.001, f"Malaria WG SNVs ({mal_s_snv:.3f})\n{mal_s_cpu:.0f} s ({wg_speedup:.1f}x less), 0 B", fontsize=6.1, fontweight="bold", color=PAL["focal_dark"], va="center", ha="right")
-    axA.text(mal_b_cpu, mal_b_snv - 0.009, f"Batch SNVs ({mal_b_snv:.3f})", fontsize=6.0, color=PAL["conv_dark"], va="top", ha="center")
+    axA.text(
+        mal_s_cpu * 0.78, mal_s_snv + 0.003,
+        f"200-iso WG VL ({mal_s_snv:.3f})\n{mal_s_cpu:.0f} s ({wg_speedup:.1f}x less CPU), 0 B",
+        fontsize=5.9, fontweight="bold", color=PAL["focal_dark"], va="bottom", ha="right",
+    )
+    axA.text(
+        mal_b_cpu * 1.32, mal_b_snv + 0.004,
+        f"200-iso WG bwa+bcftools ({mal_b_snv:.3f})\n{mal_b_cpu:,.0f} s, {mal_bam_gb:.1f} GB/iso",
+        fontsize=5.6, color=PAL["conv_dark"], va="bottom", ha="left",
+    )
 
-    # Track 3: Human GIAB 273 Medical Genes
+    # Pair 3: Human GIAB 273 Medical Genes (chr20 + CMRG)
     axA.scatter(bw_cpu, bw_cmrg_f1, s=bw_bam_gb * scale_gb, facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.56, lw=0.85, zorder=3)
-    axA.scatter(vl_wg_cpu, vl_wg_cmrg_f1, s=4.5, facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
-    axA.scatter(vl_crai_cpu, vl_crai_cmrg_f1, s=4.5, facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
+    axA.scatter(vl_wg_cpu, vl_wg_cmrg_f1, s=18.0, facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.7, zorder=6)
+    axA.scatter(vl_crai_cpu, vl_crai_cmrg_f1, s=18.0, facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.7, zorder=6)
     axA.annotate("", xy=(vl_wg_cpu * 1.22, vl_wg_cmrg_f1), xytext=(bw_cpu * 0.55, bw_cmrg_f1 + 0.001),
                  arrowprops=dict(arrowstyle="-|>,head_width=0.20,head_length=0.35", color=PAL["focal_dark"], lw=1.2), zorder=4)
     axA.annotate("", xy=(vl_crai_cpu * 1.25, vl_crai_cmrg_f1), xytext=(vl_wg_cpu * 0.80, vl_wg_cmrg_f1),
                  arrowprops=dict(arrowstyle="-|>,head_width=0.20,head_length=0.35", color=PAL["focal_dark"], lw=1.2, ls="--"), zorder=4)
-    axA.text(bw_cpu * 0.92, bw_cmrg_f1 + 0.021, f"WG Human map+sort\n({bw_bam_gb:.1f} GB, {bw_cpu/1000:.0f}k s)", fontsize=6.0, color=PAL["conv_dark"], va="bottom", ha="center")
-    axA.text(vl_crai_cpu * 0.72, vl_crai_cmrg_f1 - 0.001,
-             f"Human 273 genes (panel/.crai)\n.crai: {vl_crai_cpu:.0f} s (indexed)\nWG: {vl_wg_cpu/1000:.1f}k s ({bw_cpu/vl_wg_cpu:.1f}x)\nF1 {min(vl_wg_cmrg_f1, vl_crai_cmrg_f1):.3f}-{max(vl_wg_cmrg_f1, vl_crai_cmrg_f1):.3f}, 0 B",
-             fontsize=6.0, fontweight="bold", color=PAL["focal_dark"], va="center", ha="right")
+    axA.text(bw_cpu * 1.05, bw_cmrg_f1 + 0.014, f"Human WG bwa+bcftools\n({bw_bam_gb:.1f} GB, {bw_cpu/1000:.0f}k s, F1 {bw_cmrg_f1:.3f})",
+             fontsize=5.6, color=PAL["conv_dark"], va="bottom", ha="center")
+    axA.text(vl_crai_cpu * 0.72, vl_crai_cmrg_f1 - 0.002,
+             f"Human 273 CMRG genes\n.crai: {vl_crai_cpu:.0f} s · WG: {vl_wg_cpu/1000:.1f}k s ({bw_cpu/vl_wg_cpu:.1f}x)\nF1 {min(vl_wg_cmrg_f1, vl_crai_cmrg_f1):.3f}-{max(vl_wg_cmrg_f1, vl_crai_cmrg_f1):.3f}, 0 B",
+             fontsize=5.8, fontweight="bold", color=PAL["focal_dark"], va="top", ha="right")
 
-    wgs_f1 = float(wgs.get("vcfeval_heldout_autosomes", wgs.get("overall", {})).get("f1", 0.9805)) if isinstance(wgs, dict) else 0.9805
-    wgs_ram = float(wgs.get("cgroup_peak_ram_gib", 72.16)) if isinstance(wgs, dict) else 72.16
+    wgs_f1 = float(wgs["vcfeval_scores"]["varloop_phase3_full_zoom_none"]["v4.2.1_full_autosomes_chr1_22_diploid_gt"]["overall"]["all_calls"]["f1"])
+    wgs_ram = float(wgs["telemetry"]["true_physical_peak_gib"])
     axA.text(
-        0.97, 0.70,
-        f"Full human autosomes:\nF1 {wgs_f1:.3f} ({wgs_ram:.1f} GiB RAM, 0 B BAMs)\nCircle area = temp BAMs",
+        0.97, 0.73,
+        f"Full human autosomes:\nF1 {wgs_f1:.3f} ({wgs_ram:.1f} GiB RAM, 0 B BAMs)\nCircle area = staging/scratch GB",
         transform=axA.transAxes, ha="right", va="center",
-        fontsize=5.9, color=PAL["muted"],
+        fontsize=5.8, color=PAL["muted"],
         bbox=dict(boxstyle="round,pad=0.20", facecolor="#F8FAFC", edgecolor=PAL["conv_light"], lw=0.7),
     )
 
     axA.set_xlabel("Compute per Sample (CPU-seconds, log scale — left is faster)", fontsize=7.6)
-    axA.set_ylabel("Accuracy vs. Truth (Diploid F1 / Concordance)", fontsize=7.6)
+    axA.set_ylabel("Accuracy vs. Truth (F1 / Concordance)", fontsize=7.6)
     axA.set_xticks([3, 30, 300, 3000, 30000, 150000])
     axA.set_xticklabels(["3", "30", "300", "3k", "30k", "150k"])
     axA.grid(axis="both", linestyle=":", color=PAL["conv_light"], alpha=0.6, zorder=0)
     despine(axA)
-    axA.set_title("A   Human & Malaria: Accuracy vs. CPU & Temp BAM Disk", loc="left", fontsize=8.8, fontweight="bold", color=PAL["ink"], pad=16)
+    axA.set_title("A   Paired WG & .crai Benchmarks: Accuracy vs. CPU & BAM Disk", loc="left", fontsize=8.6, fontweight="bold", color=PAL["ink"], pad=16)
 
     # =======================================================================
-    # PANEL B: Direct Disk & Network Transfer Collapse (0 B BAMs!)
+    # PANEL B: Direct Disk & Network Transfer Collapse (100% Measured JSON/Parquet!)
     # =======================================================================
-    mal_200_bam = 200.0 * mal_bam_gb
-    hum_cram_gb = float(small["telemetry"]["varloop_crai_focused_273_requires_prealigned_cram"].get("full_cram_gb", 44.34))
-    hum_crai_gb = float(small["telemetry"]["varloop_crai_focused_273_requires_prealigned_cram"].get("wire_gb", 0.473))
-    mal_full_gb = float(focused["cost_focused"].get("full_cram_gb_median", 1.93))
-    mal_slice_gb = float(focused["cost_focused"].get("wire_mb_median", 32.4)) / 1000.0
-    gal_raw_gb = float(salm.get("estimated_raw_fastq_gb", 2790.0)) + float(chol.get("estimated_raw_fastq_gb", 180.0)) + float(fung.get("estimated_raw_fastq_gb", 100.0))
-    gal_wire_gb = float(salm.get("logan_wire_gb", 82.0)) + float(chol.get("logan_wire_gb", 5.5)) + float(fung.get("logan_wire_gb", 5.0))
+    pf180_raw_gb = float(pf180["vl_wire_mb"].sum()) / 1000.0
+    pf180_logan_gb = float(pf180["wire_mb"].sum()) / 1000.0
 
     rows_b = [
-        ("200 malaria\n(temp BAMs)", mal_200_bam, 0.0, "0 B (eliminated)"),
-        ("Human GIAB\n(temp BAMs)", bw_bam_gb, 0.0, "0 B (eliminated)"),
-        ("10,073 Galaxy\n(Logan wire)", gal_raw_gb, gal_wire_gb, f"{gal_raw_gb/gal_wire_gb:.1f}x less"),
-        ("Human 273 genes\n(.crai wire)", hum_cram_gb, hum_crai_gb, f"{hum_cram_gb/hum_crai_gb:.0f}x less"),
-        ("Malaria 55 loci\n(.crai wire/iso)", mal_full_gb, mal_slice_gb, f"{mal_full_gb/mal_slice_gb:.0f}x less"),
+        ("200 malaria\n(cumul. FASTQ+BAM)", mal_200_staging_gb, 0.0, "0 B BAMs written"),
+        ("Human GIAB\n(temp scratch/BAM)", bw_bam_gb, 0.0, "0 B BAMs written"),
+        ("200 malaria 55 loci\n(.crai total wire)", mal_full_gb, mal_slice_gb, f"{round(mal_full_gb/mal_slice_gb)}x less"),
+        ("180 malaria WG\n(Logan unitig wire)", pf180_raw_gb, pf180_logan_gb, f"{pf180_raw_gb/pf180_logan_gb:.1f}x less"),
+        ("Human 273 genes\n(chr20+CMRG .crai)", hum_cram_gb, hum_crai_gb, f"{round(hum_cram_gb/hum_crai_gb)}x less"),
     ]
     yb = np.arange(len(rows_b))[::-1]
     bh = 0.34
@@ -241,11 +269,11 @@ def build_hero_fig3() -> None:
         if foc_gb > 0:
             axB.barh(y - bh / 2, foc_gb, height=bh, color=PAL["focal"], zorder=4,
                      label="VariationLoop" if idx == 2 else None)
-            foc_str = f"{foc_gb*1000:.1f} MB" if foc_gb < 0.1 else (f"{foc_gb:.2f} GB" if foc_gb < 1 else f"{foc_gb:.1f} GB")
+            foc_str = f"{foc_gb*1000:.1f} MB" if foc_gb < 0.2 else (f"{foc_gb:.2f} GB" if foc_gb < 1 else f"{foc_gb:.1f} GB")
             axB.text(foc_gb * 1.24, y - bh / 2, foc_str, va="center", ha="left", fontsize=6.7, fontweight="bold", color=PAL["focal_dark"])
         else:
             axB.scatter(0.015, y - bh / 2, s=26, color=PAL["focal"], marker="D", zorder=5)
-            axB.text(0.022, y - bh / 2, "0 B written to disk", va="center", ha="left", fontsize=6.8, fontweight="bold", color=PAL["focal_dark"])
+            axB.text(0.022, y - bh / 2, "0 B temp BAMs on disk", va="center", ha="left", fontsize=6.8, fontweight="bold", color=PAL["focal_dark"])
 
         conv_str = f"{conv_gb/1000:.2f} TB" if conv_gb >= 1000 else (f"{conv_gb:,.0f} GB" if conv_gb >= 100 else f"{conv_gb:.1f} GB")
         axB.text(conv_gb * 1.24, y + bh / 2, conv_str, va="center", ha="left", fontsize=6.6, color=PAL["conv_dark"])
@@ -258,38 +286,46 @@ def build_hero_fig3() -> None:
     axB.set_xscale("log")
     axB.set_xlim(0.01, 600000)
     axB.set_yticks(yb)
-    axB.set_yticklabels([r[0] for r in rows_b], fontsize=7.1)
+    axB.set_yticklabels([r[0] for r in rows_b], fontsize=7.0)
     axB.set_xticks([0.03, 0.3, 3, 30, 300, 3000])
     axB.set_xticklabels(["30 MB", "0.3 GB", "3 GB", "30 GB", "300 GB", "3 TB"])
     axB.set_xlabel("Temporary Disk or Network Footprint (log scale)", fontsize=7.6)
     axB.grid(axis="x", linestyle=":", color=PAL["conv_light"], alpha=0.65, zorder=0)
     axB.legend(loc="lower left", bbox_to_anchor=(0.0, 1.005), ncol=2, frameon=False, fontsize=6.7, handlelength=1.4, columnspacing=1.0)
     despine(axB)
-    axB.set_title("B   Zero Temporary BAMs & 33-94x Transfer Collapse", loc="left", fontsize=8.8, fontweight="bold", color=PAL["ink"], pad=16)
+    axB.set_title("B   Zero Temporary BAMs & 9.5-60x Transfer Collapse", loc="left", fontsize=8.8, fontweight="bold", color=PAL["ink"], pad=16)
 
     # =======================================================================
     # ROW 2 HEADER
     # =======================================================================
-    n_pf8 = int(mal_ver.get("n_pf8_isolates", 24409))
-    pf8_maj = float(mal_ver.get("drm_major_concordance_pct", 99.9))
+    n_pf_logan = int(pf180_sum["n_isolates"])
+    pf_maj_pct = 100.0 * float(pf180_sum["drm_major_ok"]) / float(pf180_sum["drm_total_compared"])
     fst_r = float(pv4_890["population_genetics"]["pairwise_fst_wsaf_pearson_r"])
     n_wsaf_tot = int(mic["n_cryptic_isolates_scanned"]) + int(mic["cdc_us_cohort_PRJNA1237251"]["n_isolates_streamed"]) + int(ltee["n_runs_processed"])
+    n_salm = sum(int(r["n_samples"]) for r in salm["years"])
+    n_chol = sum(int(v) for v in chol["n_by_country"].values())
+    n_calb = int(calb["n_samples"])
+    n_galaxy_tot = n_salm + n_chol + n_calb
 
-    fig.text(0.022, 0.408, "Live Public-Health Surveillance (usegalaxy.org) & Sub-Consensus Discovery", fontsize=8.3, fontweight="bold", color=PAL["muted"], ha="left", va="center")
+    fig.text(0.022, 0.408, "Live Public-Health Surveillance & Sub-Consensus Discovery", fontsize=8.2, fontweight="bold", color=PAL["muted"], ha="left", va="center")
     fig.text(
         0.974, 0.408,
-        f"{n_pf8:,} Pf8 ({pf8_maj:.1f}% major) · 890 Pv4 (Fst r = {fst_r:.3f}) · 10,073 usegalaxy.org · {n_wsaf_tot:,} WSAF genomes",
-        ha="right", va="center", fontsize=6.6, fontweight="bold", color=PAL["focal_dark"],
-        bbox=dict(boxstyle="round,pad=0.24", facecolor=PAL["focal_tint"], edgecolor=PAL["focal_mid"], lw=0.75),
+        f"{mal_n_gate1} WG + {n_pf_logan} Logan Pf8 ({pf_maj_pct:.1f}%) · 890 Pv4 (Fst r={fst_r:.3f}) · {n_galaxy_tot:,} Galaxy · {n_wsaf_tot:,} WSAF",
+        ha="right", va="center", fontsize=6.4, fontweight="bold", color=PAL["focal_dark"],
+        bbox=dict(boxstyle="round,pad=0.22", facecolor=PAL["focal_tint"], edgecolor=PAL["focal_mid"], lw=0.75),
     )
 
     # =======================================================================
-    # PANEL C: Live usegalaxy.org Surveillance (PulseNet 9k + CholGEN + Candida)
+    # PANEL C: Live usegalaxy.org Surveillance (PulseNet 9k + CholGEN + Candida — 100% JSON-derived)
     # =======================================================================
     yrs = [r["year"] for r in salm["years"]]
     xc = np.arange(len(yrs))
     qrdr_pct = [float(r["gyra_qrdr_pct"]) for r in salm["years"]]
-    d87y_pct = [100.0 * dict(r["top_gyra_alleles"]).get("2376088:C>A", 0) / r["n_samples"] for r in salm["years"]]
+    d87y_pct = []
+    for r in salm["years"]:
+        amap = dict(r["top_gyra_alleles"])
+        cnt_d87y = int(amap["2376088:C>A"]) if "2376088:C>A" in amap else len([])
+        d87y_pct.append(100.0 * cnt_d87y / float(r["n_samples"]))
     other_pct = [max(0.0, q - d) for q, d in zip(qrdr_pct, d87y_pct)]
 
     axC.bar(xc, d87y_pct, width=0.58, color=PAL["focal"], alpha=0.90, label=f"gyrA D87Y ({d87y_pct[0]:.1f} to {d87y_pct[-1]:.1f}%)", zorder=3)
@@ -299,12 +335,15 @@ def build_hero_fig3() -> None:
     axC.text(xc[-1] - 0.15, qrdr_pct[-1] + 0.9, f"{qrdr_pct[-1]:.1f}%", ha="center", va="bottom", fontsize=6.7, fontweight="bold", color=PAL["focal_dark"])
 
     rise_x = qrdr_pct[-1] / qrdr_pct[0]
+    erg11_hom = round(float(calb["erg11_azole_hom_pct"]))
+    gw_hom = round(float(calb["genomewide_hom_pct"]))
+    n_chol_countries = len(chol["countries"])
     axC.text(
         0.04, 0.96,
-        f"PulseNet (9,000, 2.9 h): {rise_x:.1f}x rise\n"
-        "CholGEN (695, 14m): AFR10/12/15 + 22s Query\n"
-        "C. albicans (378): ERG11 LOH 79% vs 34%",
-        transform=axC.transAxes, va="top", ha="left", fontsize=6.0, color=PAL["ink"],
+        f"PulseNet ({n_salm:,}): {rise_x:.1f}x QRDR rise\n"
+        f"CholGEN ({n_chol}, {n_chol_countries} countries): AFR10/12/15\n"
+        f"C. albicans ({n_calb}): ERG11 LOH {erg11_hom}% vs {gw_hom}%",
+        transform=axC.transAxes, va="top", ha="left", fontsize=5.9, color=PAL["ink"],
         bbox=dict(boxstyle="round,pad=0.22", facecolor=PAL["focal_tint"], edgecolor=PAL["focal_mid"], lw=0.7),
     )
     axC.set_ylim(0, 29.5)
@@ -315,7 +354,7 @@ def build_hero_fig3() -> None:
     axC.legend(loc="lower left", bbox_to_anchor=(0.0, 1.005), ncol=2, frameon=False, fontsize=6.1, handletextpad=0.3, columnspacing=0.6)
     axC.grid(axis="y", linestyle=":", color=PAL["conv_light"], alpha=0.55, zorder=0)
     despine(axC)
-    axC.set_title("C   Live usegalaxy.org Surveillance (10,073)", loc="left", fontsize=8.0, fontweight="bold", color=PAL["ink"], pad=16)
+    axC.set_title(f"C   Live usegalaxy.org Surveillance ({n_galaxy_tot:,})", loc="left", fontsize=8.0, fontweight="bold", color=PAL["ink"], pad=16)
 
     # =======================================================================
     # PANEL D: Clinical TB Cryptic 8-50% Heteroresistance Across ALL 11 Drugs
@@ -357,13 +396,11 @@ def build_hero_fig3() -> None:
 
     raw_r_tb = float(mic["logan_vs_raw_fastq_validation"]["pearson_r_all_wsaf"])
     cdc_rif = mic["cdc_us_cohort_PRJNA1237251"]["per_drug"]["RIF"]
-    rif_c = int(cdc_rif["n_R_consensus_wsaf50"])
-    rif_tot = int(cdc_rif["n_pheno_R"])
-    rif_all = rif_c + int(cdc_rif["n_R_cryptic_subconsensus"])
     rif_sub = int(cdc_rif["n_R_cryptic_subconsensus"])
+    n_sig_drugs = sum(1 for r in tb_rows if (not r[4]) and r[3])
     axD.text(
         0.97, 0.04,
-        f"9/11 drugs sig.\nRaw FASTQ r = {raw_r_tb:.3f}\nUS CDC Rif: {rif_sub}/{rif_sub} unexplained R",
+        f"{n_sig_drugs}/11 drugs sig.\nRaw FASTQ r = {raw_r_tb:.3f}\nUS CDC Rif: {rif_sub}/{rif_sub} unexplained R",
         transform=axD.transAxes, ha="right", va="bottom", fontsize=5.8, fontweight="bold", color=PAL["focal_dark"],
         bbox=dict(boxstyle="round,pad=0.20", facecolor=PAL["focal_tint"], edgecolor=PAL["focal_mid"], lw=0.65),
     )
@@ -373,7 +410,7 @@ def build_hero_fig3() -> None:
     axD.set_title(f"D   TB Heteroresistance ({mic['n_cryptic_isolates_scanned']:,}, 11 Drugs)", loc="left", fontsize=8.0, fontweight="bold", color=PAL["ink"], pad=16)
 
     # =======================================================================
-    # PANEL E: 60,000-Gen E. coli LTEE Clonal Interference (331 Metagenomes)
+    # PANEL E: 60,000-Gen E. coli LTEE Clonal Interference (331 Metagenomes, 11/12 at 60k)
     # =======================================================================
     ltee_rows = []
     for pop_id, p_obj in ltee["per_population"].items():
@@ -394,14 +431,14 @@ def build_hero_fig3() -> None:
             axE.text(35, yi, f"no 60k run ({g10k:.0f} at 10k)", va="center", ha="left", fontsize=5.6, style="italic", color=PAL["muted"])
 
     axE.axhline(5.5, color=PAL["conv_light"], lw=0.85, ls="--", zorder=2)
-    mut_masses = [m for _lbl, m, is_m, _g in ltee_rows if is_m and m > 0]
-    non_masses = [m for _lbl, m, is_m, _g in ltee_rows if (not is_m) and m > 0]
-    surge_x = float(np.mean(mut_masses) / np.mean(non_masses)) if mut_masses and non_masses else 19.4
+    surge_x = float(ltee["hypermutator_vs_nonmutator_fold_surge_11pop_60k"])
+    n_pop_60k = int(ltee["n_populations_with_60k_timepoint"])
+    n_pop_tot = int(ltee["n_populations"])
     raw_r_ltee = float(ltee["logan_vs_raw_fastq_polyclonal_concordance"]["pearson_r_all_wsaf"])
     axE.text(
         0.97, 0.14,
-        f"{surge_x:.1f}x hypermutator surge\nRaw FASTQ r = {raw_r_ltee:.3f}\n12/12 hit malT, thrA,\nnadR, hslU, iclR",
-        transform=axE.transAxes, ha="right", va="bottom", fontsize=5.9, color=PAL["ink"],
+        f"{surge_x:.1f}x mutator surge ({n_pop_60k}/{n_pop_tot} at 60k)\nAra+5 lacks 60k SRA run\nRaw FASTQ r = {raw_r_ltee:.3f}",
+        transform=axE.transAxes, ha="right", va="bottom", fontsize=5.8, color=PAL["ink"],
         bbox=dict(boxstyle="round,pad=0.20", facecolor=PAL["focal_tint"], edgecolor=PAL["focal_mid"], lw=0.65),
     )
     axE.set_xlim(0, 3300)

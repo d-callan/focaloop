@@ -1,8 +1,65 @@
 {
+  "provenance": {
+    "focaloop_version": "0.5.1",
+    "git_commit": "2db5e01847ce65893a85fee05a43215da5e40911",
+    "base_git_commit": "2db5e01847ce65893a85fee05a43215da5e40911",
+    "git_dirty": true,
+    "git_status_summary": "dirty (147 tracked paths modified: .github/workflows/ci-release.yml, DATA_LICENSES.md, README.md, benchmarks/README.md, benchmarks/figures/build_fig1_gdraw.py, benchmarks/figures/build_fig2_expressionloop_hero.py, benchmarks/figures/build_fig3_variationloop_hero.py, benchmarks/figures/build_fig4_geneloop_hero.py (+139 more), diff_sha256=cb55bc074584)",
+    "container_image": "host_uncontainerized",
+    "container_digest": "host_uncontainerized",
+    "timestamp_utc": "2026-12-01T22:23:56Z",
+    "sanitized_argv": [
+      "<FOCALOOP_REPO>/benchmarks/scripts/classify_iwc_workflows.py"
+    ],
+    "tool_versions": {}
+  },
+  "tier_summary_all_135_iwc": {
+    "iwc_commit_sha": "9603e58",
+    "total_iwc_workflows": 135,
+    "total_iwc_steps": 4085,
+    "direct_supported": {
+      "workflows": 67,
+      "pct_of_135": 49.63,
+      "total_steps": 2558,
+      "non_vgp_workflows": 53,
+      "non_vgp_steps": 1938,
+      "vgp_workflows": 14,
+      "vgp_steps": 620,
+      "vgp_external_specialty_workflows": [
+        "Mitogenome-assembly-VGP0",
+        "Scaffolding-Bionano-VGP7"
+      ],
+      "vgp_external_specialty_steps": 27
+    },
+    "partial_needs_extension": {
+      "workflows": 23,
+      "pct_of_135": 17.04,
+      "total_steps": 536
+    },
+    "out_of_scope_viral": {
+      "workflows": 10,
+      "pct_of_135": 7.41,
+      "total_steps": 301
+    },
+    "out_of_scope_single_cell": {
+      "workflows": 8,
+      "pct_of_135": 5.93,
+      "total_steps": 199
+    },
+    "out_of_scope_non_sequencing": {
+      "workflows": 27,
+      "pct_of_135": 20.0,
+      "total_steps": 491
+    }
+  },
   "summary_by_target": {
     "MetaLoop": {
       "workflows": 33,
+      "direct_workflows": 33,
+      "partial_extension_workflows": 0,
       "total_steps": 1491,
+      "direct_steps": 1491,
+      "partial_extension_steps": 0,
       "sci_steps": 455,
       "glue_steps": 593,
       "categories": [
@@ -10,30 +67,54 @@
         "microbiome"
       ]
     },
-    "VariationLoop": {
-      "workflows": 16,
-      "total_steps": 523,
-      "sci_steps": 208,
-      "glue_steps": 209,
+    "None (Viral Genomics)": {
+      "workflows": 10,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 0,
+      "total_steps": 301,
+      "direct_steps": 0,
+      "partial_extension_steps": 0,
+      "sci_steps": 138,
+      "glue_steps": 113,
       "categories": [
-        "microbiome",
         "sars-cov-2-variant-calling",
-        "variant-calling",
         "virology"
       ]
     },
     "ChromatinLoop": {
       "workflows": 13,
+      "direct_workflows": 13,
+      "partial_extension_workflows": 0,
       "total_steps": 251,
+      "direct_steps": 251,
+      "partial_extension_steps": 0,
       "sci_steps": 101,
       "glue_steps": 59,
       "categories": [
         "epigenetics"
       ]
     },
+    "VariationLoop": {
+      "workflows": 6,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 6,
+      "total_steps": 222,
+      "direct_steps": 0,
+      "partial_extension_steps": 222,
+      "sci_steps": 70,
+      "glue_steps": 96,
+      "categories": [
+        "microbiome",
+        "variant-calling"
+      ]
+    },
     "ExpressionLoop": {
       "workflows": 9,
+      "direct_workflows": 7,
+      "partial_extension_workflows": 2,
       "total_steps": 216,
+      "direct_steps": 196,
+      "partial_extension_steps": 20,
       "sci_steps": 56,
       "glue_steps": 77,
       "categories": [
@@ -44,7 +125,11 @@
     },
     "GeneLoop": {
       "workflows": 7,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 7,
       "total_steps": 208,
+      "direct_steps": 0,
+      "partial_extension_steps": 208,
       "sci_steps": 34,
       "glue_steps": 134,
       "categories": [
@@ -55,7 +140,11 @@
     },
     "CellLoop": {
       "workflows": 8,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 0,
       "total_steps": 199,
+      "direct_steps": 0,
+      "partial_extension_steps": 0,
       "sci_steps": 61,
       "glue_steps": 61,
       "categories": [
@@ -64,7 +153,11 @@
     },
     "None (Mass Spec)": {
       "workflows": 10,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 0,
       "total_steps": 130,
+      "direct_steps": 0,
+      "partial_extension_steps": 0,
       "sci_steps": 66,
       "glue_steps": 33,
       "categories": [
@@ -74,7 +167,11 @@
     },
     "None (Molecular Dynamics / Docking)": {
       "workflows": 4,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 0,
       "total_steps": 124,
+      "direct_steps": 0,
+      "partial_extension_steps": 0,
       "sci_steps": 47,
       "glue_steps": 29,
       "categories": [
@@ -83,7 +180,11 @@
     },
     "None (Codon Phylogenetics / HyPhy)": {
       "workflows": 4,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 0,
       "total_steps": 87,
+      "direct_steps": 0,
+      "partial_extension_steps": 0,
       "sci_steps": 39,
       "glue_steps": 18,
       "categories": [
@@ -92,7 +193,11 @@
     },
     "AssemblyLoop": {
       "workflows": 8,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 8,
       "total_steps": 86,
+      "direct_steps": 0,
+      "partial_extension_steps": 86,
       "sci_steps": 45,
       "glue_steps": 17,
       "categories": [
@@ -103,7 +208,11 @@
     },
     "None (Generic Table / Collection Utility)": {
       "workflows": 5,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 0,
       "total_steps": 76,
+      "direct_steps": 0,
+      "partial_extension_steps": 0,
       "sci_steps": 18,
       "glue_steps": 31,
       "categories": [
@@ -114,7 +223,11 @@
     },
     "None (Microscopy / Spatial Pixels)": {
       "workflows": 4,
+      "direct_workflows": 0,
+      "partial_extension_workflows": 0,
       "total_steps": 74,
+      "direct_steps": 0,
+      "partial_extension_steps": 0,
       "sci_steps": 41,
       "glue_steps": 24,
       "categories": [
@@ -151,7 +264,8 @@
       "summary": "The MAPseq to Ampvis workflow processes MAPseq OTU tables and associated metadata for analysis in Ampvis2. This workflow involves reformatting MAPseq output datasets to produce structured output files suitable for Ampvis2.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -216,7 +330,8 @@
       "summary": "MGnify's amplicon pipeline v5.0. Including the Quality control for single-end and paired-end reads, rRNA-prediction, and ITS sub-WFs.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -257,7 +372,8 @@
       "summary": "Classification and visualization of ITS regions.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -305,7 +421,8 @@
       "summary": "Quality control subworkflow for paired-end reads. ",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -349,7 +466,8 @@
       "summary": "Quality control subworkflow for single-end reads.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -400,7 +518,8 @@
       "summary": "Classification and visualization of SSU, LSU sequences.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -434,7 +553,8 @@
       "summary": "This workflow creates taxonomic summary tables out of the amplicon pipeline results. ",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -466,7 +586,8 @@
       "summary": "This workflow creates taxonomic summary tables for a specified taxonomic rank out of MAPseq's OTU tables output collection.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -511,7 +632,8 @@
       "summary": "dada2 amplicon analysis for paired end data\n\nThe workflow has three main outputs: \n- the sequence table (output of makeSequenceTable)\n- the taxonomy (output of assignTaxonomy)\n- the counts which allow to track the number of sequences in the samples through the",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -566,7 +688,8 @@
       "summary": "This workflow performs optional control-based decontamination and control removal, MMUPHin batch-effect correction and MaAsLin3 multivariable association analysis at ASV and genus level on amplicon data from a phyloseq object and sample metadata.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -599,7 +722,8 @@
       "summary": "Importing single-end multiplexed data (not demultiplexed yet)",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -633,7 +757,8 @@
       "summary": "Importing paired-end multiplexed data (not demultiplexed yet)",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -664,7 +789,8 @@
       "summary": "Importing demultiplexed data (single-end)",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -695,7 +821,8 @@
       "summary": "Importing demultiplexed data (paired-end)",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -729,7 +856,8 @@
       "summary": "Use DADA2 for sequence quality control. DADA2 is a pipeline for detecting and correcting (where possible) Illumina amplicon sequence data. As implemented in the q2-dada2 plugin, this quality control process will additionally filter any phiX reads (commonly pre",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -763,7 +891,8 @@
       "summary": "Use DADA2 for sequence quality control. DADA2 is a pipeline for detecting and correcting (where possible) Illumina amplicon sequence data. As implemented in the q2-dada2 plugin, this quality control process will additionally filter any phiX reads (commonly pre",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -802,7 +931,8 @@
       "summary": "This workflow \n- Reconstruct phylogeny (insert fragments in a reference)\n- Alpha rarefaction analysis\n- Taxonomic analysis",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "amplicon",
@@ -837,7 +967,8 @@
       "summary": "The first step in hypothesis testing in microbial ecology is typically to look at within- (alpha) and between-sample (beta) diversity. We can calculate diversity metrics, apply appropriate statistical tests, and visualize the data using the q2-diversity plugin",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Unified 16S/ITS/18S amplicon denoising (DADA2/MAPseq) + ecological/MaAsLin3 warm query"
+      "rationale": "Directly supported 16S/ITS/18S amplicon denoising and ecological warm query",
+      "support_tier": "direct"
     },
     {
       "category": "bacterial_genomics",
@@ -884,7 +1015,8 @@
       "summary": "Antimicrobial resistance gene detection from assembled bacterial genomes",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "AssemblyLoop",
-      "rationale": "Isolate post-assembly QC, AMR gene screen, and cgMLST typing"
+      "rationale": "Needs extension: bacterial isolate assembly QC, StarAMR, and cgMLST allele typing",
+      "support_tier": "partial_extension"
     },
     {
       "category": "bacterial_genomics",
@@ -930,7 +1062,8 @@
       "summary": "This workflow performs quality and contamination control analysis on assembled contigs to assess bacterial genome quality and taxonomic assignment",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "AssemblyLoop",
-      "rationale": "Isolate post-assembly QC, AMR gene screen, and cgMLST typing"
+      "rationale": "Needs extension: bacterial isolate assembly QC, StarAMR, and cgMLST allele typing",
+      "support_tier": "partial_extension"
     },
     {
       "category": "bacterial_genomics",
@@ -974,7 +1107,8 @@
       "summary": "Annotation of an assembled bacterial genomes to detect genes, potential plasmids, integrons and Insertion sequence (IS) elements.",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "GeneLoop",
-      "rationale": "Prokaryotic structural + mobile-element annotation"
+      "rationale": "Needs extension: prokaryotic Bakta mobile-element and functional annotation",
+      "support_tier": "partial_extension"
     },
     {
       "category": "bacterial_genomics",
@@ -1016,7 +1150,8 @@
       "summary": "This workflow performs core genome multilocus sequence typing (cgMLST) on contigs corresponding to one bacterial genome to characterize bacterial strains using curated reference schemes.",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "AssemblyLoop",
-      "rationale": "Isolate post-assembly QC, AMR gene screen, and cgMLST typing"
+      "rationale": "Needs extension: bacterial isolate assembly QC, StarAMR, and cgMLST allele typing",
+      "support_tier": "partial_extension"
     },
     {
       "category": "comparative_genomics",
@@ -1073,7 +1208,8 @@
       "summary": "Runs CAPHEINE selection analyses with optional foreground/background branch labeling for branch comparisons.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Codon Phylogenetics / HyPhy)",
-      "rationale": "Compact gene-MSA codon dN/dS likelihood models (pairs with MSA desk)"
+      "rationale": "Out of scope: codon dN/dS phylogenetic likelihood models",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "comparative_genomics",
@@ -1120,7 +1256,8 @@
       "summary": "Runs HyPhy BUSTED, FEL, MEME and PRIME analyses on a collection of fasta.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Codon Phylogenetics / HyPhy)",
-      "rationale": "Compact gene-MSA codon dN/dS likelihood models (pairs with MSA desk)"
+      "rationale": "Out of scope: codon dN/dS phylogenetic likelihood models",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "comparative_genomics",
@@ -1153,7 +1290,8 @@
       "summary": "This workflow runs HyPhy analyses Contrast-FEL and RELAX comparing foreground and reference branches. It consumes the per-gene codon-aware alignments and IQ-TREE phylogenies produced by the HyPhy preprocessing workflow.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Codon Phylogenetics / HyPhy)",
-      "rationale": "Compact gene-MSA codon dN/dS likelihood models (pairs with MSA desk)"
+      "rationale": "Out of scope: codon dN/dS phylogenetic likelihood models",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "comparative_genomics",
@@ -1192,7 +1330,8 @@
       "summary": "Generates codon-aware alignments and phylogenetic trees compatible with downstream HyPhy analyses.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Codon Phylogenetics / HyPhy)",
-      "rationale": "Compact gene-MSA codon dN/dS likelihood models (pairs with MSA desk)"
+      "rationale": "Out of scope: codon dN/dS phylogenetic likelihood models",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "computational-chemistry",
@@ -1234,7 +1373,8 @@
       "summary": "Virtual screening of the SARS-CoV-2 main protease with rDock and pose scoring",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Molecular Dynamics / Docking)",
-      "rationale": "Sequential femtosecond MD trajectories (GROMACS) and 3D ligand docking (rDock)"
+      "rationale": "Out of scope: GROMACS MD trajectories and 3D ligand docking",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "computational-chemistry",
@@ -1285,7 +1425,8 @@
       "summary": "Perform dcTMD free energy simulations and calculations",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Molecular Dynamics / Docking)",
-      "rationale": "Sequential femtosecond MD trajectories (GROMACS) and 3D ligand docking (rDock)"
+      "rationale": "Out of scope: GROMACS MD trajectories and 3D ligand docking",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "computational-chemistry",
@@ -1336,7 +1477,8 @@
       "summary": "MMGBSA simulation and calculation",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Molecular Dynamics / Docking)",
-      "rationale": "Sequential femtosecond MD trajectories (GROMACS) and 3D ligand docking (rDock)"
+      "rationale": "Out of scope: GROMACS MD trajectories and 3D ligand docking",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "computational-chemistry",
@@ -1374,7 +1516,8 @@
       "summary": "Parameterizes an input protein (PDB) and ligand (SDF) file prior to molecular",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Molecular Dynamics / Docking)",
-      "rationale": "Sequential femtosecond MD trajectories (GROMACS) and 3D ligand docking (rDock)"
+      "rationale": "Out of scope: GROMACS MD trajectories and 3D ligand docking",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "data-fetching",
@@ -1403,7 +1546,8 @@
       "summary": "This workflow performs retrieval of SRA metadata tables and FASTQ sequence files from input BioProject IDs.",
       "verdict_group": "Existing 4 Loops (direct / obviated)",
       "target_loop": "ExpressionLoop",
-      "rationale": "Direct streaming RNA-seq DE or obviated SRA/FASTQ preprocessing"
+      "rationale": "Directly supported streaming RNA-seq DE or obviated SRA/FASTQ preprocessing",
+      "support_tier": "direct"
     },
     {
       "category": "data-fetching",
@@ -1430,7 +1574,8 @@
       "summary": "Downloads fastq files for sequencing run accessions provided in a text file using fasterq-dump. Creates one job per listed run accession.",
       "verdict_group": "Existing 4 Loops (direct / obviated)",
       "target_loop": "ExpressionLoop",
-      "rationale": "Direct streaming RNA-seq DE or obviated SRA/FASTQ preprocessing"
+      "rationale": "Directly supported streaming RNA-seq DE or obviated SRA/FASTQ preprocessing",
+      "support_tier": "direct"
     },
     {
       "category": "data-fetching",
@@ -1457,7 +1602,8 @@
       "summary": "This workflow takes as input a SRA_manifest from SRA Run Selector and will generate one fastq file or fastq pair of file for each experiment (concatenated multiple runs if necessary). Output will be relabelled to match the column specified by the user.",
       "verdict_group": "Existing 4 Loops (direct / obviated)",
       "target_loop": "ExpressionLoop",
-      "rationale": "Direct streaming RNA-seq DE or obviated SRA/FASTQ preprocessing"
+      "rationale": "Directly supported streaming RNA-seq DE or obviated SRA/FASTQ preprocessing",
+      "support_tier": "direct"
     },
     {
       "category": "data-organization",
@@ -1480,7 +1626,8 @@
       "summary": "This workflow takes a collection and returns 2 collections. One with the items which contains the pattern, one with the items which do not contains the pattern.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Generic Table / Collection Utility)",
-      "rationale": "Generic Galaxy collection splitter, tabular filter, or tutorial ML workflow"
+      "rationale": "Out of scope: generic Galaxy collection or tabular utility workflow",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "data-organization",
@@ -1504,7 +1651,8 @@
       "summary": "This workflow takes a collection and a tabular with 2 columns (one matches the identifiers of the collection, the second indicates the group) and returns 2 collections: One with the items which were in the tabular and whose second column value was the same as ",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Generic Table / Collection Utility)",
-      "rationale": "Generic Galaxy collection splitter, tabular filter, or tutorial ML workflow"
+      "rationale": "Out of scope: generic Galaxy collection or tabular utility workflow",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "data-organization",
@@ -1527,7 +1675,8 @@
       "summary": "This workflow takes a collection and a comma separated list of groups and returns 2 collections: One with the items whose group assignment is the same as the first one and one with the others.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Generic Table / Collection Utility)",
-      "rationale": "Generic Galaxy collection splitter, tabular filter, or tutorial ML workflow"
+      "rationale": "Out of scope: generic Galaxy collection or tabular utility workflow",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "epigenetics",
@@ -1584,7 +1733,8 @@
       "summary": "Complete ATAC-seq analysis pipeline for paired-end reads. Processes raw FASTQ data through adapter and bad quality removal (fastp), alignment (Bowtie2 end-to-end), and filtering (removes MT reads, discordant pairs, low mapping quality below 30, PCR duplicates)",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1611,7 +1761,8 @@
       "summary": "Calculates average signal values across replicate BigWig files to generate a single consolidated track. Requires input file identifiers formatted as \"sample_name_replicateID\". The tool automatically groups files by sample name, computes the mean signal at each",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1650,7 +1801,8 @@
       "summary": "Complete ChIP-seq analysis for paired-end sequencing data. Processes raw FASTQ files through adapter removal (fastp), alignment to reference genome (Bowtie2), and stringent quality filtering (MAPQ greater than 30, concordant pairs only). Peak calling with MACS",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1689,7 +1841,8 @@
       "summary": "Complete ChIP-seq analysis for single-end sequencing data. Processes raw FASTQ files through adapter removal (fastp), alignment to reference genome (Bowtie2), and quality filtering (MAPQ greater than 30). Peak calling with MACS2 uses a fixed extension of 200bp",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1736,7 +1889,8 @@
       "summary": "Identifies high-confidence consensus peaks from ChIP-seq single-end replicate experiments. The workflow calls peaks on individual replicates and identifies their intersection. To control for sequencing depth differences, it subsamples all replicates to the sma",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1783,7 +1937,8 @@
       "summary": "Identifies high-confidence consensus peaks from ChIP-seq paired-end replicate experiments. The workflow calls peaks on individual replicates and identifies their intersection. To control for sequencing depth differences, it subsamples all replicates to the sma",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1832,7 +1987,8 @@
       "summary": "Identifies high-confidence consensus peaks from ATAC-seq or CUT and RUN replicate experiments. The workflow calls peaks on individual replicates and identifies their intersection. To control for sequencing depth differences, it subsamples all replicates to the",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1866,7 +2022,8 @@
       "summary": "This workflow computes read coverage of BAM/CRAM samples over a merged set of peak regions to generate a pairwise correlation plot, along with the corresponding raw read counts and coverage matrix.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1909,7 +2066,8 @@
       "summary": "Complete CUT&amp;RUN/CUT&amp;TAG analysis workflow for paired-end sequencing data. Processes raw FASTQ files through adapter removal (cutadapt) and alignment (Bowtie2 with dovetail option enabled). Applies quality filtering (MAPQ \u2265 30, concordant pairs only), ",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1950,7 +2108,8 @@
       "summary": "Comprehensive Hi-C data processing workflow that converts paired-end FASTQ files to balanced contact matrices. Uses HiCUP for pre-processing (adapter trimming, mapping, filtering) with fragment midpoint coordinate assignment, filters reads by mapping quality, ",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -1991,7 +2150,8 @@
       "summary": "End-to-end processing of Capture Hi-C paired-end sequencing data. Transforms raw FASTQ files into balanced contact matrices using HiCUP for processing Hi-C reads (adapter trimming, mapping, filtering for valid pairs) with additional filtering for MAPQ and capt",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -2024,7 +2184,8 @@
       "summary": "Converts Hi-C interaction data from Juicer medium format (tabix files) to balanced cooler format. This streamlined workflow takes a collection of Juicer medium tabix files and a reference genome name as input and generates balanced cool files at user-specified",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "epigenetics",
@@ -2055,7 +2216,8 @@
       "summary": "Processes Hi-C paired-end FASTQ files to generate validated interaction pairs using HiCUP. The workflow truncates reads at ligation junctions, maps to reference genome, assigns to restriction fragments, and filters out experimental artifacts (self-ligated, dan",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "ChromatinLoop",
-      "rationale": "Zero-BAM ATAC/ChIP/CUT&RUN fragment accumulator, consensus peak x sample matrix, BigWig, and balanced .cool"
+      "rationale": "Directly supported zero-BAM ATAC/ChIP/CUT&RUN peak-count matrix, BigWig, and balanced Hi-C .cool",
+      "support_tier": "direct"
     },
     {
       "category": "genome-assembly",
@@ -2088,7 +2250,8 @@
       "summary": "Assemble long reads with Flye, then view assembly statistics and assembly graph",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "AssemblyLoop",
-      "rationale": "Covered by AssemblyLoop (+ isolate Flye/Shovill fast-path)"
+      "rationale": "Needs extension: bacterial isolate Shovill/Unicycler/Flye + Bakta/PlasmidFinder pipeline",
+      "support_tier": "partial_extension"
     },
     {
       "category": "genome-assembly",
@@ -2132,7 +2295,8 @@
       "summary": "Assembly of bacterial paired-end short read data",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "AssemblyLoop",
-      "rationale": "Covered by AssemblyLoop (+ isolate Flye/Shovill fast-path)"
+      "rationale": "Needs extension: bacterial isolate Shovill/Unicycler/Flye + Bakta/PlasmidFinder pipeline",
+      "support_tier": "partial_extension"
     },
     {
       "category": "genome-assembly",
@@ -2162,7 +2326,8 @@
       "summary": "Racon polish with long reads, x4",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "AssemblyLoop",
-      "rationale": "Covered by AssemblyLoop (+ isolate Flye/Shovill fast-path)"
+      "rationale": "Needs extension: bacterial isolate Shovill/Unicycler/Flye + Bakta/PlasmidFinder pipeline",
+      "support_tier": "partial_extension"
     },
     {
       "category": "genome-assembly",
@@ -2207,7 +2372,8 @@
       "summary": "Short paired-end read analysis to provide quality analysis, read cleaning and taxonomy assignation directly from raw reads",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "AssemblyLoop",
-      "rationale": "Covered by AssemblyLoop (+ isolate Flye/Shovill fast-path)"
+      "rationale": "Needs extension: bacterial isolate Shovill/Unicycler/Flye + Bakta/PlasmidFinder pipeline",
+      "support_tier": "partial_extension"
     },
     {
       "category": "genome_annotation",
@@ -2249,7 +2415,8 @@
       "summary": "This workflow performs genome annotation using Braker3 and evaluates the quality of the annotation with BUSCO and genome annotation statistics.",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "GeneLoop",
-      "rationale": "Structural annotation covered by GeneLoop (+ repeat masking & domain summary)"
+      "rationale": "Needs extension: standalone RepeatMasker/RepeatModeler library build or functional domain annotation",
+      "support_tier": "partial_extension"
     },
     {
       "category": "genome_annotation",
@@ -2297,7 +2464,8 @@
       "summary": "This workflow allows for genome annotation using Maker and evaluates the quality of the annotation.",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "GeneLoop",
-      "rationale": "Structural annotation covered by GeneLoop (+ repeat masking & domain summary)"
+      "rationale": "Needs extension: standalone RepeatMasker/RepeatModeler library build or functional domain annotation",
+      "support_tier": "partial_extension"
     },
     {
       "category": "genome_annotation",
@@ -2320,7 +2488,8 @@
       "summary": "This workflow extracts and consolidates annotation abundance tables (e.g., GO, KEGG) from eggNOG-mapper outputs across a collection of samples.",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "GeneLoop",
-      "rationale": "Structural annotation covered by GeneLoop (+ repeat masking & domain summary)"
+      "rationale": "Needs extension: standalone RepeatMasker/RepeatModeler library build or functional domain annotation",
+      "support_tier": "partial_extension"
     },
     {
       "category": "genome_annotation",
@@ -2353,7 +2522,8 @@
       "summary": "This workflow performs functional annotation of protein and nucleotide sequences (including CDS, genomes and metagenomes) using eggNOG-mapper and InterProScan, supports collection inputs and optional analysis steps, and can assess KEGG pathway completeness.",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "GeneLoop",
-      "rationale": "Structural annotation covered by GeneLoop (+ repeat masking & domain summary)"
+      "rationale": "Needs extension: standalone RepeatMasker/RepeatModeler library build or functional domain annotation",
+      "support_tier": "partial_extension"
     },
     {
       "category": "genome_annotation",
@@ -2386,7 +2556,8 @@
       "summary": "This workflow runs the FEELnc tool to annotate long non-coding RNAs. Before annotating these long non-coding RNAs, StringTie will be used to assemble the RNA-seq alignments into potential trancriptions. The gffread tool provides a genome annotation file in GTF",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "GeneLoop",
-      "rationale": "Structural annotation covered by GeneLoop (+ repeat masking & domain summary)"
+      "rationale": "Needs extension: standalone RepeatMasker/RepeatModeler library build or functional domain annotation",
+      "support_tier": "partial_extension"
     },
     {
       "category": "imaging",
@@ -2425,7 +2596,8 @@
       "summary": "This workflow performs segmentation and counting of cell nuclei using fluorescence microscopy images. The segmentation step is performed using Otsu thresholding (Otsu, 1979). The workflow is based on the tutorial: https://training.galaxyproject.org/training-ma",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Microscopy / Spatial Pixels)",
-      "rationale": "2D/3D OME-TIFF registration, illumination correction, and cell segmentation"
+      "rationale": "Out of scope: OME-TIFF image registration and cell segmentation",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "imaging",
@@ -2475,7 +2647,8 @@
       "summary": "This workflow performs colour deconvolution and automated thresholding to quantify stained area in brightfield histological images (MT, IHC). It accepts whole slides or pre-cropped ROIs.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Microscopy / Spatial Pixels)",
-      "rationale": "2D/3D OME-TIFF registration, illumination correction, and cell segmentation"
+      "rationale": "Out of scope: OME-TIFF image registration and cell segmentation",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "imaging",
@@ -2528,7 +2701,8 @@
       "summary": "Perform background subtraction, nuclear segmentation, feature quantification, cellular phenotyping, spatial analysis, and interactive visualization of registered TMA core multiplex tissue images",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Microscopy / Spatial Pixels)",
-      "rationale": "2D/3D OME-TIFF registration, illumination correction, and cell segmentation"
+      "rationale": "Out of scope: OME-TIFF image registration and cell segmentation",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "imaging",
@@ -2577,7 +2751,8 @@
       "summary": "Complete multiplex tissue image (MTI) analysis pipeline for tissue microarray (TMA) data imaged using cyclic immunofluorescence: Performs illumination correction, stitching and registration, and tissue microarray segmentation. Tissue-segmented images undergo n",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Microscopy / Spatial Pixels)",
-      "rationale": "2D/3D OME-TIFF registration, illumination correction, and cell segmentation"
+      "rationale": "Out of scope: OME-TIFF image registration and cell segmentation",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "machine-learning",
@@ -2623,7 +2798,8 @@
       "summary": "This workflow performs DNA sequence classification using an LSTM neural network to generate predicted labels from test DNA sequences",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Generic Table / Collection Utility)",
-      "rationale": "Generic Galaxy collection splitter, tabular filter, or tutorial ML workflow"
+      "rationale": "Out of scope: generic Galaxy collection or tabular utility workflow",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "metabolomics",
@@ -2670,7 +2846,8 @@
       "summary": "This workflow is composed with the XCMS tool R package (Smith, C.A. 2006) able to extract and the metaMS R package (Wehrens, R 2014) for the field of untargeted metabolomics. \n\nhttps://training.galaxyproject.org/training-material/topics/metabolomics/tutorials/",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "metabolomics",
@@ -2723,7 +2900,8 @@
       "summary": "This workflow is composed with the XCMS tool R package (Smith, C.A. 2006) able to extract, filter, align and fill gapand the possibility to annotate isotopes, adducts and fragments using the CAMERA R package (Kuhl, C 2012).\n\n\nhttps://training.galaxyproject.org",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "metabolomics",
@@ -2771,7 +2949,8 @@
       "summary": "This workflow can be used to assign multi-element molecular formulas to ultrahigh resolution mass spectra.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "metabolomics",
@@ -2804,7 +2983,8 @@
       "summary": "Workflow to predict EI mass spectra using QCxMS starting from a single SDF file, containing the 3D coordinates of all atoms in the molecule. These files can typically be obtained from PubChem.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "microbiome",
@@ -2862,7 +3042,8 @@
       "summary": "This workflow performs multi-algorithm metagenomic binning evaluation using CONCOCT, MetaBAT2, SemiBin, and MaxBin2, optimizes results with DAS Tool and Binette, and evaluates all binning outputs against a gold standard using the CAMI AMBER framework to genera",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -2901,7 +3082,8 @@
       "summary": "This workflow takes Nanopore fastq(.gz) files and runs Minimap2 to map the reads against a reference genome (human, by default). It filters the output to keep only the unmapped reads and generates mapping statistics that are aggregated into a MultiQC report.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -2935,7 +3117,8 @@
       "summary": "This workflow takes paired-end Illumina fastq(.gz) files and runs Bowtie to map the reads against a reference genome (human, by default) and keep only the reads that do not align. MultiQC is used to aggregate the mapping reports.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -2974,7 +3157,8 @@
       "summary": "This workflow performs automated, parallel annotation of metagenome-assembled genomes (MAGs) to generate standardized annotation outputs, merged summary tables, and integrated quality reports across all genomes.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3045,7 +3229,8 @@
       "summary": "This workflow generates Metagenome-Assembled Genomes (MAGs) from reads through different steps (read grouping, assembly, binning, refinement, quality evaluation, dereplication, report generation). Cite the FAIRyMAGs workflow suite (doi:10.64898/2026.07.31.7414",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3080,7 +3265,8 @@
       "summary": "This workflow performs taxonomic classification of an input sequence collection (e.g., bins from SemiBin2 or MetaBat) using GTDB-Tk and kMetaShot (optional). GTDB-Tk taxonomy is mapped to NCBI taxIDs and names to reconcile differences between NCBI/GTDB taxonom",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3116,7 +3302,8 @@
       "summary": "This workflow performs metagenomic assembly of paired-end short reads with MEGAHIT or metaSPAdes (optionally adding Nanopore or PacBio long reads to metaSPAdes), or takes custom assemblies, and evaluates the assemblies with QUAST. It is designed as a reusable ",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3182,7 +3369,8 @@
       "summary": "Metagenomic analysis, from raw reads to gene catalog. Uses Megahit to assemble contigs and Prodgial to predict CDSs on contigs to provide the gene catalog. Finally, functional, taxonomic, and antimicrobial resistance information is provided.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3230,7 +3418,8 @@
       "summary": "This workflow starts from metagenomics short-read data and performs, taxonomic profiling (using Sylph), predicts Antibiotic Resistance Genes (ARGs) (using Groot and deepARG), and standardizes ARG annotations (using argNorm).",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3285,7 +3474,8 @@
       "summary": "This workflow performs multi-sample binning of metagenomic assemblies with CONCOCT, MaxBin2, MetaBAT2, SemiBin and optionally COMEBin, using cross-sample read coverage, and refines the bins with DAS Tool and/or Binette",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3338,7 +3528,8 @@
       "summary": "Microbiome - Variant calling and Consensus Building",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "VariationLoop",
-      "rationale": "Reference-guided pathogen SNV + consensus calling"
+      "rationale": "Needs extension: pathogen SNV + consensus sequence generation",
+      "support_tier": "partial_extension"
     },
     {
       "category": "microbiome",
@@ -3380,7 +3571,8 @@
       "summary": "Nanopore datasets analysis - Phylogenetic Identification - antibiotic resistance genes detection and contigs building",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "AssemblyLoop",
-      "rationale": "Long-read pathogen Flye + Medaka + AMR screen"
+      "rationale": "Needs extension: Nanopore pathogen Flye + Medaka isolate polishing",
+      "support_tier": "partial_extension"
     },
     {
       "category": "microbiome",
@@ -3433,7 +3625,8 @@
       "summary": "Microbiome - QC and Contamination Filtering",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3497,7 +3690,8 @@
       "summary": "Pathogens of all samples report generation and visualization",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3533,7 +3727,8 @@
       "summary": "Microbiome - Taxonomy Profiling",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3582,7 +3777,8 @@
       "summary": "This workflow performs strain-level metagenomic analysis of shotgun sequencing data, enabling taxonomic profiling, strain identification, and shared strain detection across samples.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "microbiome",
@@ -3638,7 +3834,8 @@
       "summary": "This workflow performs single-sample binning of metagenomic assemblies with CONCOCT, MaxBin2, MetaBAT2, SemiBin and optionally COMEBin, using read coverage, and refines the bins with DAS Tool and/or Binette.",
       "verdict_group": "New Focaloop Candidate",
       "target_loop": "MetaLoop",
-      "rationale": "Streaming taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning"
+      "rationale": "Directly supported taxonomic/AMR read-wave profiling, host depletion, and zero-BAM multi-sample MAG binning",
+      "support_tier": "direct"
     },
     {
       "category": "proteomics",
@@ -3673,7 +3870,8 @@
       "summary": "This workflow will perform taxonomic and functional annotations using Unipept and statistical analysis using MSstatsTMT.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "proteomics",
@@ -3707,7 +3905,8 @@
       "summary": "The workflow begins with the Database Generation process. The Galaxy-P team has developed a workflow that collects protein sequences from known disease-causing microorganisms to build a comprehensive database. This extensive database is then refined into a sma",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "proteomics",
@@ -3758,7 +3957,8 @@
       "summary": "Workflow for clinical metaproteomics database searching",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "proteomics",
@@ -3789,7 +3989,8 @@
       "summary": "Clinical Metaproteomics 4: Quantitation ",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "proteomics",
@@ -3829,7 +4030,8 @@
       "summary": "In proteomics research, verifying detected peptides is essential for ensuring data accuracy and biological relevance. This tutorial continues from the clinical metaproteomics discovery workflow, focusing on verifying identified microbial peptides using the Pep",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "proteomics",
@@ -3869,7 +4071,8 @@
       "summary": "Automated inference of stable isotope incorporation rates in proteins for functional metaproteomics ",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Mass Spec)",
-      "rationale": "LC/GC-MS requires full-gradient retention-time alignment rather than prefix byte-wave streaming"
+      "rationale": "Out of scope: LC/GC-MS retention-time alignment and spectral search",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "read-preprocessing",
@@ -3905,7 +4108,8 @@
       "summary": "This workflow performs quality control and trimming on paired-end Illumina fastq(.gz) files using fastp and aggregates the quality control reports with MultiQC",
       "verdict_group": "Existing 4 Loops (direct / obviated)",
       "target_loop": "ExpressionLoop",
-      "rationale": "Direct streaming RNA-seq DE or obviated SRA/FASTQ preprocessing"
+      "rationale": "Directly supported streaming RNA-seq DE or obviated SRA/FASTQ preprocessing",
+      "support_tier": "direct"
     },
     {
       "category": "repeatmasking",
@@ -3934,7 +4138,8 @@
       "summary": "This workflow models de novo repeat families in a genome with RepeatModeler, then runs RepeatMasker with a Dfam library on the resulting consensus sequences.",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "GeneLoop",
-      "rationale": "Structural annotation covered by GeneLoop (+ repeat masking & domain summary)"
+      "rationale": "Needs extension: standalone RepeatMasker/RepeatModeler library build or functional domain annotation",
+      "support_tier": "partial_extension"
     },
     {
       "category": "sars-cov-2-variant-calling",
@@ -3976,9 +4181,10 @@
         "Reference genome [data_input]"
       ],
       "summary": "Build a consensus sequence from FILTER PASS variants with intrasample allele-frequency above a configurable consensus threshold.\nHard-mask regions with low coverage (but not consensus variants within them) and ambiguous sites.",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     },
     {
       "category": "sars-cov-2-variant-calling",
@@ -4035,9 +4241,10 @@
         "Primer binding sites info in BED format [data_input]"
       ],
       "summary": "This workflow for ONT-sequenced ARTIC data is modeled after the alignment/variant-calling steps of the [ARTIC pipeline](https://artic.readthedocs.io/en/latest/). It performs, essentially, the same steps as that pipeline\u2019s minion command, i.e. read mapping with",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     },
     {
       "category": "sars-cov-2-variant-calling",
@@ -4089,9 +4296,10 @@
         "Primer BED [data_input]"
       ],
       "summary": "Find and annotate variants in ampliconic SARS-CoV-2 Illumina sequencing data and classify samples with pangolin and nextclade",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     },
     {
       "category": "sars-cov-2-variant-calling",
@@ -4149,9 +4357,10 @@
         "ARTIC primers to amplicon assignments [data_input]"
       ],
       "summary": "The workflow for Illumina-sequenced ARTIC data builds on the RNASeq workflow for paired-end data using the same steps for mapping and variant calling, but adds extra logic for trimming ARTIC primer sequences off reads with the ivar package. In addition, this w",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     },
     {
       "category": "sars-cov-2-variant-calling",
@@ -4202,9 +4411,10 @@
         "NC_045512.2 FASTA sequence of SARS-CoV-2 [data_input]"
       ],
       "summary": "This workflows performs paired end read mapping with bwa-mem followed by sensitive variant calling across a wide range of AFs with lofreq",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     },
     {
       "category": "sars-cov-2-variant-calling",
@@ -4249,9 +4459,10 @@
         "NC_045512.2 FASTA sequence of SARS-CoV-2 [data_input]"
       ],
       "summary": "This workflows performs single end read mapping with bowtie2 followed by sensitive variant calling across a wide range of AFs with lofreq",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     },
     {
       "category": "sars-cov-2-variant-calling",
@@ -4288,9 +4499,10 @@
         "gene products translations [data_input]"
       ],
       "summary": "This workflow takes a VCF dataset of variants produced by any of the *-variant-calling workflows in https://github.com/galaxyproject/iwc/tree/main/workflows/sars-cov-2-variant-calling and generates tabular lists of variants by Samples and by Variant, and an ov",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     },
     {
       "category": "scRNAseq",
@@ -4319,9 +4531,10 @@
         "Tabular with raw expression values [data_input]"
       ],
       "summary": "Applies baredSC algorithm to fit and combine one-dimensional Gaussian mixture models (from 1 to N components) on log-normalized single-cell gene expression data. Enables identification of subpopulations based on expression of genes of interest and provides sta",
-      "verdict_group": "New Focaloop Candidate",
+      "verdict_group": "Out of Scope (Single-Cell Transcriptomics)",
       "target_loop": "CellLoop",
-      "rationale": "Auto-chemistry droplet streaming (spliced/unspliced), progressive knee/cluster saturation, and pseudobulk DE warm state"
+      "rationale": "Out of scope in v0.5.1: droplet barcode/UMI single-cell RNA-seq",
+      "support_tier": "out_of_scope_single_cell"
     },
     {
       "category": "scRNAseq",
@@ -4350,9 +4563,10 @@
         "Tabular with raw expression values [data_input]"
       ],
       "summary": "Applies baredSC algorithm to fit and combine two-dimensional Gaussian mixture models (from 1 to N components) on log-normalized single-cell gene expression data. Enables identification of subpopulations based on co-expression patterns of two genes of interest ",
-      "verdict_group": "New Focaloop Candidate",
+      "verdict_group": "Out of Scope (Single-Cell Transcriptomics)",
       "target_loop": "CellLoop",
-      "rationale": "Auto-chemistry droplet streaming (spliced/unspliced), progressive knee/cluster saturation, and pseudobulk DE warm state"
+      "rationale": "Out of scope in v0.5.1: droplet barcode/UMI single-cell RNA-seq",
+      "support_tier": "out_of_scope_single_cell"
     },
     {
       "category": "scRNAseq",
@@ -4389,9 +4603,10 @@
         "sample name and CMO sequence collection [data_collection_input]"
       ],
       "summary": "Comprehensive preprocessing for 10X Genomics CellPlex multiplexed single-cell RNA-seq data. Processes Cell Multiplexing Oligo (CMO) FASTQ files with CITE-seq-Count including required CellPlex-specific translation steps. Simultaneously processes gene expression",
-      "verdict_group": "New Focaloop Candidate",
+      "verdict_group": "Out of Scope (Single-Cell Transcriptomics)",
       "target_loop": "CellLoop",
-      "rationale": "Auto-chemistry droplet streaming (spliced/unspliced), progressive knee/cluster saturation, and pseudobulk DE warm state"
+      "rationale": "Out of scope in v0.5.1: droplet barcode/UMI single-cell RNA-seq",
+      "support_tier": "out_of_scope_single_cell"
     },
     {
       "category": "scRNAseq",
@@ -4424,9 +4639,10 @@
         "cellranger_barcodes_3M-february-2018.txt [data_input]"
       ],
       "summary": "Complete preprocessing pipeline for 10X Genomics v3 single-cell RNA-seq data. Aligns raw FASTQ files using STARsolo, performs cell calling and quality filtering with DropletUtils, and formats outputs for seamless import into Seurat/Scanpy (Read10X function).",
-      "verdict_group": "New Focaloop Candidate",
+      "verdict_group": "Out of Scope (Single-Cell Transcriptomics)",
       "target_loop": "CellLoop",
-      "rationale": "Auto-chemistry droplet streaming (spliced/unspliced), progressive knee/cluster saturation, and pseudobulk DE warm state"
+      "rationale": "Out of scope in v0.5.1: droplet barcode/UMI single-cell RNA-seq",
+      "support_tier": "out_of_scope_single_cell"
     },
     {
       "category": "scRNAseq",
@@ -4457,9 +4673,10 @@
         "Source AnnData file [data_input]"
       ],
       "summary": "Performs differential gene expression analysis on single-cell data using a pseudobulk approach. Aggregates cell-level counts from an annotated AnnData object by cell type or other metadata using Decoupler, then applies edgeR for robust statistical testing betw",
-      "verdict_group": "New Focaloop Candidate",
+      "verdict_group": "Out of Scope (Single-Cell Transcriptomics)",
       "target_loop": "CellLoop",
-      "rationale": "Auto-chemistry droplet streaming (spliced/unspliced), progressive knee/cluster saturation, and pseudobulk DE warm state"
+      "rationale": "Out of scope in v0.5.1: droplet barcode/UMI single-cell RNA-seq",
+      "support_tier": "out_of_scope_single_cell"
     },
     {
       "category": "scRNAseq",
@@ -4507,9 +4724,10 @@
         "Matrix [data_input]"
       ],
       "summary": "End-to-end analysis of single-cell RNA-seq data using the Scanpy/AnnData ecosystem. Imports count matrices, applies quality control filtering of low-quality cells and genes, normalizes and scales data, performs dimension reduction (PCA), and identifies cell cl",
-      "verdict_group": "New Focaloop Candidate",
+      "verdict_group": "Out of Scope (Single-Cell Transcriptomics)",
       "target_loop": "CellLoop",
-      "rationale": "Auto-chemistry droplet streaming (spliced/unspliced), progressive knee/cluster saturation, and pseudobulk DE warm state"
+      "rationale": "Out of scope in v0.5.1: droplet barcode/UMI single-cell RNA-seq",
+      "support_tier": "out_of_scope_single_cell"
     },
     {
       "category": "scRNAseq",
@@ -4538,9 +4756,10 @@
         "gtf file [data_input]"
       ],
       "summary": "Processes 10X Genomics single-cell RNA-seq data using Velocyto to quantify spliced and unspliced transcript counts for RNA velocity analysis. Automatically extracts cell barcodes from standard 10X bundled output and generates a loom file containing separate co",
-      "verdict_group": "New Focaloop Candidate",
+      "verdict_group": "Out of Scope (Single-Cell Transcriptomics)",
       "target_loop": "CellLoop",
-      "rationale": "Auto-chemistry droplet streaming (spliced/unspliced), progressive knee/cluster saturation, and pseudobulk DE warm state"
+      "rationale": "Out of scope in v0.5.1: droplet barcode/UMI single-cell RNA-seq",
+      "support_tier": "out_of_scope_single_cell"
     },
     {
       "category": "scRNAseq",
@@ -4569,9 +4788,10 @@
         "gtf file [data_input]"
       ],
       "summary": "Processes 10X Genomics single-cell RNA-seq data using Velocyto to quantify spliced and unspliced transcript counts for RNA velocity analysis. Takes pre-filtered cell barcodes as input and generates a loom file containing separate counts for spliced exons, unsp",
-      "verdict_group": "New Focaloop Candidate",
+      "verdict_group": "Out of Scope (Single-Cell Transcriptomics)",
       "target_loop": "CellLoop",
-      "rationale": "Auto-chemistry droplet streaming (spliced/unspliced), progressive knee/cluster saturation, and pseudobulk DE warm state"
+      "rationale": "Out of scope in v0.5.1: droplet barcode/UMI single-cell RNA-seq",
+      "support_tier": "out_of_scope_single_cell"
     },
     {
       "category": "text-manipulation",
@@ -4608,7 +4828,8 @@
       "summary": "This workflow computes the per-row variance of a feature-by-sample matrix and keeps the top N most variable features.",
       "verdict_group": "Keep as Native Galaxy Workflows",
       "target_loop": "None (Generic Table / Collection Utility)",
-      "rationale": "Generic Galaxy collection splitter, tabular filter, or tutorial ML workflow"
+      "rationale": "Out of scope: generic Galaxy collection or tabular utility workflow",
+      "support_tier": "out_of_scope_non_sequencing"
     },
     {
       "category": "transcriptomics",
@@ -4640,7 +4861,8 @@
       "summary": "Extends 3' ends of gene annotations using BAM files (from STAR alignments) and a reference GTF. Specifically designed for 3'-biased sequencing techniques like 10X scRNA-seq or BRB-seq that primarily capture transcript 3' ends. The BREW3R tool enhances annotati",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "ExpressionLoop",
-      "rationale": "Extend warm query (GO/KEGG enrichment) or Stage-5 3'-UTR zoom"
+      "rationale": "Needs extension: downstream GO/pathway enrichment or 3'-UTR GTF extension",
+      "support_tier": "partial_extension"
     },
     {
       "category": "transcriptomics",
@@ -4671,7 +4893,8 @@
       "summary": "Performs functional enrichment analysis of gene sets using GOseq, identifying over-represented Gene Ontology terms and KEGG pathways. This workflow accounts for gene length bias in RNA-seq data when calculating enrichment statistics. Input requires differentia",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "ExpressionLoop",
-      "rationale": "Extend warm query (GO/KEGG enrichment) or Stage-5 3'-UTR zoom"
+      "rationale": "Needs extension: downstream GO/pathway enrichment or 3'-UTR GTF extension",
+      "support_tier": "partial_extension"
     },
     {
       "category": "transcriptomics",
@@ -4711,7 +4934,8 @@
       "summary": "Identifies differentially expressed genes between exactly two experimental conditions from count tables. The workflow performs statistical testing, applies filters based on adjusted p-value and log2 fold change thresholds, and generates publication-quality vis",
       "verdict_group": "Existing 4 Loops (direct / obviated)",
       "target_loop": "ExpressionLoop",
-      "rationale": "Direct streaming RNA-seq DE or obviated SRA/FASTQ preprocessing"
+      "rationale": "Directly supported streaming RNA-seq DE or obviated SRA/FASTQ preprocessing",
+      "support_tier": "direct"
     },
     {
       "category": "transcriptomics",
@@ -4769,7 +4993,8 @@
       "summary": "Complete RNA-Seq analysis for paired-end data: Processes raw FASTQ data through adapter and bad quality removal (fastp), alignment with STAR using ENCODE parameters, gene quantification via multiple methods (STAR and featureCounts), and expression calculation ",
       "verdict_group": "Existing 4 Loops (direct / obviated)",
       "target_loop": "ExpressionLoop",
-      "rationale": "Direct streaming RNA-seq DE or obviated SRA/FASTQ preprocessing"
+      "rationale": "Directly supported streaming RNA-seq DE or obviated SRA/FASTQ preprocessing",
+      "support_tier": "direct"
     },
     {
       "category": "transcriptomics",
@@ -4827,7 +5052,8 @@
       "summary": "Complete RNA-Seq analysis for single-end data:  Processes raw FASTQ data through adapter and bad quality removal (fastp), alignment with STAR using ENCODE parameters, gene quantification via multiple methods (STAR and featureCounts), and expression calculation",
       "verdict_group": "Existing 4 Loops (direct / obviated)",
       "target_loop": "ExpressionLoop",
-      "rationale": "Direct streaming RNA-seq DE or obviated SRA/FASTQ preprocessing"
+      "rationale": "Directly supported streaming RNA-seq DE or obviated SRA/FASTQ preprocessing",
+      "support_tier": "direct"
     },
     {
       "category": "variant-calling",
@@ -4880,7 +5106,8 @@
       "summary": "Workflow for variant analysis against  a reference genome in GenBank format",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "rationale": "Needs extension: somatic tumor-normal calling, SnpEff annotation, or consensus FASTA output",
+      "support_tier": "partial_extension"
     },
     {
       "category": "variant-calling",
@@ -4939,7 +5166,8 @@
       "summary": "This workflow performs small variant calling using pangenome reference graphs to generate a VCF and a gVCF file. It combines VG Giraffe for pangenomic read alignment and Google DeepVariant for variant calling.",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "VariationLoop",
-      "rationale": "Extend multi-ref/pangenome bait mode + DeepVariant/pileup hybrid"
+      "rationale": "Needs extension: pangenome graph alignment and SnpEff functional annotation",
+      "support_tier": "partial_extension"
     },
     {
       "category": "variant-calling",
@@ -4992,7 +5220,8 @@
       "summary": "Workflow for variant analysis against a reference genome in GenBank format",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "rationale": "Needs extension: somatic tumor-normal calling, SnpEff annotation, or consensus FASTA output",
+      "support_tier": "partial_extension"
     },
     {
       "category": "variant-calling",
@@ -5045,7 +5274,8 @@
       "summary": "This workflow performs variant and genotype calling on whole-genome paired-end sequencing data from organisms of any ploidy to produce annotated VCF and TSV files",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "rationale": "Needs extension: somatic tumor-normal calling, SnpEff annotation, or consensus FASTA output",
+      "support_tier": "partial_extension"
     },
     {
       "category": "variant-calling",
@@ -5079,7 +5309,8 @@
       "summary": "This workflow takes a VCF dataset of variants produced by any of the variant calling workflows in https://github.com/galaxyproject/iwc/tree/main/workflows/sars-cov-2-variant-calling and generates tabular lists of variants by Samples and by Variant, and an over",
       "verdict_group": "Existing 4 Loops (+ light extension)",
       "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "rationale": "Needs extension: somatic tumor-normal calling, SnpEff annotation, or consensus FASTA output",
+      "support_tier": "partial_extension"
     },
     {
       "category": "virology",
@@ -5134,9 +5365,10 @@
         "Primer scheme (optional) [data_input]"
       ],
       "summary": "Variant calling and consensus sequence generation for batches of Illumina PE sequenced viruses with uncomplicated and stable genome structure (like e.g. Morbilliviruses).",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     },
     {
       "category": "virology",
@@ -5188,9 +5420,10 @@
         "Sequenced paired-end data [data_collection_input]"
       ],
       "summary": "This workflow performs subtyping and consensus sequence generation for batches of Illumina PE sequenced Influenza A isolates.",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     },
     {
       "category": "virology",
@@ -5243,9 +5476,10 @@
         "PE Reads Pool2 [data_collection_input]"
       ],
       "summary": "A workflow for the analysis of pox virus genomes sequenced as half-genomes (for ITR resolution) in a tiled-amplicon approach",
-      "verdict_group": "Existing 4 Loops (+ light extension)",
-      "target_loop": "VariationLoop",
-      "rationale": "Covered by VariationLoop + primer-BED clip, SnpEff annotation, and consensus FASTA output"
+      "verdict_group": "Out of Scope (Viral Genomics)",
+      "target_loop": "None (Viral Genomics)",
+      "rationale": "Out of scope: ARTIC primer clipping, viral consensus FASTA generation, and lineage subtyping",
+      "support_tier": "out_of_scope_viral"
     }
   ]
 }

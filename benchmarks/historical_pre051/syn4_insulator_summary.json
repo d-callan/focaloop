@@ -1,0 +1,2708 @@
+{
+  "synthesis": "Synthesis4_3D_Insulator_Collapse_Cryptic_ReadThrough_Splicing_TE_Awakening",
+  "intermediate_bam_bytes": 0,
+  "completed_batches": [
+    "B4_dm6_S2_ChIP",
+    "B1_dm6_S2_HiC",
+    "B2_dm6_S2_RNAi",
+    "B3_dm6_BG3_HiC_RNA",
+    "B5_mm39_Nora_CTCF_AID",
+    "B6_hg38_Rao_RAD21_mAC"
+  ],
+  "failed_batches": {},
+  "batches": {
+    "B4_dm6_S2_ChIP": {
+      "batch_id": "B4_dm6_S2_ChIP",
+      "genome": "dm6",
+      "cell_type": "S2",
+      "has_h3k27me3_border_le25kb_count": 4702,
+      "has_insulator_peak_le5kb_count": 2808
+    },
+    "B1_dm6_S2_HiC": {
+      "batch_id": "B1_dm6_S2_HiC",
+      "genome": "dm6",
+      "cell_type": "S2",
+      "n_tad_boundaries_Beaf32_KD": 8401,
+      "n_tad_boundaries_M1BP_KD": 8401,
+      "n_tad_boundaries_Beaf32_M1BP_KD": 8401
+    },
+    "B2_dm6_S2_RNAi": {
+      "batch_id": "B2_dm6_S2_RNAi",
+      "genome": "dm6",
+      "cell_type": "S2",
+      "rnaseq_leakage": {
+        "group_label": "B2_dm6_S2_RNAi",
+        "genome": "dm6",
+        "n_samples": 16,
+        "intermediate_bam_bytes": 0,
+        "expressionloop_wall_seconds": 508.11,
+        "leakage_stream_wall_seconds": 969.88,
+        "canonical_deg_fdr05": 9,
+        "comparative_boundary_leakage": {
+          "n_ctrl_samples": 4,
+          "n_kd_samples": 12,
+          "tad_delta_q25_collapsed_cutoff": -0.4657,
+          "tad_delta_q75_intact_cutoff": 0.0831,
+          "downstream_5kb_readthrough": {
+            "n_collapsed_Q1_genes": 112,
+            "n_intact_Q4_genes": 101,
+            "mean_log2fc_collapsed_Q1": 0.3003,
+            "mean_log2fc_intact_Q4": 0.3918,
+            "mannwhitney_p_collapsed_gt_intact": 0.7984323525338086
+          },
+          "divergent_promoter_spillover": {
+            "n_collapsed_Q1_promoters": 115,
+            "n_intact_Q4_promoters": 121,
+            "mean_log2fc_collapsed_Q1": 0.4382,
+            "mean_log2fc_intact_Q4": 0.4035,
+            "mannwhitney_p_collapsed_gt_intact": 0.4303455846878319
+          },
+          "cross_boundary_chimeric_splicing": {
+            "ctrl_collapsed_Q1_cpm": 7.861,
+            "kd_collapsed_Q1_cpm": 8.8491,
+            "fold_change_kd_over_ctrl": 1.126
+          },
+          "top_awakened_te_families_near_collapsed_borders": [
+            {
+              "rep_family": "LINE/I",
+              "ctrl_collapsed_border_cpm": 95.122,
+              "kd_collapsed_border_cpm": 155.877,
+              "log2fc_kd_over_ctrl": 0.712
+            },
+            {
+              "rep_family": "LINE/Jockey",
+              "ctrl_collapsed_border_cpm": 87.84,
+              "kd_collapsed_border_cpm": 141.525,
+              "log2fc_kd_over_ctrl": 0.6875
+            },
+            {
+              "rep_family": "Satellite/Satellite",
+              "ctrl_collapsed_border_cpm": 1.374,
+              "kd_collapsed_border_cpm": 1.951,
+              "log2fc_kd_over_ctrl": 0.4771
+            },
+            {
+              "rep_family": "LTR/Gypsy",
+              "ctrl_collapsed_border_cpm": 692.989,
+              "kd_collapsed_border_cpm": 780.684,
+              "log2fc_kd_over_ctrl": 0.1719
+            },
+            {
+              "rep_family": "DNA/CMC-Transib",
+              "ctrl_collapsed_border_cpm": 11.308,
+              "kd_collapsed_border_cpm": 12.194,
+              "log2fc_kd_over_ctrl": 0.1079
+            },
+            {
+              "rep_family": "RC/Helitron",
+              "ctrl_collapsed_border_cpm": 100.373,
+              "kd_collapsed_border_cpm": 101.253,
+              "log2fc_kd_over_ctrl": 0.0126
+            },
+            {
+              "rep_family": "LTR/Pao",
+              "ctrl_collapsed_border_cpm": 450.471,
+              "kd_collapsed_border_cpm": 427.849,
+              "log2fc_kd_over_ctrl": -0.0743
+            },
+            {
+              "rep_family": "LINE/CR1",
+              "ctrl_collapsed_border_cpm": 20.609,
+              "kd_collapsed_border_cpm": 18.292,
+              "log2fc_kd_over_ctrl": -0.1712
+            },
+            {
+              "rep_family": "LINE/LOA",
+              "ctrl_collapsed_border_cpm": 15.421,
+              "kd_collapsed_border_cpm": 12.769,
+              "log2fc_kd_over_ctrl": -0.2703
+            },
+            {
+              "rep_family": "Unknown/Unknown",
+              "ctrl_collapsed_border_cpm": 0.338,
+              "kd_collapsed_border_cpm": 0.248,
+              "log2fc_kd_over_ctrl": -0.3293
+            },
+            {
+              "rep_family": "DNA/P",
+              "ctrl_collapsed_border_cpm": 27.344,
+              "kd_collapsed_border_cpm": 21.125,
+              "log2fc_kd_over_ctrl": -0.3707
+            },
+            {
+              "rep_family": "DNA/hAT-hobo",
+              "ctrl_collapsed_border_cpm": 3.969,
+              "kd_collapsed_border_cpm": 2.874,
+              "log2fc_kd_over_ctrl": -0.4521
+            },
+            {
+              "rep_family": "DNA/TcMar-Tc1",
+              "ctrl_collapsed_border_cpm": 42.786,
+              "kd_collapsed_border_cpm": 30.875,
+              "log2fc_kd_over_ctrl": -0.4694
+            },
+            {
+              "rep_family": "LTR/Copia",
+              "ctrl_collapsed_border_cpm": 127.697,
+              "kd_collapsed_border_cpm": 87.498,
+              "log2fc_kd_over_ctrl": -0.5449
+            },
+            {
+              "rep_family": "DNA/TcMar-Pogo",
+              "ctrl_collapsed_border_cpm": 1.097,
+              "kd_collapsed_border_cpm": 0.634,
+              "log2fc_kd_over_ctrl": -0.7058
+            },
+            {
+              "rep_family": "LINE/R1",
+              "ctrl_collapsed_border_cpm": 121.284,
+              "kd_collapsed_border_cpm": 56.182,
+              "log2fc_kd_over_ctrl": -1.1088
+            }
+          ]
+        },
+        "per_sample_leakage": [
+          {
+            "sample_id": "dm6_S2_RNA_Pzg_KD_SRR3486687",
+            "condition": "insulator_KD",
+            "factor_target": "Pzg",
+            "mapped_primary_reads": 4172370,
+            "spliced_reads": 281833,
+            "cross_boundary_splices": 212,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 50.8105,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 101,
+                "mean_readthrough_ratio": 0.13826,
+                "median_readthrough_ratio": 0.02381,
+                "active_promoter_boundaries": 109,
+                "mean_divergent_spillover_ratio": 0.03909,
+                "cross_boundary_chimeric_cpm": 11.9836,
+                "boundary_flanking_te_cpm": 1897.243
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 93,
+                "mean_readthrough_ratio": 0.15499,
+                "median_readthrough_ratio": 0.02551,
+                "active_promoter_boundaries": 109,
+                "mean_divergent_spillover_ratio": 0.05922,
+                "cross_boundary_chimeric_cpm": 14.62,
+                "boundary_flanking_te_cpm": 2085.625
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 734.355,
+              "LTR/Pao": 528.956,
+              "LTR/Copia": 162.977,
+              "RC/Helitron": 103.538,
+              "LINE/I": 100.423,
+              "LINE/Jockey": 92.513,
+              "DNA/TcMar-Tc1": 46.017,
+              "LINE/R1": 41.703,
+              "DNA/P": 27.083,
+              "LINE/CR1": 26.843,
+              "LINE/LOA": 13.661,
+              "DNA/CMC-Transib": 13.422,
+              "DNA/hAT-hobo": 2.397,
+              "Satellite/Satellite": 2.397,
+              "DNA/TcMar-Pogo": 0.959
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_LacZ_ctrl_1_SRR3486708",
+            "condition": "control",
+            "factor_target": "LacZ",
+            "mapped_primary_reads": 3154336,
+            "spliced_reads": 205107,
+            "cross_boundary_splices": 143,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 45.3344,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 98,
+                "mean_readthrough_ratio": 0.12566,
+                "median_readthrough_ratio": 0.02,
+                "active_promoter_boundaries": 104,
+                "mean_divergent_spillover_ratio": 0.03788,
+                "cross_boundary_chimeric_cpm": 4.4383,
+                "boundary_flanking_te_cpm": 1460.529
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 87,
+                "mean_readthrough_ratio": 0.124,
+                "median_readthrough_ratio": 0.02083,
+                "active_promoter_boundaries": 107,
+                "mean_divergent_spillover_ratio": 0.06451,
+                "cross_boundary_chimeric_cpm": 15.8512,
+                "boundary_flanking_te_cpm": 2079.043
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 713.304,
+              "LTR/Pao": 211.455,
+              "LINE/I": 108.105,
+              "LTR/Copia": 107.788,
+              "RC/Helitron": 102.399,
+              "LINE/Jockey": 85.913,
+              "DNA/TcMar-Tc1": 40.896,
+              "DNA/P": 28.532,
+              "LINE/CR1": 19.021,
+              "LINE/LOA": 14.583,
+              "DNA/CMC-Transib": 13.315,
+              "LINE/R1": 8.877,
+              "DNA/hAT-hobo": 4.438,
+              "DNA/TcMar-Pogo": 0.951,
+              "Satellite/Satellite": 0.634,
+              "LINE/R2": 0.317
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_Pzg_KD_SRR3486782",
+            "condition": "insulator_KD",
+            "factor_target": "Pzg",
+            "mapped_primary_reads": 5367355,
+            "spliced_reads": 361737,
+            "cross_boundary_splices": 247,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 46.0189,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 103,
+                "mean_readthrough_ratio": 0.14397,
+                "median_readthrough_ratio": 0.01923,
+                "active_promoter_boundaries": 110,
+                "mean_divergent_spillover_ratio": 0.04056,
+                "cross_boundary_chimeric_cpm": 7.6388,
+                "boundary_flanking_te_cpm": 1450.249
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 99,
+                "mean_readthrough_ratio": 0.28773,
+                "median_readthrough_ratio": 0.02336,
+                "active_promoter_boundaries": 112,
+                "mean_divergent_spillover_ratio": 0.07194,
+                "cross_boundary_chimeric_cpm": 14.9049,
+                "boundary_flanking_te_cpm": 1939.689
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 680.41,
+              "LTR/Pao": 278.536,
+              "RC/Helitron": 103.962,
+              "LINE/I": 98.745,
+              "LTR/Copia": 94.087,
+              "LINE/Jockey": 77.878,
+              "DNA/TcMar-Tc1": 38.566,
+              "LINE/CR1": 23.103,
+              "DNA/P": 16.582,
+              "DNA/CMC-Transib": 12.483,
+              "LINE/LOA": 11.738,
+              "LINE/R1": 10.247,
+              "DNA/hAT-hobo": 1.49,
+              "DNA/TcMar-Pogo": 1.304,
+              "Satellite/Satellite": 0.745,
+              "Unknown/Unknown": 0.373
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_LacZ_ctrl_2_SRR3486803",
+            "condition": "control",
+            "factor_target": "LacZ",
+            "mapped_primary_reads": 4947534,
+            "spliced_reads": 328347,
+            "cross_boundary_splices": 317,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 64.0723,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 103,
+                "mean_readthrough_ratio": 0.11268,
+                "median_readthrough_ratio": 0.02381,
+                "active_promoter_boundaries": 111,
+                "mean_divergent_spillover_ratio": 0.0459,
+                "cross_boundary_chimeric_cpm": 12.9357,
+                "boundary_flanking_te_cpm": 1724.9
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 93,
+                "mean_readthrough_ratio": 0.25762,
+                "median_readthrough_ratio": 0.01951,
+                "active_promoter_boundaries": 113,
+                "mean_divergent_spillover_ratio": 0.05882,
+                "cross_boundary_chimeric_cpm": 20.2121,
+                "boundary_flanking_te_cpm": 2121.865
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 727.029,
+              "LTR/Pao": 404.04,
+              "LTR/Copia": 135.219,
+              "RC/Helitron": 115.007,
+              "LINE/I": 103.486,
+              "LINE/Jockey": 87.923,
+              "DNA/TcMar-Tc1": 45.275,
+              "DNA/P": 27.488,
+              "LINE/CR1": 26.68,
+              "LINE/LOA": 14.755,
+              "DNA/CMC-Transib": 14.351,
+              "LINE/R1": 12.329,
+              "DNA/hAT-hobo": 5.457,
+              "DNA/TcMar-Pogo": 3.436,
+              "Satellite/Satellite": 1.819,
+              "Unknown/Unknown": 0.606
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_LacZ_ctrl_3_SRR3486898",
+            "condition": "control",
+            "factor_target": "LacZ",
+            "mapped_primary_reads": 5660129,
+            "spliced_reads": 416679,
+            "cross_boundary_splices": 276,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 48.7621,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 109,
+                "mean_readthrough_ratio": 0.16701,
+                "median_readthrough_ratio": 0.02381,
+                "active_promoter_boundaries": 111,
+                "mean_divergent_spillover_ratio": 0.05182,
+                "cross_boundary_chimeric_cpm": 4.9469,
+                "boundary_flanking_te_cpm": 1887.059
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 95,
+                "mean_readthrough_ratio": 0.26456,
+                "median_readthrough_ratio": 0.02101,
+                "active_promoter_boundaries": 112,
+                "mean_divergent_spillover_ratio": 0.07595,
+                "cross_boundary_chimeric_cpm": 21.0243,
+                "boundary_flanking_te_cpm": 1699.431
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 642.742,
+              "LTR/Pao": 456.173,
+              "LINE/R1": 249.818,
+              "LTR/Copia": 147.876,
+              "RC/Helitron": 94.344,
+              "LINE/Jockey": 91.694,
+              "LINE/I": 82.507,
+              "DNA/TcMar-Tc1": 43.639,
+              "DNA/P": 29.151,
+              "LINE/LOA": 18.197,
+              "LINE/CR1": 16.254,
+              "DNA/CMC-Transib": 9.187,
+              "DNA/hAT-hobo": 3.003,
+              "Satellite/Satellite": 2.297,
+              "LINE/R2": 0.177
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_Beaf32_KD_SRR3486915",
+            "condition": "insulator_KD",
+            "factor_target": "Beaf32",
+            "mapped_primary_reads": 4419297,
+            "spliced_reads": 261698,
+            "cross_boundary_splices": 261,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 59.0592,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 107,
+                "mean_readthrough_ratio": 0.16647,
+                "median_readthrough_ratio": 0.02083,
+                "active_promoter_boundaries": 108,
+                "mean_divergent_spillover_ratio": 0.07554,
+                "cross_boundary_chimeric_cpm": 12.2191,
+                "boundary_flanking_te_cpm": 1804.133
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 89,
+                "mean_readthrough_ratio": 0.10392,
+                "median_readthrough_ratio": 0.02273,
+                "active_promoter_boundaries": 111,
+                "mean_divergent_spillover_ratio": 0.08408,
+                "cross_boundary_chimeric_cpm": 19.6864,
+                "boundary_flanking_te_cpm": 2640.691
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 794.018,
+              "LTR/Pao": 284.434,
+              "LINE/Jockey": 214.966,
+              "LINE/I": 206.82,
+              "RC/Helitron": 111.104,
+              "LTR/Copia": 84.855,
+              "DNA/TcMar-Tc1": 32.584,
+              "LINE/CR1": 17.65,
+              "DNA/P": 16.066,
+              "LINE/LOA": 15.387,
+              "DNA/CMC-Transib": 13.577,
+              "DNA/hAT-hobo": 5.657,
+              "LINE/R1": 5.431,
+              "Satellite/Satellite": 1.131,
+              "DNA/TcMar-Pogo": 0.226,
+              "Other/Other": 0.226
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_LacZ_ctrl_4_SRR3486993",
+            "condition": "control",
+            "factor_target": "LacZ",
+            "mapped_primary_reads": 5371013,
+            "spliced_reads": 393693,
+            "cross_boundary_splices": 283,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 52.6902,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 105,
+                "mean_readthrough_ratio": 0.15407,
+                "median_readthrough_ratio": 0.02381,
+                "active_promoter_boundaries": 111,
+                "mean_divergent_spillover_ratio": 0.04797,
+                "cross_boundary_chimeric_cpm": 9.123,
+                "boundary_flanking_te_cpm": 2128.09
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 93,
+                "mean_readthrough_ratio": 0.14767,
+                "median_readthrough_ratio": 0.02232,
+                "active_promoter_boundaries": 111,
+                "mean_divergent_spillover_ratio": 0.07515,
+                "cross_boundary_chimeric_cpm": 21.4112,
+                "boundary_flanking_te_cpm": 1793.33
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Pao": 730.216,
+              "LTR/Gypsy": 688.883,
+              "LINE/R1": 214.112,
+              "LTR/Copia": 119.903,
+              "RC/Helitron": 89.741,
+              "LINE/I": 86.39,
+              "LINE/Jockey": 85.831,
+              "DNA/TcMar-Tc1": 41.333,
+              "DNA/P": 24.204,
+              "LINE/CR1": 20.48,
+              "LINE/LOA": 14.15,
+              "DNA/CMC-Transib": 8.378,
+              "DNA/hAT-hobo": 2.979,
+              "Unknown/Unknown": 0.745,
+              "Satellite/Satellite": 0.745
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_Beaf32_KD_SRR3487010",
+            "condition": "insulator_KD",
+            "factor_target": "Beaf32",
+            "mapped_primary_reads": 1268751,
+            "spliced_reads": 64011,
+            "cross_boundary_splices": 27,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 21.2808,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 77,
+                "mean_readthrough_ratio": 0.08116,
+                "median_readthrough_ratio": 0.01852,
+                "active_promoter_boundaries": 86,
+                "mean_divergent_spillover_ratio": 0.04123,
+                "cross_boundary_chimeric_cpm": 5.5172,
+                "boundary_flanking_te_cpm": 1506.994
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 69,
+                "mean_readthrough_ratio": 0.08219,
+                "median_readthrough_ratio": 0.02083,
+                "active_promoter_boundaries": 93,
+                "mean_divergent_spillover_ratio": 0.04961,
+                "cross_boundary_chimeric_cpm": 2.3645,
+                "boundary_flanking_te_cpm": 2600.983
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 870.935,
+              "LINE/I": 201.773,
+              "LTR/Pao": 152.118,
+              "LINE/Jockey": 89.852,
+              "RC/Helitron": 65.419,
+              "LTR/Copia": 60.69,
+              "DNA/P": 33.892,
+              "DNA/TcMar-Tc1": 14.975,
+              "LINE/R1": 5.517,
+              "LINE/LOA": 4.729,
+              "DNA/CMC-Transib": 4.729,
+              "LINE/CR1": 1.576,
+              "Satellite/Satellite": 0.788
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_M1BP_KD_SRR3487065",
+            "condition": "insulator_KD",
+            "factor_target": "M1BP",
+            "mapped_primary_reads": 5493343,
+            "spliced_reads": 397561,
+            "cross_boundary_splices": 313,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 56.9781,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 104,
+                "mean_readthrough_ratio": 0.19633,
+                "median_readthrough_ratio": 0.0411,
+                "active_promoter_boundaries": 114,
+                "mean_divergent_spillover_ratio": 0.05888,
+                "cross_boundary_chimeric_cpm": 7.4636,
+                "boundary_flanking_te_cpm": 1794.354
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 94,
+                "mean_readthrough_ratio": 0.31135,
+                "median_readthrough_ratio": 0.02698,
+                "active_promoter_boundaries": 114,
+                "mean_divergent_spillover_ratio": 0.0812,
+                "cross_boundary_chimeric_cpm": 21.6626,
+                "boundary_flanking_te_cpm": 1900.118
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 711.953,
+              "LTR/Pao": 419.417,
+              "LINE/R1": 115.776,
+              "RC/Helitron": 110.861,
+              "LTR/Copia": 108.313,
+              "LINE/Jockey": 100.667,
+              "LINE/I": 92.294,
+              "DNA/TcMar-Tc1": 46.056,
+              "DNA/P": 28.944,
+              "LINE/CR1": 21.299,
+              "LINE/LOA": 17.112,
+              "DNA/CMC-Transib": 14.381,
+              "DNA/hAT-hobo": 3.459,
+              "Satellite/Satellite": 2.184,
+              "DNA/TcMar-Pogo": 0.91,
+              "LINE/R2": 0.546,
+              "Unknown/Unknown": 0.182
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_Cp190_KD_SRR3487077",
+            "condition": "insulator_KD",
+            "factor_target": "Cp190",
+            "mapped_primary_reads": 4172179,
+            "spliced_reads": 308502,
+            "cross_boundary_splices": 222,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 53.2096,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 107,
+                "mean_readthrough_ratio": 0.17694,
+                "median_readthrough_ratio": 0.03333,
+                "active_promoter_boundaries": 113,
+                "mean_divergent_spillover_ratio": 0.05706,
+                "cross_boundary_chimeric_cpm": 8.8683,
+                "boundary_flanking_te_cpm": 3212.23
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 91,
+                "mean_readthrough_ratio": 0.22219,
+                "median_readthrough_ratio": 0.03333,
+                "active_promoter_boundaries": 114,
+                "mean_divergent_spillover_ratio": 0.0738,
+                "cross_boundary_chimeric_cpm": 20.6127,
+                "boundary_flanking_te_cpm": 1966.359
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Pao": 1662.201,
+              "LTR/Gypsy": 836.493,
+              "LINE/R1": 158.67,
+              "LTR/Copia": 119.362,
+              "RC/Helitron": 109.775,
+              "LINE/Jockey": 103.303,
+              "LINE/I": 97.791,
+              "DNA/TcMar-Tc1": 42.903,
+              "DNA/P": 26.365,
+              "LINE/CR1": 21.332,
+              "LINE/LOA": 15.1,
+              "DNA/CMC-Transib": 12.464,
+              "DNA/hAT-hobo": 3.116,
+              "Satellite/Satellite": 2.157,
+              "Unknown/Unknown": 0.719,
+              "LINE/R2": 0.24,
+              "Other/Other": 0.24
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_M1BP_KD_SRR3487160",
+            "condition": "insulator_KD",
+            "factor_target": "M1BP",
+            "mapped_primary_reads": 3892199,
+            "spliced_reads": 258979,
+            "cross_boundary_splices": 297,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 76.3065,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 101,
+                "mean_readthrough_ratio": 0.13454,
+                "median_readthrough_ratio": 0.03261,
+                "active_promoter_boundaries": 108,
+                "mean_divergent_spillover_ratio": 0.04573,
+                "cross_boundary_chimeric_cpm": 15.6724,
+                "boundary_flanking_te_cpm": 1586.25
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 92,
+                "mean_readthrough_ratio": 0.24393,
+                "median_readthrough_ratio": 0.03379,
+                "active_promoter_boundaries": 108,
+                "mean_divergent_spillover_ratio": 0.06783,
+                "cross_boundary_chimeric_cpm": 28.0047,
+                "boundary_flanking_te_cpm": 1901.239
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 732.748,
+              "LTR/Pao": 322.697,
+              "RC/Helitron": 114.845,
+              "LINE/I": 109.707,
+              "LINE/Jockey": 106.367,
+              "LTR/Copia": 65.259,
+              "DNA/TcMar-Tc1": 36.226,
+              "DNA/P": 31.602,
+              "LINE/CR1": 20.554,
+              "LINE/LOA": 15.415,
+              "DNA/CMC-Transib": 13.36,
+              "LINE/R1": 9.763,
+              "DNA/hAT-hobo": 3.34,
+              "Satellite/Satellite": 2.826,
+              "DNA/TcMar-Pogo": 0.771,
+              "Unknown/Unknown": 0.514,
+              "LINE/R2": 0.257
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_Cp190_KD_SRR3487172",
+            "condition": "insulator_KD",
+            "factor_target": "Cp190",
+            "mapped_primary_reads": 5589216,
+            "spliced_reads": 382520,
+            "cross_boundary_splices": 413,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 73.8923,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 105,
+                "mean_readthrough_ratio": 0.15866,
+                "median_readthrough_ratio": 0.02586,
+                "active_promoter_boundaries": 114,
+                "mean_divergent_spillover_ratio": 0.05382,
+                "cross_boundary_chimeric_cpm": 8.0512,
+                "boundary_flanking_te_cpm": 1810.093
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 95,
+                "mean_readthrough_ratio": 0.33529,
+                "median_readthrough_ratio": 0.02632,
+                "active_promoter_boundaries": 114,
+                "mean_divergent_spillover_ratio": 0.08326,
+                "cross_boundary_chimeric_cpm": 34.5308,
+                "boundary_flanking_te_cpm": 1995.808
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 719.779,
+              "LTR/Pao": 304.873,
+              "LINE/R1": 291.633,
+              "LINE/I": 121.842,
+              "RC/Helitron": 106.455,
+              "LINE/Jockey": 96.257,
+              "LTR/Copia": 54.748,
+              "DNA/TcMar-Tc1": 34.889,
+              "DNA/P": 24.69,
+              "LINE/CR1": 22.543,
+              "LINE/LOA": 12.524,
+              "DNA/CMC-Transib": 12.166,
+              "DNA/hAT-hobo": 3.936,
+              "DNA/TcMar-Pogo": 1.789,
+              "Satellite/Satellite": 1.61,
+              "Unknown/Unknown": 0.179,
+              "LINE/R2": 0.179
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_dCTCF_KD_SRR3487854",
+            "condition": "insulator_KD",
+            "factor_target": "dCTCF",
+            "mapped_primary_reads": 2210631,
+            "spliced_reads": 115054,
+            "cross_boundary_splices": 127,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 57.4497,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 87,
+                "mean_readthrough_ratio": 0.08465,
+                "median_readthrough_ratio": 0.02174,
+                "active_promoter_boundaries": 94,
+                "mean_divergent_spillover_ratio": 0.07909,
+                "cross_boundary_chimeric_cpm": 4.0712,
+                "boundary_flanking_te_cpm": 1865.983
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 77,
+                "mean_readthrough_ratio": 0.10248,
+                "median_readthrough_ratio": 0.02,
+                "active_promoter_boundaries": 99,
+                "mean_divergent_spillover_ratio": 0.05356,
+                "cross_boundary_chimeric_cpm": 28.4987,
+                "boundary_flanking_te_cpm": 2597.901
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 925.98,
+              "LINE/Jockey": 289.058,
+              "LINE/I": 266.44,
+              "LTR/Pao": 138.874,
+              "RC/Helitron": 98.162,
+              "LTR/Copia": 80.52,
+              "LINE/CR1": 13.571,
+              "DNA/CMC-Transib": 13.571,
+              "DNA/TcMar-Tc1": 11.309,
+              "LINE/LOA": 9.5,
+              "DNA/P": 8.142,
+              "LINE/R1": 4.976,
+              "DNA/hAT-hobo": 3.167,
+              "DNA/TcMar-Pogo": 0.905,
+              "Satellite/Satellite": 0.905,
+              "Unknown/Unknown": 0.452,
+              "LINE/R2": 0.452
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_dCTCF_KD_SRR3487949",
+            "condition": "insulator_KD",
+            "factor_target": "dCTCF",
+            "mapped_primary_reads": 2175420,
+            "spliced_reads": 127801,
+            "cross_boundary_splices": 91,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 41.831,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 89,
+                "mean_readthrough_ratio": 0.09347,
+                "median_readthrough_ratio": 0.02174,
+                "active_promoter_boundaries": 94,
+                "mean_divergent_spillover_ratio": 0.04806,
+                "cross_boundary_chimeric_cpm": 3.6775,
+                "boundary_flanking_te_cpm": 1540.392
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 80,
+                "mean_readthrough_ratio": 0.07808,
+                "median_readthrough_ratio": 0.02133,
+                "active_promoter_boundaries": 97,
+                "mean_divergent_spillover_ratio": 0.03712,
+                "cross_boundary_chimeric_cpm": 20.226,
+                "boundary_flanking_te_cpm": 2057.074
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 646.772,
+              "LTR/Pao": 377.398,
+              "LINE/I": 158.13,
+              "LINE/Jockey": 107.565,
+              "RC/Helitron": 89.638,
+              "LTR/Copia": 76.307,
+              "DNA/TcMar-Tc1": 19.766,
+              "LINE/LOA": 16.089,
+              "LINE/CR1": 13.79,
+              "DNA/CMC-Transib": 11.952,
+              "DNA/P": 11.492,
+              "LINE/R1": 8.734,
+              "DNA/hAT-hobo": 1.839,
+              "DNA/TcMar-Pogo": 0.46,
+              "Satellite/Satellite": 0.46
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_Chro_KD_SRR3488221",
+            "condition": "insulator_KD",
+            "factor_target": "Chro",
+            "mapped_primary_reads": 5219679,
+            "spliced_reads": 295784,
+            "cross_boundary_splices": 298,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 57.0916,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 110,
+                "mean_readthrough_ratio": 0.13704,
+                "median_readthrough_ratio": 0.01907,
+                "active_promoter_boundaries": 111,
+                "mean_divergent_spillover_ratio": 0.06139,
+                "cross_boundary_chimeric_cpm": 14.5603,
+                "boundary_flanking_te_cpm": 2063.92
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 94,
+                "mean_readthrough_ratio": 0.19821,
+                "median_readthrough_ratio": 0.02703,
+                "active_promoter_boundaries": 117,
+                "mean_divergent_spillover_ratio": 0.07138,
+                "cross_boundary_chimeric_cpm": 19.9246,
+                "boundary_flanking_te_cpm": 2445.361
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 914.041,
+              "LTR/Pao": 404.048,
+              "LINE/Jockey": 256.529,
+              "LINE/I": 202.886,
+              "RC/Helitron": 93.876,
+              "LTR/Copia": 83.53,
+              "DNA/TcMar-Tc1": 28.929,
+              "LINE/CR1": 18.967,
+              "DNA/P": 15.71,
+              "LINE/R1": 12.453,
+              "LINE/LOA": 10.729,
+              "DNA/CMC-Transib": 10.729,
+              "Satellite/Satellite": 7.089,
+              "DNA/hAT-hobo": 4.406
+            }
+          },
+          {
+            "sample_id": "dm6_S2_RNA_Chro_KD_SRR3488316",
+            "condition": "insulator_KD",
+            "factor_target": "Chro",
+            "mapped_primary_reads": 3556769,
+            "spliced_reads": 199674,
+            "cross_boundary_splices": 222,
+            "cross_boundary_pe_bridges": 0,
+            "cross_boundary_total_cpm": 62.4162,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 96,
+                "mean_readthrough_ratio": 0.12029,
+                "median_readthrough_ratio": 0.02632,
+                "active_promoter_boundaries": 105,
+                "mean_divergent_spillover_ratio": 0.05888,
+                "cross_boundary_chimeric_cpm": 6.4665,
+                "boundary_flanking_te_cpm": 1692.266
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 87,
+                "mean_readthrough_ratio": 0.15164,
+                "median_readthrough_ratio": 0.02273,
+                "active_promoter_boundaries": 109,
+                "mean_divergent_spillover_ratio": 0.07399,
+                "cross_boundary_chimeric_cpm": 32.895,
+                "boundary_flanking_te_cpm": 2176.413
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Gypsy": 800.727,
+              "LTR/Pao": 260.63,
+              "LINE/I": 213.677,
+              "LINE/Jockey": 163.351,
+              "RC/Helitron": 107.401,
+              "LTR/Copia": 59.324,
+              "LINE/CR1": 18.275,
+              "DNA/TcMar-Tc1": 18.275,
+              "DNA/CMC-Transib": 13.495,
+              "DNA/P": 12.933,
+              "LINE/LOA": 11.246,
+              "LINE/R1": 9.278,
+              "DNA/hAT-hobo": 1.687,
+              "Satellite/Satellite": 1.125,
+              "Unknown/Unknown": 0.562,
+              "DNA/TcMar-Pogo": 0.281
+            }
+          }
+        ]
+      }
+    },
+    "B3_dm6_BG3_HiC_RNA": {
+      "batch_id": "B3_dm6_BG3_HiC_RNA",
+      "genome": "dm6",
+      "cell_type": "BG3",
+      "rnaseq_leakage": {
+        "group_label": "B3_dm6_BG3_HiC_RNA",
+        "genome": "dm6",
+        "n_samples": 9,
+        "intermediate_bam_bytes": 0,
+        "expressionloop_wall_seconds": 504.75,
+        "leakage_stream_wall_seconds": 784.1,
+        "canonical_deg_fdr05": 1683,
+        "comparative_boundary_leakage": {
+          "n_ctrl_samples": 3,
+          "n_kd_samples": 6,
+          "tad_delta_q25_collapsed_cutoff": -0.4657,
+          "tad_delta_q75_intact_cutoff": 0.0831,
+          "downstream_5kb_readthrough": {
+            "n_collapsed_Q1_genes": 123,
+            "n_intact_Q4_genes": 119,
+            "mean_log2fc_collapsed_Q1": 0.3597,
+            "mean_log2fc_intact_Q4": 0.2729,
+            "mannwhitney_p_collapsed_gt_intact": 0.3795185480496446
+          },
+          "divergent_promoter_spillover": {
+            "n_collapsed_Q1_promoters": 123,
+            "n_intact_Q4_promoters": 130,
+            "mean_log2fc_collapsed_Q1": -0.1691,
+            "mean_log2fc_intact_Q4": -0.2002,
+            "mannwhitney_p_collapsed_gt_intact": 0.6033901006404344
+          },
+          "cross_boundary_chimeric_splicing": {
+            "ctrl_collapsed_Q1_cpm": 49.3195,
+            "kd_collapsed_Q1_cpm": 52.3473,
+            "fold_change_kd_over_ctrl": 1.061
+          },
+          "top_awakened_te_families_near_collapsed_borders": [
+            {
+              "rep_family": "Unknown/Unknown",
+              "ctrl_collapsed_border_cpm": 4.531,
+              "kd_collapsed_border_cpm": 10.449,
+              "log2fc_kd_over_ctrl": 1.1876
+            },
+            {
+              "rep_family": "LINE/LOA",
+              "ctrl_collapsed_border_cpm": 5.905,
+              "kd_collapsed_border_cpm": 12.446,
+              "log2fc_kd_over_ctrl": 1.063
+            },
+            {
+              "rep_family": "LINE/R1",
+              "ctrl_collapsed_border_cpm": 15.804,
+              "kd_collapsed_border_cpm": 26.03,
+              "log2fc_kd_over_ctrl": 0.7163
+            },
+            {
+              "rep_family": "LTR/Copia",
+              "ctrl_collapsed_border_cpm": 2321.818,
+              "kd_collapsed_border_cpm": 3762.657,
+              "log2fc_kd_over_ctrl": 0.6965
+            },
+            {
+              "rep_family": "DNA/CMC-Transib",
+              "ctrl_collapsed_border_cpm": 6.445,
+              "kd_collapsed_border_cpm": 10.36,
+              "log2fc_kd_over_ctrl": 0.6764
+            },
+            {
+              "rep_family": "LTR/Gypsy",
+              "ctrl_collapsed_border_cpm": 1254.385,
+              "kd_collapsed_border_cpm": 1888.375,
+              "log2fc_kd_over_ctrl": 0.5901
+            },
+            {
+              "rep_family": "LINE/CR1",
+              "ctrl_collapsed_border_cpm": 40.813,
+              "kd_collapsed_border_cpm": 52.894,
+              "log2fc_kd_over_ctrl": 0.3733
+            },
+            {
+              "rep_family": "DNA/TcMar-Tc1",
+              "ctrl_collapsed_border_cpm": 94.357,
+              "kd_collapsed_border_cpm": 112.132,
+              "log2fc_kd_over_ctrl": 0.2488
+            },
+            {
+              "rep_family": "DNA/P",
+              "ctrl_collapsed_border_cpm": 82.952,
+              "kd_collapsed_border_cpm": 98.066,
+              "log2fc_kd_over_ctrl": 0.2412
+            },
+            {
+              "rep_family": "DNA/TcMar-Pogo",
+              "ctrl_collapsed_border_cpm": 2.824,
+              "kd_collapsed_border_cpm": 3.162,
+              "log2fc_kd_over_ctrl": 0.1577
+            },
+            {
+              "rep_family": "LINE/Jockey",
+              "ctrl_collapsed_border_cpm": 260.286,
+              "kd_collapsed_border_cpm": 252.395,
+              "log2fc_kd_over_ctrl": -0.0444
+            },
+            {
+              "rep_family": "Satellite/Satellite",
+              "ctrl_collapsed_border_cpm": 11.224,
+              "kd_collapsed_border_cpm": 10.356,
+              "log2fc_kd_over_ctrl": -0.115
+            },
+            {
+              "rep_family": "LINE/I",
+              "ctrl_collapsed_border_cpm": 115.857,
+              "kd_collapsed_border_cpm": 103.751,
+              "log2fc_kd_over_ctrl": -0.1591
+            },
+            {
+              "rep_family": "RC/Helitron",
+              "ctrl_collapsed_border_cpm": 211.517,
+              "kd_collapsed_border_cpm": 182.669,
+              "log2fc_kd_over_ctrl": -0.2114
+            },
+            {
+              "rep_family": "DNA/hAT-hobo",
+              "ctrl_collapsed_border_cpm": 4.183,
+              "kd_collapsed_border_cpm": 3.072,
+              "log2fc_kd_over_ctrl": -0.4329
+            },
+            {
+              "rep_family": "LINE/R2",
+              "ctrl_collapsed_border_cpm": 10.404,
+              "kd_collapsed_border_cpm": 6.968,
+              "log2fc_kd_over_ctrl": -0.5716
+            },
+            {
+              "rep_family": "LTR/Pao",
+              "ctrl_collapsed_border_cpm": 1531.816,
+              "kd_collapsed_border_cpm": 877.848,
+              "log2fc_kd_over_ctrl": -0.8031
+            }
+          ]
+        },
+        "per_sample_leakage": [
+          {
+            "sample_id": "dm6_BG3_RNASeq_WT_SRR11314397",
+            "condition": "control",
+            "factor_target": "WT",
+            "mapped_primary_reads": 1477641,
+            "spliced_reads": 325090,
+            "cross_boundary_splices": 320,
+            "cross_boundary_pe_bridges": 83,
+            "cross_boundary_total_cpm": 272.732,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 73,
+                "mean_readthrough_ratio": 0.08118,
+                "median_readthrough_ratio": 0.01786,
+                "active_promoter_boundaries": 94,
+                "mean_divergent_spillover_ratio": 0.04321,
+                "cross_boundary_chimeric_cpm": 48.0496,
+                "boundary_flanking_te_cpm": 5970.327
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 74,
+                "mean_readthrough_ratio": 0.27541,
+                "median_readthrough_ratio": 0.01695,
+                "active_promoter_boundaries": 85,
+                "mean_divergent_spillover_ratio": 0.2388,
+                "cross_boundary_chimeric_cpm": 54.8171,
+                "boundary_flanking_te_cpm": 10081.61
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Copia": 2383.529,
+              "LTR/Pao": 1486.829,
+              "LTR/Gypsy": 1272.298,
+              "LINE/Jockey": 251.753,
+              "RC/Helitron": 196.259,
+              "LINE/I": 107.604,
+              "DNA/P": 91.362,
+              "DNA/TcMar-Tc1": 82.564,
+              "LINE/CR1": 29.777,
+              "LINE/R1": 13.535,
+              "Satellite/Satellite": 12.182,
+              "DNA/CMC-Transib": 10.828,
+              "LINE/R2": 9.475,
+              "DNA/hAT-hobo": 7.444,
+              "Unknown/Unknown": 6.768,
+              "LINE/LOA": 6.091,
+              "DNA/TcMar-Pogo": 2.03
+            }
+          },
+          {
+            "sample_id": "dm6_BG3_RNASeq_WT_SRR11314398",
+            "condition": "control",
+            "factor_target": "WT",
+            "mapped_primary_reads": 5811400,
+            "spliced_reads": 1352818,
+            "cross_boundary_splices": 1430,
+            "cross_boundary_pe_bridges": 328,
+            "cross_boundary_total_cpm": 302.5089,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 99,
+                "mean_readthrough_ratio": 0.30368,
+                "median_readthrough_ratio": 0.02273,
+                "active_promoter_boundaries": 116,
+                "mean_divergent_spillover_ratio": 0.0465,
+                "cross_boundary_chimeric_cpm": 45.428,
+                "boundary_flanking_te_cpm": 5808.239
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 96,
+                "mean_readthrough_ratio": 0.53914,
+                "median_readthrough_ratio": 0.01539,
+                "active_promoter_boundaries": 111,
+                "mean_divergent_spillover_ratio": 0.20031,
+                "cross_boundary_chimeric_cpm": 63.4959,
+                "boundary_flanking_te_cpm": 9254.397
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Copia": 2149.396,
+              "LTR/Pao": 1568.813,
+              "LTR/Gypsy": 1227.759,
+              "LINE/Jockey": 260.522,
+              "RC/Helitron": 200.296,
+              "LINE/I": 120.969,
+              "DNA/TcMar-Tc1": 100.148,
+              "DNA/P": 78.639,
+              "LINE/CR1": 40.094,
+              "LINE/R1": 18.584,
+              "LINE/R2": 11.701,
+              "Satellite/Satellite": 10.497,
+              "LINE/LOA": 6.367,
+              "DNA/CMC-Transib": 5.162,
+              "Unknown/Unknown": 3.958,
+              "DNA/TcMar-Pogo": 3.097,
+              "DNA/hAT-hobo": 2.237
+            }
+          },
+          {
+            "sample_id": "dm6_BG3_RNASeq_WT_SRR11314399",
+            "condition": "control",
+            "factor_target": "WT",
+            "mapped_primary_reads": 2092472,
+            "spliced_reads": 475231,
+            "cross_boundary_splices": 476,
+            "cross_boundary_pe_bridges": 147,
+            "cross_boundary_total_cpm": 297.734,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 82,
+                "mean_readthrough_ratio": 0.11226,
+                "median_readthrough_ratio": 0.01923,
+                "active_promoter_boundaries": 102,
+                "mean_divergent_spillover_ratio": 0.06036,
+                "cross_boundary_chimeric_cpm": 54.481,
+                "boundary_flanking_te_cpm": 6146.797
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 83,
+                "mean_readthrough_ratio": 0.32759,
+                "median_readthrough_ratio": 0.01822,
+                "active_promoter_boundaries": 97,
+                "mean_divergent_spillover_ratio": 0.22022,
+                "cross_boundary_chimeric_cpm": 62.1275,
+                "boundary_flanking_te_cpm": 9608.253
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Copia": 2432.53,
+              "LTR/Pao": 1539.806,
+              "LTR/Gypsy": 1263.099,
+              "LINE/Jockey": 268.582,
+              "RC/Helitron": 237.996,
+              "LINE/I": 118.998,
+              "DNA/TcMar-Tc1": 100.36,
+              "DNA/P": 78.854,
+              "LINE/CR1": 52.569,
+              "LINE/R1": 15.293,
+              "Satellite/Satellite": 10.992,
+              "LINE/R2": 10.036,
+              "LINE/LOA": 5.257,
+              "DNA/TcMar-Pogo": 3.345,
+              "DNA/CMC-Transib": 3.345,
+              "DNA/hAT-hobo": 2.867,
+              "Unknown/Unknown": 2.867
+            }
+          },
+          {
+            "sample_id": "dm6_BG3_RNASeq_Beaf32_SRR11314400",
+            "condition": "insulator_KD",
+            "factor_target": "Beaf32",
+            "mapped_primary_reads": 3237183,
+            "spliced_reads": 752217,
+            "cross_boundary_splices": 664,
+            "cross_boundary_pe_bridges": 220,
+            "cross_boundary_total_cpm": 273.0769,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 95,
+                "mean_readthrough_ratio": 0.15236,
+                "median_readthrough_ratio": 0.025,
+                "active_promoter_boundaries": 108,
+                "mean_divergent_spillover_ratio": 0.05344,
+                "cross_boundary_chimeric_cpm": 57.1485,
+                "boundary_flanking_te_cpm": 6556.318
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 90,
+                "mean_readthrough_ratio": 0.56129,
+                "median_readthrough_ratio": 0.02048,
+                "active_promoter_boundaries": 111,
+                "mean_divergent_spillover_ratio": 0.36386,
+                "cross_boundary_chimeric_cpm": 50.9702,
+                "boundary_flanking_te_cpm": 14323.565
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Copia": 3360.329,
+              "LTR/Gypsy": 1388.862,
+              "LTR/Pao": 957.005,
+              "LINE/Jockey": 307.984,
+              "RC/Helitron": 152.602,
+              "DNA/TcMar-Tc1": 104.721,
+              "LINE/I": 84.641,
+              "DNA/P": 82.479,
+              "LINE/CR1": 37.687,
+              "LINE/R1": 26.257,
+              "LINE/R2": 11.43,
+              "LINE/LOA": 10.194,
+              "Unknown/Unknown": 9.885,
+              "DNA/CMC-Transib": 9.576,
+              "Satellite/Satellite": 6.487,
+              "DNA/TcMar-Pogo": 4.943,
+              "DNA/hAT-hobo": 1.236
+            }
+          },
+          {
+            "sample_id": "dm6_BG3_RNASeq_Beaf32_SRR11314401",
+            "condition": "insulator_KD",
+            "factor_target": "Beaf32",
+            "mapped_primary_reads": 2476965,
+            "spliced_reads": 554293,
+            "cross_boundary_splices": 486,
+            "cross_boundary_pe_bridges": 161,
+            "cross_boundary_total_cpm": 261.2068,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 80,
+                "mean_readthrough_ratio": 0.08894,
+                "median_readthrough_ratio": 0.01819,
+                "active_promoter_boundaries": 105,
+                "mean_divergent_spillover_ratio": 0.05079,
+                "cross_boundary_chimeric_cpm": 53.6947,
+                "boundary_flanking_te_cpm": 5891.888
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 80,
+                "mean_readthrough_ratio": 0.4155,
+                "median_readthrough_ratio": 0.01832,
+                "active_promoter_boundaries": 103,
+                "mean_divergent_spillover_ratio": 0.22704,
+                "cross_boundary_chimeric_cpm": 59.3468,
+                "boundary_flanking_te_cpm": 13195.584
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Copia": 3085.227,
+              "LTR/Gypsy": 1264.047,
+              "LTR/Pao": 767.471,
+              "LINE/Jockey": 259.188,
+              "RC/Helitron": 161.892,
+              "DNA/P": 87.607,
+              "LINE/I": 87.203,
+              "DNA/TcMar-Tc1": 85.589,
+              "LINE/CR1": 28.664,
+              "LINE/LOA": 18.975,
+              "LINE/R1": 14.938,
+              "DNA/CMC-Transib": 7.671,
+              "Satellite/Satellite": 7.267,
+              "LINE/R2": 5.652,
+              "Unknown/Unknown": 5.248,
+              "DNA/hAT-hobo": 3.23,
+              "DNA/TcMar-Pogo": 2.019
+            }
+          },
+          {
+            "sample_id": "dm6_BG3_RNASeq_Beaf32_SRR11314402",
+            "condition": "insulator_KD",
+            "factor_target": "Beaf32",
+            "mapped_primary_reads": 3085234,
+            "spliced_reads": 662509,
+            "cross_boundary_splices": 760,
+            "cross_boundary_pe_bridges": 139,
+            "cross_boundary_total_cpm": 291.3879,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 95,
+                "mean_readthrough_ratio": 0.29204,
+                "median_readthrough_ratio": 0.03125,
+                "active_promoter_boundaries": 111,
+                "mean_divergent_spillover_ratio": 0.08224,
+                "cross_boundary_chimeric_cpm": 51.2117,
+                "boundary_flanking_te_cpm": 10519.461
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 89,
+                "mean_readthrough_ratio": 0.7428,
+                "median_readthrough_ratio": 0.02632,
+                "active_promoter_boundaries": 108,
+                "mean_divergent_spillover_ratio": 0.3425,
+                "cross_boundary_chimeric_cpm": 41.8121,
+                "boundary_flanking_te_cpm": 17802.539
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Copia": 5592.769,
+              "LTR/Gypsy": 2858.13,
+              "LTR/Pao": 913.059,
+              "LINE/Jockey": 330.283,
+              "RC/Helitron": 233.37,
+              "DNA/TcMar-Tc1": 136.781,
+              "DNA/P": 124.14,
+              "LINE/I": 122.195,
+              "LINE/CR1": 92.7,
+              "LINE/R1": 35.33,
+              "DNA/CMC-Transib": 22.365,
+              "LINE/LOA": 21.392,
+              "Satellite/Satellite": 11.344,
+              "Unknown/Unknown": 9.4,
+              "LINE/R2": 7.455,
+              "DNA/hAT-hobo": 4.862,
+              "DNA/TcMar-Pogo": 3.889
+            }
+          },
+          {
+            "sample_id": "dm6_BG3_RNASeq_Cp190_Chro_SRR11314403",
+            "condition": "insulator_KD",
+            "factor_target": "Cp190_Chro",
+            "mapped_primary_reads": 1780383,
+            "spliced_reads": 398520,
+            "cross_boundary_splices": 543,
+            "cross_boundary_pe_bridges": 115,
+            "cross_boundary_total_cpm": 369.5834,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 80,
+                "mean_readthrough_ratio": 0.10226,
+                "median_readthrough_ratio": 0.02223,
+                "active_promoter_boundaries": 104,
+                "mean_divergent_spillover_ratio": 0.04907,
+                "cross_boundary_chimeric_cpm": 45.4958,
+                "boundary_flanking_te_cpm": 7586.008
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 80,
+                "mean_readthrough_ratio": 0.43098,
+                "median_readthrough_ratio": 0.02941,
+                "active_promoter_boundaries": 102,
+                "mean_divergent_spillover_ratio": 0.30266,
+                "cross_boundary_chimeric_cpm": 67.9629,
+                "boundary_flanking_te_cpm": 12844.427
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Copia": 3722.233,
+              "LTR/Gypsy": 2100.672,
+              "LTR/Pao": 899.806,
+              "LINE/Jockey": 222.986,
+              "RC/Helitron": 174.12,
+              "DNA/TcMar-Tc1": 126.377,
+              "LINE/I": 115.705,
+              "DNA/P": 93.8,
+              "LINE/CR1": 46.058,
+              "LINE/R1": 28.084,
+              "Satellite/Satellite": 16.85,
+              "Unknown/Unknown": 15.727,
+              "LINE/LOA": 8.987,
+              "DNA/hAT-hobo": 5.055,
+              "DNA/CMC-Transib": 3.932,
+              "LINE/R2": 3.37,
+              "DNA/TcMar-Pogo": 2.247
+            }
+          },
+          {
+            "sample_id": "dm6_BG3_RNASeq_Cp190_Chro_SRR11314404",
+            "condition": "insulator_KD",
+            "factor_target": "Cp190_Chro",
+            "mapped_primary_reads": 12028760,
+            "spliced_reads": 2799858,
+            "cross_boundary_splices": 3826,
+            "cross_boundary_pe_bridges": 707,
+            "cross_boundary_total_cpm": 376.8468,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 119,
+                "mean_readthrough_ratio": 0.36018,
+                "median_readthrough_ratio": 0.02632,
+                "active_promoter_boundaries": 124,
+                "mean_divergent_spillover_ratio": 0.05613,
+                "cross_boundary_chimeric_cpm": 55.783,
+                "boundary_flanking_te_cpm": 7131.824
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 121,
+                "mean_readthrough_ratio": 0.78613,
+                "median_readthrough_ratio": 0.02778,
+                "active_promoter_boundaries": 132,
+                "mean_divergent_spillover_ratio": 0.41288,
+                "cross_boundary_chimeric_cpm": 86.3763,
+                "boundary_flanking_te_cpm": 12910.807
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Copia": 3615.834,
+              "LTR/Gypsy": 1845.327,
+              "LTR/Pao": 856.946,
+              "LINE/Jockey": 206.089,
+              "RC/Helitron": 183.144,
+              "DNA/TcMar-Tc1": 111.317,
+              "LINE/I": 105.248,
+              "DNA/P": 92.445,
+              "LINE/CR1": 41.9,
+              "LINE/R1": 27.185,
+              "Unknown/Unknown": 11.556,
+              "Satellite/Satellite": 9.477,
+              "DNA/CMC-Transib": 8.812,
+              "LINE/R2": 6.568,
+              "LINE/LOA": 5.653,
+              "DNA/TcMar-Pogo": 2.66,
+              "DNA/hAT-hobo": 1.663
+            }
+          },
+          {
+            "sample_id": "dm6_BG3_RNASeq_Cp190_Chro_SRR11314405",
+            "condition": "insulator_KD",
+            "factor_target": "Cp190_Chro",
+            "mapped_primary_reads": 12137959,
+            "spliced_reads": 2771507,
+            "cross_boundary_splices": 3431,
+            "cross_boundary_pe_bridges": 602,
+            "cross_boundary_total_cpm": 332.2634,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 120,
+                "mean_readthrough_ratio": 0.44836,
+                "median_readthrough_ratio": 0.03331,
+                "active_promoter_boundaries": 122,
+                "mean_divergent_spillover_ratio": 0.07009,
+                "cross_boundary_chimeric_cpm": 50.7499,
+                "boundary_flanking_te_cpm": 6796.283
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 124,
+                "mean_readthrough_ratio": 0.96855,
+                "median_readthrough_ratio": 0.02632,
+                "active_promoter_boundaries": 129,
+                "mean_divergent_spillover_ratio": 0.42328,
+                "cross_boundary_chimeric_cpm": 60.3891,
+                "boundary_flanking_te_cpm": 12278.506
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "LTR/Copia": 3199.549,
+              "LTR/Gypsy": 1873.214,
+              "LTR/Pao": 872.799,
+              "RC/Helitron": 190.889,
+              "LINE/Jockey": 187.84,
+              "DNA/TcMar-Tc1": 108.008,
+              "DNA/P": 107.926,
+              "LINE/I": 107.514,
+              "LINE/CR1": 70.358,
+              "LINE/R1": 24.386,
+              "Unknown/Unknown": 10.875,
+              "Satellite/Satellite": 10.71,
+              "DNA/CMC-Transib": 9.804,
+              "LINE/LOA": 9.474,
+              "LINE/R2": 7.332,
+              "DNA/TcMar-Pogo": 3.213,
+              "DNA/hAT-hobo": 2.389
+            }
+          }
+        ]
+      }
+    },
+    "B5_mm39_Nora_CTCF_AID": {
+      "batch_id": "B5_mm39_Nora_CTCF_AID",
+      "genome": "GRCm39",
+      "cell_type": "mESC_CTCF_AID",
+      "n_tad_boundaries_degron_KD": 72992,
+      "has_h3k27me3_border_le25kb_count": 14868,
+      "has_insulator_peak_le5kb_count": 3547,
+      "rnaseq_leakage": {
+        "group_label": "B5_mm39_Nora_CTCF_AID",
+        "genome": "GRCm39",
+        "n_samples": 6,
+        "intermediate_bam_bytes": 0,
+        "expressionloop_wall_seconds": 965.5,
+        "leakage_stream_wall_seconds": 1332.35,
+        "canonical_deg_fdr05": 529,
+        "comparative_boundary_leakage": {
+          "n_ctrl_samples": 3,
+          "n_kd_samples": 3,
+          "tad_delta_q25_collapsed_cutoff": -1.2841,
+          "tad_delta_q75_intact_cutoff": 0.1813,
+          "downstream_5kb_readthrough": {
+            "n_collapsed_Q1_genes": 1643,
+            "n_intact_Q4_genes": 1681,
+            "mean_log2fc_collapsed_Q1": 0.0431,
+            "mean_log2fc_intact_Q4": 0.0677,
+            "mannwhitney_p_collapsed_gt_intact": 0.8616231385377575
+          },
+          "divergent_promoter_spillover": {
+            "n_collapsed_Q1_promoters": 355,
+            "n_intact_Q4_promoters": 391,
+            "mean_log2fc_collapsed_Q1": 0.1964,
+            "mean_log2fc_intact_Q4": 0.1989,
+            "mannwhitney_p_collapsed_gt_intact": 0.4803288500207605
+          },
+          "cross_boundary_chimeric_splicing": {
+            "ctrl_collapsed_Q1_cpm": 72.505,
+            "kd_collapsed_Q1_cpm": 68.7296,
+            "fold_change_kd_over_ctrl": 0.948
+          },
+          "top_awakened_te_families_near_collapsed_borders": [
+            {
+              "rep_family": "SINE/5S-Deu-L2",
+              "ctrl_collapsed_border_cpm": 0.127,
+              "kd_collapsed_border_cpm": 0.559,
+              "log2fc_kd_over_ctrl": 1.5347
+            },
+            {
+              "rep_family": "DNA/Kolobok",
+              "ctrl_collapsed_border_cpm": 0.185,
+              "kd_collapsed_border_cpm": 0.439,
+              "log2fc_kd_over_ctrl": 0.921
+            },
+            {
+              "rep_family": "LTR/ERVL",
+              "ctrl_collapsed_border_cpm": 447.558,
+              "kd_collapsed_border_cpm": 804.295,
+              "log2fc_kd_over_ctrl": 0.8455
+            },
+            {
+              "rep_family": "LTR/LTR",
+              "ctrl_collapsed_border_cpm": 41.149,
+              "kd_collapsed_border_cpm": 71.824,
+              "log2fc_kd_over_ctrl": 0.8021
+            },
+            {
+              "rep_family": "DNA/hAT-Blackjack",
+              "ctrl_collapsed_border_cpm": 2.757,
+              "kd_collapsed_border_cpm": 4.53,
+              "log2fc_kd_over_ctrl": 0.6968
+            },
+            {
+              "rep_family": "LINE/RTE-X",
+              "ctrl_collapsed_border_cpm": 0.95,
+              "kd_collapsed_border_cpm": 1.542,
+              "log2fc_kd_over_ctrl": 0.6446
+            },
+            {
+              "rep_family": "DNA/hAT-Tag1",
+              "ctrl_collapsed_border_cpm": 0.582,
+              "kd_collapsed_border_cpm": 0.929,
+              "log2fc_kd_over_ctrl": 0.5932
+            },
+            {
+              "rep_family": "RC/Helitron",
+              "ctrl_collapsed_border_cpm": 0.488,
+              "kd_collapsed_border_cpm": 0.783,
+              "log2fc_kd_over_ctrl": 0.588
+            },
+            {
+              "rep_family": "Satellite/Y-chromosome",
+              "ctrl_collapsed_border_cpm": 1.525,
+              "kd_collapsed_border_cpm": 2.266,
+              "log2fc_kd_over_ctrl": 0.5423
+            },
+            {
+              "rep_family": "LTR/ERV1",
+              "ctrl_collapsed_border_cpm": 134.351,
+              "kd_collapsed_border_cpm": 185.365,
+              "log2fc_kd_over_ctrl": 0.4641
+            },
+            {
+              "rep_family": "LTR/Gypsy",
+              "ctrl_collapsed_border_cpm": 4.304,
+              "kd_collapsed_border_cpm": 5.599,
+              "log2fc_kd_over_ctrl": 0.3719
+            },
+            {
+              "rep_family": "DNA/hAT-Tip100",
+              "ctrl_collapsed_border_cpm": 14.732,
+              "kd_collapsed_border_cpm": 17.819,
+              "log2fc_kd_over_ctrl": 0.2728
+            },
+            {
+              "rep_family": "DNA/hAT-Ac",
+              "ctrl_collapsed_border_cpm": 1.341,
+              "kd_collapsed_border_cpm": 1.635,
+              "log2fc_kd_over_ctrl": 0.2678
+            },
+            {
+              "rep_family": "Retroposon/L1-dep",
+              "ctrl_collapsed_border_cpm": 36.818,
+              "kd_collapsed_border_cpm": 43.824,
+              "log2fc_kd_over_ctrl": 0.2507
+            },
+            {
+              "rep_family": "LINE/L1",
+              "ctrl_collapsed_border_cpm": 2621.283,
+              "kd_collapsed_border_cpm": 3082.113,
+              "log2fc_kd_over_ctrl": 0.2336
+            },
+            {
+              "rep_family": "Unknown/Unknown",
+              "ctrl_collapsed_border_cpm": 27.022,
+              "kd_collapsed_border_cpm": 31.776,
+              "log2fc_kd_over_ctrl": 0.233
+            },
+            {
+              "rep_family": "LTR/ERVK",
+              "ctrl_collapsed_border_cpm": 1787.544,
+              "kd_collapsed_border_cpm": 2080.665,
+              "log2fc_kd_over_ctrl": 0.2191
+            },
+            {
+              "rep_family": "DNA/PiggyBac",
+              "ctrl_collapsed_border_cpm": 1.864,
+              "kd_collapsed_border_cpm": 2.149,
+              "log2fc_kd_over_ctrl": 0.1959
+            },
+            {
+              "rep_family": "DNA/TcMar-Tigger",
+              "ctrl_collapsed_border_cpm": 92.843,
+              "kd_collapsed_border_cpm": 104.246,
+              "log2fc_kd_over_ctrl": 0.167
+            },
+            {
+              "rep_family": "SINE/MIR",
+              "ctrl_collapsed_border_cpm": 241.296,
+              "kd_collapsed_border_cpm": 268.508,
+              "log2fc_kd_over_ctrl": 0.1541
+            }
+          ]
+        },
+        "per_sample_leakage": [
+          {
+            "sample_id": "mm39_mESC_RNA_untreated_SRR5517500",
+            "condition": "control",
+            "factor_target": "CTCF_untreated",
+            "mapped_primary_reads": 10158968,
+            "spliced_reads": 2983260,
+            "cross_boundary_splices": 2440,
+            "cross_boundary_pe_bridges": 1095,
+            "cross_boundary_total_cpm": 347.9684,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1338,
+                "mean_readthrough_ratio": 0.11136,
+                "median_readthrough_ratio": 0.02,
+                "active_promoter_boundaries": 283,
+                "mean_divergent_spillover_ratio": 0.07795,
+                "cross_boundary_chimeric_cpm": 79.9294,
+                "boundary_flanking_te_cpm": 16504.235
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1425,
+                "mean_readthrough_ratio": 0.11829,
+                "median_readthrough_ratio": 0.01923,
+                "active_promoter_boundaries": 319,
+                "mean_divergent_spillover_ratio": 0.10139,
+                "cross_boundary_chimeric_cpm": 74.5154,
+                "boundary_flanking_te_cpm": 16412.1
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 4788.971,
+              "SINE/B2": 3605.78,
+              "SINE/B4": 1907.477,
+              "LINE/L1": 1695.645,
+              "LTR/ERVL-MaLR": 1688.951,
+              "LTR/ERVK": 1268.042,
+              "LTR/ERVL": 364.998,
+              "DNA/hAT-Charlie": 314.5,
+              "SINE/MIR": 226.401,
+              "LINE/L2": 204.548,
+              "SINE/ID": 116.843,
+              "LTR/ERV1": 82.095,
+              "DNA/TcMar-Tigger": 69.692,
+              "Satellite/Satellite": 56.01,
+              "LTR/LTR": 26.085,
+              "Retroposon/L1-dep": 23.329,
+              "Unknown/Unknown": 15.159,
+              "DNA/hAT-Tip100": 12.698,
+              "DNA/TcMar-Mariner": 7.58,
+              "LINE/CR1": 5.414,
+              "DNA/TcMar-Tc2": 4.331,
+              "DNA/TcMar-Tc1": 3.741,
+              "LTR/Gypsy": 3.445,
+              "DNA/hAT-Blackjack": 2.461,
+              "LINE/RTE-BovB": 2.166,
+              "DNA/hAT": 2.067,
+              "DNA/DNA": 1.477,
+              "DNA/PiggyBac": 1.28,
+              "DNA/hAT-Ac": 1.083,
+              "Satellite/Y-chromosome": 0.492,
+              "SINE/tRNA-RTE": 0.394,
+              "SINE/tRNA": 0.295,
+              "LINE/RTE-X": 0.197,
+              "Unspecified/Unspecified": 0.197,
+              "RC/Helitron": 0.098,
+              "DNA/Kolobok": 0.098,
+              "DNA/Crypton": 0.098,
+              "DNA/TcMar": 0.098
+            }
+          },
+          {
+            "sample_id": "mm39_mESC_RNA_auxin2d_SRR5517502",
+            "condition": "degron_KD",
+            "factor_target": "CTCF_auxin2d",
+            "mapped_primary_reads": 10381836,
+            "spliced_reads": 2948271,
+            "cross_boundary_splices": 2213,
+            "cross_boundary_pe_bridges": 1351,
+            "cross_boundary_total_cpm": 343.2919,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1459,
+                "mean_readthrough_ratio": 0.12981,
+                "median_readthrough_ratio": 0.02232,
+                "active_promoter_boundaries": 309,
+                "mean_divergent_spillover_ratio": 0.09694,
+                "cross_boundary_chimeric_cpm": 79.7547,
+                "boundary_flanking_te_cpm": 18065.013
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1501,
+                "mean_readthrough_ratio": 0.15871,
+                "median_readthrough_ratio": 0.02066,
+                "active_promoter_boundaries": 334,
+                "mean_divergent_spillover_ratio": 0.09281,
+                "cross_boundary_chimeric_cpm": 77.7319,
+                "boundary_flanking_te_cpm": 17933.148
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 4876.787,
+              "SINE/B2": 3686.15,
+              "LINE/L1": 2103.674,
+              "SINE/B4": 1985.969,
+              "LTR/ERVL-MaLR": 1848.421,
+              "LTR/ERVK": 1597.791,
+              "LTR/ERVL": 583.134,
+              "DNA/hAT-Charlie": 342.618,
+              "SINE/MIR": 256.795,
+              "LINE/L2": 212.39,
+              "LTR/ERV1": 131.865,
+              "SINE/ID": 127.53,
+              "DNA/TcMar-Tigger": 81.392,
+              "Satellite/Satellite": 69.159,
+              "LTR/LTR": 53.844,
+              "Retroposon/L1-dep": 31.979,
+              "Unknown/Unknown": 19.457,
+              "DNA/hAT-Tip100": 13.485,
+              "DNA/TcMar-Mariner": 7.32,
+              "LINE/CR1": 5.683,
+              "DNA/TcMar-Tc1": 4.72,
+              "LTR/Gypsy": 4.238,
+              "DNA/hAT-Blackjack": 3.853,
+              "DNA/TcMar-Tc2": 3.275,
+              "LINE/RTE-BovB": 2.312,
+              "DNA/PiggyBac": 2.119,
+              "DNA/hAT": 2.023,
+              "Satellite/Y-chromosome": 1.541,
+              "DNA/DNA": 1.445,
+              "DNA/hAT-Ac": 1.252,
+              "RC/Helitron": 0.674,
+              "LINE/RTE-X": 0.674,
+              "SINE/tRNA-RTE": 0.482,
+              "SINE/5S-Deu-L2": 0.385,
+              "SINE/tRNA": 0.289,
+              "DNA/hAT-Tag1": 0.193,
+              "DNA/Kolobok": 0.096
+            }
+          },
+          {
+            "sample_id": "mm39_mESC_RNA_untreated_SRR5517505",
+            "condition": "control",
+            "factor_target": "CTCF_untreated",
+            "mapped_primary_reads": 13405380,
+            "spliced_reads": 3758791,
+            "cross_boundary_splices": 3049,
+            "cross_boundary_pe_bridges": 1650,
+            "cross_boundary_total_cpm": 350.5309,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1462,
+                "mean_readthrough_ratio": 0.19613,
+                "median_readthrough_ratio": 0.02941,
+                "active_promoter_boundaries": 295,
+                "mean_divergent_spillover_ratio": 0.20621,
+                "cross_boundary_chimeric_cpm": 69.9719,
+                "boundary_flanking_te_cpm": 21397.155
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1517,
+                "mean_readthrough_ratio": 0.26409,
+                "median_readthrough_ratio": 0.02632,
+                "active_promoter_boundaries": 341,
+                "mean_divergent_spillover_ratio": 0.16225,
+                "cross_boundary_chimeric_cpm": 61.99,
+                "boundary_flanking_te_cpm": 22022.949
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 5461.464,
+              "SINE/B2": 4130.506,
+              "LINE/L1": 3092.937,
+              "SINE/B4": 2328.617,
+              "LTR/ERVL-MaLR": 2261.853,
+              "LTR/ERVK": 2058.651,
+              "LTR/ERVL": 526.356,
+              "DNA/hAT-Charlie": 390.142,
+              "SINE/MIR": 256.613,
+              "LINE/L2": 218.271,
+              "LTR/ERV1": 163.218,
+              "Satellite/Satellite": 109.657,
+              "SINE/ID": 100.93,
+              "DNA/TcMar-Tigger": 97.274,
+              "LTR/LTR": 55.948,
+              "Retroposon/L1-dep": 41.177,
+              "Unknown/Unknown": 31.256,
+              "DNA/hAT-Tip100": 15.516,
+              "LINE/CR1": 10.667,
+              "DNA/TcMar-Mariner": 8.056,
+              "DNA/TcMar-Tc1": 4.625,
+              "DNA/TcMar-Tc2": 4.55,
+              "LTR/Gypsy": 4.55,
+              "LINE/RTE-BovB": 3.879,
+              "DNA/hAT-Blackjack": 3.581,
+              "DNA/hAT": 2.984,
+              "DNA/DNA": 2.909,
+              "DNA/PiggyBac": 2.313,
+              "Satellite/Y-chromosome": 2.238,
+              "DNA/hAT-Ac": 1.865,
+              "LINE/RTE-X": 1.194,
+              "SINE/tRNA": 0.746,
+              "DNA/hAT-Tag1": 0.671,
+              "RC/Helitron": 0.597,
+              "DNA/Crypton": 0.448,
+              "SINE/tRNA-RTE": 0.298,
+              "DNA/Kolobok": 0.149,
+              "LINE/Penelope": 0.075,
+              "SINE/5S-Deu-L2": 0.075,
+              "SINE/tRNA-Deu": 0.075
+            }
+          },
+          {
+            "sample_id": "mm39_mESC_RNA_auxin2d_SRR5517507",
+            "condition": "degron_KD",
+            "factor_target": "CTCF_auxin2d",
+            "mapped_primary_reads": 13248661,
+            "spliced_reads": 3463872,
+            "cross_boundary_splices": 2256,
+            "cross_boundary_pe_bridges": 1518,
+            "cross_boundary_total_cpm": 284.859,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1541,
+                "mean_readthrough_ratio": 0.21048,
+                "median_readthrough_ratio": 0.03261,
+                "active_promoter_boundaries": 314,
+                "mean_divergent_spillover_ratio": 0.26032,
+                "cross_boundary_chimeric_cpm": 62.4214,
+                "boundary_flanking_te_cpm": 23383.797
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1610,
+                "mean_readthrough_ratio": 0.2496,
+                "median_readthrough_ratio": 0.03333,
+                "active_promoter_boundaries": 356,
+                "mean_divergent_spillover_ratio": 0.20949,
+                "cross_boundary_chimeric_cpm": 59.7796,
+                "boundary_flanking_te_cpm": 23624.953
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 5505.915,
+              "SINE/B2": 4269.413,
+              "LINE/L1": 3634.556,
+              "LTR/ERVL-MaLR": 2456.55,
+              "LTR/ERVK": 2455.644,
+              "SINE/B4": 2391.713,
+              "LTR/ERVL": 967.192,
+              "DNA/hAT-Charlie": 412.872,
+              "SINE/MIR": 276.33,
+              "LINE/L2": 226.362,
+              "LTR/ERV1": 208.474,
+              "SINE/ID": 115.861,
+              "DNA/TcMar-Tigger": 113.068,
+              "Satellite/Satellite": 102.652,
+              "LTR/LTR": 78.121,
+              "Retroposon/L1-dep": 48.835,
+              "Unknown/Unknown": 38.57,
+              "DNA/hAT-Tip100": 19.172,
+              "LINE/CR1": 10.945,
+              "DNA/TcMar-Mariner": 8.907,
+              "LTR/Gypsy": 6.265,
+              "DNA/TcMar-Tc2": 5.51,
+              "DNA/hAT-Blackjack": 5.133,
+              "DNA/DNA": 3.849,
+              "DNA/TcMar-Tc1": 3.548,
+              "DNA/PiggyBac": 2.717,
+              "LINE/RTE-BovB": 2.491,
+              "DNA/hAT": 2.415,
+              "LINE/RTE-X": 2.34,
+              "Satellite/Y-chromosome": 2.264,
+              "DNA/hAT-Ac": 1.812,
+              "DNA/hAT-Tag1": 0.83,
+              "SINE/5S-Deu-L2": 0.83,
+              "RC/Helitron": 0.755,
+              "SINE/tRNA-RTE": 0.453,
+              "DNA/Kolobok": 0.377,
+              "SINE/tRNA": 0.302,
+              "DNA/PIF-Harbinger": 0.226,
+              "DNA/MULE-MuDR": 0.226,
+              "DNA/Crypton": 0.151
+            }
+          },
+          {
+            "sample_id": "mm39_mESC_RNA_untreated_SRR5517510",
+            "condition": "control",
+            "factor_target": "CTCF_untreated",
+            "mapped_primary_reads": 13015129,
+            "spliced_reads": 3247141,
+            "cross_boundary_splices": 1670,
+            "cross_boundary_pe_bridges": 1293,
+            "cross_boundary_total_cpm": 227.6581,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1481,
+                "mean_readthrough_ratio": 0.23543,
+                "median_readthrough_ratio": 0.02941,
+                "active_promoter_boundaries": 308,
+                "mean_divergent_spillover_ratio": 0.24388,
+                "cross_boundary_chimeric_cpm": 67.6136,
+                "boundary_flanking_te_cpm": 21627.446
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1536,
+                "mean_readthrough_ratio": 0.26411,
+                "median_readthrough_ratio": 0.02828,
+                "active_promoter_boundaries": 324,
+                "mean_divergent_spillover_ratio": 0.22903,
+                "cross_boundary_chimeric_cpm": 41.567,
+                "boundary_flanking_te_cpm": 21507.893
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 5555.842,
+              "SINE/B2": 4412.019,
+              "LINE/L1": 3075.267,
+              "LTR/ERVL-MaLR": 2291.718,
+              "SINE/B4": 2266.209,
+              "LTR/ERVK": 2035.938,
+              "LTR/ERVL": 451.321,
+              "DNA/hAT-Charlie": 368.878,
+              "SINE/MIR": 240.874,
+              "LINE/L2": 214.596,
+              "LTR/ERV1": 157.74,
+              "Satellite/Satellite": 148.135,
+              "DNA/TcMar-Tigger": 111.562,
+              "SINE/ID": 103.188,
+              "Retroposon/L1-dep": 45.947,
+              "LTR/LTR": 41.413,
+              "Unknown/Unknown": 34.652,
+              "DNA/hAT-Tip100": 15.981,
+              "LINE/CR1": 11.371,
+              "DNA/TcMar-Mariner": 7.222,
+              "LTR/Gypsy": 4.917,
+              "DNA/TcMar-Tc1": 4.917,
+              "DNA/TcMar-Tc2": 3.765,
+              "LINE/RTE-BovB": 3.611,
+              "DNA/DNA": 3.534,
+              "DNA/hAT": 2.612,
+              "DNA/hAT-Blackjack": 2.228,
+              "DNA/PiggyBac": 1.998,
+              "Satellite/Y-chromosome": 1.844,
+              "LINE/RTE-X": 1.46,
+              "DNA/hAT-Tag1": 1.076,
+              "DNA/hAT-Ac": 1.076,
+              "RC/Helitron": 0.768,
+              "DNA/Crypton": 0.768,
+              "SINE/tRNA-RTE": 0.768,
+              "SINE/tRNA": 0.538,
+              "Unspecified/Unspecified": 0.461,
+              "SINE/5S-Deu-L2": 0.307,
+              "DNA/Kolobok": 0.307,
+              "LINE/Penelope": 0.231
+            }
+          },
+          {
+            "sample_id": "mm39_mESC_RNA_auxin2d_SRR5517512",
+            "condition": "degron_KD",
+            "factor_target": "CTCF_auxin2d",
+            "mapped_primary_reads": 13028667,
+            "spliced_reads": 3011117,
+            "cross_boundary_splices": 2058,
+            "cross_boundary_pe_bridges": 1359,
+            "cross_boundary_total_cpm": 262.2678,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1612,
+                "mean_readthrough_ratio": 0.22603,
+                "median_readthrough_ratio": 0.03333,
+                "active_promoter_boundaries": 329,
+                "mean_divergent_spillover_ratio": 0.28246,
+                "cross_boundary_chimeric_cpm": 64.0127,
+                "boundary_flanking_te_cpm": 23068.054
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1671,
+                "mean_readthrough_ratio": 0.29405,
+                "median_readthrough_ratio": 0.03125,
+                "active_promoter_boundaries": 360,
+                "mean_divergent_spillover_ratio": 0.19203,
+                "cross_boundary_chimeric_cpm": 59.7912,
+                "boundary_flanking_te_cpm": 22985.698
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 5496.418,
+              "SINE/B2": 4438.06,
+              "LINE/L1": 3508.11,
+              "LTR/ERVL-MaLR": 2535.563,
+              "SINE/B4": 2336.617,
+              "LTR/ERVK": 2188.559,
+              "LTR/ERVL": 862.559,
+              "DNA/hAT-Charlie": 410.172,
+              "SINE/MIR": 272.399,
+              "LINE/L2": 226.654,
+              "LTR/ERV1": 215.755,
+              "DNA/TcMar-Tigger": 118.278,
+              "SINE/ID": 107.686,
+              "Satellite/Satellite": 94.791,
+              "LTR/LTR": 83.508,
+              "Retroposon/L1-dep": 50.658,
+              "Unknown/Unknown": 37.302,
+              "DNA/hAT-Tip100": 20.8,
+              "LINE/CR1": 13.125,
+              "DNA/TcMar-Mariner": 7.752,
+              "LTR/Gypsy": 6.294,
+              "DNA/TcMar-Tc2": 4.912,
+              "DNA/hAT-Blackjack": 4.605,
+              "LINE/RTE-BovB": 3.531,
+              "DNA/DNA": 3.377,
+              "DNA/TcMar-Tc1": 3.224,
+              "Satellite/Y-chromosome": 2.993,
+              "DNA/hAT": 2.226,
+              "DNA/hAT-Ac": 1.842,
+              "DNA/hAT-Tag1": 1.765,
+              "LINE/RTE-X": 1.612,
+              "DNA/PiggyBac": 1.612,
+              "SINE/tRNA": 0.998,
+              "RC/Helitron": 0.921,
+              "DNA/Kolobok": 0.844,
+              "SINE/tRNA-RTE": 0.691,
+              "SINE/5S-Deu-L2": 0.461,
+              "Unspecified/Unspecified": 0.307,
+              "DNA/TcMar": 0.23,
+              "SINE/tRNA-Deu": 0.23
+            }
+          }
+        ]
+      }
+    },
+    "B6_hg38_Rao_RAD21_mAC": {
+      "batch_id": "B6_hg38_Rao_RAD21_mAC",
+      "genome": "GRCh38",
+      "cell_type": "HCT116_RAD21_mAC",
+      "rnaseq_leakage": {
+        "group_label": "B6_hg38_Rao_RAD21_mAC",
+        "genome": "GRCh38",
+        "n_samples": 6,
+        "intermediate_bam_bytes": 0,
+        "expressionloop_wall_seconds": 0.0,
+        "leakage_stream_wall_seconds": 1179.46,
+        "canonical_deg_fdr05": 2200,
+        "comparative_boundary_leakage": {
+          "n_ctrl_samples": 3,
+          "n_kd_samples": 3,
+          "tad_delta_q25_collapsed_cutoff": -3.9154,
+          "tad_delta_q75_intact_cutoff": -0.6181,
+          "downstream_5kb_readthrough": {
+            "n_collapsed_Q1_genes": 1460,
+            "n_intact_Q4_genes": 1295,
+            "mean_log2fc_collapsed_Q1": -0.0062,
+            "mean_log2fc_intact_Q4": -0.0044,
+            "mannwhitney_p_collapsed_gt_intact": 0.31237637655734773
+          },
+          "divergent_promoter_spillover": {
+            "n_collapsed_Q1_promoters": 326,
+            "n_intact_Q4_promoters": 285,
+            "mean_log2fc_collapsed_Q1": 0.0346,
+            "mean_log2fc_intact_Q4": 0.0056,
+            "mannwhitney_p_collapsed_gt_intact": 0.20669344355611596
+          },
+          "cross_boundary_chimeric_splicing": {
+            "ctrl_collapsed_Q1_cpm": 0.0776,
+            "kd_collapsed_Q1_cpm": 0.0679,
+            "fold_change_kd_over_ctrl": 0.89
+          },
+          "top_awakened_te_families_near_collapsed_borders": [
+            {
+              "rep_family": "DNA/MULE-MuDR",
+              "ctrl_collapsed_border_cpm": 22.957,
+              "kd_collapsed_border_cpm": 31.089,
+              "log2fc_kd_over_ctrl": 0.4358
+            },
+            {
+              "rep_family": "LINE/Dong-R4",
+              "ctrl_collapsed_border_cpm": 1.67,
+              "kd_collapsed_border_cpm": 2.174,
+              "log2fc_kd_over_ctrl": 0.3614
+            },
+            {
+              "rep_family": "DNA/hAT-Ac",
+              "ctrl_collapsed_border_cpm": 10.165,
+              "kd_collapsed_border_cpm": 12.832,
+              "log2fc_kd_over_ctrl": 0.3332
+            },
+            {
+              "rep_family": "SINE/tRNA",
+              "ctrl_collapsed_border_cpm": 4.637,
+              "kd_collapsed_border_cpm": 5.138,
+              "log2fc_kd_over_ctrl": 0.1451
+            },
+            {
+              "rep_family": "LTR/Gypsy",
+              "ctrl_collapsed_border_cpm": 60.964,
+              "kd_collapsed_border_cpm": 66.316,
+              "log2fc_kd_over_ctrl": 0.1212
+            },
+            {
+              "rep_family": "DNA/PiggyBac",
+              "ctrl_collapsed_border_cpm": 19.652,
+              "kd_collapsed_border_cpm": 21.383,
+              "log2fc_kd_over_ctrl": 0.1211
+            },
+            {
+              "rep_family": "Satellite/Satellite",
+              "ctrl_collapsed_border_cpm": 66.123,
+              "kd_collapsed_border_cpm": 71.909,
+              "log2fc_kd_over_ctrl": 0.1208
+            },
+            {
+              "rep_family": "LTR/LTR",
+              "ctrl_collapsed_border_cpm": 70.854,
+              "kd_collapsed_border_cpm": 76.743,
+              "log2fc_kd_over_ctrl": 0.115
+            },
+            {
+              "rep_family": "DNA/hAT-Blackjack",
+              "ctrl_collapsed_border_cpm": 47.257,
+              "kd_collapsed_border_cpm": 50.838,
+              "log2fc_kd_over_ctrl": 0.1051
+            },
+            {
+              "rep_family": "LTR/ERV1",
+              "ctrl_collapsed_border_cpm": 2011.384,
+              "kd_collapsed_border_cpm": 2122.286,
+              "log2fc_kd_over_ctrl": 0.0774
+            },
+            {
+              "rep_family": "DNA/hAT-Tip100",
+              "ctrl_collapsed_border_cpm": 273.042,
+              "kd_collapsed_border_cpm": 285.185,
+              "log2fc_kd_over_ctrl": 0.0628
+            },
+            {
+              "rep_family": "DNA/hAT-Tag1",
+              "ctrl_collapsed_border_cpm": 17.001,
+              "kd_collapsed_border_cpm": 17.482,
+              "log2fc_kd_over_ctrl": 0.04
+            },
+            {
+              "rep_family": "DNA/Merlin",
+              "ctrl_collapsed_border_cpm": 0.336,
+              "kd_collapsed_border_cpm": 0.34,
+              "log2fc_kd_over_ctrl": 0.0121
+            },
+            {
+              "rep_family": "SINE/5S-Deu-L2",
+              "ctrl_collapsed_border_cpm": 4.791,
+              "kd_collapsed_border_cpm": 4.822,
+              "log2fc_kd_over_ctrl": 0.0092
+            },
+            {
+              "rep_family": "DNA/TcMar-Tc2",
+              "ctrl_collapsed_border_cpm": 49.089,
+              "kd_collapsed_border_cpm": 49.327,
+              "log2fc_kd_over_ctrl": 0.007
+            },
+            {
+              "rep_family": "DNA/TcMar-Mariner",
+              "ctrl_collapsed_border_cpm": 47.205,
+              "kd_collapsed_border_cpm": 47.412,
+              "log2fc_kd_over_ctrl": 0.0063
+            },
+            {
+              "rep_family": "LINE/L1",
+              "ctrl_collapsed_border_cpm": 9651.852,
+              "kd_collapsed_border_cpm": 9665.264,
+              "log2fc_kd_over_ctrl": 0.002
+            },
+            {
+              "rep_family": "Unknown/Unknown",
+              "ctrl_collapsed_border_cpm": 35.508,
+              "kd_collapsed_border_cpm": 35.536,
+              "log2fc_kd_over_ctrl": 0.0011
+            },
+            {
+              "rep_family": "SINE/Alu",
+              "ctrl_collapsed_border_cpm": 29631.303,
+              "kd_collapsed_border_cpm": 29390.518,
+              "log2fc_kd_over_ctrl": -0.0118
+            },
+            {
+              "rep_family": "LINE/L2",
+              "ctrl_collapsed_border_cpm": 5388.43,
+              "kd_collapsed_border_cpm": 5343.719,
+              "log2fc_kd_over_ctrl": -0.012
+            }
+          ]
+        },
+        "per_sample_leakage": [
+          {
+            "sample_id": "hg38_HCT116_PROseq_untreated_1_SRR6290531",
+            "condition": "control",
+            "factor_target": "RAD21_untreated",
+            "mapped_primary_reads": 12895531,
+            "spliced_reads": 0,
+            "cross_boundary_splices": 0,
+            "cross_boundary_pe_bridges": 9,
+            "cross_boundary_total_cpm": 0.6979,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1405,
+                "mean_readthrough_ratio": 1.62118,
+                "median_readthrough_ratio": 0.96977,
+                "active_promoter_boundaries": 317,
+                "mean_divergent_spillover_ratio": 0.6859,
+                "cross_boundary_chimeric_cpm": 0.1551,
+                "boundary_flanking_te_cpm": 61201.28
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1237,
+                "mean_readthrough_ratio": 1.51287,
+                "median_readthrough_ratio": 0.97794,
+                "active_promoter_boundaries": 274,
+                "mean_divergent_spillover_ratio": 0.58557,
+                "cross_boundary_chimeric_cpm": 0.2326,
+                "boundary_flanking_te_cpm": 52061.524
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 29798.773,
+              "LINE/L1": 9522.214,
+              "LINE/L2": 5380.701,
+              "SINE/MIR": 4236.119,
+              "LTR/ERVL-MaLR": 3064.86,
+              "DNA/hAT-Charlie": 2043.499,
+              "LTR/ERV1": 2023.647,
+              "LTR/ERVL": 1608.309,
+              "DNA/TcMar-Tigger": 1597.84,
+              "LINE/CR1": 406.11,
+              "LTR/ERVK": 312.899,
+              "DNA/hAT-Tip100": 276.607,
+              "Retroposon/SVA": 259.392,
+              "LINE/RTE-X": 95.847,
+              "Satellite/Satellite": 72.428,
+              "LTR/LTR": 69.404,
+              "LTR/Gypsy": 65.914,
+              "DNA/TcMar-Tc2": 52.887,
+              "DNA/TcMar-Mariner": 51.103,
+              "DNA/hAT-Blackjack": 47.613,
+              "Unknown/Unknown": 33.655,
+              "LINE/RTE-BovB": 26.056,
+              "DNA/DNA": 23.729,
+              "DNA/MULE-MuDR": 21.868,
+              "DNA/PiggyBac": 18.611,
+              "DNA/hAT-Tag1": 16.672,
+              "SINE/tRNA-RTE": 14.424,
+              "RC/Helitron": 13.105,
+              "DNA/hAT-Ac": 9.073,
+              "DNA/hAT": 7.057,
+              "DNA/TcMar-Tc1": 5.351,
+              "SINE/tRNA": 5.041,
+              "SINE/5S-Deu-L2": 4.73,
+              "Satellite/acro": 3.8,
+              "DNA/Kolobok": 2.326,
+              "Satellite/subtelo": 1.861,
+              "LINE/Penelope": 1.706,
+              "SINE/tRNA-Deu": 1.473,
+              "LINE/Dong-R4": 1.318,
+              "DNA/Merlin": 1.008
+            }
+          },
+          {
+            "sample_id": "hg38_HCT116_PROseq_untreated_2_SRR6290532",
+            "condition": "control",
+            "factor_target": "RAD21_untreated",
+            "mapped_primary_reads": 12888483,
+            "spliced_reads": 0,
+            "cross_boundary_splices": 0,
+            "cross_boundary_pe_bridges": 6,
+            "cross_boundary_total_cpm": 0.4655,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1432,
+                "mean_readthrough_ratio": 1.59443,
+                "median_readthrough_ratio": 0.93793,
+                "active_promoter_boundaries": 317,
+                "mean_divergent_spillover_ratio": 0.66801,
+                "cross_boundary_chimeric_cpm": 0.0776,
+                "boundary_flanking_te_cpm": 61121.933
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1255,
+                "mean_readthrough_ratio": 1.49598,
+                "median_readthrough_ratio": 0.97761,
+                "active_promoter_boundaries": 271,
+                "mean_divergent_spillover_ratio": 0.59291,
+                "cross_boundary_chimeric_cpm": 0.1552,
+                "boundary_flanking_te_cpm": 52101.71
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 29683.866,
+              "LINE/L1": 9526.49,
+              "LINE/L2": 5402.42,
+              "SINE/MIR": 4266.522,
+              "LTR/ERVL-MaLR": 3088.028,
+              "DNA/hAT-Charlie": 2047.099,
+              "LTR/ERV1": 1995.27,
+              "DNA/TcMar-Tigger": 1618.577,
+              "LTR/ERVL": 1601.119,
+              "LINE/CR1": 406.797,
+              "LTR/ERVK": 300.346,
+              "DNA/hAT-Tip100": 265.664,
+              "Retroposon/SVA": 261.629,
+              "LINE/RTE-X": 100.167,
+              "LTR/LTR": 68.666,
+              "Satellite/Satellite": 68.123,
+              "LTR/Gypsy": 56.252,
+              "DNA/hAT-Blackjack": 49.036,
+              "DNA/TcMar-Tc2": 48.338,
+              "DNA/TcMar-Mariner": 45.389,
+              "Unknown/Unknown": 36.311,
+              "LINE/RTE-BovB": 26.07,
+              "DNA/MULE-MuDR": 24.518,
+              "DNA/DNA": 22.578,
+              "DNA/PiggyBac": 18.932,
+              "SINE/tRNA-RTE": 15.906,
+              "DNA/hAT-Tag1": 15.363,
+              "RC/Helitron": 11.871,
+              "DNA/hAT-Ac": 11.328,
+              "DNA/hAT": 7.526,
+              "SINE/5S-Deu-L2": 5.819,
+              "DNA/TcMar-Tc1": 5.354,
+              "SINE/tRNA": 5.198,
+              "Satellite/acro": 3.336,
+              "Satellite/subtelo": 2.56,
+              "DNA/Kolobok": 2.095,
+              "SINE/tRNA-Deu": 1.94,
+              "LINE/Dong-R4": 1.552,
+              "DNA/PIF-Harbinger": 0.776,
+              "LINE/Penelope": 0.776
+            }
+          },
+          {
+            "sample_id": "hg38_HCT116_PROseq_untreated_3_SRR6290533",
+            "condition": "control",
+            "factor_target": "RAD21_untreated",
+            "mapped_primary_reads": 6537698,
+            "spliced_reads": 0,
+            "cross_boundary_splices": 0,
+            "cross_boundary_pe_bridges": 5,
+            "cross_boundary_total_cpm": 0.7648,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1209,
+                "mean_readthrough_ratio": 1.39096,
+                "median_readthrough_ratio": 0.875,
+                "active_promoter_boundaries": 273,
+                "mean_divergent_spillover_ratio": 0.58564,
+                "cross_boundary_chimeric_cpm": 0.0,
+                "boundary_flanking_te_cpm": 61462.766
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1072,
+                "mean_readthrough_ratio": 1.26797,
+                "median_readthrough_ratio": 0.89191,
+                "active_promoter_boundaries": 236,
+                "mean_divergent_spillover_ratio": 0.49263,
+                "cross_boundary_chimeric_cpm": 0.6118,
+                "boundary_flanking_te_cpm": 52530.417
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 29411.27,
+              "LINE/L1": 9906.851,
+              "LINE/L2": 5382.17,
+              "SINE/MIR": 4384.265,
+              "LTR/ERVL-MaLR": 3057.192,
+              "DNA/hAT-Charlie": 2096.762,
+              "LTR/ERV1": 2015.235,
+              "DNA/TcMar-Tigger": 1705.493,
+              "LTR/ERVL": 1615.094,
+              "LINE/CR1": 419.873,
+              "LTR/ERVK": 292.305,
+              "DNA/hAT-Tip100": 276.856,
+              "Retroposon/SVA": 246.723,
+              "LINE/RTE-X": 98.2,
+              "LTR/LTR": 74.491,
+              "LTR/Gypsy": 60.725,
+              "Satellite/Satellite": 57.819,
+              "DNA/TcMar-Tc2": 46.041,
+              "DNA/hAT-Blackjack": 45.123,
+              "DNA/TcMar-Mariner": 45.123,
+              "Unknown/Unknown": 36.557,
+              "LINE/RTE-BovB": 26.615,
+              "DNA/MULE-MuDR": 22.485,
+              "DNA/DNA": 22.179,
+              "DNA/PiggyBac": 21.414,
+              "DNA/hAT-Tag1": 18.967,
+              "SINE/tRNA-RTE": 17.131,
+              "RC/Helitron": 14.378,
+              "DNA/hAT-Ac": 10.095,
+              "DNA/hAT": 9.636,
+              "SINE/5S-Deu-L2": 3.824,
+              "SINE/tRNA": 3.671,
+              "DNA/Kolobok": 3.212,
+              "DNA/TcMar-Tc1": 3.059,
+              "LINE/Dong-R4": 2.141,
+              "Satellite/acro": 1.988,
+              "SINE/tRNA-Deu": 1.988,
+              "Satellite/subtelo": 1.683,
+              "DNA/PIF-Harbinger": 1.377,
+              "LINE/Penelope": 0.765
+            }
+          },
+          {
+            "sample_id": "hg38_HCT116_PROseq_auxin6h_1_SRR6290535",
+            "condition": "degron_KD",
+            "factor_target": "RAD21_auxin6h",
+            "mapped_primary_reads": 9817249,
+            "spliced_reads": 0,
+            "cross_boundary_splices": 0,
+            "cross_boundary_pe_bridges": 10,
+            "cross_boundary_total_cpm": 1.0186,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1377,
+                "mean_readthrough_ratio": 1.41217,
+                "median_readthrough_ratio": 0.89336,
+                "active_promoter_boundaries": 308,
+                "mean_divergent_spillover_ratio": 0.64833,
+                "cross_boundary_chimeric_cpm": 0.2037,
+                "boundary_flanking_te_cpm": 60793.609
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1216,
+                "mean_readthrough_ratio": 1.35401,
+                "median_readthrough_ratio": 0.95685,
+                "active_promoter_boundaries": 263,
+                "mean_divergent_spillover_ratio": 0.5332,
+                "cross_boundary_chimeric_cpm": 0.3056,
+                "boundary_flanking_te_cpm": 52775.172
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 29486.57,
+              "LINE/L1": 9621.433,
+              "LINE/L2": 5328.173,
+              "SINE/MIR": 4189.463,
+              "LTR/ERVL-MaLR": 3025.084,
+              "LTR/ERV1": 2114.238,
+              "DNA/hAT-Charlie": 2020.729,
+              "LTR/ERVL": 1571.927,
+              "DNA/TcMar-Tigger": 1545.647,
+              "LINE/CR1": 396.853,
+              "LTR/ERVK": 294.787,
+              "DNA/hAT-Tip100": 282.869,
+              "Retroposon/SVA": 235.606,
+              "LINE/RTE-X": 93.713,
+              "LTR/LTR": 72.424,
+              "Satellite/Satellite": 72.22,
+              "LTR/Gypsy": 65.904,
+              "DNA/TcMar-Mariner": 50.014,
+              "DNA/TcMar-Tc2": 49.301,
+              "DNA/hAT-Blackjack": 45.328,
+              "Unknown/Unknown": 37.587,
+              "DNA/MULE-MuDR": 33.309,
+              "LINE/RTE-BovB": 24.65,
+              "DNA/DNA": 22.104,
+              "DNA/PiggyBac": 21.493,
+              "DNA/hAT-Tag1": 15.992,
+              "RC/Helitron": 13.242,
+              "SINE/tRNA-RTE": 12.835,
+              "DNA/hAT-Ac": 12.529,
+              "DNA/hAT": 8.353,
+              "SINE/tRNA": 6.112,
+              "SINE/5S-Deu-L2": 4.38,
+              "DNA/TcMar-Tc1": 3.667,
+              "DNA/Kolobok": 2.343,
+              "Satellite/subtelo": 2.139,
+              "LINE/Dong-R4": 2.139,
+              "SINE/tRNA-Deu": 1.935,
+              "Satellite/acro": 1.63,
+              "DNA/Merlin": 1.019,
+              "LINE/Penelope": 1.019
+            }
+          },
+          {
+            "sample_id": "hg38_HCT116_PROseq_auxin6h_2_SRR6290536",
+            "condition": "degron_KD",
+            "factor_target": "RAD21_auxin6h",
+            "mapped_primary_reads": 8459679,
+            "spliced_reads": 0,
+            "cross_boundary_splices": 0,
+            "cross_boundary_pe_bridges": 3,
+            "cross_boundary_total_cpm": 0.3546,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1333,
+                "mean_readthrough_ratio": 1.42394,
+                "median_readthrough_ratio": 0.91558,
+                "active_promoter_boundaries": 302,
+                "mean_divergent_spillover_ratio": 0.62252,
+                "cross_boundary_chimeric_cpm": 0.0,
+                "boundary_flanking_te_cpm": 60469.789
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1168,
+                "mean_readthrough_ratio": 1.25842,
+                "median_readthrough_ratio": 0.92679,
+                "active_promoter_boundaries": 255,
+                "mean_divergent_spillover_ratio": 0.53274,
+                "cross_boundary_chimeric_cpm": 0.2364,
+                "boundary_flanking_te_cpm": 52724.459
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 29347.567,
+              "LINE/L1": 9506.862,
+              "LINE/L2": 5316.514,
+              "SINE/MIR": 4207.843,
+              "LTR/ERVL-MaLR": 2972.926,
+              "LTR/ERV1": 2116.629,
+              "DNA/hAT-Charlie": 1982.227,
+              "LTR/ERVL": 1565.544,
+              "DNA/TcMar-Tigger": 1555.969,
+              "LINE/CR1": 393.75,
+              "LTR/ERVK": 290.555,
+              "DNA/hAT-Tip100": 284.526,
+              "Retroposon/SVA": 247.291,
+              "LINE/RTE-X": 88.183,
+              "LTR/LTR": 76.126,
+              "Satellite/Satellite": 75.535,
+              "LTR/Gypsy": 68.679,
+              "DNA/hAT-Blackjack": 52.839,
+              "DNA/TcMar-Mariner": 48.938,
+              "DNA/TcMar-Tc2": 48.583,
+              "DNA/MULE-MuDR": 32.625,
+              "Unknown/Unknown": 32.389,
+              "LINE/RTE-BovB": 22.814,
+              "DNA/PiggyBac": 22.696,
+              "DNA/DNA": 21.868,
+              "DNA/hAT-Tag1": 17.377,
+              "SINE/tRNA-RTE": 16.076,
+              "DNA/hAT-Ac": 14.185,
+              "RC/Helitron": 9.22,
+              "DNA/hAT": 6.383,
+              "SINE/5S-Deu-L2": 5.438,
+              "SINE/tRNA": 4.492,
+              "DNA/TcMar-Tc1": 4.019,
+              "Satellite/acro": 2.719,
+              "DNA/Kolobok": 1.773,
+              "Satellite/subtelo": 1.655,
+              "LINE/Dong-R4": 1.418,
+              "SINE/tRNA-Deu": 1.3,
+              "Satellite/centr": 0.827,
+              "LINE/Penelope": 0.827
+            }
+          },
+          {
+            "sample_id": "hg38_HCT116_PROseq_auxin6h_3_SRR6290537",
+            "condition": "degron_KD",
+            "factor_target": "RAD21_auxin6h",
+            "mapped_primary_reads": 12475706,
+            "spliced_reads": 0,
+            "cross_boundary_splices": 0,
+            "cross_boundary_pe_bridges": 2,
+            "cross_boundary_total_cpm": 0.1603,
+            "by_boundary_stratum": {
+              "collapsed_Q1": {
+                "active_tes_boundaries": 1463,
+                "mean_readthrough_ratio": 1.55123,
+                "median_readthrough_ratio": 0.9058,
+                "active_promoter_boundaries": 324,
+                "mean_divergent_spillover_ratio": 0.65817,
+                "cross_boundary_chimeric_cpm": 0.0,
+                "boundary_flanking_te_cpm": 61132.572
+              },
+              "intact_Q4": {
+                "active_tes_boundaries": 1286,
+                "mean_readthrough_ratio": 1.41293,
+                "median_readthrough_ratio": 0.97822,
+                "active_promoter_boundaries": 283,
+                "mean_divergent_spillover_ratio": 0.56612,
+                "cross_boundary_chimeric_cpm": 0.0802,
+                "boundary_flanking_te_cpm": 53345.518
+              }
+            },
+            "collapsed_te_family_cpm": {
+              "SINE/Alu": 29337.418,
+              "LINE/L1": 9867.498,
+              "LINE/L2": 5386.469,
+              "SINE/MIR": 4257.555,
+              "LTR/ERVL-MaLR": 2994.941,
+              "LTR/ERV1": 2135.991,
+              "DNA/hAT-Charlie": 2047.9,
+              "DNA/TcMar-Tigger": 1605.601,
+              "LTR/ERVL": 1581.955,
+              "LINE/CR1": 410.237,
+              "LTR/ERVK": 294.492,
+              "DNA/hAT-Tip100": 288.16,
+              "Retroposon/SVA": 237.983,
+              "LINE/RTE-X": 100.195,
+              "LTR/LTR": 81.679,
+              "Satellite/Satellite": 67.972,
+              "LTR/Gypsy": 64.365,
+              "DNA/hAT-Blackjack": 54.346,
+              "DNA/TcMar-Tc2": 50.097,
+              "DNA/TcMar-Mariner": 43.284,
+              "Unknown/Unknown": 36.631,
+              "DNA/MULE-MuDR": 27.333,
+              "LINE/RTE-BovB": 21.642,
+              "DNA/DNA": 21.241,
+              "DNA/PiggyBac": 19.959,
+              "DNA/hAT-Tag1": 19.077,
+              "SINE/tRNA-RTE": 15.23,
+              "RC/Helitron": 14.107,
+              "DNA/hAT-Ac": 11.783,
+              "DNA/hAT": 7.935,
+              "SINE/tRNA": 4.809,
+              "SINE/5S-Deu-L2": 4.649,
+              "DNA/TcMar-Tc1": 4.649,
+              "LINE/Dong-R4": 2.966,
+              "DNA/Kolobok": 2.565,
+              "Satellite/acro": 2.485,
+              "SINE/tRNA-Deu": 1.844,
+              "Satellite/subtelo": 1.202,
+              "DNA/PIF-Harbinger": 1.122,
+              "LINE/Penelope": 0.962
+            }
+          }
+        ]
+      }
+    }
+  },
+  "total_manifest_runs": 79
+}

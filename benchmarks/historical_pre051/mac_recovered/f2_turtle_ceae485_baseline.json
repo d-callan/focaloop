@@ -1,0 +1,158 @@
+{
+  "gate_id": "vgp_rplameg1_2209mb",
+  "species": "Big-headed turtle",
+  "genome_mb": 2209.0,
+  "host": "<LOCAL_WORK_ROOT>",
+  "commit": "ceae485",
+  "harvest_path": "<LOCAL_WORK_ROOT><bench_stage>/vgp_4taxa_js2/results/vgp_rplameg1_2209mb",
+  "compute_and_storage": {
+    "cpu_hours": 231.73,
+    "egapx_cpu_hours": 280.05,
+    "wall_hours": 19.11,
+    "peak_armc_scratch_gb": 0.69,
+    "wire_gb": 1.39,
+    "pct_sra_streamed": 23.14,
+    "waves": 19,
+    "stop_reason": "SATURATED_P0_0.005_RATE_0.12"
+  },
+  "busco": {
+    "vertebrata_odb10": {
+      "C": 98.33,
+      "S": 86.61,
+      "D": 11.72,
+      "F": 0.81,
+      "M": 0.86,
+      "egapx_C": 98.9
+    },
+    "sauropsida_odb10": {
+      "C": 98.03,
+      "S": 88.03,
+      "D": 10.0,
+      "F": 0.79,
+      "M": 1.18
+    }
+  },
+  "structure": {
+    "n_genes": 22340,
+    "n_coding_genes": 22340,
+    "n_noncoding_genes": 0,
+    "n_transcripts": 26749,
+    "single_exon_coding_genes": 2567,
+    "multi_exon_coding_pct": 88.51,
+    "mean_exons_per_tx": 9.77,
+    "mean_cds_bp": 1615.9,
+    "egapx_protein_coding_genes": 20094
+  },
+  "vs_egapx_0_5_2": {
+    "cds": {
+      "base": {
+        "sn": 93.5,
+        "pr": 92.4,
+        "f1": 92.95
+      },
+      "exon": {
+        "sn": 90.2,
+        "pr": 90.1,
+        "f1": 90.15
+      },
+      "intron": {
+        "sn": 90.0,
+        "pr": 92.3,
+        "f1": 91.14
+      },
+      "intron_chain": {
+        "sn": 52.4,
+        "pr": 57.5,
+        "f1": 54.83
+      },
+      "transcript": {
+        "sn": 54.3,
+        "pr": 57.6,
+        "f1": 55.9
+      },
+      "locus": {
+        "sn": 71.6,
+        "pr": 64.8,
+        "f1": 68.03
+      },
+      "missed_loci": [
+        974,
+        20104
+      ],
+      "novel_loci": [
+        2235,
+        22245
+      ]
+    },
+    "mrna": {
+      "base": {
+        "sn": 78.3,
+        "pr": 91.4,
+        "f1": 84.34
+      },
+      "exon": {
+        "sn": 83.3,
+        "pr": 85.0,
+        "f1": 84.14
+      },
+      "intron": {
+        "sn": 87.0,
+        "pr": 92.2,
+        "f1": 89.52
+      },
+      "transcript": {
+        "sn": 42.2,
+        "pr": 49.7,
+        "f1": 45.64
+      },
+      "locus": {
+        "sn": 62.9,
+        "pr": 57.0,
+        "f1": 59.8
+      },
+      "missed_loci": [
+        960,
+        20043
+      ],
+      "novel_loci": [
+        2214,
+        22169
+      ]
+    },
+    "all": {
+      "base": {
+        "sn": 73.9,
+        "pr": 92.7,
+        "f1": 82.24
+      },
+      "exon": {
+        "sn": 78.6,
+        "pr": 85.6,
+        "f1": 81.95
+      },
+      "intron": {
+        "sn": 84.8,
+        "pr": 92.7,
+        "f1": 88.57
+      },
+      "transcript": {
+        "sn": 33.3,
+        "pr": 50.7,
+        "f1": 40.2
+      },
+      "locus": {
+        "sn": 45.4,
+        "pr": 58.1,
+        "f1": 50.97
+      },
+      "missed_loci": [
+        8556,
+        28346
+      ],
+      "novel_loci": [
+        1514,
+        22169
+      ]
+    }
+  }
+}

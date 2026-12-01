@@ -47,9 +47,11 @@ class JunctionStore:
     total: dict[JKey, int] = field(default_factory=dict)
     max_anchor: dict[JKey, int] = field(default_factory=dict)
     motif: dict[JKey, tuple[str, str]] = field(default_factory=dict)
+    _rev: int = 0
 
     def ingest_tsv(self, run_id: str, path: str | Path, genome: Genome | None = None) -> list[tuple[JKey, int, int]]:
         """Merge one glcore junction TSV; returns the wave's [(key, n_ua, n_total)]."""
+        self._rev += 1
         if run_id not in self.run_ids:
             self.run_ids.append(run_id)
         out = []

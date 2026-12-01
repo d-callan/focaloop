@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -454,38 +455,54 @@ def test_g5_all_27_c_sources_compile_and_run_under_asan_ubsan(tmp_path: Path) ->
 
 
 def test_g8_galaxy25_config_upload_routing_setup_and_legacy_blueprints(tmp_path: Path) -> None:
-    """4. Verify `galaxy_25_focaloop.yml` upload destination (`__DATA_FETCH__` -> `local_env`), setup script, and 0.5.0 blueprints."""
+    """4. Verify `galaxy_25_focaloop.yml` upload/assembly destinations, SQLite single-worker safety, CVMFS bind, and 0.5.1 metadata."""
     gx_cfg = yaml.safe_load((REPO_ROOT / "galaxy" / "galaxy_25_focaloop.yml").read_text(encoding="utf-8"))
     gx = gx_cfg["galaxy"]
+
+    # Invalid `max_upload_size` removed; SQLite single-process Gravity defaults enforced
+    assert "max_upload_size" not in gx
+    assert gx_cfg["gravity"]["gunicorn"]["workers"] == 1
+    assert gx_cfg["gravity"]["handlers"]["handler"]["processes"] == 1
 
     # Container resolvers use cached_explicit_singularity pointing at __GALAXY_ROOT__/images
     resolvers = gx["container_resolvers"]
     assert resolvers[0]["type"] == "cached_explicit_singularity"
     assert resolvers[0]["cache_directory"] == "__GALAXY_ROOT__/images"
 
-    # Execution environments define non-container `local_env` and route `__DATA_FETCH__` -> `local_env`
+    # Execution environments define non-container `local_env`, standard `apptainer_local`, and high-RAM `apptainer_assembly`
     envs = gx["job_config"]["execution"]["environments"]
     assert "local_env" in envs
     assert envs["local_env"]["singularity_enabled"] is False
     assert envs["local_env"]["require_container"] is False
     assert envs["apptainer_local"]["require_container"] is True
+    assert envs["apptainer_local"]["singularity_volumes"] == "__SINGULARITY_VOLUMES__"
+    assert envs["apptainer_assembly"]["require_container"] is True
+    asm_env_map = {e["name"]: e["value"] for e in envs["apptainer_assembly"]["env"]}
+    assert asm_env_map["GALAXY_MEMORY_MB"] == "__ASSEMBLY_MEMORY_MB__"
 
     tool_routes = {entry["id"]: entry["environment"] for entry in gx["job_config"]["tools"]}
     assert tool_routes.get("__DATA_FETCH__") == "local_env"
     assert tool_routes.get("upload1") == "local_env"
+    assert tool_routes.get("focaloop_assemblyloop") == "apptainer_assembly"
     assert gx["admin_users"] == "__ADMIN_EMAIL__"
+    assert gx["tool_data_table_config_path"] == "__GALAXY_ROOT__/config/tool_data_table_conf.xml"
 
-    # Setup script checks: prebuilt client enabled, no --skip-client-build, preserves id_secret, parameterized admin email
+    # Setup script checks: prebuilt client enabled, automatic /cvmfs:/cvmfs:ro bind, data-table config + high-RAM assembly parameter
     setup_txt = (REPO_ROOT / "galaxy" / "setup_galaxy25.sh").read_text(encoding="utf-8")
     assert "--skip-client-build" not in setup_txt
     assert "GALAXY_INSTALL_PREBUILT_CLIENT=1" in setup_txt
     assert "${GALAXY_ADMIN_EMAIL:-admin@example.org}" in setup_txt
+    assert "/cvmfs:/cvmfs:ro" in setup_txt
+    assert "config/tool_data_table_conf.xml" in setup_txt
+    assert "GALAXY_ASSEMBLY_MEMORY_MB" in setup_txt
+    assert "0.5.1" in setup_txt and "0.5.0" not in setup_txt
 
-    # Deploy README checks: accurate 0.5.0 docs, no galaxyproject:0.3.0, no Galaxy 27.0 claims
+    # Deploy README checks: accurate 0.5.1 docs, no galaxyproject:0.3.0, no Galaxy 27.0 claims, no max_upload_size
     deploy_md = (REPO_ROOT / "galaxy" / "README_galaxy25_deploy.md").read_text(encoding="utf-8")
-    assert "ghcr.io/nekrut/focaloop:0.5.0" in deploy_md
+    assert "ghcr.io/nekrut/focaloop:0.5.1" in deploy_md
     assert "galaxyproject/focaloop" not in deploy_md
     assert "Galaxy 27.0" not in deploy_md
+    assert "max_upload_size" not in deploy_md
 
     # Legacy geneloop XML & UDT do NOT offer `force`; bait UDT passes `--run-ids`
     gl_xml = ET.parse(REPO_ROOT / "blueprints" / "geneloop" / "galaxy_tool.xml").getroot()
@@ -503,25 +520,44 @@ def test_g8_galaxy25_config_upload_routing_setup_and_legacy_blueprints(tmp_path:
     bait_udt = yaml.safe_load((REPO_ROOT / "blueprints" / "focaloop_bait" / "galaxy_udt.yml").read_text(encoding="utf-8"))
     assert "--run-ids" in bait_udt["shell_command"]
 
+    # pyproject.toml + MANIFEST.in ship DATA_LICENSES.md in both sdist and built wheels under PEP 639 LicenseRef-Mixed-MIT-CCBY-NC
+    try:
+        import tomllib
+    except ImportError:
+        import tomli as tomllib  # type: ignore[no-redef]
+    pyproj = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproj["project"]["version"] == "0.5.1"
+    assert pyproj["project"]["license"] == "LicenseRef-Mixed-MIT-CCBY-NC"
+    assert set(pyproj["project"]["license-files"]) >= {"LICENSE", "DATA_LICENSES.md"}
+    assert "pydeseq2>=0.7.0" in pyproj["project"]["optional-dependencies"]["engines"]
+    assert "h5py>=3.12.1" in pyproj["project"]["dependencies"]
+
     manifest_in = (REPO_ROOT / "MANIFEST.in").read_text(encoding="utf-8")
     assert "DATA_LICENSES.md" in manifest_in
     assert "tools/focaloop/test-data" in manifest_in
 
 
 def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
-    """5. Verify `ci-release.yml`, `Dockerfile` + `environment.yml`, `DATA_LICENSES.md`, and `packaging/bioconda/meta.yaml`."""
-    # A. ci-release.yml: no hardcoded 0.4.1, dynamic pyproject version, full pytest suite, Galaxy XSD/lint step
+    """5. Verify `ci-release.yml` strict tag guard, `environment.yml`==`macros.xml` parity, `DATA_LICENSES.md` SHA-256s, and `meta.yaml`."""
+    # A. ci-release.yml: dynamic pyproject version, strict tag-only :0.5.1 publish guard, HIFIASM_STREAM_BIN + HIFIASM_VANILLA_BIN, full pytest suite, Galaxy XSD/lint WARN
     ci_path = REPO_ROOT / ".github" / "workflows" / "ci-release.yml"
     ci_raw = ci_path.read_text(encoding="utf-8")
-    assert "0.4.1" not in ci_raw
+    assert "0.4.1" not in ci_raw and "0.5.0" not in ci_raw
     assert "pyproject.toml" in ci_raw
     assert "steps.pkg_ver.outputs.version" in ci_raw
+    assert "docker manifest inspect" in ci_raw
+    assert "steps.tag_guard.outputs.push_pkg_ver" in ci_raw
+    assert "refs/heads/main" in ci_raw
+    assert "refusing to overwrite existing tag" in ci_raw
+    assert "HIFIASM_STREAM_BIN" in ci_raw and "HIFIASM_VANILLA_BIN" in ci_raw
+    assert 'fail_level="WARN"' in ci_raw
     assert "galaxy.xsd" in ci_raw and "lint_tool_source" in ci_raw
     ci_doc = yaml.safe_load(ci_raw)
+    assert "concurrency" in ci_doc["jobs"]["container"]
     test_steps_txt = "\n".join(str(s.get("run", "")) for s in ci_doc["jobs"]["test"]["steps"])
     assert "pytest -q tests" in test_steps_txt
 
-    # B. container/environment.yml: exact `=` pins, includes `kraken2` and `fastga>=1.5`
+    # B. container/environment.yml: exact `=` pins, kallisto=0.51.1, pydeseq2=0.7.0, kraken2, fastga>=1.5, and 100% parity with macros.xml
     env_doc = yaml.safe_load((REPO_ROOT / "container" / "environment.yml").read_text(encoding="utf-8"))
     deps = env_doc["dependencies"]
     assert isinstance(deps, list) and len(deps) >= 55
@@ -533,19 +569,33 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
         pkg, ver = spec.split("=", 1)
         dep_map[pkg.strip()] = ver.strip()
 
+    assert "kallisto" not in dep_map
+    assert dep_map["pydeseq2"] == "0.7.0"
     assert "kraken2" in dep_map
     assert "fastga" in dep_map and tuple(int(x) for x in dep_map["fastga"].split(".")[:2]) >= (1, 5)
 
-    # C. Dockerfile & Apptainer.def: kraken2 + FastGA smoke tests, pinned 40-char hifiasm commit SHA, mixed license label
+    macros_root = ET.parse(REPO_ROOT / "tools" / "focaloop" / "macros.xml").getroot()
+    container_only = {"focaloop": "0.5.1", "hifiasm": "0.25.0", "compleasm": "0.2.10", "kallisto": "0.51.1"}
+    for req_el in macros_root.findall(".//requirement[@type='package']"):
+        rpkg = (req_el.text or "").strip()
+        rver = (req_el.attrib.get("version") or "").strip().replace("@TOOL_VERSION@", "0.5.1")
+        assert rpkg != "xsra", "Nonexistent Bioconda package 'xsra' must not appear in macros.xml"
+        if rpkg in container_only:
+            assert rver == container_only[rpkg]
+        else:
+            assert dep_map.get(rpkg) == rver, f"macros.xml {rpkg}={rver} != environment.yml {dep_map.get(rpkg)}"
+
+    # C. Dockerfile & Apptainer.def: kraken2 + FastGA smoke tests, pinned 40-char hifiasm commit SHA, stamp_prebuilt_directory, LicenseRef-Mixed-MIT-GPL-CCBY-NC
     for cfile in (REPO_ROOT / "container" / "Dockerfile", REPO_ROOT / "container" / "Apptainer.def"):
         ctxt = cfile.read_text(encoding="utf-8")
         assert "kraken2 --version" in ctxt
         assert "FastGA" in ctxt
-        assert "LicenseRef-Mixed-MIT-GPL-CCBY" in ctxt
+        assert "LicenseRef-Mixed-MIT-GPL-CCBY-NC" in ctxt
         assert "DATA_LICENSES.md" in ctxt
+        assert "stamp_prebuilt_directory" in ctxt
         assert re.search(r"\b[0-9a-f]{40}\b", ctxt), f"Missing 40-hex commit SHA pin in {cfile.name}"
 
-    # D. DATA_LICENSES.md: covers every bundled reference file + Tiberius + hifiasm + xsra + themisto; obeys prose rules
+    # D. DATA_LICENSES.md: covers every bundled reference file with exact SHA-256 checksum + MetaPhlAn 4 / BUSCO provenance; obeys prose rules
     dl_path = REPO_ROOT / "DATA_LICENSES.md"
     assert dl_path.is_file()
     dl_txt = dl_path.read_text(encoding="utf-8")
@@ -553,24 +603,33 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
     assert not re.search(r"\bsiev", dl_txt, re.IGNORECASE)
     for data_file in sorted((REPO_ROOT / "focaloop").rglob("*")):
         if data_file.is_file() and "data" in data_file.parts and data_file.suffix not in (".py", ".pyc"):
-            assert data_file.name in dl_txt, f"Bundled data file {data_file.name} undocumented in DATA_LICENSES.md"
-    for ext_asset in ("Tiberius", "hifiasm", "xsra", "Themisto"):
+            rel_p = str(data_file.relative_to(REPO_ROOT))
+            actual_sha = hashlib.sha256(data_file.read_bytes()).hexdigest()
+            assert rel_p in dl_txt, f"Bundled data file {rel_p} undocumented in DATA_LICENSES.md"
+            assert actual_sha in dl_txt, f"SHA-256 mismatch or missing hash for {rel_p} in DATA_LICENSES.md"
+    for ext_asset in ("Tiberius", "hifiasm", "xsra", "Themisto", "MetaPhlAn 4", "ChocoPhlAn", "BUSCO", "OrthoDB"):
         assert ext_asset in dl_txt
 
-    # E. packaging/bioconda/meta.yaml + build.sh validity and runtime binary dependencies
+    # E. packaging/bioconda/meta.yaml + build.sh validity, stdlib('c'), no xsra, and runtime dependencies
     meta_path = REPO_ROOT / "packaging" / "bioconda" / "meta.yaml"
     build_sh_path = REPO_ROOT / "packaging" / "bioconda" / "build.sh"
     assert meta_path.is_file() and build_sh_path.is_file()
     meta_raw = meta_path.read_text(encoding="utf-8")
-    assert '{% set version = "0.5.0" %}' in meta_raw
+    assert '{% set version = "0.5.1" %}' in meta_raw
+    assert "stdlib('c')" in meta_raw
     rendered = re.sub(r"\{%.*?%\}", "", meta_raw)
-    rendered = rendered.replace("{{ name|lower }}", "focaloop").replace("{{ version }}", "0.5.0")
+    rendered = rendered.replace("{{ name|lower }}", "focaloop").replace("{{ version }}", "0.5.1")
     rendered = re.sub(r"\{\{.*?\}\}", "conda_macro", rendered)
     meta_doc = yaml.safe_load(rendered)
     assert meta_doc["package"]["name"] == "focaloop"
-    assert meta_doc["package"]["version"] == "0.5.0"
+    assert meta_doc["package"]["version"] == "0.5.1"
+    assert meta_doc["about"]["license"] == "LicenseRef-Mixed-MIT-GPL-CCBY-NC"
 
     run_pkgs = {str(item).split()[0].strip() for item in meta_doc["requirements"]["run"]}
+    # xsra (crates.io) and kallisto (standalone v0.51.1 binary in container; bioconda kallisto pulls
+    # hdf5 1.14.3 which conflicts with h5py==3.16.0) are standalone container binaries, not meta.yaml run deps.
+    assert "xsra" not in run_pkgs
+    assert "kallisto" not in run_pkgs
     required_bins = {
         "samtools",
         "bcftools",
@@ -585,6 +644,7 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
         "trnascan-se",
         "infernal",
         "salmon",
+        "piscem",
         "kraken2",
         "megahit",
         "metabat2",
@@ -592,8 +652,10 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
         "yahs",
         "hifiasm",
         "compleasm",
-        "xsra",
+        "cooler",
+        "h5py",
         "pydeseq2",
+        "zstd",
     }
     missing_bins = required_bins - run_pkgs
     assert not missing_bins, f"Missing required runtime deps in Bioconda meta.yaml: {sorted(missing_bins)}"
@@ -605,15 +667,16 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
 def test_pretag_audit_logan_geneloop_native_ssrf_and_chromatin_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify G5 in logan_var/orf_scout/sieve_syncmer, G7 archive allowlist across runners, and ChromatinLoop XML default."""
+    """Verify G5 in logan_var/logan_expr/orf_scout/sieve_syncmer, G7 archive allowlist across runners, and ChromatinLoop XML default."""
     from focaloop import galaxy_runners, runners_expression, runners_variation
     from focaloop.geneloop import orf_scout, sieve_syncmer
     from focaloop.malariavar import logan_var
+    from focaloop.panexpr import logan_expr
 
-    # 1. G5: `$PATH` shadowing and `0777` cache directories rejected in logan_var, orf_scout, and sieve_syncmer
+    # 1. G5: `$PATH` shadowing and `0777` cache directories rejected in logan_var, logan_expr, orf_scout, and sieve_syncmer
     evil_path = tmp_path / "evil_path"
     evil_path.mkdir(mode=0o755)
-    for bname in ("prep_unitigs_filt_adapt", "logan_var_pileup", "glcore"):
+    for bname in ("prep_unitigs_filt_adapt", "logan_var_pileup", "prep_expr_unitigs", "expr_sam_ec_v2", "glcore"):
         fp = evil_path / bname
         fp.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
         os.chmod(fp, 0o755)
@@ -625,23 +688,35 @@ def test_pretag_audit_logan_geneloop_native_ssrf_and_chromatin_default(
     planted_prep.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
     os.chmod(planted_prep, 0o755)
     os.chmod(evil_cache, 0o777)
-    monkeypatch.setenv("FOCALOOP_BIN_CACHE", str(evil_cache))
-    # Prebuilt lookup rejects `0777` `evil_cache` and never returns `planted_prep`; forced compile raises PermissionError
-    prep_pre, _ = logan_var.ensure_var_logan_bins()
-    assert prep_pre.resolve() != planted_prep.resolve()
-    nat_dir = Path(logan_var.__file__).resolve().parent / "native"
-    with pytest.raises(PermissionError, match="world-writable"):
-        logan_var._ensure_c_binary("prep_unitigs_filt_adapt", nat_dir / "prep_unitigs_filt_adapt.c", force=True)
 
     clean_cache = tmp_path / "clean_cache"
     clean_cache.mkdir(mode=0o700)
+    monkeypatch.setenv("FOCALOOP_NATIVE_CACHE", str(evil_cache))
     monkeypatch.setenv("FOCALOOP_BIN_CACHE", str(clean_cache))
-    prep_b, pile_b = logan_var.ensure_var_logan_bins()
-    assert prep_b.resolve() != (evil_path / "prep_unitigs_filt_adapt").resolve()
-    assert pile_b.resolve() != (evil_path / "logan_var_pileup").resolve()
-    assert (prep_b.stat().st_mode & 0o022) == 0
+    # Prebuilt lookup rejects `0777` `evil_cache` and never returns `planted_prep`, compiling into `clean_cache` if unbuilt
+    prep_pre, pile_pre = logan_var.ensure_var_logan_bins()
+    assert prep_pre.resolve() != planted_prep.resolve()
+    assert prep_pre.resolve() != (evil_path / "prep_unitigs_filt_adapt").resolve()
+    assert pile_pre.resolve() != (evil_path / "logan_var_pileup").resolve()
+    assert (prep_pre.stat().st_mode & 0o022) == 0
+
+    # Forced compilation into a `0777` `FOCALOOP_BIN_CACHE` raises PermissionError immediately
+    nat_dir = Path(logan_var.__file__).resolve().parent / "native"
+    monkeypatch.setenv("FOCALOOP_BIN_CACHE", str(evil_cache))
+    with pytest.raises(PermissionError, match="world-writable"):
+        logan_var._ensure_c_binary("prep_unitigs_filt_adapt", nat_dir / "prep_unitigs_filt_adapt.c", force=True)
+
+    monkeypatch.setenv("FOCALOOP_BIN_CACHE", str(clean_cache))
+    monkeypatch.delenv("FOCALOOP_NATIVE_CACHE", raising=False)
     compiled_b = logan_var._ensure_c_binary("prep_unitigs_filt_adapt", nat_dir / "prep_unitigs_filt_adapt.c", force=True)
     assert (compiled_b.stat().st_mode & 0o077) == 0
+
+    # Verify logan_expr also ignores `$PATH` shadowing and compiles/discovers verified artifacts
+    expr_prep_b, expr_ec_b = logan_expr.ensure_expr_logan_bins()
+    assert expr_prep_b.resolve() != (evil_path / "prep_expr_unitigs").resolve()
+    assert expr_ec_b.resolve() != (evil_path / "expr_sam_ec_v2").resolve()
+    assert (expr_prep_b.stat().st_mode & 0o022) == 0
+    assert (expr_ec_b.stat().st_mode & 0o022) == 0
 
     gl_b = sieve_syncmer.build_glcore()
     assert gl_b.resolve() != (evil_path / "glcore").resolve()
@@ -678,4 +753,142 @@ def test_pretag_audit_logan_geneloop_native_ssrf_and_chromatin_default(
     assay_opts = cl_xml.findall(".//param[@argument='--assay']/option")
     selected_vals = [o.attrib["value"] for o in assay_opts if o.attrib.get("selected") == "true"]
     assert selected_vals == ["atac"]
+
+
+def test_r2_ws1_native_cache_stat_build_dir_stamp_and_numba_0700(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify R2-WS1 fixes: missing `import stat`, `FOCALOOP_BUILD_NATIVE_DIR` 0755 vs user 0700, sys.prefix SHA/mtime checks, and NUMBA 0700."""
+    import focaloop.chromatinloop as cl_pkg
+    import focaloop.malariavar as mv_pkg
+    from focaloop.panexpr import _fast_c as fast_c
+
+    fake_prefix = tmp_path / "prefix_test"
+    (fake_prefix / "share" / "focaloop" / "native_cache").mkdir(parents=True, mode=0o755)
+    (fake_prefix / "share" / "focaloop" / "native").mkdir(parents=True, mode=0o755)
+    monkeypatch.setattr(sys, "prefix", str(fake_prefix))
+    monkeypatch.setattr(nc, "_CONTAINER_CACHE_ROOTS", (tmp_path / "no_ro_container",))
+    for ev in ("FOCALOOP_NATIVE_CACHE", "FOCALOOP_NATIVE_DIR", "FOCALOOP_BIN_CACHE", "FOCALOOP_BUILD_NATIVE_DIR"):
+        monkeypatch.delenv(ev, raising=False)
+
+    user_xdg = tmp_path / "user_xdg"
+    user_xdg.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(user_xdg))
+
+    # 1. `FOCALOOP_BUILD_NATIVE_DIR` with `0755` permissions succeeds for `_medvedev_compile`, `_fast_c`, and `ensure_compiled_artifact`
+    build_0755 = tmp_path / "conda_build_0755"
+    build_0755.mkdir(mode=0o755)
+    os.chmod(build_0755, 0o755)
+    monkeypatch.setenv("FOCALOOP_BUILD_NATIVE_DIR", str(build_0755))
+    monkeypatch.setattr(fast_c, "_TRIED", False)
+    monkeypatch.setattr(fast_c, "_LIB", None)
+    monkeypatch.setattr(pan_compile, "_LOADED", {})
+
+    lib_fc = fast_c.get_fast_lib()
+    assert lib_fc is not None
+    lib_ust = pan_compile.compile_c_lib("ust_kernel", REPO_ROOT / "focaloop" / "panexpr" / "ust_kernel.c")
+    assert lib_ust is not None
+    assert (build_0755.stat().st_mode & 0o777) == 0o755
+    built_sos = [p for p in build_0755.iterdir() if p.suffix in (".so", ".dylib")]
+    assert len(built_sos) >= 2
+    for so_p in built_sos:
+        assert (build_0755 / f".{so_p.name}.sha256").is_file()
+
+    # 2. Corrupted `.sha256` stamp in user `0700` cache triggers `stat.S_ISLNK`/`stat.S_ISREG` unlink + recompile in `_fast_c` and `_medvedev_compile`
+    monkeypatch.delenv("FOCALOOP_BUILD_NATIVE_DIR", raising=False)
+    monkeypatch.setattr(fast_c, "_TRIED", False)
+    monkeypatch.setattr(fast_c, "_LIB", None)
+    monkeypatch.setattr(pan_compile, "_LOADED", {})
+
+    assert fast_c.get_fast_lib() is not None
+    user_pan_cache = user_xdg / f"panexpr_c_v24_{os.getuid()}"
+    assert (user_pan_cache.stat().st_mode & 0o777) == 0o700
+    fc_stamps = list(user_pan_cache.glob(".*.sha256"))
+    assert fc_stamps
+    for st_p in fc_stamps:
+        st_p.write_text("0000000000000000\n", encoding="ascii")
+    monkeypatch.setattr(fast_c, "_TRIED", False)
+    monkeypatch.setattr(fast_c, "_LIB", None)
+    assert fast_c.get_fast_lib() is not None
+
+    pan_ust_cache = user_xdg / f"panexpr_medvedev_{os.getuid()}"
+    assert pan_compile.compile_c_lib("ust_kernel", REPO_ROOT / "focaloop" / "panexpr" / "ust_kernel.c") is not None
+    assert (pan_ust_cache.stat().st_mode & 0o777) == 0o700
+    ust_stamps = list(pan_ust_cache.glob(".*.sha256"))
+    assert ust_stamps
+    for st_p in ust_stamps:
+        st_p.write_text("0000000000000000\n", encoding="ascii")
+    monkeypatch.setattr(pan_compile, "_LOADED", {})
+    assert pan_compile.compile_c_lib("ust_kernel", REPO_ROOT / "focaloop" / "panexpr" / "ust_kernel.c") is not None
+
+    # User runtime cache tightens empty `0755` dir to `0700`, and `verify_safe_artifact(require_per_user_mode=True)` rejects `0755` outside `FOCALOOP_BUILD_NATIVE_DIR`
+    bad_user_0755 = tmp_path / "bad_user_0755"
+    bad_user_0755.mkdir(mode=0o755)
+    os.chmod(bad_user_0755, 0o755)
+    tightened = nc._ensure_private_dir(bad_user_0755)
+    assert (tightened.lstat().st_mode & 0o777) == 0o700
+
+    with pytest.raises(PermissionError, match="mode 0o755|permissions"):
+        nc.verify_safe_artifact(built_sos[0], require_per_user_mode=True)
+    monkeypatch.setenv("FOCALOOP_BUILD_NATIVE_DIR", str(build_0755))
+    assert nc.verify_safe_artifact(built_sos[0], require_per_user_mode=True) == built_sos[0]
+    monkeypatch.delenv("FOCALOOP_BUILD_NATIVE_DIR", raising=False)
+
+    # 3. `sys.prefix/share/focaloop/native` & `native_cache` honor SHA-256 stamps AND unhashed `min_mtime`
+    cc = nc.pick_c_compiler()[0]
+    ext = nc.lib_ext()
+    tiny_c = tmp_path / "tiny_pre.c"
+    tiny_c.write_text("int tiny_fn(void) { return 11; }\n", encoding="ascii")
+    pre_native = fake_prefix / "share" / "focaloop" / "native" / f"libtiny_pre{ext}"
+    subprocess.run([cc, "-O2", "-shared", "-fPIC", str(tiny_c), "-o", str(pre_native)], check=True)
+    os.chmod(pre_native, 0o755)
+    real_prefix = hashlib.sha256(pre_native.read_bytes()).hexdigest()[:16]
+    nc.write_artifact_stamp(pre_native, real_prefix, per_user_only=False)
+    nc.stamp_prebuilt_directory(pre_native.parent)
+    assert nc.find_prebuilt_artifact([pre_native.name], expected_sha256=real_prefix) == pre_native
+    assert nc.find_prebuilt_artifact([pre_native.name], expected_sha256="ffffffffffffffff") is None
+
+    # Unhashed artifact in editable `sys.prefix` older than `min_mtime` is skipped so modified C source triggers recompile
+    unhashed_bin = fake_prefix / "share" / "focaloop" / "native_cache" / "unhashed_helper"
+    unhashed_c = tmp_path / "unhashed_helper.c"
+    unhashed_c.write_text("int main(void) { return 0; }\n", encoding="ascii")
+    subprocess.run([cc, "-O2", str(unhashed_c), "-o", str(unhashed_bin)], check=True)
+    os.chmod(unhashed_bin, 0o755)
+    os.utime(unhashed_bin, (1_500_000_000, 1_500_000_000))
+    assert nc.find_prebuilt_artifact(["unhashed_helper"], require_exec=True, min_mtime=1_600_000_000.0) is None
+    assert nc.find_prebuilt_artifact(["unhashed_helper"], require_exec=True, min_mtime=1_400_000_000.0) == unhashed_bin
+
+    # 4. `NUMBA_CACHE_DIR` helper in `malariavar` and `chromatinloop` creates `0700` and rejects planted `0777`
+    for mod in (mv_pkg, cl_pkg):
+        ok_numba = tmp_path / f"numba_ok_{mod.__name__.split('.')[-1]}"
+        res_dir = mod._ensure_private_dir(ok_numba)
+        assert res_dir == ok_numba
+        assert (res_dir.lstat().st_mode & 0o777) == 0o700
+
+        evil_numba = tmp_path / f"numba_evil_{mod.__name__.split('.')[-1]}"
+        evil_numba.mkdir(mode=0o777)
+        os.chmod(evil_numba, 0o777)
+        with pytest.raises(PermissionError, match="world-writable|group/world"):
+            mod._ensure_private_dir(evil_numba)
+
+    # 5. Process-safe `locked_cache_file` (`fcntl.flock`) and `stamp_prebuilt_directory` byte-equality guard
+    lock_file = tmp_path / "cache_locks" / ".test.lock"
+    with nc.locked_cache_file(lock_file):
+        assert lock_file.is_file()
+
+    src_stamp_dir = tmp_path / "src_stamps"
+    dst_stamp_dir = tmp_path / "dst_stamps"
+    src_stamp_dir.mkdir(mode=0o755)
+    dst_stamp_dir.mkdir(mode=0o755)
+    (src_stamp_dir / "glcore").write_bytes(b"BINARY_V2")
+    (src_stamp_dir / ".glcore.sha256").write_text("aaaaaaaaaaaaaaaa\n", encoding="ascii")
+    (dst_stamp_dir / "glcore").write_bytes(b"STALE_BINARY_V1")
+    # Mismatched bytes must NOT receive the stamp from src_stamp_dir
+    assert nc.stamp_prebuilt_directory(dst_stamp_dir, src_stamp_dir) == 0
+    assert not nc.has_artifact_stamp(dst_stamp_dir / "glcore")
+    # Byte-identical artifact receives the verified stamp
+    (dst_stamp_dir / "glcore").write_bytes(b"BINARY_V2")
+    assert nc.stamp_prebuilt_directory(dst_stamp_dir, src_stamp_dir) == 1
+    assert nc.verify_artifact_stamp(dst_stamp_dir / "glcore", "aaaaaaaaaaaaaaaa")
+
 

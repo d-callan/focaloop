@@ -25,7 +25,7 @@ from .io_formats import (
 )
 from .native import ensure_chrom_bin
 
-# True filled-in blunt-end restriction ligation junctions (>=8 bp; zero raw 4-6 bp recognition sites!)
+# True filled-in blunt-end restriction ligation junctions (>=8 bp and zero raw 4-6 bp recognition sites!)
 HIC_JUNCTION_PRESETS = {
     "arima_v2": (
         "GATCGATC,GANTANTC,GATCANTC,GANTGATC,"
@@ -149,46 +149,186 @@ def _filter_capture_pairs(in_pairs: Path, capture_bed: Path, out_pairs: Path) ->
     return kept
 
 
-def _coarse_matrix_corr(pairs_a: Path, pairs_b: Path, chroms: list[tuple[str, int]], bin_bp: int = 500_000) -> float:
+def _coarse_matrix_corr(
+    pairs_a: Path,
+    pairs_b: Path,
+    chroms: list[tuple[str, int]],
+    bin_bp: int = 100_000,
+    *,
+    dense_strata_only: bool = False,
+) -> float:
+    """Distance-stratified off-diagonal contact correlation excluding d=0 polymer self-ligation using compact int64 arrays."""
+    eff_bin = max(1_000, int(bin_bp))
+    tot_bp = sum(max(0, int(ln)) for _, ln in chroms)
+    if 0 < tot_bp < eff_bin * 10:
+        eff_bin = max(1_000, min(eff_bin, tot_bp // 20))
     chr_map = {c: i for i, (c, _) in enumerate(chroms)}
+    chr_nbins = [max(1, (int(ln) + eff_bin - 1) // eff_bin) for _, ln in chroms]
     offsets = [0]
-    for _, ln in chroms:
-        offsets.append(offsets[-1] + max(1, (ln + bin_bp - 1) // bin_bp))
+    for nb_c in chr_nbins:
+        offsets.append(offsets[-1] + nb_c)
     nb = offsets[-1]
-    if nb == 0:
+    if nb < 2:
         return 1.0
 
-    def _vec(pp: Path) -> dict[int, int]:
-        d: dict[int, int] = {}
+    def _cis_stratum(dist_bins: int) -> int:
+        if dist_bins <= 20:
+            return dist_bins
+        return 20 + int(np.log2(float(dist_bins) / 20.0) * 4.0)
+
+    stratum_npairs: dict[int, int] = {}
+    max_nb_c = max(chr_nbins, default=0)
+    for d in range(1, max_nb_c):
+        st_id = _cis_stratum(d)
+        cnt_d = sum(nb_c - d for nb_c in chr_nbins if nb_c > d)
+        if cnt_d > 0:
+            stratum_npairs[st_id] = stratum_npairs.get(st_id, 0) + cnt_d
+    n_trans_pairs = 0
+    for idx_i in range(len(chr_nbins)):
+        for idx_j in range(idx_i + 1, len(chr_nbins)):
+            n_trans_pairs += chr_nbins[idx_i] * chr_nbins[idx_j]
+    if n_trans_pairs > 0:
+        stratum_npairs[-1] = n_trans_pairs
+
+    def _merge_sorted_counts(
+        k1: np.ndarray, c1: np.ndarray, k2: np.ndarray, c2: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        if k1.size == 0:
+            return k2, c2
+        if k2.size == 0:
+            return k1, c1
+        all_k = np.concatenate((k1, k2))
+        all_c = np.concatenate((c1, c2))
+        order = np.argsort(all_k, kind="mergesort")
+        sk = all_k[order]
+        sc = all_c[order]
+        diff_mask = np.empty(sk.size, dtype=bool)
+        diff_mask[0] = True
+        diff_mask[1:] = sk[1:] != sk[:-1]
+        uniq_idx = np.flatnonzero(diff_mask)
+        summed_c = np.add.reduceat(sc, uniq_idx)
+        return sk[diff_mask], summed_c
+
+    def _load_packed_strata(pp: Path) -> tuple[np.ndarray, np.ndarray, int]:
+        acc_k = np.empty(0, dtype=np.int64)
+        acc_c = np.empty(0, dtype=np.int64)
+        chunk_buf: list[int] = []
+        tot_off = 0
+        chunk_cap = 500_000
+
+        def _flush_buf() -> None:
+            nonlocal acc_k, acc_c
+            if not chunk_buf:
+                return
+            arr = np.asarray(chunk_buf, dtype=np.int64)
+            chunk_buf.clear()
+            uk, uc = np.unique(arr, return_counts=True)
+            acc_k, acc_c = _merge_sorted_counts(acc_k, acc_c, uk, uc.astype(np.int64))
+
         with open_text_auto(pp) as fh:
             for ln in fh:
                 if ln.startswith("#") or not ln.strip():
                     continue
                 f = ln.split("\t")
                 if len(f) < 5:
-                    continue
+                    f = ln.split()
+                    if len(f) < 5:
+                        continue
                 i1, i2 = chr_map.get(f[1]), chr_map.get(f[3])
                 if i1 is None or i2 is None:
                     continue
-                b1 = min(offsets[i1 + 1] - 1, offsets[i1] + max(0, int(f[2]) - 1) // bin_bp)
-                b2 = min(offsets[i2 + 1] - 1, offsets[i2] + max(0, int(f[4]) - 1) // bin_bp)
-                if b1 > b2:
-                    b1, b2 = b2, b1
-                k = b1 * nb + b2
-                d[k] = d.get(k, 0) + 1
-        return d
+                b1 = min(offsets[i1 + 1] - 1, offsets[i1] + max(0, int(f[2]) - 1) // eff_bin)
+                b2 = min(offsets[i2 + 1] - 1, offsets[i2] + max(0, int(f[4]) - 1) // eff_bin)
+                if i1 == i2:
+                    if b1 == b2:
+                        continue
+                    if b1 > b2:
+                        b1, b2 = b2, b1
+                    st_id = _cis_stratum(b2 - b1)
+                else:
+                    if b1 > b2:
+                        b1, b2 = b2, b1
+                    st_id = -1
+                st_code = st_id + 1  # 0 for trans (-1), >= 2 for cis (>= 1)
+                packed = (int(st_code) << 48) | (int(b1) * nb + int(b2))
+                chunk_buf.append(packed)
+                tot_off += 1
+                if len(chunk_buf) >= chunk_cap:
+                    _flush_buf()
+        _flush_buf()
+        return acc_k, acc_c, tot_off
 
-    va, vb = _vec(pairs_a), _vec(pairs_b)
-    all_k = sorted(set(va) | set(vb))
-    if len(all_k) < 3:
-        return 1.0 if len(all_k) > 0 and va == vb else 0.0
-    xa = np.array([va.get(k, 0) for k in all_k], dtype=np.float64)
-    xb = np.array([vb.get(k, 0) for k in all_k], dtype=np.float64)
-    xa /= max(1.0, xa.sum())
-    xb /= max(1.0, xb.sum())
-    if np.std(xa) <= 1e-12 or np.std(xb) <= 1e-12:
+    ka, ca, tot_a = _load_packed_strata(pairs_a)
+    kb, cb, tot_b = _load_packed_strata(pairs_b)
+    if tot_a == 0 and tot_b == 0:
         return 1.0
-    return float(np.corrcoef(xa, xb)[0, 1])
+    if tot_a == 0 or tot_b == 0:
+        return 0.0
+
+    sta_codes = (ka >> 48).astype(np.int64)
+    stb_codes = (kb >> 48).astype(np.int64)
+    bounds_a = np.searchsorted(sta_codes, np.arange(int(max(sta_codes[-1] if sta_codes.size else 0, stb_codes[-1] if stb_codes.size else 0)) + 2))
+    bounds_b = np.searchsorted(stb_codes, np.arange(bounds_a.size - 1 + 1))
+
+    all_codes = sorted(set(np.unique(sta_codes).tolist()) | set(np.unique(stb_codes).tolist()))
+
+    def _eval_strata(require_dense: bool) -> tuple[float, float]:
+        w_r_sum = 0.0
+        w_tot = 0.0
+        low_mask = (1 << 48) - 1
+        for scode in all_codes:
+            st_id = int(scode) - 1
+            m_pairs = float(stratum_npairs.get(st_id, 0))
+            if m_pairs < 2.0:
+                continue
+            a0, a1 = int(bounds_a[scode]), int(bounds_a[scode + 1])
+            b0, b1_i = int(bounds_b[scode]), int(bounds_b[scode + 1])
+            va_c = ca[a0:a1]
+            vb_c = cb[b0:b1_i]
+            sx = float(va_c.sum())
+            sy = float(vb_c.sum())
+            w_s = sx + sy
+            if w_s < 4.0:
+                continue
+            if require_dense and (st_id < 0 or (w_s / (2.0 * m_pairs)) < 2.0):
+                continue
+            qx = float(np.dot(va_c.astype(np.float64), va_c.astype(np.float64)))
+            qy = float(np.dot(vb_c.astype(np.float64), vb_c.astype(np.float64)))
+            pxy = 0.0
+            if va_c.size > 0 and vb_c.size > 0:
+                va_k = ka[a0:a1] & low_mask
+                vb_k = kb[b0:b1_i] & low_mask
+                pos_in_b = np.searchsorted(vb_k, va_k)
+                in_rng = pos_in_b < vb_k.size
+                if np.any(in_rng):
+                    cand_pos = pos_in_b[in_rng]
+                    hit_m = vb_k[cand_pos] == va_k[in_rng]
+                    if np.any(hit_m):
+                        pxy = float(
+                            np.dot(
+                                va_c[in_rng][hit_m].astype(np.float64),
+                                vb_c[cand_pos[hit_m]].astype(np.float64),
+                            )
+                        )
+            var_x = qx - (sx * sx) / m_pairs
+            var_y = qy - (sy * sy) / m_pairs
+            if var_x <= 1e-12 and var_y <= 1e-12:
+                r_s = 1.0 if sx > 0 and sy > 0 else 0.0
+            elif var_x <= 1e-12 or var_y <= 1e-12:
+                r_s = 0.0
+            else:
+                cov_xy = pxy - (sx * sy) / m_pairs
+                r_s = float(np.clip(cov_xy / np.sqrt(var_x * var_y), -1.0, 1.0))
+            w_r_sum += w_s * r_s
+            w_tot += w_s
+        return w_r_sum, w_tot
+
+    weighted_r_sum, weight_sum = _eval_strata(require_dense=dense_strata_only)
+    if weight_sum <= 0.0 and dense_strata_only:
+        weighted_r_sum, weight_sum = _eval_strata(require_dense=False)
+    if weight_sum <= 0.0:
+        return 1.0 if (np.array_equal(ka, kb) and np.array_equal(ca, cb)) else 0.0
+    return float(np.clip(weighted_r_sum / weight_sum, -1.0, 1.0))
 
 
 class _ZlibChunkStream(io.RawIOBase):
@@ -339,9 +479,11 @@ def run_hic_3d_pipeline(
     bin_size: int = 100_000,
     capture_bed: Path | None = None,
     max_byte_fraction: float = 1.0,
+    adaptive_stop: bool = True,
     threads: int = 4,
     aligner: str = "auto",
     assembly_label: str = "genome",
+    prebuilt_idx_prefix: Path | None = None,
     log: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     """Stream Hi-C FASTQs or valid pairs into ICE-balanced `.cool`/`.mcool` and optional `.pretext` (`0 B` BAMs)."""
@@ -349,7 +491,7 @@ def run_hic_3d_pipeline(
     hic_dir = work_dir / "hic3d"
     hic_dir.mkdir(parents=True, exist_ok=True)
 
-    # Direct pairs / Juicer medium or short fast-path (`hic-juicermediumtabix-to-cool-cooler.ga` parity)
+    # Direct pairs / Juicer long, medium, or short fast-path (`hic-juicermediumtabix-to-cool-cooler.ga` parity)
     if pairs_inputs and not r1_files:
         merged_pairs = hic_dir / "direct_input.pairs"
         merged_mq0 = hic_dir / "direct_input.mq0.pairs"
@@ -365,12 +507,22 @@ def run_hic_3d_pipeline(
             fo.writelines(hdr_lines)
             fo_mq0.writelines(hdr_lines)
             for pf in pairs_inputs:
+                cols_spec: list[str] | None = None
                 with open_text_auto(pf) as fi:
                     for ln in fi:
-                        if not ln.strip() or ln.startswith("#"):
+                        if not ln.strip():
+                            continue
+                        if ln.startswith("#"):
+                            if ln.lower().startswith("#columns:"):
+                                cols_spec = ln.split(":", 1)[1].strip().split()
                             continue
                         n_raw_rows += 1
-                        parsed = parse_hic_pair_record(ln, allow_minimal_5col=True)
+                        parsed = parse_hic_pair_record(
+                            ln,
+                            allow_minimal_5col=True,
+                            valid_chroms=chr_set if chr_set else None,
+                            columns_spec=cols_spec,
+                        )
                         if parsed is None:
                             n_malformed += 1
                             continue
@@ -441,39 +593,53 @@ def run_hic_3d_pipeline(
     log(f"Hi-C 3D mode: chemistry={chem_name} (motifs={motifs}), aligner={chosen_aln}, min_mapq={min_mapq}")
 
     cache_env = os.environ.get("FOCALOOP_ALIGNER_INDEX_CACHE", "").strip()
-    if cache_env and chosen_aln == "bowtie2":
-        import hashlib
+    reused_prebuilt = False
+    if prebuilt_idx_prefix is not None:
+        if chosen_aln == "bowtie2" and (
+            Path(f"{prebuilt_idx_prefix}.1.bt2").exists() or Path(f"{prebuilt_idx_prefix}.1.bt2l").exists()
+        ):
+            idx_prefix = prebuilt_idx_prefix
+            reused_prebuilt = True
+        elif chosen_aln == "bwa-mem2" and Path(f"{prebuilt_idx_prefix}.bwt.2bit.64").exists():
+            idx_prefix = prebuilt_idx_prefix
+            reused_prebuilt = True
 
-        st_fa = ref_fasta.resolve().stat()
-        fa_key = hashlib.sha256(f"{ref_fasta.resolve()}:{st_fa.st_size}".encode("utf-8")).hexdigest()[:12]
-        cache_idx_dir = Path(cache_env) / f"bt2_{ref_fasta.resolve().stem}_{fa_key}"
-        cache_idx_dir.mkdir(parents=True, exist_ok=True)
-        idx_prefix = cache_idx_dir / "ref"
-        if not (cache_idx_dir / "ref.1.bt2").exists() and not (cache_idx_dir / "ref.1.bt2l").exists():
-            subprocess.run(
-                ["bowtie2-build", "--threads", str(max(1, threads)), "-q", str(ref_fasta), str(idx_prefix)],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-    else:
-        idx_prefix = hic_dir / "ref_idx"
-        if chosen_aln == "bowtie2":
-            subprocess.run(
-                ["bowtie2-build", "--threads", str(max(1, threads)), "-q", str(ref_fasta), str(idx_prefix)],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        elif chosen_aln == "bwa-mem2":
-            idx_fa = hic_dir / "ref.fa"
-            if not idx_fa.exists():
-                if not str(ref_fasta).endswith(".gz"):
-                    os.symlink(ref_fasta.resolve(), idx_fa)
-                else:
-                    shutil.copyfile(ref_fasta, idx_fa)
-            subprocess.run(["bwa-mem2", "index", str(idx_fa)], check=True, capture_output=True, text=True)
-            idx_prefix = idx_fa
+    if not reused_prebuilt:
+        if cache_env and chosen_aln == "bowtie2":
+            import hashlib
+
+            st_fa = ref_fasta.resolve().stat()
+            fa_key = hashlib.sha256(f"{ref_fasta.resolve()}:{st_fa.st_size}".encode("utf-8")).hexdigest()[:12]
+            cache_idx_dir = Path(cache_env) / f"bt2_{ref_fasta.resolve().stem}_{fa_key}"
+            cache_idx_dir.mkdir(parents=True, exist_ok=True)
+            idx_prefix = cache_idx_dir / "ref"
+            if not (cache_idx_dir / "ref.1.bt2").exists() and not (cache_idx_dir / "ref.1.bt2l").exists():
+                subprocess.run(
+                    ["bowtie2-build", "--threads", str(max(1, threads)), "-q", str(ref_fasta), str(idx_prefix)],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+        else:
+            idx_prefix = hic_dir / "ref_idx"
+            if chosen_aln == "bowtie2":
+                if not Path(f"{idx_prefix}.1.bt2").exists() and not Path(f"{idx_prefix}.1.bt2l").exists():
+                    subprocess.run(
+                        ["bowtie2-build", "--threads", str(max(1, threads)), "-q", str(ref_fasta), str(idx_prefix)],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+            elif chosen_aln == "bwa-mem2":
+                idx_fa = hic_dir / "ref.fa"
+                if not Path(f"{idx_fa}.bwt.2bit.64").exists():
+                    if not idx_fa.exists():
+                        if not str(ref_fasta).endswith(".gz"):
+                            os.symlink(ref_fasta.resolve(), idx_fa)
+                        else:
+                            shutil.copyfile(ref_fasta, idx_fa)
+                    subprocess.run(["bwa-mem2", "index", str(idx_fa)], check=True, capture_output=True, text=True)
+                idx_prefix = idx_fa
 
     total_in_bytes = sum(p.stat().st_size for p in r1_files) + sum(p.stat().st_size for p in r2_files)
     cap_frac = min(1.0, max(0.05, float(max_byte_fraction)))
@@ -491,7 +657,9 @@ def run_hic_3d_pipeline(
         probe_cur.close()
     est_total_pairs = est_pairs_per_file * max(1, len(r1_files))
 
-    if est_total_pairs < 15_000 and total_in_bytes < 8_000_000:
+    if not adaptive_stop:
+        wave_fracs = [cap_frac]
+    elif est_total_pairs < 15_000 and total_in_bytes < 8_000_000:
         wave_fracs = [cap_frac]
     elif cap_frac >= 0.99:
         wave_fracs = [0.30, 0.60, 1.0]
@@ -504,7 +672,7 @@ def run_hic_3d_pipeline(
     prev_state_bin: Path | None = None
     final_stats: dict[str, Any] = {}
     telemetry: list[dict[str, Any]] = []
-    stop_reason = "all_streams_exhausted"
+    stop_reason = "adaptive_stop_disabled" if not adaptive_stop else "all_streams_exhausted"
 
     with ExitStack() as stack:
         cursors_r1 = [_IncrementalFastqCursor(p1) for p1 in r1_files]
@@ -613,11 +781,18 @@ def run_hic_3d_pipeline(
             w_delta_mq0.unlink(missing_ok=True)
 
             st_w = json.loads(w_stats_json.read_text(encoding="utf-8"))
-            tot_genome_bp = sum(ln for _, ln in chroms)
-            corr_bin_bp = min(500_000, max(10_000, tot_genome_bp // 40)) if tot_genome_bp > 0 else 500_000
+            tot_genome_bp = sum(max(0, int(ln)) for _, ln in chroms)
+            corr_bin_bp = max(1_000, min(max(int(bin_size), tot_genome_bp // 6_000), 500_000))
+            min_valid_pairs = max(5_000, (tot_genome_bp // 1_000_000) * 3_000)
             mat_r = (
-                _coarse_matrix_corr(prev_snapshot_pairs, cum_pairs_file, chroms, bin_bp=corr_bin_bp)
-                if prev_snapshot_pairs is not None
+                _coarse_matrix_corr(
+                    prev_snapshot_pairs,
+                    cum_pairs_file,
+                    chroms,
+                    bin_bp=corr_bin_bp,
+                    dense_strata_only=(tot_genome_bp >= 10_000_000),
+                )
+                if (adaptive_stop and not is_last_wave and prev_snapshot_pairs is not None)
                 else np.nan
             )
             actual_bytes = sum(c.bytes_read() for c in cursors_r1) + sum(c.bytes_read() for c in cursors_r2)
@@ -638,11 +813,19 @@ def run_hic_3d_pipeline(
                 }
             )
             final_stats = st_w
-            if not is_last_wave and not np.isnan(mat_r) and mat_r >= 0.995 and int(st_w.get("dedup_pa5_emitted", 0)) >= 5000:
+            if (
+                adaptive_stop
+                and not is_last_wave
+                and not np.isnan(mat_r)
+                and mat_r >= 0.955
+                and int(st_w.get("dedup_pa5_emitted", 0)) >= min_valid_pairs
+            ):
                 stop_reason = "converged_contact_matrix"
                 break
             if is_last_wave and cap_frac < 0.999:
                 stop_reason = "max_bytes_pct_cap"
+            elif is_last_wave and not adaptive_stop:
+                stop_reason = "adaptive_stop_disabled"
             if not is_last_wave:
                 snap = hic_dir / f"snap_w{w_idx}.pairs"
                 shutil.copyfile(cum_pairs_file, snap)

@@ -1,0 +1,12 @@
+{
+  "n_isolates": 180,
+  "drm_major_ok": 6469,
+  "drm_total_compared": 6474,
+  "drm_exact_ok": 6413,
+  "who_gdna_ok": 239,
+  "who_gdna_total": 239,
+  "u_snv_A_f1_median": 0.9478419920179428,
+  "vl_snv_A_f1_median": 0.9519077251592889,
+  "wall_s_median": 29.592823386192322,
+  "wire_reduction_x": 9.548763838325993
+}

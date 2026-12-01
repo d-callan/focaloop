@@ -1,0 +1,2 @@
+#value	name	db_version	path
+amrfinderplus_test_mini	NCBI AMRFinderPlus Mini Test	3.12	${__HERE__}/../metaloop

@@ -31,7 +31,7 @@ from .seed import (
     safe_lock_miniprot_loci,
 )
 
-__version__ = "0.5.0"
+from focaloop import __version__
 
 
 def prebuild_native_libs() -> dict[str, str]:

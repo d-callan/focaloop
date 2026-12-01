@@ -1,9 +1,9 @@
 class: GalaxyUserTool
 id: focaloop-malariavar
-version: "0.5.0"
+version: "0.5.1"
 name: Focaloop MalariaVar Plasmodium variation and drug-resistance loop
 description: Legacy prototype focused .crai CRAM HTTP range surveillance or raw SRA host-depleted streaming for WHO drug resistance, hrp2/3 deletions, CNVs and F_WS
-container: ghcr.io/nekrut/focaloop:0.5.0
+container: ghcr.io/nekrut/focaloop:0.5.1
 shell_command: |
   focaloop malariavar \
   --manifest '$(inputs.manifest.path)' \
@@ -85,6 +85,8 @@ help:
     Emits per-isolate WHO antimalarial resistance genotypes (`drm_calls.tsv`), variant allele-depth posteriors
     (`variants_summary.tsv`), a visual surveillance report (`malariavar_report.html`), and a warm cohort state
     bundle (`malariavar_state.focaloop.tar.zst`) for instant sub-cohort prevalence & Hudson $F_{ST}$ queries.
+    Note: this archived legacy prototype is retained for local reference tests only (deploy `focaloop_variationloop`
+    from `tools/focaloop/variationloop.xml` on multi-user Galaxy servers).
 citations:
   - type: doi
     content: 10.12688/wellcomeopenres.18681.1

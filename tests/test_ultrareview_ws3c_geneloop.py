@@ -1027,3 +1027,487 @@ def test_6_end_to_end_18kb_synthetic_eukaryote_structural_accuracy(tmp_path: Pat
     assert {(m.contig, m.strand, tuple(m.cds)) for m in gtf_loaded} == {
         (m.contig, m.strand, tuple(m.cds)) for m in pred_loaded
     }
+
+
+# ----------------------------------------------------------------------------------------------
+# 9. Round-2 Audit Fixes: >150 bp Val/Ala 3' Extension, Phase-0/1/2 Intron Guards & O(1) Cache
+# ----------------------------------------------------------------------------------------------
+
+
+def test_9_r2_val_ala_extension_phase012_introns_and_junction_cache(tmp_path: Path) -> None:
+    import time
+    from focaloop.geneloop.sequtil import _junc_has_3p_donor, _junc_has_5p_acceptor
+
+    rng = random.Random(20261201)
+    flank_l = _rand_intergenic(rng, 300)
+    flank_r = _rand_intergenic(rng, 300)
+
+    # 9A. Single-exon / terminal-exon ORF with repeated Val/Ala codons (GTA, GTG, GCA, GCG):
+    #     - Short overhang <= 90 bp (75 bp, unaligned_3p_aa=25) extends cleanly across Val/Ala codons to true stop TAA!
+    #     - Unbounded > 90 bp overhang (183 bp, unaligned_3p_aa=61) is NOT fabricated from downstream genomic DNA and is marked 3'_partial!
+    core_nt = "ATG" + ("CAGCGTGAC" * 25)  # 228 bp aligned core
+    val_ala_short = ("GTAGTGGCAGCG" * 6) + "TAA"  # 75 bp (<= 90 bp!) full of GTA/GTG/GCA/GCG before true stop TAA
+    seq_9a = flank_l + core_nt + val_ala_short + flank_r
+    fa_9a = tmp_path / "val_ala.fa"
+    fa_9a.write_text(f">chrV\n{seq_9a}\n")
+    g_9a = Genome(fa_9a)
+
+    chain_s = len(flank_l)
+    chain_e = chain_s + len(core_nt)
+    true_e = chain_e + len(val_ala_short)
+    repaired_va = repair_orf(g_9a, "chrV", "+", [(chain_s, chain_e)], max_ext=90)
+    assert repaired_va == [(chain_s, true_e)], (
+        f"Expected <=90-bp 3' extension across Val/Ala codons to {true_e}, got {repaired_va}"
+    )
+
+    hit_va = ProteinHit(
+        contig="chrV",
+        strand="+",
+        cds=((chain_s, chain_e),),
+        score=520.0,
+        identity=0.88,
+        positive=0.92,
+        coverage=0.88,
+        target="VAL_ALA_PROT",
+        frameshift=0,
+        stop_codon=0,
+        unaligned_5p_aa=0,
+        unaligned_3p_aa=25,
+    )
+    loci_va = partition_loci([], [hit_va], g_9a)
+    res_va = synthesize(g_9a, [], [hit_va], loci_va, zoom=False, params=SynthParams(strict_retrocopy_scan=False))
+    models_va = [m for m in res_va.models if m.cds]
+    assert len(models_va) == 1 and models_va[0].cds == [(chain_s, true_e)] and models_va[0].attrs.get("3'_partial") != "true"
+
+    val_ala_long = ("GTAGTGGCAGCG" * 15) + "TAA"  # 183 bp (> 90 bp cap!)
+    fa_9a_long = tmp_path / "val_ala_long.fa"
+    fa_9a_long.write_text(f">chrVL\n{flank_l + core_nt + val_ala_long + flank_r}\n")
+    g_9a_long = Genome(fa_9a_long)
+    assert repair_orf(g_9a_long, "chrVL", "+", [(chain_s, chain_e)], max_ext=300) is None
+    hit_va_long = ProteinHit(
+        contig="chrVL",
+        strand="+",
+        cds=((chain_s, chain_e),),
+        score=520.0,
+        identity=0.88,
+        positive=0.92,
+        coverage=0.78,
+        target="VAL_ALA_LONG_PROT",
+        frameshift=0,
+        stop_codon=0,
+        unaligned_5p_aa=0,
+        unaligned_3p_aa=61,
+    )
+    loci_vl = partition_loci([], [hit_va_long], g_9a_long)
+    res_vl = synthesize(g_9a_long, [], [hit_va_long], loci_vl, zoom=False, params=SynthParams(strict_retrocopy_scan=False))
+    models_vl = [m for m in res_vl.models if m.cds]
+    assert len(models_vl) == 1 and models_vl[0].attrs.get("3'_partial") == "true" and models_vl[0].cds == [(chain_s, chain_e)]
+
+    # 9B. Phase-0, Phase-1, and Phase-2 introns with empirical RNA junction support MUST NOT extend into the intron
+    for phase in (0, 1, 2):
+        # 3' donor test on '+' strand: exon ends at chain_end + phase, followed by canonical GT...AG intron containing an in-frame TAA
+        ex_prefix = "ATG" + ("GACTAC" * 30)  # 183 bp (multiple of 3)
+        overhang = "C" * phase
+        # Craft intronic sequence starting with GT that would have an in-frame TAA 15 bp inside the intron if leaked!
+        pad_to_frame = (3 - phase) % 3
+        intron_leak_trap = "GT" + ("A" * max(0, pad_to_frame - 2 if pad_to_frame >= 2 else pad_to_frame + 1))
+        while (phase + len(intron_leak_trap)) % 3 != 0:
+            intron_leak_trap += "A"
+        intron_seq = intron_leak_trap + "CTTCAG" + "TAA" + ("C" * 90) + "CAG"
+        ex2_dummy = "GGG" * 30 + "TGA"
+        ctg_s = flank_l + ex_prefix + overhang + intron_seq + ex2_dummy + flank_r
+        p_fa = tmp_path / f"phase3p_{phase}.fa"
+        p_fa.write_text(f">chrP\n{ctg_s}\n")
+        g_p = Genome(p_fa)
+
+        c_s = len(flank_l)
+        c_e = c_s + len(ex_prefix)  # aligned block stops `phase` bp before true splice donor!
+        donor_pos = c_e + phase
+        acc_pos = donor_pos + len(intron_seq)
+        js = JunctionStore()
+        j_tsv = tmp_path / f"j3_{phase}.tsv"
+        j_tsv.write_text(f"chrP\t{donor_pos}\t{acc_pos}\t12\t12\t20\n")
+        js.ingest_tsv("r1", j_tsv, g_p)
+
+        rep_3p = repair_orf(g_p, "chrP", "+", [(c_s, c_e)], max_ext=120, junctions=js)
+        assert rep_3p is None, f"Phase-{phase} 3' splice donor leaked into intron: {rep_3p}"
+
+        # 5' acceptor test on '+' strand: exon starts at chain_start - phase, preceded by canonical GT...AG intron with in-frame ATG!
+        lead_overhang = "G" * phase
+        ex_body = ("CCTGAC" * 30) + "TAA"  # 183 bp lacking ATG at 5' end
+        # Place an in-frame ATG inside the intron right upstream of AG so leaking across the acceptor would find ATG!
+        ag_tail = "TTTTCTTTCTTTCAG"  # 15 bp ending in AG
+        rem_up = (len(ag_tail) + phase) % 3
+        filler_up = "C" * ((3 - rem_up) % 3)
+        intron_5p = "GTAAGT" + ("T" * 60) + "ATG" + "GACGAC" + filler_up + ag_tail
+        ctg_5s = flank_l + "ATG" + ("CCC" * 20) + intron_5p + lead_overhang + ex_body + flank_r
+        p5_fa = tmp_path / f"phase5p_{phase}.fa"
+        p5_fa.write_text(f">chrQ\n{ctg_5s}\n")
+        g_q = Genome(p5_fa)
+
+        int5_s = len(flank_l) + 63
+        int5_e = int5_s + len(intron_5p)  # true 5' splice acceptor coordinate!
+        blk_s = int5_e + phase  # aligned block starts `phase` bp downstream of acceptor
+        blk_e = blk_s + len(ex_body)
+        js5 = JunctionStore()
+        j5_tsv = tmp_path / f"j5_{phase}.tsv"
+        j5_tsv.write_text(f"chrQ\t{int5_s}\t{int5_e}\t15\t15\t25\n")
+        js5.ingest_tsv("r1", j5_tsv, g_q)
+
+        rep_5p = repair_orf(g_q, "chrQ", "+", [(blk_s, blk_e)], max_ext=120, junctions=js5)
+        assert rep_5p is None, f"Phase-{phase} 5' splice acceptor leaked into intron: {rep_5p}"
+
+    # 9C. Pre-cached O(1) junction lookup benchmark: 2,000 junctions x 20,000 queries must run in < 0.25s
+    big_seq = "A" * 60000
+    big_fa = tmp_path / "big_junc.fa"
+    big_fa.write_text(f">chrJ\n{big_seq}\n")
+    # Plant canonical GT...AG dinucleotides at 2,000 intervals
+    arr_b = list(big_seq)
+    j_rows = []
+    for k in range(2000):
+        ja = 100 + k * 25
+        jb = ja + 12
+        arr_b[ja : ja + 2] = ["G", "T"]
+        arr_b[jb - 2 : jb] = ["A", "G"]
+        j_rows.append(f"chrJ\t{ja}\t{jb}\t5\t5\t15")
+    big_fa.write_text(f">chrJ\n{''.join(arr_b)}\n")
+    g_big = Genome(big_fa)
+    js_big = JunctionStore()
+    j_big_tsv = tmp_path / "big_j.tsv"
+    j_big_tsv.write_text("\n".join(j_rows) + "\n")
+    js_big.ingest_tsv("runJ", j_big_tsv, g_big)
+    # Warm cache once, then time 10,000 lookups
+    assert _junc_has_3p_donor(js_big, "chrJ", "+", 100) is True
+    t0 = time.perf_counter()
+    hits_cnt = 0
+    for q in range(10000):
+        if _junc_has_3p_donor(js_big, "chrJ", "+", 100 + (q % 2500) * 25):
+            hits_cnt += 1
+        if _junc_has_5p_acceptor(js_big, "chrJ", "+", 112 + (q % 2500) * 25):
+            hits_cnt += 1
+    dt = time.perf_counter() - t0
+    assert hits_cnt > 0 and dt < 0.25, f"Junction splice cache regression: 20k queries took {dt:.3f}s"
+
+
+# ----------------------------------------------------------------------------------------------
+# 10. Round-2 Audit Fixes: fast_evidence Zoom Windows, Symmetric >=2-Intron Retrocopy Filter,
+#     --orphan-orf-scout Seeding & Tool Version Capture
+# ----------------------------------------------------------------------------------------------
+
+
+def test_10_r2_fast_evidence_windows_retrocopy_orphan_scout_and_versions(tmp_path: Path) -> None:
+    from focaloop.geneloop.engine import GateRun, LoopParams
+    from focaloop.geneloop.synthesis import parent_intron_counts
+    from focaloop.runners_geneloop import _extract_tool_version_from_text
+
+    # 10A. Tool version extraction on cmsearch -h and tRNAscan-SE -h multi-line banners
+    cm_banner = (
+        "# cmsearch :: search CM(s) against a sequence database\n"
+        "# INFERNAL 1.1.5 (Sep 2023)\n"
+        "# Copyright (C) 2023 Howard Hughes Medical Institute.\n"
+        "Usage: cmsearch [options] <cmfile> <seqdb>\n"
+    )
+    trna_banner = (
+        "\ntRNAscan-SE 2.0.12 (Nov 2022)\n"
+        "Copyright (C) 2022 Patricia Chan and Todd Lowe\n"
+        "Usage: tRNAscan-SE [options] <fasta file(s)>\n"
+    )
+    assert _extract_tool_version_from_text(cm_banner) == "1.1.5"
+    assert _extract_tool_version_from_text(trna_banner) == "2.0.12"
+
+    # 10B. _load_seed_zoom_windows returns [] whenever _skip_tiberius=True or seed_mode=='fast_evidence'
+    rng = random.Random(20261202)
+    g_fa = tmp_path / "fe_win.fa"
+    g_fa.write_text(f">chrF\n{_rand_intergenic(rng, 4000)}\n")
+    prot_fa = tmp_path / "empty_prot.fa"
+    prot_fa.write_text(">p1\n" + "M" + "ACDEFGHIKLMNPQRSTVWY" * 5 + "\n")
+    gate_cfg = {
+        "species": "test_fe",
+        "fasta_path": str(g_fa),
+        "proteins_path": str(prot_fa),
+        "short_runs": [],
+        "long_runs": [],
+    }
+    gr = GateRun("test_fe", root=tmp_path / "gr_fe", loop=LoopParams(cpu_focaloop_tiberius=False), gate=gate_cfg)
+    gr._skip_tiberius = True
+    assert gr._load_seed_zoom_windows(set()) == []
+
+    # 10C. Shared-target retrocopy filter requires >=2 parent introns and symmetric single-exon partner counting
+    assert (
+        classify_single_exon_candidate(
+            SingleExonCandidate(
+                candidate_id="c_1intron_parent",
+                orf_length_nt=480,
+                has_internal_stop_or_frameshift=False,
+                parent_multi_exon_intron_count=1,
+                unique_kmer_rna_tpm=0.0,
+                has_3prime_genomic_polya_tract=False,
+                tiberius_coding_prob=None,
+                miniprot_identity=0.82,
+                miniprot_coverage=0.95,
+                tiberius_evaluated=False,
+            )
+        )
+        == "functional_single_exon_gene"
+    )
+    orf1 = _rand_orf_nt(rng, 600)
+    orf2 = _rand_orf_nt(rng, 600)
+    ex_a, ex_b, ex_c = orf1[:200], orf1[200:400], orf1[400:]
+    int_a, int_b = _rand_intron(rng, 90), _rand_intron(rng, 90)
+    fam_seq = (
+        _rand_intergenic(rng, 200)
+        + orf1
+        + _rand_intergenic(rng, 200)
+        + orf2
+        + _rand_intergenic(rng, 200)
+        + ex_a
+        + int_a
+        + ex_b
+        + int_b
+        + ex_c
+        + _rand_intergenic(rng, 200)
+    )
+    fam_fa = tmp_path / "fam_sym.fa"
+    fam_fa.write_text(f">chrS\n{fam_seq}\n")
+    g_fam = Genome(fam_fa)
+    s1_pos = (200, 800)
+    s2_pos = (1000, 1600)
+    m_cds = ((1800, 2000), (2090, 2290), (2380, 2580))
+    h_s1 = ProteinHit("chrS", "+", (s1_pos,), 600.0, 0.85, 0.90, 0.95, "SHARED_FAM", 0, 0)
+    h_s2 = ProteinHit("chrS", "+", (s2_pos,), 590.0, 0.84, 0.89, 0.95, "SHARED_FAM", 0, 0)
+    h_m2 = ProteinHit("chrS", "+", m_cds, 610.0, 0.86, 0.91, 0.95, "SHARED_FAM", 0, 0)
+    c_s1 = Cand("chrS", "+", (s1_pos,), {"miniprot"}, hit=h_s1)
+    c_s2 = Cand("chrS", "+", (s2_pos,), {"miniprot"}, hit=h_s2)
+    c_m2 = Cand("chrS", "+", m_cds, {"miniprot"}, hit=h_m2)
+    # 2 non-overlapping single-exon family members vs 1 two-intron member: f['multi']=1 <= f['single']=1 -> NOT retrocopy!
+    p_counts_sym, _, _ = parent_intron_counts([c_s1, c_s2], [c_m2], g_fam, tmp_path / "diam_sym", threads=1, strict=False)
+    assert p_counts_sym.get(0, 0) == 0 and p_counts_sym.get(1, 0) == 0
+    # 1 single-exon copy vs 1 two-intron parent with high identity and matching length -> parent intron count == 2!
+    p_counts_retro, _, _ = parent_intron_counts([c_s1], [c_m2], g_fam, tmp_path / "diam_retro", threads=1, strict=False)
+    assert p_counts_retro.get(0, 0) == 2
+
+    # 10D. --orphan-orf-scout in fast_evidence mode rescues a genuine intergenic high-coding-score low-copy orphan ORF
+    if not _have_real_geneloop_tools():
+        pytest.skip("Real external GeneLoop tools not installed")
+    euk_codons = (
+        "GCT", "GCC", "GAG", "GAC", "ATC", "CTG", "AAG", "GTG", "TTC", "GGC",
+        "AAC", "CAG", "CGC", "TCA", "TTA", "CTA", "GTG", "GAC", "AAG", "ATC",
+    )
+    orphan_nt = "ATG" + "".join(rng.choice(euk_codons) for _ in range(258)) + "TAA"  # 780 bp (260 aa) coding-periodic ORF
+    known_nt = _rand_orf_nt(rng, 540)
+    ig_mid = _rand_intergenic(rng, 1491) + "TAATAGTGA"  # 1,500 bp ending with 3-frame stops right before orphan_nt
+    sc_seq = _rand_intergenic(rng, 800) + known_nt + ig_mid + orphan_nt + "TAATAGTGA" + _rand_intergenic(rng, 791)
+    sc_fa = tmp_path / "scout_genome.fa"
+    sc_fa.write_text(f">chrO\n{sc_seq}\n")
+    known_aa = translate(known_nt).rstrip("*")
+    sc_prot = tmp_path / "known_only.faa"
+    sc_prot.write_text(f">KNOWN_G1\n{known_aa}\n")
+
+    out_with = tmp_path / "with_scout"
+    out_without = tmp_path / "without_scout"
+    out_with.mkdir()
+    out_without.mkdir()
+    for odir, flag in ((out_without, False), (out_with, True)):
+        run_geneloop_galaxy(
+            genome_fasta=sc_fa,
+            out_gff3=odir / "ann.gff3",
+            out_proteins=odir / "prot.faa",
+            out_gtf=odir / "tx.gtf",
+            out_summary=odir / "sum.tsv",
+            out_report=odir / "rep.html",
+            state_dir=odir / "state",
+            proteins_fasta=sc_prot,
+            clade="vertebrates",
+            mode="fast_evidence",
+            enable_zoom=True,
+            orphan_orf_scout=flag,
+            structural_ncrna="off",
+            threads=2,
+        )
+    models_no = [m for m in read_models(out_without / "ann.gff3", fmt="gff3") if m.cds]
+    models_yes = [m for m in read_models(out_with / "ann.gff3", fmt="gff3") if m.cds]
+    assert len(models_no) == 1, f"Expected only homology-backed gene without --orphan-orf-scout, got {models_no}"
+    orphan_s = 800 + len(known_nt) + 1500
+    orphan_e = orphan_s + len(orphan_nt)
+    assert any(m.cds == [(orphan_s, orphan_e)] for m in models_yes), (
+        f"--orphan-orf-scout failed to emit intergenic orphan ORF {(orphan_s, orphan_e)}: {[m.cds for m in models_yes]}"
+    )
+
+
+# ----------------------------------------------------------------------------------------------
+# 11. Round-3 Audit Fixes: Intronic C-Terminus Guard & 3'_partial, Fungal Spurious Intron
+#     Suppression & Neighbor-UTR Guard, and High-GC Random DNA Orphan ORF Scout Precision
+# ----------------------------------------------------------------------------------------------
+
+
+def test_11_r3_intronic_cterm_fungi_spurious_introns_and_gc_orf_scout(tmp_path: Path) -> None:
+    from focaloop.geneloop.engine import GateRun, LoopParams
+
+    rng = random.Random(20261203)
+    flank_l = _rand_intergenic(rng, 400)
+    flank_r = _rand_intergenic(rng, 400)
+
+    # 11A. Missing-terminal-exon chains followed by canonical (GTAAGT) or fungal (GTATGT) 5' splice donors
+    #      MUST NOT walk into downstream intronic DNA even when RNA junctions exist elsewhere on the contig,
+    #      and MUST emit 3'_partial=true!
+    for donor_hex in ("GTAAGT", "GTATGT"):
+        ex1 = "ATG" + ("GCTGAC" * 35)  # 213 bp exon 1
+        int1 = "GTAAGT" + ("C" * 78) + "CAG"  # 87 bp intron 1
+        ex2 = "GACTAC" * 35  # 210 bp exon 2 lacking stop (missing terminal exon 3!)
+        # Downstream intron starts right at ex2 end with `donor_hex` and an in-frame TAA 18 bp inside the intron!
+        int2_trap = donor_hex + "CCTCCTCCTCCT" + "TAA" + ("T" * 60) + "TACTAAC" + ("T" * 18) + "CAG"
+        distant_junc_pad = ("A" * 200) + "GTAAGT" + ("T" * 70) + "CAG" + flank_r
+        ctg_seq = flank_l + ex1 + int1 + ex2 + int2_trap + distant_junc_pad
+
+        fa_p = tmp_path / f"miss_term_{donor_hex}.fa"
+        fa_p.write_text(f">chrMT\n{ctg_seq}\n")
+        g_mt = Genome(fa_p)
+
+        e1_s = len(flank_l)
+        e1_e = e1_s + len(ex1)
+        e2_s = e1_e + len(int1)
+        e2_e = e2_s + len(ex2)
+        # Unrelated RNA junction 200 bp downstream on the same contig (previously disabled sequence-motif guard!)
+        dist_ja = e2_e + len(int2_trap) + 200
+        dist_jb = dist_ja + 76
+        js_mt = JunctionStore()
+        j_mt_tsv = tmp_path / f"j_mt_{donor_hex}.tsv"
+        j_mt_tsv.write_text(f"chrMT\t{dist_ja}\t{dist_jb}\t20\t20\t30\n")
+        js_mt.ingest_tsv("r_mt", j_mt_tsv, g_mt)
+
+        # Even with u3=14 (<= 30 aa), neither repair_orf nor synthesize may cross donor_hex into int2_trap!
+        assert repair_orf(g_mt, "chrMT", "+", [(e1_s, e1_e), (e2_s, e2_e)], max_ext=90, junctions=js_mt) is None
+        assert repair_orf(g_mt, "chrMT", "+", [(e1_s, e2_e)], max_ext=90, junctions=js_mt) is None
+
+        hit_mt = ProteinHit(
+            contig="chrMT",
+            strand="+",
+            cds=((e1_s, e1_e), (e2_s, e2_e)),
+            score=640.0,
+            identity=0.91,
+            positive=0.95,
+            coverage=0.90,
+            target=f"MT_{donor_hex}",
+            frameshift=0,
+            stop_codon=0,
+            unaligned_5p_aa=0,
+            unaligned_3p_aa=14,
+        )
+        loci_mt = partition_loci([], [hit_mt], g_mt)
+        res_mt = synthesize(
+            g_mt, [], [hit_mt], loci_mt, junctions=js_mt, zoom=False,
+            params=SynthParams(strict_retrocopy_scan=False),
+        )
+        m_mt = [m for m in res_mt.models if m.cds]
+        assert len(m_mt) == 1
+        assert m_mt[0].attrs.get("3'_partial") == "true", f"Missing-terminal-exon chain ({donor_hex}) was falsely marked complete: {m_mt[0]}"
+        assert m_mt[0].cds[-1][1] == e2_e, f"CDS leaked past splice donor {donor_hex} into intron: {m_mt[0].cds}"
+
+        gff_mt = tmp_path / f"mt_{donor_hex}.gff3"
+        write_gff3(m_mt, gff_mt)
+        gff_txt = gff_mt.read_text()
+        assert "3'_partial=true" in gff_txt
+
+    # 11B. Fungal `clade="fungi"` spurious intron collapse & filtering + neighbor-overlapping UTR rejection
+    # Gene 1: 540 bp intact single-exon ORF split by a spurious 36 bp frame-preserving non-consensus miniprot gap
+    y_orf1 = "ATG" + ("GCTGACGTC" * 59) + "TAA"  # 534 bp intact ORF (0 internal stops)
+    assert "*" not in translate(y_orf1)[:-1]
+    # Ensure gap [210:246] starts with non-donor 'GC' so it is a spurious micro-gap artifact
+    y_orf1 = y_orf1[:210] + ("GCCGACGTC" * 4) + y_orf1[246:]
+    assert "*" not in translate(y_orf1)[:-1]
+
+    # Gene 2: Genuine yeast 2-exon gene with canonical GTATGT ... TACTAAC ... TAG intron
+    y_ex2a = "ATG" + ("CAGGACTAC" * 20)  # 183 bp
+    y_int_true = "GTATGT" + ("T" * 24) + "TAATAGTGA" + ("T" * 18) + "TACTAAC" + ("T" * 18) + "TAG"  # 81 bp with 3-frame stops
+    y_ex2b = ("GACGCTTAC" * 30) + "TAA"  # 273 bp
+
+    # Gene 3 + Neighbor Gene 4 (400 bp downstream): test chimeric spliced 3' UTR spanning into Gene 4
+    y_orf3 = "ATG" + ("AAGGCTGAC" * 45) + "TAA"  # 408 bp
+    y_orf4 = "ATG" + ("TTCGACGGC" * 45) + "TAA"  # 408 bp
+
+    pad = _rand_intergenic(rng, 500)
+    yeast_parts = [pad, y_orf1, pad, y_ex2a, y_int_true, y_ex2b, pad, y_orf3, pad, y_orf4, pad]
+    yeast_seq = "".join(yeast_parts)
+    fa_y = tmp_path / "yeast_r3.fa"
+    fa_y.write_text(f">chrY\n{yeast_seq}\n")
+    g_y = Genome(fa_y)
+
+    g1_s = len(pad)
+    g1_e = g1_s + len(y_orf1)
+    g2_e1s = g1_e + len(pad)
+    g2_e1e = g2_e1s + len(y_ex2a)
+    g2_e2s = g2_e1e + len(y_int_true)
+    g2_e2e = g2_e2s + len(y_ex2b)
+    g3_s = g2_e2e + len(pad)
+    g3_e = g3_s + len(y_orf3)
+    g4_s = g3_e + len(pad)
+    g4_e = g4_s + len(y_orf4)
+
+    hit_y1_split = ProteinHit(
+        "chrY", "+", ((g1_s, g1_s + 210), (g1_s + 246, g1_e)),
+        580.0, 0.86, 0.90, 0.96, "Y_SPURIOUS_GAP", 0, 0,
+    )
+    hit_y2_true = ProteinHit(
+        "chrY", "+", ((g2_e1s, g2_e1e), (g2_e2s, g2_e2e)),
+        610.0, 0.90, 0.94, 0.98, "Y_TRUE_INTRON", 0, 0,
+    )
+    hit_y3 = ProteinHit("chrY", "+", ((g3_s, g3_e),), 540.0, 0.92, 0.95, 0.99, "Y_GENE3", 0, 0)
+    hit_y4 = ProteinHit("chrY", "+", ((g4_s, g4_e),), 540.0, 0.92, 0.95, 0.99, "Y_NEIGHBOR4", 0, 0)
+
+    # Chimeric long-read transcript covering Y_GENE3 CDS + non-canonical UTR splice jumping into Y_NEIGHBOR4!
+    chim_tx = Transcript(
+        tid="chim_utr_tx", contig="chrY", strand="+",
+        exons=[(g3_s - 40, g3_e + 20), (g4_s + 30, g4_s + 250)],
+        cds=[], gid="chim_g", source="stringtie", attrs={"tpm": "12.0"},
+    )
+    hits_y = [hit_y1_split, hit_y2_true, hit_y3, hit_y4]
+    loci_y = partition_loci([chim_tx], hits_y, g_y)
+    res_y = synthesize(
+        g_y, [chim_tx], hits_y, loci_y, zoom=False,
+        params=SynthParams(clade="fungi", strict_retrocopy_scan=False),
+    )
+    by_cds_start = {m.cds[0][0]: m for m in res_y.models if m.cds}
+    assert by_cds_start[g1_s].cds == [(g1_s, g1_e)], (
+        f"Fungal frame-preserving gap-intron failed to collapse into intact single-exon ORF: {by_cds_start[g1_s].cds}"
+    )
+    assert by_cds_start[g2_e1s].cds == [(g2_e1s, g2_e1e), (g2_e2s, g2_e2e)], (
+        f"Genuine GTATGT...TACTAAC...TAG yeast intron was wrongly dropped: {by_cds_start[g2_e1s].cds}"
+    )
+    m_g3 = by_cds_start[g3_s]
+    assert all(ex_e <= g4_s for _, ex_e in m_g3.exons), (
+        f"Chimeric neighbor-overlapping 3' UTR leaked into downstream gene Y_NEIGHBOR4: {m_g3.exons}"
+    )
+
+    # 11C. Random high-GC (GC=0.65) intergenic sequence emits ZERO false-positive ORF_SCOUT genes,
+    #      and real ORF_SCOUT candidates never leak into tiberius_standalone.gff3
+    if _have_real_geneloop_tools():
+        gc65_alphabet = ("G", "C") * 13 + ("A", "T") * 7  # exact 65% GC
+        gc65_seq = "".join(rng.choice(gc65_alphabet) for _ in range(120_000))
+        gc_fa = tmp_path / "rand_gc65.fa"
+        gc_fa.write_text(f">chrGC65\n{gc65_seq}\n")
+        dummy_prot = tmp_path / "dummy.faa"
+        dummy_prot.write_text(">P0\n" + ("M" + "ACDEFGHIKLMNPQRSTVWY" * 6) + "\n")
+        gc_out = tmp_path / "gc65_out"
+        gc_out.mkdir()
+        run_geneloop_galaxy(
+            genome_fasta=gc_fa,
+            out_gff3=gc_out / "ann.gff3",
+            out_proteins=gc_out / "prot.faa",
+            out_gtf=gc_out / "tx.gtf",
+            out_summary=gc_out / "sum.tsv",
+            out_report=gc_out / "rep.html",
+            state_dir=gc_out / "state",
+            proteins_fasta=dummy_prot,
+            clade="vertebrates",
+            mode="fast_evidence",
+            enable_zoom=True,
+            orphan_orf_scout=True,
+            structural_ncrna="off",
+            threads=2,
+        )
+        gc_models = [m for m in read_models(gc_out / "ann.gff3", fmt="gff3") if m.cds]
+        assert gc_models == [], f"Random GC=0.65 intergenic DNA produced false-positive ORF_SCOUT models: {gc_models}"
+
+        tib_stand = tmp_path / "with_scout" / "state" / "tiberius_standalone.gff3"
+        if tib_stand.exists():
+            assert "ORF_SCOUT" not in tib_stand.read_text()

@@ -1,0 +1,604 @@
+{
+  "phase2a": {
+    "cohort_id": "Pa_PA14_CRISPRi_170",
+    "manifest_path": "manifests/phase2a_pa14_crispri_170.tsv",
+    "logan_mode": "logan_only",
+    "n_samples": 170,
+    "n_runs": 170,
+    "logan_gb": 2.873,
+    "raw_gb": 32.378,
+    "primary_ref": {
+      "kind": "ncbi",
+      "accession": "GCF_000014625.1",
+      "label": "Pa_UCBPP_PA14"
+    },
+    "extra_refs": [],
+    "design": "~condition",
+    "primary_contrast": "condition:CRISPRi-murA_ara0p5:CRISPRi-C26_ara0p5",
+    "warm_queries": [
+      {
+        "name": "kd_lpxC_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-lpxC_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS23345",
+        "target_gene": "lpxC",
+        "pa14_old_locus": "PA14_57260",
+        "refseq_locus": "PA14_RS23345",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_mreB_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-mreB_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS23720",
+        "target_gene": "mreB",
+        "pa14_old_locus": "PA14_58150",
+        "refseq_locus": "PA14_RS23720",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_lptD_2_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-lptD-2_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS03105",
+        "target_gene": "lptD",
+        "pa14_old_locus": "PA14_07770",
+        "refseq_locus": "PA14_RS03105",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_parC_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-parC_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS26800",
+        "target_gene": "parC",
+        "pa14_old_locus": "PA14_65605",
+        "refseq_locus": "PA14_RS26800",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_leuS_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-leuS_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS04955",
+        "target_gene": "leuS",
+        "pa14_old_locus": "PA14_12230",
+        "refseq_locus": "PA14_RS04955",
+        "paper_role": "active_nonref"
+      },
+      {
+        "name": "kd_lptA_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-lptA_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS23615",
+        "target_gene": "lptA",
+        "pa14_old_locus": "PA14_57920",
+        "refseq_locus": "PA14_RS23615",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_dxr_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-dxr_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS06875",
+        "target_gene": "dxr_ispC",
+        "pa14_old_locus": "PA14_17130",
+        "refseq_locus": "PA14_RS06875",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_gyrB_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-gyrB_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS00020",
+        "target_gene": "gyrB",
+        "pa14_old_locus": "PA14_00050",
+        "refseq_locus": "PA14_RS00020",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_pbpA_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-pbpA_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS04875",
+        "target_gene": "pbpA_mrdA",
+        "pa14_old_locus": "PA14_12060",
+        "refseq_locus": "PA14_RS04875",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_rpsL_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-rpsL_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS03555",
+        "target_gene": "rpsL",
+        "pa14_old_locus": "PA14_08790",
+        "refseq_locus": "PA14_RS03555",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_rplJ_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-rplJ_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS03535",
+        "target_gene": "rplJ",
+        "pa14_old_locus": "PA14_08740",
+        "refseq_locus": "PA14_RS03535",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_gyrA_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-gyrA_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS09415",
+        "target_gene": "gyrA",
+        "pa14_old_locus": "PA14_23260",
+        "refseq_locus": "PA14_RS09415",
+        "paper_role": "active_ref"
+      },
+      {
+        "name": "kd_lptE_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-lptE_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS04950",
+        "target_gene": "lptE",
+        "pa14_old_locus": "PA14_12210",
+        "refseq_locus": "PA14_RS04950",
+        "paper_role": "no_kd_paper"
+      },
+      {
+        "name": "kd_dhfR_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-dhfR_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS01860",
+        "target_gene": "dhfR_folA",
+        "pa14_old_locus": "PA14_04580",
+        "refseq_locus": "PA14_RS01860",
+        "paper_role": "excluded_weak"
+      },
+      {
+        "name": "kd_gyrA_2_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-gyrA-2_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS09415",
+        "target_gene": "gyrA",
+        "pa14_old_locus": "PA14_23260",
+        "refseq_locus": "PA14_RS09415",
+        "paper_role": "inactive_guide"
+      },
+      {
+        "name": "kd_rpoB_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-rpoB_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS03545",
+        "target_gene": "rpoB",
+        "pa14_old_locus": "PA14_08760",
+        "refseq_locus": "PA14_RS03545",
+        "paper_role": "no_kd_paper"
+      },
+      {
+        "name": "kd_ssb_ara0p5_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-ssb_ara0p5",
+        "den": "CRISPRi-C26_ara0p5",
+        "subset": "ara_dose=ara0p5",
+        "hypothesis": "PA14_RS03735",
+        "target_gene": "ssb",
+        "pa14_old_locus": "PA14_09200",
+        "refseq_locus": "PA14_RS03735",
+        "paper_role": "no_kd_paper"
+      },
+      {
+        "name": "negctrl_C26_ara0p5_vs_ara0",
+        "factor": "condition",
+        "num": "CRISPRi-C26_ara0p5",
+        "den": "CRISPRi-C26_ara0",
+        "subset": "guide_strain=CRISPRi-C26",
+        "hypothesis": ""
+      },
+      {
+        "name": "negctrl_C26_ara0p125_vs_ara0",
+        "factor": "condition",
+        "num": "CRISPRi-C26_ara0p125",
+        "den": "CRISPRi-C26_ara0",
+        "subset": "guide_strain=CRISPRi-C26",
+        "hypothesis": ""
+      },
+      {
+        "name": "dose0p125_murA_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-murA_ara0p125",
+        "den": "CRISPRi-C26_ara0p125",
+        "subset": "ara_dose=ara0p125",
+        "hypothesis": "PA14_RS23565"
+      },
+      {
+        "name": "dose0p125_lpxC_vs_C26",
+        "factor": "condition",
+        "num": "CRISPRi-lpxC_ara0p125",
+        "den": "CRISPRi-C26_ara0p125",
+        "subset": "ara_dose=ara0p125",
+        "hypothesis": "PA14_RS23345"
+      }
+    ]
+  },
+  "phase2b": [
+    {
+      "cohort_id": "Ec_Cip_32bp_Logan",
+      "species": "Escherichia coli",
+      "drug": "Cip",
+      "manifest_path": "manifests/phase2b_Ec_Cip_logan.tsv",
+      "logan_mode": "logan_only",
+      "n_samples": 32,
+      "n_runs": 32,
+      "logan_gb": 0.133,
+      "raw_gb": 3.59,
+      "sra_gb": 2.778,
+      "primary_ref": {
+        "kind": "cached",
+        "value": "GCF_000005845.2",
+        "label": "Ec_K12_MG1655"
+      },
+      "extra_refs": [
+        {
+          "kind": "ncbi",
+          "accession": "GCF_000014845.1",
+          "label": "Ec_APECO1"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_030m:S_minus_030m",
+      "warm_queries": [
+        {
+          "name": "Ec_Cip_Logan_S_060m",
+          "factor": "condition",
+          "num": "S_plus_060m",
+          "den": "S_minus_060m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Cip_Logan_R_neg_ctrl_030m",
+          "factor": "condition",
+          "num": "R_plus_030m",
+          "den": "R_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Cip_Logan_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Cip_Logan_early_onset_010m",
+          "factor": "condition",
+          "num": "S_plus_010m",
+          "den": "S_minus_010m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Cip_Logan_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    },
+    {
+      "cohort_id": "Ec_Cip_32bp_Raw",
+      "species": "Escherichia coli",
+      "drug": "Cip",
+      "manifest_path": "manifests/phase2b_Ec_Cip_raw.tsv",
+      "logan_mode": "off",
+      "n_samples": 32,
+      "n_runs": 32,
+      "logan_gb": 0.133,
+      "raw_gb": 3.59,
+      "sra_gb": 2.778,
+      "primary_ref": {
+        "kind": "cached",
+        "value": "GCF_000005845.2",
+        "label": "Ec_K12_MG1655"
+      },
+      "extra_refs": [
+        {
+          "kind": "ncbi",
+          "accession": "GCF_000014845.1",
+          "label": "Ec_APECO1"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_030m:S_minus_030m",
+      "warm_queries": [
+        {
+          "name": "Ec_Cip_Raw_S_060m",
+          "factor": "condition",
+          "num": "S_plus_060m",
+          "den": "S_minus_060m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Cip_Raw_R_neg_ctrl_030m",
+          "factor": "condition",
+          "num": "R_plus_030m",
+          "den": "R_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Cip_Raw_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Cip_Raw_early_onset_010m",
+          "factor": "condition",
+          "num": "S_plus_010m",
+          "den": "S_minus_010m",
+          "subset": ""
+        },
+        {
+          "name": "Ec_Cip_Raw_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    },
+    {
+      "cohort_id": "Kp_Mero",
+      "species": "Klebsiella pneumoniae",
+      "drug": "Mero",
+      "manifest_path": "manifests/phase2b_Kp_Mero.tsv",
+      "logan_mode": "logan_only",
+      "n_samples": 39,
+      "n_runs": 39,
+      "n_total_runs": 40,
+      "dropped_stubs": [
+        "SRR8517246"
+      ],
+      "logan_gb": 1.706,
+      "raw_gb": 27.525,
+      "primary_ref": {
+        "kind": "cached",
+        "value": "GCF_000240185.1",
+        "label": "Kp_HS11286"
+      },
+      "extra_refs": [
+        {
+          "kind": "cached",
+          "value": "GCF_000009885.1",
+          "label": "Kp_NTUH_K2044"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m",
+      "warm_queries": [
+        {
+          "name": "Kp_Mero_R_neg_ctrl_060m",
+          "factor": "condition",
+          "num": "R_plus_060m",
+          "den": "R_minus_060m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Mero_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Mero_early_onset_030m",
+          "factor": "condition",
+          "num": "S_plus_030m",
+          "den": "S_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Mero_growth_drift_060m_vs_000m",
+          "factor": "condition",
+          "num": "S_minus_060m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Mero_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    },
+    {
+      "cohort_id": "Kp_Gent",
+      "species": "Klebsiella pneumoniae",
+      "drug": "Gent",
+      "manifest_path": "manifests/phase2b_Kp_Gent.tsv",
+      "logan_mode": "logan_only",
+      "n_samples": 30,
+      "n_runs": 30,
+      "n_total_runs": 32,
+      "dropped_stubs": [
+        "SRR8517262",
+        "SRR8517388"
+      ],
+      "logan_gb": 1.074,
+      "raw_gb": 18.24,
+      "primary_ref": {
+        "kind": "cached",
+        "value": "GCF_000240185.1",
+        "label": "Kp_HS11286"
+      },
+      "extra_refs": [
+        {
+          "kind": "cached",
+          "value": "GCF_000009885.1",
+          "label": "Kp_NTUH_K2044"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m",
+      "warm_queries": [
+        {
+          "name": "Kp_Gent_R_neg_ctrl_060m",
+          "factor": "condition",
+          "num": "R_plus_060m",
+          "den": "R_minus_060m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Gent_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Gent_early_onset_030m",
+          "factor": "condition",
+          "num": "S_plus_030m",
+          "den": "S_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Gent_growth_drift_060m_vs_000m",
+          "factor": "condition",
+          "num": "S_minus_060m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Kp_Gent_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    },
+    {
+      "cohort_id": "Sa_Levo",
+      "species": "Staphylococcus aureus",
+      "drug": "Levo",
+      "manifest_path": "manifests/phase2b_Sa_Levo.tsv",
+      "logan_mode": "logan_only",
+      "n_samples": 39,
+      "n_runs": 39,
+      "n_total_runs": 40,
+      "dropped_stubs": [
+        "SRR10231274"
+      ],
+      "logan_gb": 1.644,
+      "raw_gb": 36.07,
+      "primary_ref": {
+        "kind": "ncbi",
+        "accession": "GCF_000009645.1",
+        "label": "Sa_N315"
+      },
+      "extra_refs": [
+        {
+          "kind": "cached",
+          "value": "GCF_000013425.1",
+          "label": "Sa_NCTC8325"
+        },
+        {
+          "kind": "amr_panel",
+          "label": "AMR_panel"
+        }
+      ],
+      "design": "~condition",
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m",
+      "warm_queries": [
+        {
+          "name": "Sa_Levo_R_neg_ctrl_060m",
+          "factor": "condition",
+          "num": "R_plus_060m",
+          "den": "R_minus_060m",
+          "subset": ""
+        },
+        {
+          "name": "Sa_Levo_t0_sanity",
+          "factor": "condition",
+          "num": "S_plus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Sa_Levo_early_onset_030m",
+          "factor": "condition",
+          "num": "S_plus_030m",
+          "den": "S_minus_030m",
+          "subset": ""
+        },
+        {
+          "name": "Sa_Levo_growth_drift_060m_vs_000m",
+          "factor": "condition",
+          "num": "S_minus_060m",
+          "den": "S_minus_000m",
+          "subset": ""
+        },
+        {
+          "name": "Sa_Levo_constitutive_R_vs_S_000m",
+          "factor": "condition",
+          "num": "R_minus_000m",
+          "den": "S_minus_000m",
+          "subset": ""
+        }
+      ]
+    }
+  ]
+}

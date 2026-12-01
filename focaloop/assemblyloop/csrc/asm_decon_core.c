@@ -287,27 +287,44 @@ static int detect_circular_overlap(const char *seq, size_t slen) {
     return 0;
 }
 
+static int has_tandem_telomere_window(
+    const char *buf,
+    size_t wlen,
+    const char *fwd_motif,
+    const char *rev_motif,
+    size_t mlen
+) {
+    int total_hits = 0;
+    int cur_run = 0;
+    int max_run = 0;
+    size_t last_end = 0;
+    int have_prev = 0;
+    for (size_t i = 0; i + mlen <= wlen; i++) {
+        if (memcmp(buf + i, rev_motif, mlen) == 0 || memcmp(buf + i, fwd_motif, mlen) == 0) {
+            total_hits++;
+            if (have_prev && i <= last_end + mlen + 6) {
+                cur_run++;
+            } else {
+                cur_run = 1;
+            }
+            if (cur_run > max_run) max_run = cur_run;
+            have_prev = 1;
+            last_end = i + mlen;
+            i += mlen - 1;
+        }
+    }
+    /* Require >= 6 total units AND >= 4 tandem/near-tandem copies so scattered hexamers on mtDNA do not false-trigger */
+    return (total_hits >= 6 && max_run >= 4) ? 1 : 0;
+}
+
 static int count_telomere_ends(const char *seq, size_t slen, const char *fwd_motif, const char *rev_motif) {
     if (slen < 1000) return 0;
     size_t win = slen < 3000 ? slen / 2 : 3000;
     size_t mlen = strlen(fwd_motif);
+    if (mlen == 0 || win < mlen) return 0;
     int ends = 0;
-    int left_hits = 0;
-    for (size_t i = 0; i + mlen <= win; i++) {
-        if (memcmp(seq + i, rev_motif, mlen) == 0 || memcmp(seq + i, fwd_motif, mlen) == 0) {
-            left_hits++;
-            i += mlen - 1;
-        }
-    }
-    if (left_hits >= 8) ends++;
-    int right_hits = 0;
-    for (size_t i = slen - win; i + mlen <= slen; i++) {
-        if (memcmp(seq + i, fwd_motif, mlen) == 0 || memcmp(seq + i, rev_motif, mlen) == 0) {
-            right_hits++;
-            i += mlen - 1;
-        }
-    }
-    if (right_hits >= 8) ends++;
+    if (has_tandem_telomere_window(seq, win, fwd_motif, rev_motif, mlen)) ends++;
+    if (has_tandem_telomere_window(seq + (slen - win), win, fwd_motif, rev_motif, mlen)) ends++;
     return ends;
 }
 

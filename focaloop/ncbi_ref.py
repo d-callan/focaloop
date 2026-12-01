@@ -42,13 +42,27 @@ _BAD_EPITHET_TOKENS = frozenset(
 
 
 def _fetch_json(url: str, params: dict[str, Any] | None = None, timeout: float = 30.0, retries: int = 3) -> dict[str, Any]:
+    from .runners_expression import _request_ssrf_safe
+
     sess = _ipv4_session()
     last_err: Exception | None = None
     for attempt in range(retries):
         try:
-            r = sess.get(url, params=params, timeout=timeout)
+            req_kw: dict[str, Any] = {"timeout": timeout}
+            if params is not None:
+                req_kw["params"] = params
+            r = _request_ssrf_safe(
+                sess,
+                "GET",
+                url,
+                disallow_loopback=False,
+                strict_allowlist=False,
+                **req_kw,
+            )
             r.raise_for_status()
             return r.json()
+        except ValueError:
+            raise
         except Exception as exc:
             last_err = exc
             if attempt + 1 < retries:
@@ -407,18 +421,30 @@ def _ipv4_session():
 
     _conn.allowed_gai_family = lambda: socket.AF_INET  # type: ignore[assignment]
     sess = requests.Session()
-    sess.headers["User-Agent"] = "focaloop/0.5.0"
+    from focaloop import __version__
+    sess.headers["User-Agent"] = f"focaloop/{__version__}"
     return sess
 
 
 def _fetch_text(url: str, timeout: float = 45.0, retries: int = 4) -> str:
+    from .runners_expression import _request_ssrf_safe
+
     sess = _ipv4_session()
     last_err: Exception | None = None
     for attempt in range(retries):
         try:
-            r = sess.get(url, timeout=timeout)
+            r = _request_ssrf_safe(
+                sess,
+                "GET",
+                url,
+                disallow_loopback=False,
+                strict_allowlist=False,
+                timeout=timeout,
+            )
             r.raise_for_status()
             return r.text
+        except ValueError:
+            raise
         except Exception as exc:
             last_err = exc
             if attempt + 1 < retries:
@@ -427,20 +453,38 @@ def _fetch_text(url: str, timeout: float = 45.0, retries: int = 4) -> str:
 
 
 def _download_file(url: str, dest: Path, timeout: float = 180.0, retries: int = 4) -> Path:
+    from .runners_expression import _request_ssrf_safe
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     sess = _ipv4_session()
     last_err: Exception | None = None
     for attempt in range(retries):
         try:
-            with sess.get(url, stream=True, timeout=timeout) as r:
+            r = _request_ssrf_safe(
+                sess,
+                "GET",
+                url,
+                disallow_loopback=False,
+                strict_allowlist=False,
+                stream=True,
+                timeout=timeout,
+            )
+            try:
                 r.raise_for_status()
                 with open(tmp, "wb") as fh:
                     for chunk in r.iter_content(chunk_size=1 << 20):
                         if chunk:
                             fh.write(chunk)
+            finally:
+                close_fn = getattr(r, "close", None)
+                if callable(close_fn):
+                    close_fn()
             tmp.replace(dest)
             return dest
+        except ValueError:
+            tmp.unlink(missing_ok=True)
+            raise
         except Exception as exc:
             last_err = exc
             tmp.unlink(missing_ok=True)

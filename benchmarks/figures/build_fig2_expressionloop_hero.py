@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Unified Hero Figure 2 — ExpressionLoop (2x2 Publication Layout).
 
-100% data-driven from verified JSON archives under ./artifacts/ using portable relative paths:
+100% data-driven from verified JSON archives under ../results/ and ../historical_pre051/:
   Panel A (Top-Left):  Human Benchmarks — Accuracy vs. Compute & True-to-Scale Temp Disk
   Panel B (Top-Right): Direct Disk & Network Transfer Collapse Across All Studies
-  Panel C (Bot-Left):  P. aeruginosa CRISPRi Screen (Romano 2024, 18 targets, 11/13 active)
+  Panel C (Bot-Left):  P. aeruginosa CRISPRi Screen (Romano 2024, 18 targets)
   Panel D (Bot-Right): GoPhAST-R Clinical MIC Split (Bhattacharyya 2019, all 10 ESKAPE cohorts incl. 32-bp Ec_Cip)
 """
 from __future__ import annotations
@@ -53,7 +53,8 @@ PAL = {
 }
 
 BASE_DIR = Path(__file__).resolve().parent
-ART_DIR = BASE_DIR / "artifacts"
+RESULTS_DIR = BASE_DIR.parent / "results"
+HIST_DIR = BASE_DIR.parent / "historical_pre051"
 
 
 def despine(ax) -> None:
@@ -83,17 +84,14 @@ def audit_figure_text(fig: plt.Figure) -> None:
 
 
 def build_hero_fig2() -> None:
-    sa = json.loads((ART_DIR / "standard_a_human_titration_results.json").read_text())
-    sb = json.loads((ART_DIR / "standard_b_giab_3state_results.json").read_text())
-    p1 = json.loads((ART_DIR / "mac_recovered" / "livny_phase1_eval.json").read_text())
-    p2 = json.loads((ART_DIR / "mac_recovered" / "livny_phase2_eval.json").read_text())
-    a20 = json.loads((ART_DIR / "mac_recovered" / "all20_forensics.json").read_text())
-    v050_expr_path = ART_DIR / "expressionloop_v050_13cohorts_79queries.json"
-    v050_expr = json.loads(v050_expr_path.read_text()) if v050_expr_path.exists() else None
+    sa = json.loads((HIST_DIR / "standard_a_human_titration_results.json").read_text(encoding="utf-8"))
+    sb = json.loads((HIST_DIR / "standard_b_giab_3state_results.json").read_text(encoding="utf-8"))
+    p1 = json.loads((HIST_DIR / "mac_recovered" / "livny_phase1_eval.json").read_text(encoding="utf-8"))
+    p2 = json.loads((HIST_DIR / "mac_recovered" / "livny_phase2_eval.json").read_text(encoding="utf-8"))
+    p24_js2 = json.loads((HIST_DIR / "panexpr_v24_js2_20papers_summary.json").read_text(encoding="utf-8"))
+    v050_expr = json.loads((RESULTS_DIR / "expressionloop_v050_13cohorts_79queries.json").read_text(encoding="utf-8"))
 
-    if v050_expr and "livny_phase1" in v050_expr and "livny_phase2" in v050_expr:
-        p1 = v050_expr["livny_phase1"]
-        p2 = v050_expr["livny_phase2"]
+    v050_by_cid = {c["cohort_id"]: c for c in v050_expr["cohorts"]}
 
     fig = plt.figure(figsize=(10.6, 7.35), facecolor="white")
 
@@ -106,19 +104,31 @@ def build_hero_fig2() -> None:
     fig.patches.append(pill)
     fig.text(0.0945, 0.958, "ExpressionLoop", fontsize=10.5, fontweight="bold", color="white", ha="center", va="center", zorder=6)
 
-    max_cpu_ratio = max(
+    min_salmon_cpu_ratio = min(
+        float(sa["performance"]["salmon_100pct"]["cpu_hours_64t"]) / float(sa["performance"]["panexpr_v24"]["cpu_hours_64t"]),
+        float(sb["performance"]["salmon_100pct"]["cpu_hours_64t"]) / float(sb["performance"]["panexpr_v24"]["cpu_hours_64t"]),
+    )
+    max_salmon_cpu_ratio = max(
+        float(sa["performance"]["salmon_100pct"]["cpu_hours_64t"]) / float(sa["performance"]["panexpr_v24"]["cpu_hours_64t"]),
+        float(sb["performance"]["salmon_100pct"]["cpu_hours_64t"]) / float(sb["performance"]["panexpr_v24"]["cpu_hours_64t"]),
+    )
+    min_align_cpu_ratio = min(
+        float(sa["performance"]["star_100pct"]["cpu_hours_64t"]) / float(sa["performance"]["panexpr_v24"]["cpu_hours_64t"]),
+        float(sb["performance"]["star_100pct"]["cpu_hours_64t"]) / float(sb["performance"]["panexpr_v24"]["cpu_hours_64t"]),
+    )
+    max_align_cpu_ratio = max(
         float(sa["performance"]["hisat2_100pct"]["cpu_hours_64t"]) / float(sa["performance"]["panexpr_v24"]["cpu_hours_64t"]),
         float(sb["performance"]["hisat2_100pct"]["cpu_hours_64t"]) / float(sb["performance"]["panexpr_v24"]["cpu_hours_64t"]),
     )
     min_disk_ratio = min(
-        float(sa["performance"]["hisat2_100pct"]["cumulative_scratch_gb"]) / float(sa["performance"]["panexpr_v24"]["cumulative_scratch_gb"]),
-        float(sb["performance"]["star_100pct"]["cumulative_scratch_gb"]) / float(sb["performance"]["panexpr_v24"]["cumulative_scratch_gb"]),
+        float(sa["performance"][k]["cumulative_scratch_gb"]) / float(sa["performance"]["panexpr_v24"]["cumulative_scratch_gb"])
+        for k in ("salmon_100pct", "star_100pct", "hisat2_100pct")
     )
 
     fig.text(
         0.183, 0.958,
-        f"Matches human and bacterial RNA-seq truth at up to {max_cpu_ratio:.0f}x less CPU and >{int(min_disk_ratio // 100 * 100):,}x less temp disk",
-        fontsize=9.7, fontweight="bold", color=PAL["ink"], ha="left", va="center",
+        f"Human truth parity at {min_salmon_cpu_ratio:.1f}-{max_salmon_cpu_ratio:.1f}x less CPU vs Salmon ({min_align_cpu_ratio:.1f}-{round(max_align_cpu_ratio):,}x vs aligners, >{round(min_disk_ratio):,}x less disk)",
+        fontsize=9.1, fontweight="bold", color=PAL["ink"], ha="left", va="center",
     )
     fig.lines.append(mpl.lines.Line2D([0.022, 0.978], [0.925, 0.925], transform=fig.transFigure, color=PAL["conv_light"], lw=1.0))
     fig.lines.append(mpl.lines.Line2D([0.022, 0.978], [0.438, 0.438], transform=fig.transFigure, color=PAL["conv_light"], lw=0.8, ls="--"))
@@ -150,11 +160,13 @@ def build_hero_fig2() -> None:
         "hisat2_100pct": ("HISAT2", (0, 28)),
     }
     seqc_x_conv = []
+    seqc_conv_acc = []
     for key, (tool_lbl, (dx, dy)) in seqc_offsets.items():
         cpu = float(sa["performance"][key]["cpu_hours_64t"])
         gb = float(sa["performance"][key]["cumulative_scratch_gb"])
         acc = float(sa["truth_benchmarks"][key]["taqman_qpcr"]["sample_A_vs_sample_B"]["pearson_r"])
         seqc_x_conv.append(cpu)
+        seqc_conv_acc.append(acc)
         axA.scatter(cpu, acc, s=gb * scale_area, facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.56, lw=0.85, zorder=3)
         axA.annotate(f"{tool_lbl}\n({gb:,.0f} GB)", xy=(cpu, acc), xytext=(dx, dy), textcoords="offset points",
                      ha="center", va="center", fontsize=6.4, color=PAL["conv_dark"], zorder=5)
@@ -162,10 +174,11 @@ def build_hero_fig2() -> None:
     el_sa_cpu = float(sa["performance"]["panexpr_v24"]["cpu_hours_64t"])
     el_sa_gb = float(sa["performance"]["panexpr_v24"]["cumulative_scratch_gb"])
     el_sa_acc = float(sa["truth_benchmarks"]["panexpr_v24"]["taqman_qpcr"]["sample_A_vs_sample_B"]["pearson_r"])
+    sa_rank = 1 + sum(1 for a in seqc_conv_acc if a > el_sa_acc)
     axA.scatter(el_sa_cpu, el_sa_acc, s=max(2.2, el_sa_gb * scale_area), facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
     axA.annotate("", xy=(el_sa_cpu * 1.16, el_sa_acc), xytext=(min(seqc_x_conv) * 0.66, el_sa_acc),
                  arrowprops=dict(arrowstyle="-|>,head_width=0.22,head_length=0.38", color=PAL["focal_dark"], lw=1.35), zorder=4)
-    axA.text(2.55, el_sa_acc - 0.036, f"SEQC RT-qPCR (r = {el_sa_acc:.3f}, #1)\n{el_sa_cpu:.1f} CPUh, {el_sa_gb:.2f} GB disk",
+    axA.text(2.55, el_sa_acc - 0.036, f"SEQC RT-qPCR (r = {el_sa_acc:.3f}, rank {sa_rank}/4)\n{el_sa_cpu:.1f} CPUh, {el_sa_gb:.2f} GB disk",
              fontsize=6.6, fontweight="bold", color=PAL["focal_dark"], ha="left", va="top")
 
     giab_offsets = {
@@ -174,11 +187,13 @@ def build_hero_fig2() -> None:
         "hisat2_100pct": ("HISAT2", (0, -27)),
     }
     giab_x_conv = []
+    giab_conv_acc = []
     for key, (tool_lbl, (dx, dy)) in giab_offsets.items():
         cpu = float(sb["performance"][key]["cpu_hours_64t"])
         gb = float(sb["performance"][key]["cumulative_scratch_gb"])
         acc = float(sb["longread_pacbio_masseq_gene_concordance"][key]["mean_log2_tpm_pearson_r"])
         giab_x_conv.append(cpu)
+        giab_conv_acc.append(acc)
         axA.scatter(cpu, acc, s=gb * scale_area, facecolor=PAL["conv"], edgecolor=PAL["conv_dark"], alpha=0.56, lw=0.85, zorder=3)
         axA.annotate(f"{tool_lbl}\n({gb:,.0f} GB)", xy=(cpu, acc), xytext=(dx, dy), textcoords="offset points",
                      ha="center", va="center", fontsize=6.4, color=PAL["conv_dark"], zorder=5)
@@ -186,10 +201,11 @@ def build_hero_fig2() -> None:
     el_sb_cpu = float(sb["performance"]["panexpr_v24"]["cpu_hours_64t"])
     el_sb_gb = float(sb["performance"]["panexpr_v24"]["cumulative_scratch_gb"])
     el_sb_acc = float(sb["longread_pacbio_masseq_gene_concordance"]["panexpr_v24"]["mean_log2_tpm_pearson_r"])
+    sb_rank = 1 + sum(1 for a in giab_conv_acc if a > el_sb_acc)
     axA.scatter(el_sb_cpu, el_sb_acc, s=max(2.0, el_sb_gb * scale_area), facecolor=PAL["focal"], edgecolor=PAL["focal_dark"], lw=0.6, zorder=6)
     axA.annotate("", xy=(el_sb_cpu * 1.18, el_sb_acc), xytext=(min(giab_x_conv) * 0.66, el_sb_acc),
                  arrowprops=dict(arrowstyle="-|>,head_width=0.22,head_length=0.38", color=PAL["focal_dark"], lw=1.35), zorder=4)
-    axA.text(2.55, el_sb_acc + 0.028, f"GIAB vs. PacBio cDNA (#1)\nr = {el_sb_acc:.3f}, {el_sb_cpu:.1f} CPUh, {el_sb_gb:.2f} GB",
+    axA.text(2.55, el_sb_acc + 0.028, f"GIAB vs. PacBio cDNA (rank {sb_rank}/4)\nr = {el_sb_acc:.3f}, {el_sb_cpu:.1f} CPUh, {el_sb_gb:.2f} GB",
              fontsize=6.5, fontweight="bold", color=PAL["focal_dark"], ha="left", va="bottom")
 
     axA.text(
@@ -209,7 +225,7 @@ def build_hero_fig2() -> None:
     axA.set_title("A   Human Benchmarks: Accuracy vs. CPU & Temp Disk", loc="left", fontsize=9.0, fontweight="bold", color=PAL["ink"], pad=16)
 
     # =======================================================================
-    # PANEL B: Direct Disk & Transfer Collapse Across Studies (100% JSON-Loaded)
+    # PANEL B: Direct Disk & Transfer Collapse Across Studies (panexpr_v24_js2 17-study matched scratch)
     # =======================================================================
     sb_star_gb = float(sb["performance"]["star_100pct"]["cumulative_scratch_gb"])
     sa_hisat_gb = float(sa["performance"]["hisat2_100pct"]["cumulative_scratch_gb"])
@@ -219,15 +235,17 @@ def build_hero_fig2() -> None:
     w2_raw_gb = sum(float(r["raw_gb"]) for r in p2["phase2b_wave2_clinical_cohorts"])
     w2_wire_gb = sum(float(r["logan_gb"]) for r in p2["phase2b_wave2_clinical_cohorts"])
 
-    a20_align_scratch = float(np.median([float(v["batch_align"]["peak_scratch_bytes"]) / 1e9 for v in a20.values()]))
-    a20_focal_scratch = float(np.median([float(v["focaloop"]["peak_scratch_bytes"]) / 1e9 for v in a20.values()]))
+    m17 = p24_js2["matched_17_medians"]
+    js2_align_scratch = float(m17["align_peak_scratch_gb"])
+    js2_focal_scratch = float(m17["focaloop_peak_scratch_gb"])
+    js2_scratch_fold = round(js2_align_scratch / js2_focal_scratch)
 
     rows_b = [
-        ("GIAB human\n(temp disk)", sb_star_gb, el_sb_gb, f"{sb_star_gb/el_sb_gb:,.0f}x less"),
-        ("SEQC human\n(temp disk)", sa_hisat_gb, el_sa_gb, f"{sa_hisat_gb/el_sa_gb:,.0f}x less"),
+        ("GIAB human\n(temp disk)", sb_star_gb, el_sb_gb, f"{round(sb_star_gb/el_sb_gb):,}x less"),
+        ("SEQC human\n(temp disk)", sa_hisat_gb, el_sa_gb, f"{round(sa_hisat_gb/el_sa_gb):,}x less"),
         ("CRISPRi screen\n(Logan wire)", pa_raw_gb, pa_wire_gb, f"{pa_raw_gb/pa_wire_gb:.1f}x less"),
         ("Wave-2 ESKAPE\n(Logan wire)", w2_raw_gb, w2_wire_gb, f"{w2_raw_gb/w2_wire_gb:.1f}x less"),
-        ("20 published RNA\n(median peak disk)", a20_align_scratch, a20_focal_scratch, f"{a20_align_scratch/a20_focal_scratch:.0f}x less"),
+        ("17 matched RNA\n(median peak disk)", js2_align_scratch, js2_focal_scratch, f"{js2_scratch_fold}x less"),
     ]
     y_pos = np.arange(len(rows_b))[::-1]
     bar_h = 0.34
@@ -263,8 +281,8 @@ def build_hero_fig2() -> None:
     # =======================================================================
     # ROW 2 HEADER: Exact Ingestion & Query Reuse Counts
     # =======================================================================
-    n_ing = int(v050_expr["n_cohorts"]) if (v050_expr and "n_cohorts" in v050_expr) else (1 + len(p1["phase1b"]) + len(p2["phase2b_wave2_clinical_cohorts"]) + 3)
-    n_qry = int(v050_expr["n_queries"]) if (v050_expr and "n_queries" in v050_expr) else 79
+    n_ing = int(v050_expr["n_cohorts"])
+    n_qry = int(v050_expr["n_queries"])
 
     fig.text(0.022, 0.412, "Published Multi-Arm Validation & Reusable Galaxy Queries", fontsize=8.3, fontweight="bold", color=PAL["muted"], ha="left", va="center")
     fig.text(
@@ -275,58 +293,90 @@ def build_hero_fig2() -> None:
     )
 
     # =======================================================================
-    # PANEL C: P. aeruginosa CRISPRi Screen (Romano 2024, 18 Targets)
+    # PANEL C: P. aeruginosa CRISPRi Screen (Romano 2024, 18 Targets — Strict Live Values)
     # =======================================================================
     pa_obj = p2["phase2a_pa14_crispri_170"]
     guides = pa_obj["guide_contrasts_ara0p5"]
-    r_all = float(pa_obj["across_18_targets_lfc_pearson"])
-    pa_min = float(pa_tel["galaxy_runtime_sec"]) / 60.0
+    pa_live = v050_by_cid["Pa_PA14_CRISPRi_170"]
+    pa_min = float(pa_live["wall_seconds"]) / 60.0
     n_pa_samps = int(pa_obj["n_samples_quantified"])
-    act_rec = str(pa_obj.get("active_guides_recovered", "11/13"))
-    inact_fp = str(pa_obj.get("inactive_guides_sig_kd", "0/5"))
+
+    live_by_contrast: dict[str, dict] = {q["contrast"]: q for q in pa_live["queries"]}
+    live_by_contrast[pa_live["primary_contrast"]] = {
+        "target_log2FC": pa_live["target_log2FC"],
+        "target_padj": pa_live["target_padj"],
+        "target_rank_by_padj": pa_live["target_rank_by_padj"],
+        "target_sig_kd_fdr05": pa_live["target_sig_kd_fdr05"],
+    }
+
+    act_x, act_y, inact_x, inact_y = [], [], [], []
+    all_pub_x, all_live_y = [], []
+    live_guide_meta: dict[str, tuple[float, float, int]] = {}
+    n_act_sig = 0
+    n_act_tot = 0
+    n_inact_fp = 0
+    n_inact_tot = 0
+    n_rank1 = 0
+
+    for g in guides:
+        st = str(g["strain"])
+        px = float(g["published_target_log2FC"])
+        cstr = f"condition:{st}_ara0p5:CRISPRi-C26_ara0p5"
+        lq = live_by_contrast[cstr]
+        fy = float(lq["target_log2FC"])
+        rk = int(lq["target_rank_by_padj"])
+        is_sig = bool(lq["target_sig_kd_fdr05"])
+        all_pub_x.append(px)
+        all_live_y.append(fy)
+        live_guide_meta[st] = (px, fy, rk)
+        if g["paper_role"] in ("active_ref", "active_nonref"):
+            act_x.append(px)
+            act_y.append(fy)
+            n_act_tot += 1
+            if is_sig:
+                n_act_sig += 1
+            if rk == 1:
+                n_rank1 += 1
+        else:
+            inact_x.append(px)
+            inact_y.append(fy)
+            n_inact_tot += 1
+            if is_sig:
+                n_inact_fp += 1
+
+    r_all = float(np.corrcoef(all_pub_x, all_live_y)[0, 1])
+    act_rec = f"{n_act_sig}/{n_act_tot}"
+    inact_fp = f"{n_inact_fp}/{n_inact_tot}"
 
     axC.plot([-5.3, 1.3], [-5.3, 1.3], ls="--", color=PAL["conv"], lw=0.95, zorder=1)
     axC.axhline(0, color=PAL["conv_light"], lw=0.7, zorder=1)
     axC.axvline(0, color=PAL["conv_light"], lw=0.7, zorder=1)
-
-    act_x, act_y, inact_x, inact_y = [], [], [], []
-    for g in guides:
-        px = float(g["published_target_log2FC"])
-        fy = float(g["target_log2FC"])
-        if g["paper_role"] in ("active_ref", "active_nonref"):
-            act_x.append(px)
-            act_y.append(fy)
-        else:
-            inact_x.append(px)
-            inact_y.append(fy)
 
     axC.scatter(act_x, act_y, s=48, color=PAL["focal"], edgecolor="white", lw=0.65,
                 label=f"Active guides ({act_rec} FDR < 0.05)", zorder=4)
     axC.scatter(inact_x, inact_y, s=46, facecolor="white", edgecolor=PAL["conv_dark"], lw=1.2,
                 marker="^", label=f"Inactive guides ({inact_fp} FP)", zorder=4)
 
-    top_labels = {
-        "CRISPRi-lpxC": ("lpxC (#1)", (8, -7)),
-        "CRISPRi-murA": ("murA (#1)", (-44, 7)),
-        "CRISPRi-mreB": ("mreB (#1)", (-46, 3)),
-        "CRISPRi-leuS": ("leuS (#1)", (8, -9)),
-        "CRISPRi-gyrB": ("gyrB (#1)", (9, -10)),
+    top_label_offsets = {
+        "CRISPRi-lpxC": ("lpxC", (8, -7)),
+        "CRISPRi-murA": ("murA", (-44, 7)),
+        "CRISPRi-mreB": ("mreB", (-46, 3)),
+        "CRISPRi-leuS": ("leuS", (8, -9)),
+        "CRISPRi-gyrB": ("gyrB", (9, -10)),
         "CRISPRi-lptD-2": ("lptD", (7, 4)),
     }
-    for g in guides:
-        st = g["strain"]
-        if st in top_labels:
-            txt, (dx, dy) = top_labels[st]
-            axC.annotate(txt, xy=(g["published_target_log2FC"], g["target_log2FC"]),
-                         xytext=(dx, dy), textcoords="offset points",
-                         fontsize=6.8, fontweight="bold" if "#1" in txt else "normal",
-                         color=PAL["focal_dark"], zorder=5)
+    for st, (sym, (dx, dy)) in top_label_offsets.items():
+        px, fy, rk = live_guide_meta[st]
+        lbl_txt = f"{sym} (#1)" if rk == 1 else sym
+        axC.annotate(lbl_txt, xy=(px, fy),
+                     xytext=(dx, dy), textcoords="offset points",
+                     fontsize=6.8, fontweight="bold" if rk == 1 else "normal",
+                     color=PAL["focal_dark"], zorder=5)
 
     r_deg = float(pa_obj["median_sig_lfc_pearson_active13"])
-    n_rank1 = sum(1 for g in guides if g["paper_role"] in ("active_ref", "active_nonref") and g.get("target_down_padj_rank") == 1)
     axC.text(
         0.04, 0.96,
-        f"18 guide arms (13 active, 5 control)\nOn-target r = {r_all:.3f}, DEG r = {r_deg:.3f}\n{n_rank1} targets ranked #1 by padj\n0/5 control target false positives",
+        f"18 guide arms (13 active, 5 control)\nOn-target r = {r_all:.3f}, DEG r = {r_deg:.3f}\n{n_rank1} targets ranked #1 by padj\n{inact_fp} control target false positives",
         transform=axC.transAxes, va="top", ha="left", fontsize=6.7, color=PAL["ink"],
         bbox=dict(boxstyle="round,pad=0.24", facecolor=PAL["focal_tint"], edgecolor=PAL["focal_mid"], lw=0.7),
     )
@@ -340,7 +390,7 @@ def build_hero_fig2() -> None:
     axC.set_title(rf"C   $\mathit{{P.\ aeruginosa}}$ CRISPRi ({n_pa_samps} Samples, {pa_min:.1f} min)", loc="left", fontsize=8.7, fontweight="bold", color=PAL["ink"], pad=16)
 
     # =======================================================================
-    # PANEL D: GoPhAST-R Clinical MIC Split (ALL 10 Cohorts incl. 32-bp Ec_Cip)
+    # PANEL D: GoPhAST-R Clinical MIC Split (ALL 10 Cohorts — Strict Live DEG Counts)
     # =======================================================================
     short_sp = {
         "Escherichia coli": "E. coli",
@@ -355,37 +405,52 @@ def build_hero_fig2() -> None:
         "Ec_Mero": "blaNDM-1, blaCMY-2", "Kp_Cip": "aac(6')-Ib", "Sa_Levo": "SOS + mecA",
         "Kp_Mero": "blaKPC-2", "Ab_Cip": "chromosomal", "Ab_Mero": "blaTEM-1",
     }
+
+    def _strict_live_cohort_degs(cid: str) -> tuple[int, int]:
+        cobj = v050_by_cid[cid]
+        prim_s = int(cobj["primary_degs_fdr05"])
+        s_peaks = [
+            int(q["n_degs_fdr05"]) for q in cobj["queries"]
+            if q["contrast"].startswith("condition:S_plus_")
+        ]
+        r_peaks = [
+            int(q["n_degs_fdr05"]) for q in cobj["queries"]
+            if q["contrast"].startswith("condition:R_plus_")
+        ]
+        return max([prim_s, *s_peaks]), max(r_peaks)
+
     cohorts = []
     for row in p1["phase1b"]:
         cid = row["cohort_id"]
-        cohorts.append((f"{short_sp[row['species']]} ({drug_short[row['drug']]})",
-                        int(row["S_peak_sig_genes"]), int(row["R_peak_sig_genes"]), amr_notes[cid], True))
+        sv, rv = _strict_live_cohort_degs(cid)
+        cohorts.append((f"{short_sp[row['species']]} ({drug_short[row['drug']]})", sv, rv, amr_notes[cid], True))
     for row in p2["phase2b_wave2_clinical_cohorts"]:
         cid = row["cohort_id"]
-        cohorts.append((f"{short_sp[row['species']]} ({drug_short[row['drug']]})",
-                        int(row["S_peak_60m_sig_degs"]), int(row["R_peak_60m_neg_ctrl_sig_degs"]), amr_notes[cid], True))
+        sv, rv = _strict_live_cohort_degs(cid)
+        cohorts.append((f"{short_sp[row['species']]} ({drug_short[row['drug']]})", sv, rv, amr_notes[cid], True))
     cohorts.sort(key=lambda r: r[1])
 
-    # Explicitly include the 10th GoPhAST-R cohort (32-bp SE E. coli ciprofloxacin k=31 boundary)
     ec_cip = p2["phase2b_ec_cip_32bp_head_to_head"]["logan"]
-    cohorts.insert(0, ("E. coli (Cip, 32-bp SE)", int(ec_cip["S_30m_sig_degs"]), int(ec_cip["R_30m_neg_ctrl_sig_degs"]),
+    ec_sv, ec_rv = _strict_live_cohort_degs("Ec_Cip_32bp_Logan")
+    cohorts.insert(0, ("E. coli (Cip, 32-bp SE)", ec_sv, ec_rv,
                        f"32-bp k=31 limit ({100*float(ec_cip['rrna_read_fraction']):.0f}% rRNA)", False))
 
     yd = np.arange(len(cohorts))
     s_vals = [c[1] for c in cohorts]
     r_vals = [c[2] for c in cohorts]
+    max_r_deg = max(r_vals)
+    r_leg = "MIC-resistant ctrl (0/10 DEGs)" if max_r_deg == 0 else f"MIC-resistant ctrl (<= {max_r_deg} DEG)"
 
     axD.barh(yd, s_vals, height=0.62, color=PAL["focal"], edgecolor="none", zorder=3, label="MIC-susceptible (S+ vs S-)")
-    axD.scatter(r_vals, yd, s=26, color=PAL["conv_dark"], edgecolor="white", lw=0.6, marker="o", zorder=5,
-                label="MIC-resistant & t=0 (0/10 FP)")
+    axD.scatter(r_vals, yd, s=26, color=PAL["conv_dark"], edgecolor="white", lw=0.6, marker="o", zorder=5, label=r_leg)
 
     for i, (_, sv, _, amr, ok) in enumerate(cohorts):
         if ok:
             axD.text(sv + 45, i, f"{sv:,}  [{amr}]", va="center", ha="left", fontsize=6.4, color=PAL["ink"])
         else:
-            axD.text(65, i, f"0 DEGs [{amr}]", va="center", ha="left", fontsize=6.1, style="italic", color=PAL["muted"])
+            axD.text(65, i, f"{sv} DEGs [{amr}]", va="center", ha="left", fontsize=6.1, style="italic", color=PAL["muted"])
 
-    axD.set_xlim(-75, 3550)
+    axD.set_xlim(-75, max(3550, int(max(s_vals) * 1.48)))
     axD.set_ylim(-0.65, len(cohorts) - 0.35)
     axD.set_yticks(yd)
     axD.set_yticklabels([c[0] for c in cohorts], fontsize=6.6)

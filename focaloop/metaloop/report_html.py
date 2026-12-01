@@ -127,6 +127,24 @@ def render_metaloop_report(
             "Supply an explicit database or mount CVMFS for comprehensive production taxonomy and resistome breadth.</p></section>"
         )
 
+    holdout_sids = list(summary.get("holdout_sample_ids") or [])
+    n_disc_s = int(summary.get("n_discovery_samples", n_s))
+    holdout_notice = ""
+    if holdout_sids:
+        sids_joined = ", ".join(_esc(str(x)) for x in holdout_sids)
+        holdout_notice = (
+            "<section><h2>Biological Holdout Sample Partition Disclosure</h2>"
+            f"<p>Primary multivariable association modeling used <b>{n_disc_s}</b> discovery samples while reserving "
+            f"<b>{len(holdout_sids)}</b> held-out biological samples for independent confirmation: "
+            f"<b>{sids_joined}</b>. Abundance, taxonomy, and diversity tables include all {n_s} samples.</p></section>"
+        )
+
+    warn_items = list(summary.get("warnings") or [])
+    warn_notice = ""
+    if warn_items:
+        w_li = "".join(f"<li>{_esc(w)}</li>" for w in warn_items)
+        warn_notice = f"<section><h2>Run Warnings and Diagnostics</h2><ul>{w_li}</ul></section>"
+
     sensor_block = ""
     if sensor_info:
         s_items = "".join(f"<li><b>{_esc(k)}:</b> {_esc(v)}</li>" for k, v in sensor_info.items())
@@ -210,6 +228,8 @@ footer {{ font-size: 11px; color: #64748b; margin-top: 24px; }}
 </header>
 <main>
   <div class="grid">{card_html}</div>
+  {holdout_notice}
+  {warn_notice}
   {compact_notice}
   {sensor_block}
   {''.join(sections)}

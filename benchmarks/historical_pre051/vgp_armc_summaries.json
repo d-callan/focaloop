@@ -1,0 +1,26 @@
+{
+  "vgp_bmerser1_1375mb": {
+    "peak_scratch_bytes": 716169216,
+    "retained_state_bytes": 304295936,
+    "wire_bytes": 1131558530,
+    "loop_wall_s": 214.71600103378296
+  },
+  "vgp_fatrspa1_1183mb": {
+    "peak_scratch_bytes": 12903755776,
+    "retained_state_bytes": 4820054016,
+    "wire_bytes": 20899107442,
+    "loop_wall_s": 12286.128854990005
+  },
+  "vgp_mgligli1_2474mb": {
+    "peak_scratch_bytes": 303804416,
+    "retained_state_bytes": 106823680,
+    "wire_bytes": 1183214611,
+    "loop_wall_s": 210.91759085655212
+  },
+  "vgp_rplameg1_2209mb": {
+    "peak_scratch_bytes": 692617216,
+    "retained_state_bytes": 284135424,
+    "wire_bytes": 1392388610,
+    "loop_wall_s": 258.8983898162842
+  }
+}

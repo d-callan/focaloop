@@ -521,14 +521,17 @@ def load_blueprint(ref: str | Path) -> Blueprint:
 
 
 def regime_settings(bp: Blueprint, facts: dict[str, Any]) -> dict[str, Any]:
-    """Evaluate `regime_rules` against run facts, where later matching rules override earlier ones.
+    """Evaluate `regime_rules` against run facts, applying unconditional `always` defaults before specific rules.
 
     Predicates are validated AST boolean expressions (`and`, `or`, `not`, comparisons against
     known regime facts, or `always`).
     """
     out: dict[str, Any] = {}
     for rule in bp.regime_rules:
-        if _eval_predicate(rule.when, facts):
+        if rule.when.strip() == "always":
+            out.update(rule.set)
+    for rule in bp.regime_rules:
+        if rule.when.strip() != "always" and _eval_predicate(rule.when, facts):
             out.update(rule.set)
     return out
 
@@ -543,24 +546,38 @@ def _eval_term(node: ast.AST, facts: dict[str, Any]) -> Any:
     return facts.get(val, _MISSING)
 
 
-def _eval_node(node: ast.AST, facts: dict[str, Any]) -> bool:
+def _eval_node(node: ast.AST, facts: dict[str, Any]) -> Any:
     if isinstance(node, ast.BoolOp):
+        vals = [_eval_node(v, facts) for v in node.values]
         if isinstance(node.op, ast.And):
-            return all(_eval_node(v, facts) for v in node.values)
-        return any(_eval_node(v, facts) for v in node.values)
+            if any(v is False for v in vals):
+                return False
+            if any(v is _MISSING for v in vals):
+                return _MISSING
+            return True
+        if any(v is True for v in vals):
+            return True
+        if any(v is _MISSING for v in vals):
+            return _MISSING
+        return False
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        return not _eval_node(node.operand, facts)
+        sub = _eval_node(node.operand, facts)
+        if sub is _MISSING:
+            return _MISSING
+        return not bool(sub)
     if isinstance(node, ast.Name):
         if node.id in ("true", "false"):
             return node.id == "true"
         v = facts.get(node.id, _MISSING)
-        return bool(v) if v is not _MISSING else False
+        if v is _MISSING or v is None:
+            return _MISSING
+        return bool(v)
     if isinstance(node, ast.Constant):
         return bool(node.value)
     if isinstance(node, ast.Compare):
         terms = [_eval_term(t, facts) for t in [node.left, *node.comparators]]
         if any(t is _MISSING or t is None for t in terms):
-            return False
+            return _MISSING
         for op, lhs, rhs in zip(node.ops, terms[:-1], terms[1:]):
             if isinstance(op, ast.Eq):
                 ok = lhs == rhs
@@ -586,4 +603,4 @@ def _eval_predicate(expr: str, facts: dict[str, Any]) -> bool:
     body = _parse_predicate(expr)
     if body is None:
         return True
-    return _eval_node(body, facts)
+    return _eval_node(body, facts) is True

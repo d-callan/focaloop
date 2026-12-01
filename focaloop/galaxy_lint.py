@@ -183,7 +183,7 @@ def load_and_lint_user_tool(path: str | Path) -> list[str]:
 
 
 def official_udt_errors(path: str | Path) -> list[str] | None:
-    """Validate with galaxy-tool-util's UserToolSource + lint; ``None`` when not installed."""
+    """Validate with galaxy-tool-util's UserToolSource + lint, returning ``None`` when not installed."""
     try:
         from galaxy.tool_util.lint import lint_user_tool_source  # type: ignore
         from galaxy.tool_util_models import UserToolSource  # type: ignore

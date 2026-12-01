@@ -995,6 +995,7 @@ def run_miniprot(
     outs: float | None = None,
     outn: int | None = None,
     cpuset: list[int] | None = None,
+    clade: str = "",
 ) -> StageRecord:
     out_dir = Path(out_dir).resolve()
     genome_fa = Path(genome_fa).resolve()
@@ -1010,8 +1011,11 @@ def run_miniprot(
     shards = _shard_contigs(g.lengths, max_shard_bp) if max_shard_bp > 0 else [list(g.lengths)]
     eff_outs = float(outs) if outs is not None else 0.97
     eff_outn = int(outn) if outn is not None else 1000
-    eff_intron = miniprot_max_intron(genome_bp)
+    is_fungi = str(clade or "").strip().lower() == "fungi"
+    eff_intron = min(miniprot_max_intron(genome_bp), 3_000) if is_fungi else miniprot_max_intron(genome_bp)
     extra_mp = ["--outs", str(eff_outs), "--outn", str(eff_outn)]
+    if is_fungi:
+        extra_mp.extend(["-j", "2"])
     eff_threads = len(cpuset) if cpuset else threads
     taskset_unavail = False
     if not Path(proteins).is_file() or Path(proteins).stat().st_size == 0 or genome_bp == 0:
@@ -1449,6 +1453,7 @@ def run_targeted_miniprot(
     target_bucket_bp: int = 25_000_000,
     intergenic_blastx: bool = True,
     cluster_expand: int = 2,
+    clade: str = "",
 ) -> StageRecord:
     """Two-stage homology seed (DIAMOND linclust + blastp/blastx routing -> windowed miniprot + lift-back)."""
     out_dir = Path(out_dir).resolve()
@@ -1474,7 +1479,8 @@ def run_targeted_miniprot(
 
     genome = Genome(genome_fa)
     genome_bp = sum(genome.lengths.values())
-    g_max = miniprot_max_intron(genome_bp)
+    is_fungi_t = str(clade or "").strip().lower() == "fungi"
+    g_max = min(miniprot_max_intron(genome_bp), 3_000) if is_fungi_t else miniprot_max_intron(genome_bp)
     if pad_locus is None:
         pad_locus = 20_000 if genome_bp < 1_500_000_000 else 35_000
     if pad_intergenic is None:
@@ -1725,9 +1731,10 @@ def run_targeted_miniprot(
             with open(out_dir / "miniprot_index.log", "a") as lf:
                 _, w1, u1, s1 = run_cmd(["miniprot", "-t", str(threads), "-d", str(b_mpi), str(b_fna)], stderr=lf)
             _acct("miniprot_index", w1, u1, s1)
+            mp_j_args = ["-j", "2"] if is_fungi_t else []
             with open(b_gff, "w") as fo, open(out_dir / "miniprot.log", "a") as lf:
                 _, w2, u2, s2 = run_cmd(
-                    ["miniprot", "-t", str(threads), "-G", str(g_max), "--outs", "0.7", "--outn", "30", "--gff-only", str(b_mpi), str(b_faa)],
+                    ["miniprot", "-t", str(threads), "-G", str(g_max), *mp_j_args, "--outs", "0.7", "--outn", "30", "--gff-only", str(b_mpi), str(b_faa)],
                     stdout=fo,
                     stderr=lf,
                 )

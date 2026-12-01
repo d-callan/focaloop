@@ -331,7 +331,7 @@ class Focaloop:
         return lane_alloc
 
     def allocate(self, iteration: int, budget_fraction: float) -> dict[str, int]:
-        """Bytes per run for this iteration (variance-guided per biological sample, striped across lanes)."""
+        """Bytes per run for this iteration (mapped-depth equalizing per biological sample, striped across lanes)."""
         alloc: dict[str, int] = {}
         focal = [r for r in self.manifest.rna_runs if self._focal(r)]
         bg = [r for r in self.manifest.rna_runs if not self._focal(r)]
@@ -682,6 +682,7 @@ class Focaloop:
                 present_in_all_strains=gl.get("present_in_all_strains"),
                 asm_counts=gl.get("asm_counts"),
                 group_asms=gl.get("group_asms"),
+                core_asm_counts=gl.get("core_asm_counts"),
             )
         else:
             de = self._de_from_tables(gl, iteration)
@@ -757,6 +758,7 @@ class Focaloop:
                         present_in_all_strains=gl_it.get("present_in_all_strains"),
                         asm_counts=gl_it.get("asm_counts"),
                         group_asms=gl_it.get("group_asms"),
+                        core_asm_counts=gl_it.get("core_asm_counts"),
                     )
                 except Exception:
                     pass
@@ -1011,6 +1013,7 @@ class Focaloop:
                     present_in_all_strains=gl.get("present_in_all_strains"),
                     asm_counts=gl.get("asm_counts"),
                     group_asms=gl.get("group_asms"),
+                    core_asm_counts=gl.get("core_asm_counts"),
                 )
                 if zctx and zctx.get("groups"):
                     fde = refit_genes_with_depth_offsets(
@@ -1242,6 +1245,7 @@ class Focaloop:
             present_in_all_strains=gl.get("present_in_all_strains"),
             asm_counts=gl.get("asm_counts"),
             group_asms=gl.get("group_asms"),
+            core_asm_counts=gl.get("core_asm_counts"),
         )
         self._last_de_disp_sf = (disp, sf)
         return df

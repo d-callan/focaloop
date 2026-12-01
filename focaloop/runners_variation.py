@@ -138,7 +138,7 @@ def _bcftools_merge_batched(
             fofn = bdir / f"batch_{bi // batch_size:04d}.fofn"
             fofn.write_text("\n".join(str(p) for p in chunk) + "\n", encoding="utf-8")
             subprocess.run(
-                ["bcftools", "merge", "--no-version", "--threads", merge_threads, "-l", str(fofn), "-Oz", "-o", str(out_b)],
+                ["bcftools", "merge", "--no-version", "-F", "x", "--threads", merge_threads, "-l", str(fofn), "-Oz", "-o", str(out_b)],
                 check=True,
             )
             subprocess.run(["tabix", "-f", "-p", "vcf", str(out_b)], check=True)
@@ -147,7 +147,7 @@ def _bcftools_merge_batched(
     fofn_final = work_dir / "merge_final.fofn"
     fofn_final.write_text("\n".join(str(p) for p in cur) + "\n", encoding="utf-8")
     subprocess.run(
-        ["bcftools", "merge", "--no-version", "--threads", merge_threads, "-l", str(fofn_final), "-Oz", "-o", str(merged_gz)],
+        ["bcftools", "merge", "--no-version", "-F", "x", "--threads", merge_threads, "-l", str(fofn_final), "-Oz", "-o", str(merged_gz)],
         check=True,
     )
 
@@ -189,9 +189,11 @@ def _merge_vcfs_pure_python(vcf_paths: Sequence[Path], out_vcf: Path) -> None:
                 key = (chrom, int(pos_s), ref, alt)
                 rec = records.get(key)
                 if rec is None:
-                    rec = {"id": vid, "qual": qual, "flt": flt, "info": info, "fmt": fmt, "samples": {}}
+                    rec = {"id": vid, "qual": qual, "flt": ("PASS" if flt in ("PASS", ".") else flt), "info": info, "fmt": fmt, "samples": {}}
                     records[key] = rec
                 else:
+                    if flt in ("PASS", "."):
+                        rec["flt"] = "PASS"
                     try:
                         if float(qual) > float(rec["qual"]):
                             rec["qual"] = qual
@@ -399,7 +401,16 @@ def _read_manifest_table(manifest_path: str | Path) -> list[dict[str, str]]:
         raise ValueError(f"{Path(manifest_path).name}: manifest contains no header or sample rows")
     delim = "\t" if "\t" in lines[0] else ","
     reader = csv.DictReader(io.StringIO("\n".join(lines)), delimiter=delim)
-    rows = [{(k or "").strip().lstrip("\ufeff"): (v or "").strip() for k, v in row.items()} for row in reader]
+    rows: list[dict[str, str]] = []
+    for r_idx, row in enumerate(reader, 2):
+        extra_vals = row.get(None)
+        if extra_vals and any(str(x).strip() for x in extra_vals):
+            raise ValueError(
+                f"{Path(manifest_path).name}: manifest line {r_idx} has more columns than header ({extra_vals!r})"
+            )
+        rows.append(
+            {(k or "").strip().lstrip("\ufeff"): (v if isinstance(v, str) else "").strip() for k, v in row.items() if k is not None}
+        )
     if not rows:
         raise ValueError(f"{Path(manifest_path).name}: manifest has header but zero sample rows")
     return rows
@@ -425,22 +436,44 @@ def _ipv4_session():
     return s
 
 
-def _head_content_length(url: str, timeout: float = 45.0, retries: int = 3) -> int:
+def _head_content_length(url: str, timeout: float = 45.0, retries: int = 3, *, allow_local: bool = True) -> int:
     s = _ipv4_session()
     last_err: Exception | None = None
     for attempt in range(max(1, retries)):
         try:
-            r = s.head(url, allow_redirects=True, timeout=timeout)
-            if 200 <= r.status_code < 300 and r.headers.get("Content-Length"):
-                return int(r.headers["Content-Length"])
-            if r.status_code in (401, 403, 404, 410):
-                r.raise_for_status()
+            r = _open_ssrf_checked_response(
+                s,
+                url,
+                method="HEAD",
+                timeout=timeout,
+                allow_local=allow_local,
+                field_name="remote_url",
+            )
+            try:
+                if 200 <= r.status_code < 300 and r.headers.get("Content-Length"):
+                    return int(r.headers["Content-Length"])
+                if r.status_code in (401, 403, 404, 410):
+                    r.raise_for_status()
+            finally:
+                r.close()
+        except ValueError:
+            raise
         except Exception as exc:
             last_err = exc
             if getattr(getattr(exc, "response", None), "status_code", None) in (401, 403, 404, 410):
                 raise
         try:
-            with s.get(url, headers={"Range": "bytes=0-0"}, stream=True, allow_redirects=True, timeout=timeout) as rg:
+            rg = _open_ssrf_checked_response(
+                s,
+                url,
+                method="GET",
+                headers={"Range": "bytes=0-0"},
+                stream=True,
+                timeout=timeout,
+                allow_local=allow_local,
+                field_name="remote_url",
+            )
+            try:
                 rg.raise_for_status()
                 if rg.status_code == 206:
                     cr = rg.headers.get("Content-Range", "")
@@ -450,6 +483,10 @@ def _head_content_length(url: str, timeout: float = 45.0, retries: int = 3) -> i
                             return int(tot)
                 elif rg.status_code == 200 and rg.headers.get("Content-Length"):
                     return int(rg.headers["Content-Length"])
+            finally:
+                rg.close()
+        except ValueError:
+            raise
         except Exception as exc:
             last_err = exc
             if getattr(getattr(exc, "response", None), "status_code", None) in (401, 403, 404, 410):
@@ -457,6 +494,50 @@ def _head_content_length(url: str, timeout: float = 45.0, retries: int = 3) -> i
         if attempt + 1 < retries:
             time.sleep(1.0 * (2 ** attempt))
     raise RuntimeError(f"Could not determine remote byte length for {url}: {last_err}")
+
+
+def _open_ssrf_checked_response(
+    session: Any,
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    stream: bool = False,
+    timeout: Any = (30, 180),
+    allow_local: bool = False,
+    field_name: str = "remote_url",
+    max_redirects: int = 5,
+):
+    from urllib.parse import urljoin
+    from .runners_expression import _check_remote_url_ssrf
+
+    cur_url = str(url).strip()
+    cur_method = method.upper()
+    force_no_loopback = os.environ.get("FOCALOOP_DISALLOW_LOOPBACK", "").strip() == "1"
+    for hop in range(max_redirects + 1):
+        # Redirect targets (`hop > 0`) must NEVER resolve to loopback or private-network hosts
+        hop_allow_local = bool(allow_local and hop == 0 and not force_no_loopback)
+        _check_remote_url_ssrf(
+            cur_url,
+            field_name=field_name,
+            disallow_loopback=not hop_allow_local,
+            allow_private=hop_allow_local,
+        )
+        req_fn = getattr(session, cur_method.lower())
+        r = req_fn(cur_url, headers=headers or {}, stream=stream, allow_redirects=False, timeout=timeout)
+        if r.status_code in (301, 302, 303, 307, 308):
+            loc = r.headers.get("Location") or r.headers.get("location")
+            r.close()
+            if not loc:
+                raise RuntimeError(f"HTTP {r.status_code} redirect missing Location header for {cur_url}")
+            if hop >= max_redirects:
+                raise ValueError(f"Too many HTTP redirects fetching {url}")
+            cur_url = urljoin(cur_url, loc)
+            if r.status_code == 303 and cur_method not in ("GET", "HEAD"):
+                cur_method = "GET"
+            continue
+        return r
+    raise ValueError(f"Too many HTTP redirects fetching {url}")
 
 
 def _assert_manifest_uri_allowed(
@@ -472,7 +553,7 @@ def _assert_manifest_uri_allowed(
     if not uri:
         return
     u_strip = uri.strip()
-    if local_map and (u_strip in local_map or sample_id in local_map):
+    if local_map and (u_strip in local_map or (u_strip == sample_id and sample_id in local_map)):
         return
     if u_strip.lower().startswith("file:"):
         raise ValueError(f"Sample {sample_id!r}: file:// URI in manifest {field_name} is disallowed")
@@ -521,22 +602,32 @@ def _fetch_crai_file(crai_uri: str, dst: Path, *, allow_local: bool = True) -> P
     last_err: Exception | None = None
     for attempt in range(5):
         try:
-            r = s.get(crai_uri, timeout=60.0)
-            r.raise_for_status()
-            dst.write_bytes(r.content)
-            return dst
+            r = _open_ssrf_checked_response(
+                s,
+                crai_uri,
+                timeout=60.0,
+                allow_local=allow_local,
+                field_name="crai_uri",
+            )
+            try:
+                r.raise_for_status()
+                dst.write_bytes(r.content)
+                return dst
+            finally:
+                r.close()
+        except ValueError:
+            raise
         except Exception as exc:
             last_err = exc
-            try:
-                out = subprocess.run(
-                    ["curl", "-4", "-sSL", "--fail", "--max-time", "60", crai_uri],
-                    check=True, capture_output=True, timeout=75,
-                ).stdout
-                dst.write_bytes(out)
-                return dst
-            except Exception as exc2:
-                last_err = exc2
-                time.sleep(2.0 * (attempt + 1))
+            if crai_uri.startswith("ftp://"):
+                try:
+                    curl_cmd = ["curl", "-4", "-sS", "--fail", "--max-time", "60", "--max-redirs", "0", crai_uri]
+                    out = subprocess.run(curl_cmd, check=True, capture_output=True, timeout=75).stdout
+                    dst.write_bytes(out)
+                    return dst
+                except Exception as exc2:
+                    last_err = exc2
+            time.sleep(2.0 * (attempt + 1))
     raise RuntimeError(f"Failed to fetch CRAI {crai_uri}: {last_err}")
 
 
@@ -1290,6 +1381,13 @@ def render_variationloop_report(
         stop_lbl = str(summary_stats.get("stop_reason", "archive_exhausted"))
         waves_lbl = int(summary_stats.get("waves_executed", 1) or 1)
         pct_lbl = float(summary_stats.get("pct_archive_streamed", 100.0) or 100.0)
+        tot_dl_b = int(summary_stats.get("bytes_downloaded", 0) or 0)
+        tot_proc_b = int(summary_stats.get("bytes_processed", 0) or 0)
+        stream_sub = f"<code>{_esc(stop_lbl)}</code> · {waves_lbl} wave(s)"
+        if tot_dl_b > 0:
+            stream_sub += f" · {tot_dl_b / 1e6:.2f} MB downloaded, {tot_proc_b / 1e6:.2f} MB processed"
+        elif tot_proc_b > 0:
+            stream_sub += f" · {tot_proc_b / 1e6:.2f} MB processed"
         dup_warn_samples = summary_stats.get("high_dup_samples") or []
         dup_banner = ""
         if dup_warn_samples:
@@ -1317,7 +1415,7 @@ def render_variationloop_report(
     <div class="kpi"><div class="label">Samples Analyzed</div><div class="val">{n_samp}</div><div class="sub">Mode: <code>{_esc(analysis_mode)}</code> · Model: <code>{_esc(ploidy_lbl)}</code></div></div>
     <div class="kpi"><div class="label">Total Variants</div><div class="val">{n_tot:,}</div><div class="sub">{n_snv:,} SNVs · {n_indel:,} Indels</div></div>
     <div class="kpi"><div class="label">Omnitig Rescued</div><div class="val">{n_asm:,}</div><div class="sub">Multi-k local haplotype reassembly</div></div>
-    <div class="kpi"><div class="label">Archive Streamed</div><div class="val">{pct_lbl:.1f}%</div><div class="sub"><code>{_esc(stop_lbl)}</code> · {waves_lbl} wave(s)</div></div>
+    <div class="kpi"><div class="label">Archive Streamed</div><div class="val">{pct_lbl:.1f}%</div><div class="sub">{stream_sub}</div></div>
     <div class="kpi"><div class="label">PCR Duplicates Filtered</div><div class="val">{n_dup:,}</div><div class="sub">4-way set-associative template dedup</div></div>
     <div class="kpi"><div class="label">Paged Accumulator RAM</div><div class="val">{acc_mb:.2f} MB</div><div class="sub">64 kb lazy-paged C accumulator</div></div>
   </div>
@@ -1403,51 +1501,169 @@ def _resolve_fastq_pair_for_row(
     raise ValueError(f"Sample {sample_id!r}: could not resolve FASTQ source {src!r}")
 
 
-def _materialize_odp_paired(acc: str, dst_r1: Path, dst_r2: Path, threads: int = 4) -> tuple[Path, Path]:
-    """Stream interleaved SRA ODP FASTQ via xsra and split lockstep mates into paired R1/R2 .fq.gz files (L31)."""
+def _parse_odp_fastq_header(hdr_line: bytes, acc_bytes: bytes = b"") -> tuple[bytes, int | None, str]:
+    """Extract `(spot_stem, segment_id, scheme)` from an `xsra` (0-based `.0`/`.1`), SRA (`.1`/`.2`), or `/1`,`/2` header."""
+    from .malariavar import streamer as ST
+
+    stem, seg, scheme = ST.parse_fastq_spot_header(hdr_line)
+    if seg is not None:
+        return stem, seg, scheme
+    if acc_bytes and stem.upper().startswith(acc_bytes + b".") and stem.count(b".") >= 2:
+        prefix, seg_s = stem.rsplit(b".", 1)
+        if seg_s.isdigit():
+            return prefix, int(seg_s), "dot"
+    return stem, None, "untagged"
+
+
+def _format_paired_fq_record(spot_stem: bytes, mate_idx: int, seq_ln: bytes, qual_ln: bytes) -> bytes:
+    s_clean = seq_ln.rstrip(b"\r\n")
+    q_clean = qual_ln.rstrip(b"\r\n")
+    return b"@" + spot_stem + (b"/1\n" if mate_idx == 1 else b"/2\n") + s_clean + b"\n+\n" + q_clean + b"\n"
+
+
+def _materialize_odp_paired(
+    acc: str,
+    dst_r1: Path,
+    dst_r2: Path,
+    threads: int = 4,
+    *,
+    stats_out: dict[str, Any] | None = None,
+) -> tuple[Path, Path]:
+    """Stream SRA ODP FASTQ via xsra and pair 0-based (`.0`/`.1`) or 1-based (`.1`/`.2`, `/1`,`/2`) mates cleanly."""
+    from collections import OrderedDict
+
     if not shutil.which("xsra"):
         raise RuntimeError(f"INSDC accession {acc!r} requires 'xsra' in PATH when ENA FASTQ URLs are unavailable")
     dst_r1.parent.mkdir(parents=True, exist_ok=True)
     dst_r2.parent.mkdir(parents=True, exist_ok=True)
     acc_clean = acc.strip().upper()
+    acc_bytes = acc_clean.encode("ascii", errors="ignore")
     proc = subprocess.Popen(
         ["xsra", "dump", acc_clean, "-Q", "-P", "https", "--skip-technical", "-T", str(max(1, int(threads)))],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
     n_pairs = 0
+    n_records = 0
+    zero_based_dot: bool | None = None
     try:
         assert proc.stdout is not None
         with gzip.open(dst_r1, "wb", compresslevel=1) as f1, gzip.open(dst_r2, "wb", compresslevel=1) as f2:
+            orphan_buf: OrderedDict[bytes, tuple[int, str, bytes, bytes]] = OrderedDict()
+            cur_spot: bytes | None = None
+            cur_recs: list[tuple[int | None, str, bytes, bytes]] = []
+
+            def _flush_spot(spot_id: bytes | None, recs: list[tuple[int | None, str, bytes, bytes]]) -> None:
+                nonlocal n_pairs, zero_based_dot
+                if not spot_id or not recs:
+                    return
+                by_seg: dict[int, tuple[str, bytes, bytes]] = {}
+                untagged: list[tuple[bytes, bytes]] = []
+                for seg_i, sch_i, s_ln, q_ln in recs:
+                    if seg_i is None:
+                        untagged.append((s_ln, q_ln))
+                    elif seg_i in (0, 1, 2) and seg_i not in by_seg:
+                        by_seg[seg_i] = (sch_i, s_ln, q_ln)
+                        if sch_i == "dot":
+                            if seg_i == 0:
+                                zero_based_dot = True
+                            elif seg_i == 2 and zero_based_dot is None:
+                                zero_based_dot = False
+                if 0 in by_seg and 1 in by_seg:
+                    f1.write(_format_paired_fq_record(spot_id, 1, by_seg[0][1], by_seg[0][2]))
+                    f2.write(_format_paired_fq_record(spot_id, 2, by_seg[1][1], by_seg[1][2]))
+                    n_pairs += 1
+                    orphan_buf.pop(spot_id, None)
+                    return
+                if 1 in by_seg and 2 in by_seg:
+                    f1.write(_format_paired_fq_record(spot_id, 1, by_seg[1][1], by_seg[1][2]))
+                    f2.write(_format_paired_fq_record(spot_id, 2, by_seg[2][1], by_seg[2][2]))
+                    n_pairs += 1
+                    orphan_buf.pop(spot_id, None)
+                    return
+                if len(by_seg) == 1 and not untagged:
+                    seg_only, (sch_only, s_ln, q_ln) = next(iter(by_seg.items()))
+                    prev_o = orphan_buf.pop(spot_id, None)
+                    if prev_o is not None:
+                        prev_seg, _prev_sch, prev_s, prev_q = prev_o
+                        pair_set = {prev_seg, seg_only}
+                        if pair_set == {0, 1}:
+                            r1_sq = (s_ln, q_ln) if seg_only == 0 else (prev_s, prev_q)
+                            r2_sq = (prev_s, prev_q) if seg_only == 0 else (s_ln, q_ln)
+                            f1.write(_format_paired_fq_record(spot_id, 1, r1_sq[0], r1_sq[1]))
+                            f2.write(_format_paired_fq_record(spot_id, 2, r2_sq[0], r2_sq[1]))
+                            n_pairs += 1
+                            return
+                        if pair_set == {1, 2}:
+                            r1_sq = (s_ln, q_ln) if seg_only == 1 else (prev_s, prev_q)
+                            r2_sq = (prev_s, prev_q) if seg_only == 1 else (s_ln, q_ln)
+                            f1.write(_format_paired_fq_record(spot_id, 1, r1_sq[0], r1_sq[1]))
+                            f2.write(_format_paired_fq_record(spot_id, 2, r2_sq[0], r2_sq[1]))
+                            n_pairs += 1
+                            return
+                    orphan_buf[spot_id] = (seg_only, sch_only, s_ln, q_ln)
+                    if len(orphan_buf) > 32768:
+                        orphan_buf.popitem(last=False)
+                    return
+                if len(untagged) == 2 and not by_seg:
+                    f1.write(_format_paired_fq_record(spot_id, 1, untagged[0][0], untagged[0][1]))
+                    f2.write(_format_paired_fq_record(spot_id, 2, untagged[1][0], untagged[1][1]))
+                    n_pairs += 1
+
             while True:
-                h1 = proc.stdout.readline()
-                if not h1:
+                h_ln = proc.stdout.readline()
+                if not h_ln:
                     break
-                s1 = proc.stdout.readline()
-                p1 = proc.stdout.readline()
-                q1 = proc.stdout.readline()
-                h2 = proc.stdout.readline()
-                s2 = proc.stdout.readline()
-                p2 = proc.stdout.readline()
-                q2 = proc.stdout.readline()
-                if not (s1 and p1 and q1 and h2 and s2 and p2 and q2):
-                    raise RuntimeError(f"Truncated interleaved xsra FASTQ stream for {acc!r}")
-                f1.write(h1 + s1 + p1 + q1)
-                f2.write(h2 + s2 + p2 + q2)
-                n_pairs += 1
+                s_ln = proc.stdout.readline()
+                p_ln = proc.stdout.readline()
+                q_ln = proc.stdout.readline()
+                if not (s_ln and p_ln and q_ln) or not h_ln.startswith(b"@") or not p_ln.startswith(b"+"):
+                    raise RuntimeError(f"Truncated or malformed xsra FASTQ stream for {acc!r}")
+                if len(s_ln.rstrip(b"\r\n")) != len(q_ln.rstrip(b"\r\n")):
+                    raise RuntimeError(f"Mismatched sequence and quality lengths in xsra stream for {acc!r}")
+                n_records += 1
+                sp_stem, seg_id, scheme = _parse_odp_fastq_header(h_ln, acc_bytes)
+                if sp_stem != cur_spot:
+                    _flush_spot(cur_spot, cur_recs)
+                    cur_spot = sp_stem
+                    cur_recs = [(seg_id, scheme, s_ln, q_ln)]
+                else:
+                    cur_recs.append((seg_id, scheme, s_ln, q_ln))
+            _flush_spot(cur_spot, cur_recs)
     finally:
         if proc.stdout:
             proc.stdout.close()
         err_txt = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
         rc = proc.wait()
+    n_orphans = max(0, n_records - 2 * n_pairs)
+    pair_rate = (2.0 * float(n_pairs)) / float(max(n_records, 1))
+    if stats_out is not None:
+        stats_out["odp_records_read"] = int(n_records)
+        stats_out["odp_pairs_emitted"] = int(n_pairs)
+        stats_out["odp_orphan_records"] = int(n_orphans)
+        stats_out["odp_pairing_rate"] = round(pair_rate, 6)
     if rc != 0:
         raise RuntimeError(f"xsra dump failed for {acc!r} (rc={rc}): {err_txt[-300:]}")
     if n_pairs == 0:
-        raise RuntimeError(f"xsra dump produced 0 paired reads for {acc!r}")
+        detail = "single-end or unpaired stream" if n_records > 0 else "empty stream"
+        raise RuntimeError(f"xsra dump produced 0 paired spots for {acc!r} ({detail}, {n_records} records read)")
+    if n_records >= 50 and pair_rate < 0.80:
+        raise RuntimeError(
+            f"xsra dump pairing rate too low for {acc!r}: only {2 * n_pairs}/{n_records} records paired "
+            f"({n_orphans} orphan records, {100.0 * pair_rate:.1f}% < 80.0%)"
+        )
     return dst_r1, dst_r2
 
 
-def _materialize_remote_input(uri_or_acc: str, dst: Path, kind: str, threads: int = 4, retries: int = 5) -> Path:
+def _materialize_remote_input(
+    uri_or_acc: str,
+    dst: Path,
+    kind: str,
+    threads: int = 4,
+    retries: int = 5,
+    *,
+    allow_local: bool = False,
+) -> Path:
     dst.parent.mkdir(parents=True, exist_ok=True)
     if kind == "insdc_odp":
         r2_dst = dst.with_name(dst.name.replace("_R1", "_R2"))
@@ -1464,7 +1680,16 @@ def _materialize_remote_input(uri_or_acc: str, dst: Path, kind: str, threads: in
         offset = part.stat().st_size if part.is_file() else 0
         headers = {"Range": f"bytes={offset}-"} if offset > 0 else {}
         try:
-            with s.get(uri_or_acc, headers=headers, stream=True, timeout=(30, 180)) as r:
+            r = _open_ssrf_checked_response(
+                s,
+                uri_or_acc,
+                headers=headers,
+                stream=True,
+                timeout=(30, 180),
+                allow_local=allow_local,
+                field_name=kind,
+            )
+            try:
                 if r.status_code in (429, 500, 502, 503, 504):
                     raise RuntimeError(f"HTTP {r.status_code} downloading {uri_or_acc}")
                 r.raise_for_status()
@@ -1483,6 +1708,8 @@ def _materialize_remote_input(uri_or_acc: str, dst: Path, kind: str, threads: in
                     for chunk in r.iter_content(chunk_size=1 << 20):
                         if chunk:
                             fh.write(chunk)
+            finally:
+                r.close()
             got_sz = part.stat().st_size if part.is_file() else 0
             if expected_total is not None and got_sz != expected_total:
                 raise RuntimeError(f"Incomplete download for {uri_or_acc}: got {got_sz} bytes, expected {expected_total}")
@@ -1490,6 +1717,9 @@ def _materialize_remote_input(uri_or_acc: str, dst: Path, kind: str, threads: in
                 raise RuntimeError(f"Downloaded empty (0-byte) file from {uri_or_acc}")
             os.replace(part, dst)
             return dst
+        except ValueError:
+            part.unlink(missing_ok=True)
+            raise
         except Exception as exc:
             last_err = exc
             if getattr(getattr(exc, "response", None), "status_code", None) in (401, 403, 404, 410):
@@ -1607,19 +1837,288 @@ def _is_pos0_covered(cov_map: dict[str, tuple[np.ndarray, np.ndarray]], chrom: s
     return idx < len(s_arr) and int(s_arr[idx]) <= pos0
 
 
-class _SampleCoverageLookup:
-    """Fast per-sample callability + base-depth lookup backed by `save_callable_npz` or `logan_var_pileup` TSV."""
+def _scan_filtered_vcf_sites(vcf_path: Path) -> dict[tuple[str, int], dict[str, Any]]:
+    """Return `(chrom, pos1) -> {'ref': ref, 'alt': alt, 'fmt': fmap, 'filter': flt_s, 'by_allele': ...}` for non-PASS rows."""
+    out: dict[tuple[str, int], dict[str, Any]] = {}
+    opener = gzip.open if str(vcf_path).endswith(".gz") else open
+    with opener(vcf_path, "rt", encoding="utf-8", errors="replace") as fh:
+        for ln in fh:
+            if ln.startswith("#"):
+                continue
+            parts = ln.rstrip("\n").split("\t")
+            if len(parts) < 10:
+                continue
+            chrom, pos_s, _, ref, alt, _, flt_s, _, fmt_s, scol = parts[:10]
+            if flt_s in ("PASS", "."):
+                continue
+            fmap = dict(zip(fmt_s.split(":"), scol.split(":")))
+            key_p = (chrom, int(pos_s))
+            ent = {"ref": ref, "alt": alt, "fmt": fmap, "filter": flt_s}
+            prev = out.get(key_p)
+            if prev is None:
+                ent["by_allele"] = {(ref, alt): dict(ent)}
+                out[key_p] = ent
+            else:
+                prev.setdefault("by_allele", {})[(ref, alt)] = dict(ent)
+    return out
 
-    def __init__(self, cov_npz: Path | None, cov_tsv: Path | None, min_callable_dp: int):
+
+def _scan_pass_fs_sites(vcf_path: Path) -> dict[tuple[str, int], float]:
+    """Return `(chrom, pos1) -> FS` for PASS rows that genuinely carry `FS > 0` in their own sample VCF."""
+    out: dict[tuple[str, int], float] = {}
+    opener = gzip.open if str(vcf_path).endswith(".gz") else open
+    with opener(vcf_path, "rt", encoding="utf-8", errors="replace") as fh:
+        for ln in fh:
+            if ln.startswith("#"):
+                continue
+            parts = ln.rstrip("\n").split("\t")
+            if len(parts) < 9:
+                continue
+            chrom, pos_s, _, _, _, _, flt_s, info_s = parts[:8]
+            if flt_s not in ("PASS", ".") or "FS=" not in info_s:
+                continue
+            for tok in info_s.split(";"):
+                if tok.startswith("FS="):
+                    try:
+                        fs_v = float(tok[3:])
+                        if fs_v > 0.0:
+                            k = (chrom, int(pos_s))
+                            out[k] = max(out.get(k, 0.0), fs_v)
+                    except ValueError:
+                        pass
+    return out
+
+
+def _eval_contig_positions_arrays(
+    p0_arr: np.ndarray,
+    *,
+    min_callable_dp: int,
+    has_cand1: bool,
+    s_arr: np.ndarray,
+    e_arr: np.ndarray,
+    pidx_arr: np.ndarray | None = None,
+    pdp_mat: np.ndarray | None = None,
+    b_slice: np.ndarray | None = None,
+    tsv_dp_arr: np.ndarray | None = None,
+    cpos_arr: np.ndarray | None = None,
+    ccnt_mat: np.ndarray | None = None,
+    cdel_arr: np.ndarray | None = None,
+    dels_arr: np.ndarray | None = None,
+    dell_arr: np.ndarray | None = None,
+    deln_arr: np.ndarray | None = None,
+    inss_arr: np.ndarray | None = None,
+    insn_arr: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorized O(M log K) contig site evaluator shared by both pre-indexed cohort mode and single-site lookup.
+
+    Returns compact arrays `(flags_u8, dp_u16, del_u16, indel_u16, c_site_idx_i32, c_cnt4_u16)` using ~7 B/site.
+    `flags_u8` bits: 1 = callable, 2 = exact_homref, 4 = has_cnt4, 8 = dp_estimated_from_bins.
+    """
+    m = len(p0_arr)
+    if m == 0:
+        return (
+            np.empty(0, dtype=np.uint8),
+            np.empty(0, dtype=np.uint16),
+            np.empty(0, dtype=np.uint16),
+            np.empty(0, dtype=np.uint16),
+            np.empty(0, dtype=np.int32),
+            np.empty((0, 4), dtype=np.uint16),
+        )
+
+    if len(e_arr) > 0 and len(s_arr) > 0:
+        idx_iv = np.searchsorted(e_arr, p0_arr, side="right")
+        in_bounds_iv = idx_iv < len(s_arr)
+        safe_iv = np.minimum(idx_iv, len(s_arr) - 1)
+        is_call = in_bounds_iv & (s_arr[safe_iv] <= p0_arr)
+    else:
+        idx_iv = np.zeros(m, dtype=np.int64)
+        safe_iv = idx_iv
+        is_call = np.zeros(m, dtype=bool)
+
+    dp_estimated = np.zeros(m, dtype=bool)
+    if pidx_arr is not None and pdp_mat is not None:
+        if len(pidx_arr) > 0:
+            want_p = p0_arr >> 16
+            k_p = np.searchsorted(pidx_arr, want_p, side="left")
+            safe_kp = np.minimum(k_p, len(pidx_arr) - 1)
+            valid_p = (k_p < len(pidx_arr)) & (pidx_arr[safe_kp] == want_p)
+            rows_sel = np.where(valid_p, safe_kp, 0)
+            cols_sel = (p0_arr & 0xFFFF).astype(np.int64)
+            dp_i32 = np.where(valid_p, pdp_mat[rows_sel, cols_sel].astype(np.int64), 0)
+            is_call = dp_i32 >= int(min_callable_dp)
+        else:
+            dp_i32 = np.zeros(m, dtype=np.int64)
+            is_call = np.zeros(m, dtype=bool)
+    elif tsv_dp_arr is not None and len(tsv_dp_arr) > 0:
+        dp_i32 = np.where(is_call, tsv_dp_arr[safe_iv].astype(np.int64), 0)
+    elif b_slice is not None and len(b_slice) > 0:
+        b_idx = p0_arr // 1000
+        valid_b = (b_idx >= 0) & (b_idx < len(b_slice))
+        safe_b = np.clip(b_idx, 0, len(b_slice) - 1)
+        est_arr = np.rint(b_slice[safe_b].astype(np.float64) / 1000.0).astype(np.int64)
+        dp_i32 = np.where(
+            valid_b,
+            np.where(is_call, np.maximum(int(min_callable_dp), est_arr), np.minimum(int(min_callable_dp) - 1, np.maximum(0, est_arr))),
+            np.where(is_call, int(min_callable_dp), 0),
+        )
+        dp_estimated = valid_b
+    else:
+        dp_i32 = np.where(is_call, int(min_callable_dp), 0)
+
+    del_i32 = np.zeros(m, dtype=np.int64)
+    indel_i32 = np.zeros(m, dtype=np.int64)
+    has_cnt4 = np.zeros(m, dtype=bool)
+    if cpos_arr is not None and ccnt_mat is not None and len(cpos_arr) > 0:
+        k_c = np.searchsorted(cpos_arr, p0_arr, side="left")
+        safe_kc = np.minimum(k_c, len(cpos_arr) - 1)
+        has_cnt4 = (k_c < len(cpos_arr)) & (cpos_arr[safe_kc] == p0_arr)
+        c_site_idx = np.nonzero(has_cnt4)[0].astype(np.int32)
+        if len(c_site_idx) > 0:
+            matched_kc = safe_kc[c_site_idx]
+            c_cnt4 = np.minimum(ccnt_mat[matched_kc], 65535).astype(np.uint16)
+            if cdel_arr is not None and len(cdel_arr) == len(cpos_arr):
+                del_i32[c_site_idx] = cdel_arr[matched_kc].astype(np.int64)
+        else:
+            c_cnt4 = np.empty((0, 4), dtype=np.uint16)
+    else:
+        c_site_idx = np.empty(0, dtype=np.int32)
+        c_cnt4 = np.empty((0, 4), dtype=np.uint16)
+
+    if dels_arr is not None and dell_arr is not None and deln_arr is not None and len(dels_arr) > 0:
+        # Sweep observed deletions across sorted `p0_arr` in O(N_del * log M) for both spanning & anchored indels
+        starts_d = dels_arr.astype(np.int64)
+        ends_d = starts_d + np.maximum(1, dell_arr.astype(np.int64))
+        cnts_d = deln_arr.astype(np.int64)
+        lo_idx = np.searchsorted(p0_arr, starts_d, side="left")
+        hi_idx = np.searchsorted(p0_arr, ends_d, side="left")
+        for i_d in range(len(starts_d)):
+            a_i = int(lo_idx[i_d])
+            b_i = int(hi_idx[i_d])
+            c_d = int(cnts_d[i_d])
+            if b_i > a_i:
+                no_c4 = ~has_cnt4[a_i:b_i]
+                if no_c4.any():
+                    del_i32[a_i:b_i][no_c4] += c_d
+                indel_i32[a_i:b_i] += c_d
+        # Also credit anchored deletion count at `anchor0 = dpos0 - 1` (plus +-1 repeat-shift slack)
+        anch_d = np.maximum(0, starts_d - 1)
+        k_ad = np.searchsorted(p0_arr, anch_d, side="left")
+        for i_d in range(len(anch_d)):
+            k0 = int(k_ad[i_d])
+            if k0 < m and int(p0_arr[k0]) == int(anch_d[i_d]):
+                indel_i32[k0] += int(cnts_d[i_d])
+
+    if inss_arr is not None and insn_arr is not None and len(inss_arr) > 0:
+        k_in = np.searchsorted(inss_arr, p0_arr, side="left")
+        safe_kin = np.minimum(k_in, len(inss_arr) - 1)
+        hit_in = (k_in < len(inss_arr)) & (inss_arr[safe_kin] == p0_arr)
+        if hit_in.any():
+            indel_i32[hit_in] += insn_arr[safe_kin[hit_in]].astype(np.int64)
+
+    exact_hr = (
+        (pidx_arr is not None)
+        & bool(has_cand1)
+        & (~has_cnt4)
+        & (del_i32 == 0)
+        & (indel_i32 == 0)
+    )
+    flags_u8 = (
+        is_call.astype(np.uint8)
+        | (exact_hr.astype(np.uint8) << 1)
+        | (has_cnt4.astype(np.uint8) << 2)
+        | (dp_estimated.astype(np.uint8) << 3)
+    )
+    return (
+        flags_u8,
+        np.minimum(np.maximum(dp_i32, 0), 65535).astype(np.uint16),
+        np.minimum(np.maximum(del_i32, 0), 65535).astype(np.uint16),
+        np.minimum(np.maximum(indel_i32, 0), 65535).astype(np.uint16),
+        c_site_idx,
+        c_cnt4,
+    )
+
+
+class _SampleCoverageLookup:
+    """Memory-bounded per-sample callability + pileup site lookup (~7 B/site in cohort mode vs 220 B/site)."""
+
+    def __init__(
+        self,
+        cov_npz: Path | None,
+        cov_tsv: Path | None,
+        min_callable_dp: int,
+        *,
+        cohort_sites: Sequence[tuple[str, int]] | set[tuple[str, int]] | None = None,
+        preindexed_sites: dict[str, np.ndarray] | None = None,
+    ):
         self.min_callable_dp = max(1, int(min_callable_dp))
+        self.has_cand1 = False
+        self._pre_chr: dict[
+            str,
+            tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+        ] | None = None
         self.cov_map: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self.tsv_dp: dict[str, np.ndarray] = {}
         self.page_dp: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self.bin_dp: dict[str, np.ndarray] = {}
+        self.cand_map: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self.del_spans: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self.ins_map: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+
+        sites_by_chr: dict[str, np.ndarray] | None = None
+        if preindexed_sites is not None:
+            sites_by_chr = preindexed_sites
+            self._pre_chr = {}
+        elif cohort_sites is not None:
+            raw_by_chr: dict[str, list[int]] = {}
+            for ch_s, pos1 in cohort_sites:
+                raw_by_chr.setdefault(str(ch_s), []).append(max(0, int(pos1) - 1))
+            sites_by_chr = {
+                ch_s: np.unique(np.asarray(p_list, dtype=np.int32))
+                for ch_s, p_list in raw_by_chr.items()
+            }
+            self._pre_chr = {}
 
         if cov_npz is not None and cov_npz.is_file():
             with np.load(cov_npz) as z:
                 files = set(z.files)
+                if "has_cand1" in files:
+                    hc_arr = np.asarray(z["has_cand1"])
+                    self.has_cand1 = bool(hc_arr.size > 0 and int(hc_arr.flat[0]) == 1)
+                binbases = np.asarray(z["binbases"], dtype=np.int64) if "binbases" in files else None
+                bin_offs = np.asarray(z["bin_offsets"], dtype=np.int64) if "bin_offsets" in files else None
+                ctg_idx_map: dict[str, int] = {}
+                if "ctg_names" in files:
+                    for i_c, cn_x in enumerate(z["ctg_names"].tolist()):
+                        ctg_idx_map[str(cn_x)] = i_c
+                if sites_by_chr is not None and self._pre_chr is not None:
+                    for cn, p0_arr in sites_by_chr.items():
+                        if len(p0_arr) == 0:
+                            continue
+                        b_slice: np.ndarray | None = None
+                        if binbases is not None and bin_offs is not None and cn in ctg_idx_map:
+                            cid_b = ctg_idx_map[cn]
+                            if cid_b + 1 < len(bin_offs):
+                                b_slice = binbases[int(bin_offs[cid_b]): int(bin_offs[cid_b + 1])]
+                        res_tup = _eval_contig_positions_arrays(
+                            p0_arr,
+                            min_callable_dp=self.min_callable_dp,
+                            has_cand1=self.has_cand1,
+                            s_arr=np.asarray(z[f"s_{cn}"], dtype=np.int32) if f"s_{cn}" in files else np.empty(0, dtype=np.int32),
+                            e_arr=np.asarray(z[f"e_{cn}"], dtype=np.int32) if f"e_{cn}" in files else np.empty(0, dtype=np.int32),
+                            pidx_arr=np.asarray(z[f"pidx_{cn}"], dtype=np.int32) if f"pidx_{cn}" in files else None,
+                            pdp_mat=np.asarray(z[f"pdp_{cn}"], dtype=np.uint32) if f"pdp_{cn}" in files else None,
+                            b_slice=b_slice,
+                            cpos_arr=np.asarray(z[f"cpos_{cn}"], dtype=np.int32) if f"cpos_{cn}" in files else None,
+                            ccnt_mat=np.asarray(z[f"ccnt_{cn}"], dtype=np.uint32) if f"ccnt_{cn}" in files else None,
+                            cdel_arr=np.asarray(z[f"cdel_{cn}"], dtype=np.uint32) if f"cdel_{cn}" in files else None,
+                            dels_arr=np.asarray(z[f"dels_{cn}"], dtype=np.int32) if f"dels_{cn}" in files else None,
+                            dell_arr=np.asarray(z[f"dell_{cn}"], dtype=np.int16) if f"dell_{cn}" in files else None,
+                            deln_arr=np.asarray(z[f"deln_{cn}"], dtype=np.int32) if f"deln_{cn}" in files else None,
+                            inss_arr=np.asarray(z[f"inss_{cn}"], dtype=np.int32) if f"inss_{cn}" in files else None,
+                            insn_arr=np.asarray(z[f"insn_{cn}"], dtype=np.int32) if f"insn_{cn}" in files else None,
+                        )
+                        self._pre_chr[cn] = (p0_arr, *res_tup)
+                    return
                 for k in files:
                     if k.startswith("s_"):
                         cn = k[2:]
@@ -1631,57 +2130,267 @@ class _SampleCoverageLookup:
                         pk = f"pdp_{cn}"
                         if pk in files:
                             self.page_dp[cn] = (np.asarray(z[k], dtype=np.int32), np.asarray(z[pk], dtype=np.uint32))
-                if "binbases" in files and "bin_offsets" in files and "ctg_names" in files:
-                    bb = np.asarray(z["binbases"], dtype=np.int64)
-                    bo = np.asarray(z["bin_offsets"], dtype=np.int64)
-                    cnames = [str(x) for x in z["ctg_names"].tolist()]
-                    for cid, cn in enumerate(cnames):
-                        if cid + 1 < len(bo):
-                            self.bin_dp[cn] = bb[int(bo[cid]): int(bo[cid + 1])]
+                    elif k.startswith("cpos_"):
+                        cn = k[5:]
+                        if f"ccnt_{cn}" in files:
+                            cd_a = np.asarray(z[f"cdel_{cn}"], dtype=np.uint32) if f"cdel_{cn}" in files else np.zeros(len(z[k]), dtype=np.uint32)
+                            self.cand_map[cn] = (np.asarray(z[k], dtype=np.int32), np.asarray(z[f"ccnt_{cn}"], dtype=np.uint32), cd_a)
+                    elif k.startswith("dels_"):
+                        cn = k[5:]
+                        if f"dell_{cn}" in files and f"deln_{cn}" in files:
+                            self.del_spans[cn] = (
+                                np.asarray(z[k], dtype=np.int32),
+                                np.asarray(z[f"dell_{cn}"], dtype=np.int16),
+                                np.asarray(z[f"deln_{cn}"], dtype=np.int32),
+                            )
+                    elif k.startswith("inss_"):
+                        cn = k[5:]
+                        if f"insn_{cn}" in files:
+                            self.ins_map[cn] = (np.asarray(z[k], dtype=np.int32), np.asarray(z[f"insn_{cn}"], dtype=np.int32))
+                if binbases is not None and bin_offs is not None and ctg_idx_map:
+                    for cn, cid in ctg_idx_map.items():
+                        if cid + 1 < len(bin_offs):
+                            self.bin_dp[cn] = binbases[int(bin_offs[cid]): int(bin_offs[cid + 1])]
         elif cov_tsv is not None and cov_tsv.is_file():
             by_c: dict[str, tuple[list[int], list[int], list[int]]] = {}
             with open(cov_tsv, "r", encoding="utf-8") as fh:
                 for ln in fh:
                     parts = ln.rstrip("\n").split("\t")
                     if len(parts) >= 3:
+                        if sites_by_chr is not None and parts[0] not in sites_by_chr:
+                            continue
                         s_l, e_l, d_l = by_c.setdefault(parts[0], ([], [], []))
                         s_l.append(int(parts[1]))
                         e_l.append(int(parts[2]))
                         dp_est = int(round(float(parts[3]))) if len(parts) >= 4 else self.min_callable_dp
                         d_l.append(max(self.min_callable_dp, dp_est))
+            if sites_by_chr is not None and self._pre_chr is not None:
+                for cn, p0_arr in sites_by_chr.items():
+                    if len(p0_arr) == 0:
+                        continue
+                    tup = by_c.get(cn)
+                    s_a = np.asarray(tup[0], dtype=np.int32) if tup else np.empty(0, dtype=np.int32)
+                    e_a = np.asarray(tup[1], dtype=np.int32) if tup else np.empty(0, dtype=np.int32)
+                    d_a = np.asarray(tup[2], dtype=np.int32) if tup else None
+                    res_tup = _eval_contig_positions_arrays(
+                        p0_arr,
+                        min_callable_dp=self.min_callable_dp,
+                        has_cand1=False,
+                        s_arr=s_a,
+                        e_arr=e_a,
+                        tsv_dp_arr=d_a,
+                    )
+                    self._pre_chr[cn] = (p0_arr, *res_tup)
+                return
             for cn, (s_l, e_l, d_l) in by_c.items():
                 self.cov_map[cn] = (np.asarray(s_l, dtype=np.int32), np.asarray(e_l, dtype=np.int32))
                 self.tsv_dp[cn] = np.asarray(d_l, dtype=np.int32)
 
-    def callable_and_dp(self, chrom: str, pos0: int) -> tuple[bool, int]:
+    def _query_full_one(self, chrom: str, pos0_i: int) -> tuple[bool, int, tuple[int, int, int, int] | None, int, bool, int]:
+        q_arr = np.array([pos0_i], dtype=np.int32)
+        s_a, e_a = self.cov_map.get(chrom, (np.empty(0, dtype=np.int32), np.empty(0, dtype=np.int32)))
+        pg = self.page_dp.get(chrom)
+        cm = self.cand_map.get(chrom)
+        ds = self.del_spans.get(chrom)
+        im = self.ins_map.get(chrom)
+        fl, dp_a, dl_a, in_a, _, c4 = _eval_contig_positions_arrays(
+            q_arr,
+            min_callable_dp=self.min_callable_dp,
+            has_cand1=self.has_cand1,
+            s_arr=s_a,
+            e_arr=e_a,
+            pidx_arr=pg[0] if pg is not None else None,
+            pdp_mat=pg[1] if pg is not None else None,
+            b_slice=self.bin_dp.get(chrom),
+            tsv_dp_arr=self.tsv_dp.get(chrom),
+            cpos_arr=cm[0] if cm is not None else None,
+            ccnt_mat=cm[1] if cm is not None else None,
+            cdel_arr=cm[2] if cm is not None else None,
+            dels_arr=ds[0] if ds is not None else None,
+            dell_arr=ds[1] if ds is not None else None,
+            deln_arr=ds[2] if ds is not None else None,
+            inss_arr=im[0] if im is not None else None,
+            insn_arr=im[1] if im is not None else None,
+        )
+        f0 = int(fl[0])
+        cnt4_t = (int(c4[0, 0]), int(c4[0, 1]), int(c4[0, 2]), int(c4[0, 3])) if (f0 & 4) and len(c4) else None
+        return bool(f0 & 1), int(dp_a[0]), cnt4_t, int(dl_a[0]), bool(f0 & 2), int(in_a[0])
+
+    def site_evidence_with_indel(
+        self, chrom: str, pos0: int
+    ) -> tuple[bool, int, tuple[int, int, int, int] | None, int, bool, int]:
         pos0_i = max(0, int(pos0))
-        is_call = _is_pos0_covered(self.cov_map, chrom, pos0_i)
-        pg_entry = self.page_dp.get(chrom)
-        if pg_entry is not None:
-            pidx_arr, pdp_mat = pg_entry
-            want_p = pos0_i >> 16
-            k = int(np.searchsorted(pidx_arr, want_p, side="left"))
-            if k < len(pidx_arr) and int(pidx_arr[k]) == want_p:
-                exact_dp = int(pdp_mat[k, pos0_i & 0xFFFF])
-                return (exact_dp >= self.min_callable_dp), exact_dp
-            return False, 0
-        if chrom in self.tsv_dp:
-            s_arr, e_arr = self.cov_map[chrom]
-            idx = int(np.searchsorted(e_arr, pos0_i, side="right"))
-            if idx < len(s_arr) and int(s_arr[idx]) <= pos0_i:
-                return True, int(self.tsv_dp[chrom][idx])
-            return False, 0
-        if chrom in self.bin_dp:
-            barr = self.bin_dp[chrom]
-            b_idx = pos0_i // 1000
-            if 0 <= b_idx < len(barr):
-                est = int(round(float(barr[b_idx]) / 1000.0))
-                if is_call:
-                    return True, max(self.min_callable_dp, est)
-                return False, min(self.min_callable_dp - 1, max(0, est))
-        if is_call:
-            return True, self.min_callable_dp
-        return False, 0
+        if self._pre_chr is not None:
+            blk = self._pre_chr.get(chrom)
+            if blk is None:
+                return False, 0, None, 0, False, 0
+            p0_arr, fl_arr, dp_arr, dl_arr, in_arr, c_idx, c_cnt4 = blk
+            k = int(np.searchsorted(p0_arr, pos0_i, side="left"))
+            if k >= len(p0_arr) or int(p0_arr[k]) != pos0_i:
+                return False, 0, None, 0, False, 0
+            f0 = int(fl_arr[k])
+            cnt4_t: tuple[int, int, int, int] | None = None
+            if (f0 & 4) and len(c_idx) > 0:
+                kc = int(np.searchsorted(c_idx, k, side="left"))
+                if kc < len(c_idx) and int(c_idx[kc]) == k:
+                    r4 = c_cnt4[kc]
+                    cnt4_t = (int(r4[0]), int(r4[1]), int(r4[2]), int(r4[3]))
+            return bool(f0 & 1), int(dp_arr[k]), cnt4_t, int(dl_arr[k]), bool(f0 & 2), int(in_arr[k])
+        return self._query_full_one(chrom, pos0_i)
+
+    def site_evidence(self, chrom: str, pos0: int) -> tuple[bool, int, tuple[int, int, int, int] | None, int, bool]:
+        is_c, dp_v, cnt4_t, dl_v, ex_hr, _ = self.site_evidence_with_indel(chrom, pos0)
+        return is_c, dp_v, cnt4_t, dl_v, ex_hr
+
+    def callable_and_dp(self, chrom: str, pos0: int) -> tuple[bool, int]:
+        is_c, dp_v, _, _, _, _ = self.site_evidence_with_indel(chrom, pos0)
+        return is_c, dp_v
+
+
+def _resolve_filtered_entry_for_row(
+    s_filt_map: dict[tuple[str, int], dict[str, Any]] | None,
+    chrom: str,
+    pos1: int,
+    ref: str,
+    alts: Sequence[str],
+) -> dict[str, Any] | None:
+    if not s_filt_map:
+        return None
+    ent = s_filt_map.get((chrom, pos1))
+    if ent is None:
+        return None
+    by_al = ent.get("by_allele")
+    if isinstance(by_al, dict):
+        exact = by_al.get((ref, ",".join(alts)))
+        if exact is not None:
+            return exact
+        for (f_ref, f_alt), sub_e in by_al.items():
+            if f_ref == ref and any(a in alts for a in str(f_alt).split(",")):
+                return sub_e
+    return ent
+
+
+def _evaluate_uncalled_sample_cell(
+    cov_lu: _SampleCoverageLookup | None,
+    chrom: str,
+    pos1: int,
+    ref: str,
+    alts: Sequence[str],
+    *,
+    is_hap: bool,
+    filtered_entry: dict[str, Any] | None = None,
+) -> tuple[str, str, str, str, str, bool]:
+    """Return `(gt, gq, dp, ad, wsaf, is_nocall)` for a sample without a PASS call at `(chrom, pos1)`."""
+    from .malariavar import varloop_giab as VG
+
+    hom_gt = "0" if is_hap else "0/0"
+    miss_gt = "." if is_hap else "./."
+    pos0 = max(0, int(pos1) - 1)
+    is_call, dp_obs, cnt4, del_v, exact_hr, indel_v = (
+        cov_lu.site_evidence_with_indel(chrom, pos0) if cov_lu is not None else (False, 0, None, 0, False, 0)
+    )
+    b_map = {"A": 0, "C": 1, "G": 2, "T": 3}
+    is_pure_snv = len(ref) == 1 and ref in b_map and all(len(a) == 1 and a in b_map for a in alts)
+
+    if filtered_entry is not None:
+        fmap = filtered_entry.get("fmt") or {}
+        dp_s = fmap.get("DP", str(dp_obs) if dp_obs > 0 else ".")
+        if is_pure_snv and cnt4 is not None:
+            ref_c = cnt4[b_map[ref]]
+            alt_cs = [cnt4[b_map[a]] for a in alts]
+            dp_t = max(dp_obs, sum(cnt4) + del_v, int(dp_s) if str(dp_s).isdigit() else 0)
+            ad_s = ",".join([str(ref_c)] + [str(x) for x in alt_cs])
+            ws_s = ",".join(f"{(float(x) / float(max(dp_t, 1))):.4f}" for x in alt_cs)
+            return miss_gt, ".", str(dp_t), ad_s, ws_s, True
+        if filtered_entry.get("ref") == ref and filtered_entry.get("alt") == ",".join(alts):
+            return miss_gt, ".", str(dp_s), fmap.get("AD", "."), fmap.get("WSAF", "."), True
+        return miss_gt, ".", str(dp_s), ".", ".", True
+
+    if not is_call:
+        if is_pure_snv and cnt4 is not None:
+            ref_c = cnt4[b_map[ref]]
+            alt_cs = [cnt4[b_map[a]] for a in alts]
+            dp_t = max(dp_obs, sum(cnt4) + del_v)
+            ad_s = ",".join([str(ref_c)] + [str(x) for x in alt_cs])
+            ws_s = ",".join(f"{(float(x) / float(max(dp_t, 1))):.4f}" for x in alt_cs)
+            return miss_gt, ".", str(dp_t), ad_s, ws_s, True
+        return miss_gt, ".", str(dp_obs), ".", ".", True
+
+    if not is_pure_snv:
+        # Uncalled indel locus: mirror SNV ambiguity gate so sub-threshold indel carriers become no-call
+        eff_ind_alt = max(indel_v, del_v)
+        if eff_ind_alt >= 2:
+            if is_hap:
+                err_qi = float(VG._wsaf_llr_qual(eff_ind_alt, max(dp_obs - eff_ind_alt, 0), 0.005))
+                if err_qi >= 12.0 or float(eff_ind_alt) / float(max(dp_obs, 1)) >= 0.05:
+                    return miss_gt, ".", str(dp_obs), ".", ".", True
+            else:
+                ll_i00 = float(VG.beta_binom_logpmf(eff_ind_alt, max(dp_obs, 1), 0.0035, 300.0))
+                ll_i01 = float(VG.beta_binom_logpmf(eff_ind_alt, max(dp_obs, 1), 0.45, 50.0))
+                err_qi = float(VG._wsaf_llr_qual(eff_ind_alt, max(dp_obs - eff_ind_alt, 0), 0.0035))
+                if ll_i00 <= ll_i01 or err_qi >= 12.0 or float(eff_ind_alt) / float(max(dp_obs, 1)) >= 0.08:
+                    return miss_gt, ".", str(dp_obs), ".", ".", True
+        elif not is_hap and eff_ind_alt == 1 and dp_obs <= 8:
+            ll_i00 = float(VG.beta_binom_logpmf(1, max(dp_obs, 1), 0.0035, 300.0))
+            ll_i01 = float(VG.beta_binom_logpmf(1, max(dp_obs, 1), 0.45, 50.0))
+            if ll_i00 <= ll_i01:
+                return miss_gt, ".", str(dp_obs), ".", ".", True
+
+    if is_pure_snv and cnt4 is not None:
+        ref_c = cnt4[b_map[ref]]
+        alt_cs = [cnt4[b_map[a]] for a in alts]
+        tot_b = sum(cnt4)
+        nonref_tot = max(0, tot_b - ref_c)
+        dp_t = max(dp_obs, tot_b + del_v)
+        ad_s = ",".join([str(ref_c)] + [str(x) for x in alt_cs])
+        ws_s = ",".join(f"{(float(x) / float(max(dp_t, 1))):.4f}" for x in alt_cs)
+        max_alt = max(alt_cs + [nonref_tot])
+        if del_v >= max(3, int(0.20 * max(dp_t, 1))):
+            return miss_gt, ".", str(dp_t), ad_s, ws_s, True
+        if is_hap:
+            err_q = float(VG._wsaf_llr_qual(max_alt, max(dp_t - max_alt, 0), 0.005))
+            if max_alt >= 2 and (err_q >= 15.0 or float(max_alt) / float(max(dp_t, 1)) >= 0.05):
+                return miss_gt, ".", str(dp_t), ad_s, ws_s, True
+            ll_h0 = float(ref_c) * math.log(1.0 - 0.005) + float(max_alt) * math.log(0.005)
+            ll_h1 = float(ref_c) * math.log(0.80) + float(max_alt) * math.log(0.20)
+            gq_h = min(99, max(1, int(round(10.0 * max(0.0, ll_h0 - ll_h1) / VG.LN10))))
+            return hom_gt, str(gq_h), str(dp_t), ad_s, ws_s, False
+        err_q = float(VG._wsaf_llr_qual(max_alt, ref_c, 0.0035))
+        ll_00 = float(VG.beta_binom_logpmf(nonref_tot, max(tot_b, 1), 0.0035, 300.0))
+        ll_01 = float(VG.beta_binom_logpmf(max_alt, max(ref_c + max_alt, 1), 0.485, 60.0))
+        ll_11 = float(VG.beta_binom_logpmf(max(tot_b - max_alt, 0), max(tot_b, 1), 0.0035, 250.0))
+        if (max_alt >= 1 and ll_00 <= max(ll_01, ll_11)) or (max_alt >= 2 and err_q >= 15.0):
+            return miss_gt, ".", str(dp_t), ad_s, ws_s, True
+        gq_d = min(99, max(1, int(round(10.0 * (ll_00 - max(ll_01, ll_11)) / VG.LN10))))
+        return hom_gt, str(gq_d), str(dp_t), ad_s, ws_s, False
+
+    if del_v >= max(3, int(0.20 * max(dp_obs, 1))):
+        return miss_gt, ".", str(dp_obs), ".", ".", True
+
+    if is_pure_snv and exact_hr and dp_obs > 0:
+        ad_s = ",".join([str(dp_obs)] + ["0"] * max(1, len(alts)))
+        ws_s = ",".join(["0.0000"] * max(1, len(alts)))
+        if is_hap:
+            ll_h0 = float(dp_obs) * math.log(1.0 - 0.005)
+            ll_h1 = float(dp_obs) * math.log(0.80)
+            gq_v = min(99, max(1, int(round(10.0 * max(0.0, ll_h0 - ll_h1) / VG.LN10))))
+        else:
+            ll_00 = float(VG.beta_binom_logpmf(0, dp_obs, 0.0035, 300.0))
+            ll_01 = float(VG.beta_binom_logpmf(0, dp_obs, 0.485, 60.0))
+            gq_v = min(99, max(1, int(round(10.0 * (ll_00 - ll_01) / VG.LN10))))
+        return hom_gt, str(gq_v), str(dp_obs), ad_s, ws_s, False
+
+    # Callable depth-mask-only hom-ref fill (indel, Logan, or unmeasured per-allele counts): never invent AD=dp,0 or WSAF=0.0000
+    return hom_gt, ".", str(dp_obs), ".", ".", False
+
+
+def _strip_or_update_info_fs(info_field: str, pass_fs_val: float | None) -> str:
+    if not info_field or info_field == ".":
+        return f"FS={pass_fs_val:.2f}" if (pass_fs_val is not None and pass_fs_val > 0.0) else "."
+    kept = [tok for tok in info_field.split(";") if tok and tok != "." and not tok.startswith("FS=")]
+    if pass_fs_val is not None and pass_fs_val > 0.0:
+        kept.append(f"FS={pass_fs_val:.2f}")
+    return ";".join(kept) if kept else "."
 
 
 def _populate_merged_vcf_callability(
@@ -1689,15 +2398,18 @@ def _populate_merged_vcf_callability(
     cov_by_sample: dict[str, _SampleCoverageLookup],
     *,
     ploidy: str,
-) -> None:
-    """Populate `0/0` (`0`) + `DP` + `AD` for callable hom-ref cells and `./.` (`.`) + `DP` for low-depth cells."""
+    filtered_by_sample: dict[str, dict[tuple[str, int], dict[str, Any]]] | None = None,
+    called_sample_sites: set[tuple[str, int, str]] | None = None,
+    pass_fs_by_sample: dict[str, dict[tuple[str, int], float]] | None = None,
+    nocall_cb: Any = None,
+) -> set[tuple[str, int, str]]:
+    """Populate cohort VCF cells honestly without inventing `AD=dp,0` or `WSAF=0.0000` and mask non-PASS sample calls."""
     is_gz = str(vcf_path).endswith(".gz")
     opener = gzip.open if is_gz else open
     tmp_plain = vcf_path.with_name(vcf_path.name + ".calltmp.vcf")
     is_hap = str(ploidy).strip().lower() == "haploid"
-    hom_gt = "0" if is_hap else "0/0"
-    miss_gt = "." if is_hap else "./."
     missing_tokens = {"./.", ".", ".|.", "././."}
+    extra_nocalls: set[tuple[str, int, str]] = set()
 
     with opener(vcf_path, "rt", encoding="utf-8", errors="replace") as fin, open(tmp_plain, "w", encoding="utf-8") as fout:
         samples: list[str] = []
@@ -1715,34 +2427,84 @@ def _populate_merged_vcf_callability(
                 fout.write(ln)
                 continue
             chrom = parts[0]
-            pos0 = max(0, int(parts[1]) - 1)
-            n_alts = max(1, len(parts[4].split(",")))
+            pos1 = int(parts[1])
+            ref = parts[3]
+            alts = parts[4].split(",")
             fmt_keys = parts[8].split(":")
+            any_pass = called_sample_sites is None or any((chrom, pos1, sn) in called_sample_sites for sn in samples)
+            if any_pass:
+                parts[6] = "PASS"
+            else:
+                flt_labels = sorted(
+                    {
+                        str((_resolve_filtered_entry_for_row((filtered_by_sample or {}).get(sn), chrom, pos1, ref, alts) or {}).get("filter", ""))
+                        for sn in samples
+                    }
+                    - {"", "PASS", "."}
+                )
+                if flt_labels:
+                    parts[6] = ";".join(flt_labels)
+                elif parts[6] in ("PASS", "."):
+                    parts[6] = "LowQual"
+            masked_filtered = False
+            max_pass_fs: float | None = None
             for s_idx, s_name in enumerate(samples):
                 col_i = 9 + s_idx
                 if col_i >= len(parts):
                     break
                 scol = parts[col_i]
                 gt_tok = scol.split(":", 1)[0]
-                if gt_tok not in missing_tokens:
+                filt_ent = _resolve_filtered_entry_for_row(
+                    (filtered_by_sample or {}).get(s_name), chrom, pos1, ref, alts
+                )
+                is_pass_called = called_sample_sites is not None and (chrom, pos1, s_name) in called_sample_sites
+                if gt_tok not in missing_tokens and (is_pass_called or (called_sample_sites is None and filt_ent is None)):
+                    if pass_fs_by_sample is not None:
+                        p_fs = pass_fs_by_sample.get(s_name, {}).get((chrom, pos1))
+                        if p_fs is not None:
+                            max_pass_fs = p_fs if max_pass_fs is None else max(max_pass_fs, p_fs)
                     continue
+                if not any_pass and filt_ent is not None and gt_tok not in missing_tokens:
+                    # Preserve carrier genotype/evidence on filtered-only rows (consistent with single-sample VCFs)
+                    if nocall_cb is not None:
+                        nocall_cb(chrom, pos1, s_name)
+                    else:
+                        extra_nocalls.add((chrom, pos1, s_name))
+                    continue
+                if filt_ent is not None and not is_pass_called:
+                    masked_filtered = True
                 cov_lu = cov_by_sample.get(s_name)
-                is_call, dp_obs = cov_lu.callable_and_dp(chrom, pos0) if cov_lu is not None else (False, 0)
+                gt_s, gq_s, dp_s, ad_s, ws_s, is_nc = _evaluate_uncalled_sample_cell(
+                    cov_lu,
+                    chrom,
+                    pos1,
+                    ref,
+                    alts,
+                    is_hap=is_hap,
+                    filtered_entry=filt_ent if not is_pass_called else None,
+                )
+                if is_nc:
+                    if nocall_cb is not None:
+                        nocall_cb(chrom, pos1, s_name)
+                    else:
+                        extra_nocalls.add((chrom, pos1, s_name))
                 new_vals: list[str] = []
                 for fk in fmt_keys:
                     if fk == "GT":
-                        new_vals.append(hom_gt if is_call else miss_gt)
+                        new_vals.append(gt_s)
                     elif fk == "DP":
-                        new_vals.append(str(dp_obs))
+                        new_vals.append(dp_s)
                     elif fk == "GQ":
-                        new_vals.append(str(min(99, max(15, 3 * dp_obs))) if is_call else ".")
+                        new_vals.append(gq_s)
                     elif fk == "AD":
-                        new_vals.append(",".join([str(dp_obs)] + ["0"] * n_alts) if is_call else ".")
+                        new_vals.append(ad_s)
                     elif fk == "WSAF":
-                        new_vals.append(",".join(["0.0000"] * n_alts) if is_call else ".")
+                        new_vals.append(ws_s)
                     else:
                         new_vals.append(".")
                 parts[col_i] = ":".join(new_vals)
+            if any_pass and masked_filtered:
+                parts[7] = _strip_or_update_info_fs(parts[7], max_pass_fs)
             fout.write("\t".join(parts) + "\n")
 
     if is_gz:
@@ -1759,6 +2521,7 @@ def _populate_merged_vcf_callability(
             tmp_plain.unlink(missing_ok=True)
     else:
         os.replace(tmp_plain, vcf_path)
+    return extra_nocalls
 
 
 def _materialize_multi_insdc_paired(
@@ -1968,11 +2731,12 @@ def _run_pf3d7_surveillance(
             for idx_j, fj in enumerate(focused_jobs, 1):
                 sid = fj["Sample"]
                 url = fj["cram_url"]
-                crai_local = _fetch_crai_file(fj["crai_uri"], crai_cache / f"{sid}.cram.crai", allow_local=bool(fj.get("_allow_local", True)))
+                allow_fj_local = bool(fj.get("_allow_local", False))
+                crai_local = _fetch_crai_file(fj["crai_uri"], crai_cache / f"{sid}.cram.crai", allow_local=allow_fj_local)
                 cram_bytes = fj["cram_bytes"]
-                is_local_u = (not url.startswith(("http://", "https://", "ftp://"))) and bool(fj.get("_allow_local")) and Path(url).is_file()
+                is_local_u = (not url.startswith(("http://", "https://", "ftp://"))) and allow_fj_local and Path(url).is_file()
                 if not cram_bytes:
-                    cram_bytes = Path(url).stat().st_size if is_local_u else _head_content_length(url)
+                    cram_bytes = Path(url).stat().st_size if is_local_u else _head_content_length(url, allow_local=allow_fj_local)
                     fj["cram_bytes"] = cram_bytes
                 hdr_end, rr, nc, spans = FC.plan_ranges(crai_local, regs, cram_size=cram_bytes)
                 staged_cram = FC.STAGE / f"{sid}.cram"
@@ -1993,7 +2757,16 @@ def _run_pf3d7_surveillance(
                     fetch_s = 0.01
                 else:
                     done_ev = threading.Event()
-                    fjob = FC.FetchJob(sid, url, hdr_end, rr, staged_cram, lambda j, ev=done_ev: ev.set())
+                    fjob = FC.FetchJob(
+                        sid,
+                        url,
+                        hdr_end,
+                        rr,
+                        staged_cram,
+                        lambda j, ev=done_ev: ev.set(),
+                        disallow_loopback=not allow_fj_local,
+                        allow_private=allow_fj_local,
+                    )
                     fjob.submit(dl_pool)
                     done_ev.wait(timeout=sample_timeout_s)
                     if not done_ev.is_set():
@@ -2768,6 +3541,9 @@ def run_variationloop_galaxy(
                 tel.setdefault("stop_reason", "logan_unitigs_complete")
                 tel.setdefault("waves_executed", 1)
                 tel.setdefault("pct_archive_streamed", 100.0)
+                wb_logan = int(tel.get("wire_bytes") or 0)
+                tel["bytes_downloaded"] = wb_logan
+                tel["bytes_processed"] = wb_logan
                 with log_lock:
                     _log(
                         f"  [{idx_j}/{len(jobs)}] {sid} (Logan): {tel.get('n_variants', 0)} variants, "
@@ -2793,6 +3569,8 @@ def run_variationloop_galaxy(
             allow_loc = _job_allows_local(job)
             cov_npz = cov_dir / f"{idx_j:04d}.cov.npz"
             cleanup_paths: list[Path] = []
+            bytes_downloaded_j = 0
+            bytes_processed_j = 0
             try:
                 src_clean = src.split("?", 1)[0].lower()
                 aln_fmt = None
@@ -2815,12 +3593,15 @@ def run_variationloop_galaxy(
                     )
                     use_cram_slicing = analysis_mode in ("auto", "focused_cram") and aln_fmt == "cram" and bool(crai_src)
                     if use_cram_slicing:
-                        if src.startswith(("http://", "https://")):
+                        is_rem_cram = src.startswith(("http://", "https://"))
+                        if is_rem_cram:
                             cram_ref = src
                         else:
                             cram_ref = str(_stage_local_aln(Path(src), work_dir / "aln_links", sid, "cram"))
                         crai_dst = work_dir / "crai" / f"{idx_j:04d}_{sid}.cram.crai"
                         crai_local = _fetch_crai_file(crai_src, crai_dst, allow_local=allow_loc)
+                        if crai_src.startswith(("http://", "https://", "ftp://")) and crai_local.is_file():
+                            bytes_downloaded_j += crai_local.stat().st_size
                         cleanup_paths.append(crai_local)
                         regs_use = bed_regions or [(cn, 0, ln) for cn, ln in ctg_lens.items()]
                         tel = VG.run_varloop_crai_focused(
@@ -2833,6 +3614,10 @@ def run_variationloop_galaxy(
                             mapper_header="crai_focused",
                             cmd_header=cmd_hdr_str,
                         )
+                        sliced_b = int(tel.get("crai_sliced_bytes") or 0)
+                        bytes_processed_j += sliced_b
+                        if is_rem_cram:
+                            bytes_downloaded_j += sliced_b
                         tel["sample"] = sid
                         tel["calling_engine"] = "focused_cram"
                         tel.setdefault("stop_reason", "crai_sliced")
@@ -2841,8 +3626,16 @@ def run_variationloop_galaxy(
                         tel.setdefault("pct_archive_streamed", round(100.0 * float(cwf), 2) if cwf is not None else 100.0)
                         used_engines.add("focused_cram")
                     else:
-                        if src.startswith(("http://", "https://")):
-                            local_aln = _materialize_remote_input(src, work_dir / "aln" / f"{idx_j:04d}_{sid}.{aln_fmt}", "remote_aln", threads=threads)
+                        if src.startswith(("http://", "https://", "ftp://")):
+                            local_aln = _materialize_remote_input(
+                                src,
+                                work_dir / "aln" / f"{idx_j:04d}_{sid}.{aln_fmt}",
+                                "remote_aln",
+                                threads=threads,
+                                allow_local=allow_loc,
+                            )
+                            if local_aln.is_file():
+                                bytes_downloaded_j += local_aln.stat().st_size
                             cleanup_paths.append(local_aln)
                         else:
                             local_aln = _stage_local_aln(Path(src), work_dir / "aln_links", sid, aln_fmt)
@@ -2864,6 +3657,23 @@ def run_variationloop_galaxy(
                             mapper_header="prealigned_bam_cram",
                             cmd_header=cmd_hdr_str,
                         )
+                        if Path(local_aln).is_file():
+                            aln_sz = Path(local_aln).stat().st_size
+                            has_aln_idx = any(
+                                Path(p_cand).is_file()
+                                for p_cand in (
+                                    f"{local_aln}.bai",
+                                    f"{local_aln}.crai",
+                                    str(Path(local_aln).with_suffix(".bai")),
+                                    str(Path(local_aln).with_suffix(".crai")),
+                                )
+                            )
+                            if bed_regions and has_aln_idx and total_genome_bp > 0:
+                                span_frac_b = min(1.0, float(logan_pileup_span) / float(total_genome_bp))
+                                rec_est_b = int(tel.get("sam_records", 0)) * 75
+                                bytes_processed_j += min(aln_sz, max(4096, int(round(aln_sz * span_frac_b)), rec_est_b))
+                            else:
+                                bytes_processed_j += aln_sz
                         tel["calling_engine"] = "diploid_wgs"
                         tel.setdefault("stop_reason", "archive_exhausted")
                         tel.setdefault("waves_executed", 1)
@@ -2892,31 +3702,58 @@ def run_variationloop_galaxy(
                             sid,
                             allow_local=allow_loc,
                         )
+                    odp_stats_j: dict[str, Any] = {}
                     if rkind == "multi_insdc":
                         r1_dst = work_dir / "fq" / f"{idx_j:04d}_{sid}_R1.fq.gz"
                         r2_dst = work_dir / "fq" / f"{idx_j:04d}_{sid}_R2.fq.gz"
                         r1_local, r2_local = _materialize_multi_insdc_paired(
                             r1_ref, r1_dst, r2_dst, work_dir, threads=threads
                         )
+                        bytes_downloaded_j += (r1_local.stat().st_size if r1_local.is_file() else 0) + (
+                            r2_local.stat().st_size if r2_local.is_file() else 0
+                        )
                         cleanup_paths.extend([r1_local, r2_local])
                     elif rkind == "insdc_odp":
                         r1_dst = work_dir / "fq" / f"{idx_j:04d}_{sid}_R1.fq.gz"
                         r2_dst = work_dir / "fq" / f"{idx_j:04d}_{sid}_R2.fq.gz"
-                        r1_local, r2_local = _materialize_odp_paired(r1_ref, r1_dst, r2_dst, threads=threads)
+                        r1_local, r2_local = _materialize_odp_paired(
+                            r1_ref, r1_dst, r2_dst, threads=threads, stats_out=odp_stats_j
+                        )
+                        bytes_downloaded_j += (r1_local.stat().st_size if r1_local.is_file() else 0) + (
+                            r2_local.stat().st_size if r2_local.is_file() else 0
+                        )
                         cleanup_paths.extend([r1_local, r2_local])
                     elif rkind != "local_fastq":
                         if not r2_ref:
                             raise ValueError(f"Sample {sid!r}: paired-end R1 and R2 FASTQ inputs are required for variant calling")
-                        r1_local = _materialize_remote_input(r1_ref, work_dir / "fq" / f"{idx_j:04d}_{sid}_R1.fq.gz", rkind, threads=threads)
+                        r1_local = _materialize_remote_input(
+                            r1_ref,
+                            work_dir / "fq" / f"{idx_j:04d}_{sid}_R1.fq.gz",
+                            rkind,
+                            threads=threads,
+                            allow_local=allow_loc,
+                        )
                         cleanup_paths.append(r1_local)
-                        r2_local = _materialize_remote_input(r2_ref, work_dir / "fq" / f"{idx_j:04d}_{sid}_R2.fq.gz", rkind, threads=threads)
+                        r2_local = _materialize_remote_input(
+                            r2_ref,
+                            work_dir / "fq" / f"{idx_j:04d}_{sid}_R2.fq.gz",
+                            rkind,
+                            threads=threads,
+                            allow_local=allow_loc,
+                        )
                         cleanup_paths.append(r2_local)
+                        bytes_downloaded_j += (r1_local.stat().st_size if r1_local.is_file() else 0) + (
+                            r2_local.stat().st_size if r2_local.is_file() else 0
+                        )
                     else:
                         if not r2_ref:
                             raise ValueError(f"Sample {sid!r}: paired-end R1 and R2 FASTQ inputs are required for variant calling")
                         r1_local = _stage_local_fastq(Path(r1_ref), work_dir / "fq_links", f"{idx_j:04d}_{sid}_R1")
                         r2_local = _stage_local_fastq(Path(r2_ref), work_dir / "fq_links", f"{idx_j:04d}_{sid}_R2")
 
+                    raw_fq_bytes = (Path(r1_local).stat().st_size if Path(r1_local).is_file() else 0) + (
+                        Path(r2_local).stat().st_size if Path(r2_local).is_file() else 0
+                    )
                     if kset_tab is not None:
                         VG._validate_fastq_input(Path(r1_local))
                         VG._validate_fastq_input(Path(r2_local))
@@ -2958,7 +3795,13 @@ def run_variationloop_galaxy(
                         mapper_header=mapper_ver_s,
                         cmd_header=cmd_hdr_str,
                     )
+                    pct_st_j = float(tel.get("pct_archive_streamed", 100.0))
+                    bytes_processed_j += int(round(float(raw_fq_bytes) * min(1.0, max(0.0, pct_st_j / 100.0))))
                     tel["calling_engine"] = eng_tag
+                    if odp_stats_j:
+                        tel.update(odp_stats_j)
+                tel["bytes_downloaded"] = int(bytes_downloaded_j)
+                tel["bytes_processed"] = int(bytes_processed_j)
             finally:
                 # Immediately unlink per-sample materialized FASTQ/BAM scratch files (#43)
                 for cp_tmp in cleanup_paths:
@@ -3000,7 +3843,10 @@ def run_variationloop_galaxy(
         total_indel = 0
         wrote_tsv_header = False
         cohort_sites_set: set[tuple[str, int]] = set()
+        cohort_site_alleles: dict[tuple[str, int], tuple[str, list[str]]] = {}
         called_sample_sites: set[tuple[str, int, str]] = set()
+        filtered_by_sample: dict[str, dict[tuple[str, int], dict[str, Any]]] = {}
+        pass_fs_by_sample: dict[str, dict[tuple[str, int], float]] = {}
         high_dup_samples: list[str] = []
 
         with pq.ParquetWriter(str(pq_path), var_schema, compression="zstd") as pq_writer:
@@ -3034,14 +3880,30 @@ def run_variationloop_galaxy(
                 }
                 sample_tels.append(clean_tel)
                 per_sample_vcfs.append(s_vcf_gz)
+                filt_map_s = _scan_filtered_vcf_sites(s_vcf_gz)
+                if filt_map_s:
+                    filtered_by_sample[sid] = filt_map_s
+                pass_fs_s = _scan_pass_fs_sites(s_vcf_gz)
+                if pass_fs_s:
+                    pass_fs_by_sample[sid] = pass_fs_s
                 df_s = _vcf_to_dataframe(s_vcf_gz, sample_override=sid)
                 n_s = len(df_s)
                 if n_s > 0:
-                    for ch_v, pos_v in zip(df_s["chrom"], df_s["pos"]):
+                    for ch_v, pos_v, ref_v, alt_v in zip(df_s["chrom"], df_s["pos"], df_s["ref"], df_s["alt"]):
                         ch_s = str(ch_v)
                         pos_i = int(pos_v)
                         cohort_sites_set.add((ch_s, pos_i))
                         called_sample_sites.add((ch_s, pos_i, sid))
+                        prev_al = cohort_site_alleles.get((ch_s, pos_i))
+                        alts_cur = [a for a in str(alt_v).split(",") if a]
+                        if prev_al is None:
+                            cohort_site_alleles[(ch_s, pos_i)] = (str(ref_v), list(alts_cur))
+                        elif prev_al[0] == str(ref_v):
+                            for a_c in alts_cur:
+                                if a_c not in prev_al[1]:
+                                    prev_al[1].append(a_c)
+                        else:
+                            cohort_site_alleles[(ch_s, pos_i)] = ("", [])
                     n_s_snv = int((df_s["kind"] == "SNV").sum())
                     total_variants += n_s
                     total_snv += n_s_snv
@@ -3082,26 +3944,6 @@ def run_variationloop_galaxy(
                 pd.DataFrame(columns=var_cols).to_csv(out_variants_p, sep="\t", index=False)
                 pq_writer.write_table(pa.Table.from_pydict({f.name: [] for f in var_schema}, schema=var_schema))
 
-        # Build per-sample callability + depth lookups (`min_callable_dp`) and write `site_nocalls.parquet`
-        cov_by_sample: dict[str, _SampleCoverageLookup] = {}
-        for idx_j in range(1, len(jobs) + 1):
-            _, _, sid = results_by_idx[idx_j]
-            c_npz, c_tsv = cov_files_by_idx.get(idx_j, (None, None))
-            cov_by_sample[sid] = _SampleCoverageLookup(c_npz, c_tsv, min_callable_dp=min_callable_dp)
-
-        nocall_rows: list[tuple[str, int, str]] = []
-        if cohort_sites_set:
-            ordered_sites = sorted(cohort_sites_set)
-            for idx_j in range(1, len(jobs) + 1):
-                _, _, sid = results_by_idx[idx_j]
-                cov_lu = cov_by_sample[sid]
-                for ch_s, pos_i in ordered_sites:
-                    if (ch_s, pos_i, sid) not in called_sample_sites:
-                        is_call, _ = cov_lu.callable_and_dp(ch_s, pos_i - 1)
-                        if not is_call:
-                            nocall_rows.append((ch_s, pos_i, sid))
-        _write_site_nocalls_parquet(state_root / "site_nocalls.parquet", nocall_rows)
-
         variants_preview_df = pd.concat(preview_chunks, ignore_index=True) if preview_chunks else pd.DataFrame(columns=var_cols)
 
         eff_mode = (
@@ -3125,19 +3967,279 @@ def run_variationloop_galaxy(
             _log(f"WARNING: {hybrid_warn_msg}")
             warnings.warn(hybrid_warn_msg, UserWarning, stacklevel=2)
 
-        if out_vcf_p:
-            if len(per_sample_vcfs) == 1:
-                _materialize_vcf_output(per_sample_vcfs[0], out_vcf_p)
-            elif total_variants > 0 and shutil.which("bcftools") and all(Path(str(p) + ".tbi").is_file() for p in per_sample_vcfs):
-                merged_gz = work_dir / "merged.vcf.gz"
-                _bcftools_merge_batched(per_sample_vcfs, merged_gz, work_dir, threads=threads)
-                _populate_merged_vcf_callability(merged_gz, cov_by_sample, ploidy=eff_ploidy)
-                _materialize_vcf_output(merged_gz, out_vcf_p)
+        # Build shared sorted `int32` 0-based site arrays per contig once (4 B/site shared across all samples)
+        all_lookup_sites = set(cohort_sites_set)
+        for fm_s in filtered_by_sample.values():
+            all_lookup_sites.update(fm_s.keys())
+        raw_chr_p0: dict[str, list[int]] = {}
+        for ch_s, pos1 in all_lookup_sites:
+            raw_chr_p0.setdefault(str(ch_s), []).append(max(0, int(pos1) - 1))
+        preindexed_sites: dict[str, np.ndarray] = {
+            ch_s: np.unique(np.asarray(p_l, dtype=np.int32))
+            for ch_s, p_l in raw_chr_p0.items()
+        }
+
+        nocall_pq_path = state_root / "site_nocalls.parquet"
+        nocall_schema = pa.schema(
+            [
+                ("chrom", pa.string()),
+                ("pos", pa.int64()),
+                ("sample_id", pa.string()),
+            ]
+        )
+        is_hap_coh = eff_ploidy == "haploid"
+        has_merged_rows = total_variants > 0 or bool(filtered_by_sample)
+        need_multi_vcf = bool(out_vcf_p and len(per_sample_vcfs) > 1 and has_merged_rows)
+        n_total_cells = len(all_lookup_sites) * max(1, len(jobs))
+
+        with pq.ParquetWriter(str(nocall_pq_path), nocall_schema, compression="zstd") as nc_writer:
+            nc_ch_buf: list[str] = []
+            nc_pos_buf: list[int] = []
+            nc_sid_buf: list[str] = []
+            wrote_nc_batch = False
+
+            def _flush_nc_buf() -> None:
+                nonlocal wrote_nc_batch
+                if not nc_ch_buf:
+                    return
+                nc_writer.write_table(
+                    pa.Table.from_pydict(
+                        {"chrom": nc_ch_buf, "pos": nc_pos_buf, "sample_id": nc_sid_buf},
+                        schema=nocall_schema,
+                    )
+                )
+                nc_ch_buf.clear()
+                nc_pos_buf.clear()
+                nc_sid_buf.clear()
+                wrote_nc_batch = True
+
+            def _emit_nc(ch_s: str, pos_i: int, sid_s: str) -> None:
+                if (ch_s, pos_i) not in cohort_sites_set:
+                    return
+                nc_ch_buf.append(ch_s)
+                nc_pos_buf.append(int(pos_i))
+                nc_sid_buf.append(sid_s)
+                if len(nc_ch_buf) >= 131072:
+                    _flush_nc_buf()
+
+            if need_multi_vcf and n_total_cells <= 2_500_000:
+                # Compact 7 B/site per-sample lookups (<18 MB total) evaluated ONCE inside _populate_merged_vcf_callability
+                cov_by_sample: dict[str, _SampleCoverageLookup] = {}
+                for idx_j in range(1, len(jobs) + 1):
+                    _, _, sid = results_by_idx[idx_j]
+                    c_npz, c_tsv = cov_files_by_idx.get(idx_j, (None, None))
+                    cov_by_sample[sid] = _SampleCoverageLookup(
+                        c_npz,
+                        c_tsv,
+                        min_callable_dp=min_callable_dp,
+                        preindexed_sites=preindexed_sites,
+                    )
+                assert out_vcf_p is not None
+                if shutil.which("bcftools") and all(Path(str(p) + ".tbi").is_file() for p in per_sample_vcfs):
+                    merged_gz = work_dir / "merged.vcf.gz"
+                    _bcftools_merge_batched(per_sample_vcfs, merged_gz, work_dir, threads=threads)
+                    _populate_merged_vcf_callability(
+                        merged_gz,
+                        cov_by_sample,
+                        ploidy=eff_ploidy,
+                        filtered_by_sample=filtered_by_sample,
+                        called_sample_sites=called_sample_sites,
+                        pass_fs_by_sample=pass_fs_by_sample,
+                        nocall_cb=_emit_nc,
+                    )
+                    _materialize_vcf_output(merged_gz, out_vcf_p)
+                else:
+                    _merge_vcfs_pure_python(per_sample_vcfs, out_vcf_p)
+                    _populate_merged_vcf_callability(
+                        out_vcf_p,
+                        cov_by_sample,
+                        ploidy=eff_ploidy,
+                        filtered_by_sample=filtered_by_sample,
+                        called_sample_sites=called_sample_sites,
+                        pass_fs_by_sample=pass_fs_by_sample,
+                        nocall_cb=_emit_nc,
+                    )
+                cov_by_sample.clear()
+            elif need_multi_vcf:
+                # Large-cohort disk-backed memmap mode: load ONE sample lookup at a time in O(sites) RAM
+                assert out_vcf_p is not None
+                if shutil.which("bcftools") and all(Path(str(p) + ".tbi").is_file() for p in per_sample_vcfs):
+                    merged_target = work_dir / "merged.vcf.gz"
+                    _bcftools_merge_batched(per_sample_vcfs, merged_target, work_dir, threads=threads)
+                    need_mat = True
+                else:
+                    merged_target = out_vcf_p
+                    _merge_vcfs_pure_python(per_sample_vcfs, merged_target)
+                    need_mat = False
+                opener_m = gzip.open if str(merged_target).endswith(".gz") else open
+                vcf_rows_meta: list[tuple[str, int, str, list[str]]] = []
+                vcf_samples: list[str] = []
+                with opener_m(merged_target, "rt", encoding="utf-8", errors="replace") as fm_in:
+                    for ln_m in fm_in:
+                        if ln_m.startswith("#CHROM"):
+                            hdr_m = ln_m.rstrip("\n").split("\t")
+                            vcf_samples = hdr_m[9:] if len(hdr_m) > 9 else []
+                        elif not ln_m.startswith("#"):
+                            ps_m = ln_m.rstrip("\n").split("\t", 6)
+                            if len(ps_m) >= 5:
+                                vcf_rows_meta.append((ps_m[0], int(ps_m[1]), ps_m[3], ps_m[4].split(",")))
+                n_r_m = len(vcf_rows_meta)
+                n_s_m = len(vcf_samples)
+                sid_to_idx_j = {results_by_idx[i_j][2]: i_j for i_j in range(1, len(jobs) + 1)}
+                mmap_path = work_dir / "cohort_cells.mmap"
+                cell_dt = np.dtype([("code", "u1"), ("gq", "u1"), ("dp", "i4")])
+                mm = np.memmap(mmap_path, dtype=cell_dt, mode="w+", shape=(max(1, n_r_m), max(1, n_s_m)))
+                sparse_ad_ws: dict[tuple[int, int], tuple[str, str]] = {}
+                try:
+                    for s_col, s_nm in enumerate(vcf_samples):
+                        i_j = sid_to_idx_j.get(s_nm)
+                        c_npz, c_tsv = cov_files_by_idx.get(i_j, (None, None)) if i_j is not None else (None, None)
+                        lu_one = _SampleCoverageLookup(
+                            c_npz, c_tsv, min_callable_dp=min_callable_dp, preindexed_sites=preindexed_sites
+                        )
+                        s_fmap = filtered_by_sample.get(s_nm)
+                        for r_i, (ch_m, pos_m, ref_m, alts_m) in enumerate(vcf_rows_meta):
+                            if (ch_m, pos_m, s_nm) in called_sample_sites:
+                                mm[r_i, s_col] = (0, 0, 0)
+                                continue
+                            f_ent = _resolve_filtered_entry_for_row(s_fmap, ch_m, pos_m, ref_m, alts_m)
+                            gt_s, gq_s, dp_s, ad_s, ws_s, is_nc = _evaluate_uncalled_sample_cell(
+                                lu_one, ch_m, pos_m, ref_m, alts_m, is_hap=is_hap_coh, filtered_entry=f_ent
+                            )
+                            if is_nc:
+                                _emit_nc(ch_m, pos_m, s_nm)
+                            code_v = 2 if is_nc else 1
+                            gq_i = int(gq_s) if gq_s.isdigit() else 255
+                            dp_i = int(dp_s) if dp_s.isdigit() else -1
+                            mm[r_i, s_col] = (code_v, gq_i, dp_i)
+                            if ad_s != "." or ws_s != ".":
+                                sparse_ad_ws[(r_i, s_col)] = (ad_s, ws_s)
+                        del lu_one
+                    mm.flush()
+                    # Stream-rewrite merged VCF from memmap
+                    tmp_pl = merged_target.with_name(merged_target.name + ".calltmp.vcf")
+                    hom_tok = "0" if is_hap_coh else "0/0"
+                    miss_tok = "." if is_hap_coh else "./."
+                    missing_set = {"./.", ".", ".|.", "././."}
+                    r_cur = 0
+                    with opener_m(merged_target, "rt", encoding="utf-8", errors="replace") as fin_m, open(tmp_pl, "w", encoding="utf-8") as fout_m:
+                        for ln_m in fin_m:
+                            if ln_m.startswith("#"):
+                                fout_m.write(ln_m)
+                                continue
+                            parts_m = ln_m.rstrip("\n").split("\t")
+                            if len(parts_m) < 10 or r_cur >= n_r_m:
+                                fout_m.write(ln_m)
+                                continue
+                            ch_m, pos_m, ref_m, alts_m = vcf_rows_meta[r_cur]
+                            fkeys_m = parts_m[8].split(":")
+                            any_p_m = any((ch_m, pos_m, sn) in called_sample_sites for sn in vcf_samples)
+                            if any_p_m:
+                                parts_m[6] = "PASS"
+                            else:
+                                fl_lbls = sorted(
+                                    {
+                                        str((_resolve_filtered_entry_for_row(filtered_by_sample.get(sn), ch_m, pos_m, ref_m, alts_m) or {}).get("filter", ""))
+                                        for sn in vcf_samples
+                                    }
+                                    - {"", "PASS", "."}
+                                )
+                                parts_m[6] = ";".join(fl_lbls) if fl_lbls else (parts_m[6] if parts_m[6] not in ("PASS", ".") else "LowQual")
+                            masked_fl_m = False
+                            max_pfs_m: float | None = None
+                            for s_col, s_nm in enumerate(vcf_samples):
+                                ci_m = 9 + s_col
+                                if ci_m >= len(parts_m):
+                                    break
+                                gt_t = parts_m[ci_m].split(":", 1)[0]
+                                is_p_c = (ch_m, pos_m, s_nm) in called_sample_sites
+                                f_ent = _resolve_filtered_entry_for_row(filtered_by_sample.get(s_nm), ch_m, pos_m, ref_m, alts_m)
+                                if gt_t not in missing_set and is_p_c:
+                                    pfs = pass_fs_by_sample.get(s_nm, {}).get((ch_m, pos_m))
+                                    if pfs is not None:
+                                        max_pfs_m = pfs if max_pfs_m is None else max(max_pfs_m, pfs)
+                                    continue
+                                if not any_p_m and f_ent is not None and gt_t not in missing_set:
+                                    continue
+                                if f_ent is not None and not is_p_c:
+                                    masked_fl_m = True
+                                cell_m = mm[r_cur, s_col]
+                                gt_out = miss_tok if int(cell_m["code"]) == 2 else hom_tok
+                                gq_out = "." if int(cell_m["gq"]) == 255 else str(int(cell_m["gq"]))
+                                dp_out = "." if int(cell_m["dp"]) < 0 else str(int(cell_m["dp"]))
+                                ad_out, ws_out = sparse_ad_ws.get((r_cur, s_col), (".", "."))
+                                parts_m[ci_m] = ":".join(
+                                    gt_out if fk == "GT" else (
+                                        dp_out if fk == "DP" else (
+                                            gq_out if fk == "GQ" else (
+                                                ad_out if fk == "AD" else (ws_out if fk == "WSAF" else ".")
+                                            )
+                                        )
+                                    )
+                                    for fk in fkeys_m
+                                )
+                            if any_p_m and masked_fl_m:
+                                parts_m[7] = _strip_or_update_info_fs(parts_m[7], max_pfs_m)
+                            fout_m.write("\t".join(parts_m) + "\n")
+                            r_cur += 1
+                    if str(merged_target).endswith(".gz"):
+                        bgzip_b = shutil.which("bgzip")
+                        tabix_b = shutil.which("tabix")
+                        if bgzip_b:
+                            subprocess.run([bgzip_b, "-f", "-@", "4", str(tmp_pl)], check=True)
+                            os.replace(str(tmp_pl) + ".gz", merged_target)
+                            if tabix_b:
+                                subprocess.run([tabix_b, "-f", "-p", "vcf", str(merged_target)], check=True)
+                        else:
+                            with open(tmp_pl, "rb") as fi_z, gzip.open(merged_target, "wb") as fo_z:
+                                shutil.copyfileobj(fi_z, fo_z)
+                            tmp_pl.unlink(missing_ok=True)
+                    else:
+                        os.replace(tmp_pl, merged_target)
+                finally:
+                    del mm
+                    mmap_path.unlink(missing_ok=True)
+                if need_mat:
+                    _materialize_vcf_output(merged_target, out_vcf_p)
             else:
-                # Bypass bcftools merge on 0-variant cohorts to avoid bcftools 1.15.1 SIGSEGV (#37)
-                _merge_vcfs_pure_python(per_sample_vcfs, out_vcf_p)
-                if total_variants > 0:
-                    _populate_merged_vcf_callability(out_vcf_p, cov_by_sample, ploidy=eff_ploidy)
+                if out_vcf_p:
+                    if len(per_sample_vcfs) == 1:
+                        _materialize_vcf_output(per_sample_vcfs[0], out_vcf_p)
+                    else:
+                        _merge_vcfs_pure_python(per_sample_vcfs, out_vcf_p)
+                if cohort_sites_set:
+                    ordered_sites = sorted(cohort_sites_set)
+                    for idx_j in range(1, len(jobs) + 1):
+                        _, _, sid = results_by_idx[idx_j]
+                        c_npz, c_tsv = cov_files_by_idx.get(idx_j, (None, None))
+                        cov_lu_one = _SampleCoverageLookup(
+                            c_npz,
+                            c_tsv,
+                            min_callable_dp=min_callable_dp,
+                            preindexed_sites=preindexed_sites,
+                        )
+                        s_filt = filtered_by_sample.get(sid, {})
+                        for ch_s, pos_i in ordered_sites:
+                            if (ch_s, pos_i, sid) in called_sample_sites:
+                                continue
+                            ref_al, alts_al = cohort_site_alleles.get((ch_s, pos_i), ("", []))
+                            f_ent = _resolve_filtered_entry_for_row(s_filt, ch_s, pos_i, ref_al, alts_al or ["N"])
+                            _, _, _, _, _, is_nc = _evaluate_uncalled_sample_cell(
+                                cov_lu_one,
+                                ch_s,
+                                pos_i,
+                                ref_al,
+                                alts_al or ["N"],
+                                is_hap=is_hap_coh,
+                                filtered_entry=f_ent,
+                            )
+                            if is_nc:
+                                _emit_nc(ch_s, pos_i, sid)
+                        del cov_lu_one
+
+            _flush_nc_buf()
+            if not wrote_nc_batch:
+                nc_writer.write_table(pa.Table.from_pydict({"chrom": [], "pos": [], "sample_id": []}, schema=nocall_schema))
 
         if out_drm_p:
             out_drm_p.parent.mkdir(parents=True, exist_ok=True)
@@ -3176,6 +4278,9 @@ def run_variationloop_galaxy(
             2,
         )
 
+        agg_bytes_downloaded = int(sum(int(t.get("bytes_downloaded", 0) or 0) for t in sample_tels))
+        agg_bytes_processed = int(sum(int(t.get("bytes_processed", 0) or 0) for t in sample_tels))
+
         summary_stats = {
             "mode": eff_mode,
             "ploidy": eff_ploidy,
@@ -3187,6 +4292,8 @@ def run_variationloop_galaxy(
             "stop_reason": agg_stop_reason,
             "waves_executed": agg_waves,
             "pct_archive_streamed": agg_pct_streamed,
+            "bytes_downloaded": agg_bytes_downloaded,
+            "bytes_processed": agg_bytes_processed,
             "reference_label": ref_lbl,
             "reference_sha256": ref_sha256,
             "mapper": eff_mapper_name,

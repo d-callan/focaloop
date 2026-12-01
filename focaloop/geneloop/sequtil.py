@@ -306,35 +306,65 @@ def genomic_to_tx(blocks: list[tuple[int, int]], strand: str, g: int) -> int | N
     return None
 
 
-MAX_LOCAL_ORF_EXT_BP = 45  # <= 15 codons local boundary repair window
+MAX_LOCAL_ORF_EXT_BP = 90  # Strict <= 90 nt splice-safe local ORF start/stop repair ceiling
+
+
+def _get_junction_splice_index(
+    junctions, min_support: int = 1
+) -> tuple[dict[tuple[str, str], frozenset[int]], dict[tuple[str, str], frozenset[int]], frozenset[str]]:
+    """Return cached `(acceptors_by_cs, donors_by_cs, contigs_with_juncs)` on `junctions` for O(1) splice checks."""
+    if junctions is None:
+        return {}, {}, frozenset()
+    ua_obj = getattr(junctions, "ua", ())
+    tot_obj = getattr(junctions, "total", ())
+    rev_id = int(getattr(junctions, "_rev", 0))
+    key = (int(min_support), len(ua_obj), len(tot_obj), len(getattr(junctions, "run_ids", ())), rev_id)
+    cache = getattr(junctions, "_cached_splice_index_v2", None)
+    if isinstance(cache, dict) and key in cache:
+        return cache[key]
+    acc_raw: dict[tuple[str, str], set[int]] = {}
+    don_raw: dict[tuple[str, str], set[int]] = {}
+    by_ctg = junctions.by_contig(min_support=min_support, canonical_only=True)
+    ctg_set = frozenset(c for c, rows in by_ctg.items() if rows)
+    for ctg, rows in by_ctg.items():
+        for ja, jb, _jsup, jst in rows:
+            if jst in ("+", "."):
+                acc_raw.setdefault((ctg, "+"), set()).add(int(jb))
+                don_raw.setdefault((ctg, "+"), set()).add(int(ja))
+            if jst in ("-", "."):
+                acc_raw.setdefault((ctg, "-"), set()).add(int(ja))
+                don_raw.setdefault((ctg, "-"), set()).add(int(jb))
+    res = (
+        {k: frozenset(v) for k, v in acc_raw.items()},
+        {k: frozenset(v) for k, v in don_raw.items()},
+        ctg_set,
+    )
+    if not isinstance(cache, dict):
+        cache = {}
+        try:
+            setattr(junctions, "_cached_splice_index_v2", cache)
+        except Exception:
+            return res
+    cache[key] = res
+    return res
 
 
 def _junc_has_5p_acceptor(junctions, contig: str, strand: str, pos: int, min_support: int = 1) -> bool:
     """True when an empirical canonical RNA junction ends at 5' exon boundary ``pos``."""
     if junctions is None:
         return False
-    for ja, jb, jsup, jst in junctions.by_contig(min_support=min_support, canonical_only=True).get(contig, ()):
-        if jst not in (strand, "."):
-            continue
-        if strand != "-" and jb == pos:
-            return True
-        if strand == "-" and ja == pos:
-            return True
-    return False
+    acc_map, _don_map, _ctgs = _get_junction_splice_index(junctions, min_support=min_support)
+    st_key = "-" if strand == "-" else "+"
+    return int(pos) in acc_map.get((contig, st_key), ())
 
 
 def _junc_has_3p_donor(junctions, contig: str, strand: str, pos: int, min_support: int = 1) -> bool:
     """True when an empirical canonical RNA junction begins at 3' exon boundary ``pos``."""
     if junctions is None:
         return False
-    for ja, jb, jsup, jst in junctions.by_contig(min_support=min_support, canonical_only=True).get(contig, ()):
-        if jst not in (strand, "."):
-            continue
-        if strand != "-" and ja == pos:
-            return True
-        if strand == "-" and jb == pos:
-            return True
-    return False
+    _acc_map, don_map, _ctgs = _get_junction_splice_index(junctions, min_support=min_support)
+    st_key = "-" if strand == "-" else "+"
+    return int(pos) in don_map.get((contig, st_key), ())
 
 
 def _has_5p_splice_acceptor_motif(genome: Genome, contig: str, strand: str, pos: int) -> bool:
@@ -358,18 +388,33 @@ def _has_5p_splice_acceptor_motif(genome: Genome, contig: str, strand: str, pos:
     return (ct / float(len(tract))) >= 0.60
 
 
-def _has_3p_splice_donor_motif(genome: Genome, contig: str, strand: str, pos: int) -> bool:
-    """True when ``pos`` sits immediately upstream of a canonical 5' splice donor ('GTA'/'GTG'/'GCA'/'GCG')."""
+_CANONICAL_5P_DONOR_HEXAMERS = frozenset(
+    {
+        "GTAAGT",
+        "GTGAGT",
+        "GTATGT",
+        "GTAAGA",
+        "GTGAGA",
+        "GTAAGC",
+        "GTGAGC",
+    }
+)
+
+
+def _has_strict_5p_donor_6bp(genome: Genome, contig: str, strand: str, pos: int) -> bool:
+    """True when ``pos`` starts a canonical U2 or fungal ('GTATGT') 5' splice donor consensus."""
     L = genome.lengths.get(contig, 0)
     if strand != "-":
-        if L > 0 and pos + 3 > L:
+        if L > 0 and pos + 6 > L:
             return False
-        tri = genome.fetch(contig, pos, pos + 3).upper()
+        hex6 = genome.fetch(contig, pos, pos + 6).upper()
     else:
-        if pos < 3:
+        if pos < 6:
             return False
-        tri = revcomp(genome.fetch(contig, pos - 3, pos)).upper()
-    return len(tri) == 3 and tri in ("GTA", "GTG", "GCA", "GCG")
+        hex6 = revcomp(genome.fetch(contig, pos - 6, pos)).upper()
+    if len(hex6) < 6:
+        return False
+    return hex6 in _CANONICAL_5P_DONOR_HEXAMERS
 
 
 def _extend_to_stop(
@@ -382,30 +427,47 @@ def _extend_to_stop(
     hi_bound: int,
     junctions=None,
 ) -> bool:
-    """Extend ``blocks`` downstream in-frame up to ``<= 45`` bp unless a splice donor/RNA junction intervenes."""
+    """Extend ``blocks`` downstream <= 90 nt in-frame unless an empirical or canonical 5' splice donor intervenes."""
     eff_ext = max(0, min(int(max_ext), MAX_LOCAL_ORF_EXT_BP))
     if eff_ext < 3:
         return False
+    st_key = "-" if strand == "-" else "+"
+    _acc_map, don_map, _j_ctgs = _get_junction_splice_index(junctions, min_support=1)
+    don_set = don_map.get((contig, st_key), frozenset())
     orig_end = blocks[-1][1] if strand != "-" else blocks[0][0]
-    if _junc_has_3p_donor(junctions, contig, strand, orig_end) or _has_3p_splice_donor_motif(
-        genome, contig, strand, orig_end
-    ):
-        return False
-    saved = blocks[-1][1] if strand != "-" else blocks[0][0]
+    saved = orig_end
+
+    # Guard phase-0/1/2 canonical 5' splice donors at the exon boundary (unless orig_end is already a stop codon)
+    first_cod = (
+        genome.fetch(contig, orig_end, orig_end + 3).upper()
+        if strand != "-"
+        else revcomp(genome.fetch(contig, max(0, orig_end - 3), orig_end)).upper()
+    )
+    if first_cod not in STOP_CODONS:
+        b_pts = (orig_end, orig_end + 1, orig_end + 2) if strand != "-" else (orig_end, orig_end - 1, orig_end - 2)
+        if any(_has_strict_5p_donor_6bp(genome, contig, strand, bp) for bp in b_pts):
+            return False
+
     for _step in range(0, eff_ext, 3):
         if strand != "-":
             a = blocks[-1][1]
             if a + 3 > hi_bound:
                 blocks[-1][1] = saved
                 return False
-            if a != orig_end and (
-                _junc_has_3p_donor(junctions, contig, strand, a)
-                or _has_3p_splice_donor_motif(genome, contig, strand, a)
-            ):
+            if don_set and ((a in don_set) or ((a + 1) in don_set) or ((a + 2) in don_set)):
                 blocks[-1][1] = saved
                 return False
             cod = genome.fetch(contig, a, a + 3).upper()
             if len(cod) < 3:
+                blocks[-1][1] = saved
+                return False
+            if cod in STOP_CODONS:
+                blocks[-1][1] = a + 3
+                return True
+            nxt_cod = genome.fetch(contig, a + 3, a + 6).upper()
+            if _step > 0 and nxt_cod not in STOP_CODONS and any(
+                _has_strict_5p_donor_6bp(genome, contig, strand, bp) for bp in (a, a + 1, a + 2)
+            ):
                 blocks[-1][1] = saved
                 return False
             blocks[-1][1] = a + 3
@@ -414,19 +476,23 @@ def _extend_to_stop(
             if a - 3 < lo_bound:
                 blocks[0][0] = saved
                 return False
-            if a != orig_end and (
-                _junc_has_3p_donor(junctions, contig, strand, a)
-                or _has_3p_splice_donor_motif(genome, contig, strand, a)
-            ):
+            if don_set and ((a in don_set) or ((a - 1) in don_set) or ((a - 2) in don_set)):
                 blocks[0][0] = saved
                 return False
             cod = revcomp(genome.fetch(contig, a - 3, a)).upper()
             if len(cod) < 3:
                 blocks[0][0] = saved
                 return False
+            if cod in STOP_CODONS:
+                blocks[0][0] = a - 3
+                return True
+            nxt_cod = revcomp(genome.fetch(contig, max(0, a - 6), a - 3)).upper() if a >= 6 else ""
+            if _step > 0 and nxt_cod not in STOP_CODONS and any(
+                _has_strict_5p_donor_6bp(genome, contig, strand, bp) for bp in (a, a - 1, a - 2)
+            ):
+                blocks[0][0] = saved
+                return False
             blocks[0][0] = a - 3
-        if cod in STOP_CODONS:
-            return True
     if strand != "-":
         blocks[-1][1] = saved
     else:
@@ -446,17 +512,22 @@ def _repair_start(
     partial_edge: bool = False,
     junctions=None,
 ) -> list[list[int]] | None:
-    """Ensure ``blocks`` begins with an in-frame ATG by short splice-safe upstream extension (<=45 bp) or <=15 bp trim."""
+    """Ensure ``blocks`` begins with an in-frame ATG by splice-safe upstream extension or <=15 bp trim."""
     if seq[:3].upper() == "ATG":
         return blocks
     eff_ext = max(0, min(int(max_ext), MAX_LOCAL_ORF_EXT_BP))
     found = False
     hit_open_edge = False
     L = genome.lengths.get(contig, 0)
+    st_key = "-" if strand == "-" else "+"
+    acc_map, _don_map, _j_ctgs = _get_junction_splice_index(junctions, min_support=1)
+    acc_set = acc_map.get((contig, st_key), frozenset())
     p5_pos = blocks[0][0] if strand != "-" else blocks[-1][1]
-    splice_blocked_5p = _junc_has_5p_acceptor(junctions, contig, strand, p5_pos) or _has_5p_splice_acceptor_motif(
-        genome, contig, strand, p5_pos
-    )
+    splice_blocked_5p = False
+    b5_pts = (p5_pos, p5_pos - 1, p5_pos - 2) if strand != "-" else (p5_pos, p5_pos + 1, p5_pos + 2)
+    if any(_has_5p_splice_acceptor_motif(genome, contig, strand, bp) for bp in b5_pts):
+        splice_blocked_5p = True
+
     if not splice_blocked_5p and eff_ext >= 3:
         if strand != "-":
             a = blocks[0][0]
@@ -466,7 +537,10 @@ def _repair_start(
                         hit_open_edge = True
                     break
                 cur_p = a - step
-                if _junc_has_5p_acceptor(junctions, contig, strand, cur_p + 3):
+                if acc_set and (((cur_p + 3) in acc_set) or ((cur_p + 2) in acc_set) or ((cur_p + 1) in acc_set)):
+                    splice_blocked_5p = True
+                    break
+                if any(_has_5p_splice_acceptor_motif(genome, contig, strand, bp) for bp in (cur_p + 3, cur_p + 2, cur_p + 1)):
                     splice_blocked_5p = True
                     break
                 cod = genome.fetch(contig, cur_p, cur_p + 3).upper()
@@ -476,9 +550,6 @@ def _repair_start(
                     blocks[0][0] = cur_p
                     found = True
                     break
-                if _has_5p_splice_acceptor_motif(genome, contig, strand, cur_p):
-                    splice_blocked_5p = True
-                    break
         else:
             b = blocks[-1][1]
             for step in range(3, eff_ext + 3, 3):
@@ -487,7 +558,10 @@ def _repair_start(
                         hit_open_edge = True
                     break
                 cur_p = b + step
-                if _junc_has_5p_acceptor(junctions, contig, strand, cur_p - 3):
+                if acc_set and (((cur_p - 3) in acc_set) or ((cur_p - 2) in acc_set) or ((cur_p - 1) in acc_set)):
+                    splice_blocked_5p = True
+                    break
+                if any(_has_5p_splice_acceptor_motif(genome, contig, strand, bp) for bp in (cur_p - 3, cur_p - 2, cur_p - 1)):
                     splice_blocked_5p = True
                     break
                 cod = revcomp(genome.fetch(contig, cur_p - 3, cur_p)).upper()
@@ -496,9 +570,6 @@ def _repair_start(
                 if cod == "ATG":
                     blocks[-1][1] = cur_p
                     found = True
-                    break
-                if _has_5p_splice_acceptor_motif(genome, contig, strand, cur_p):
-                    splice_blocked_5p = True
                     break
     if found:
         return blocks
@@ -527,6 +598,7 @@ def prepare_partial_cds(
     cds: list[tuple[int, int]] | tuple[tuple[int, int], ...],
     min_cds_bp: int = 150,
     junctions=None,
+    allow_3p_ext: bool = True,
 ) -> tuple[list[tuple[int, int]], int, bool, bool] | None:
     """Prepare a clean in-frame partial CDS ``(blocks, cds_phase, partial_5p, partial_3p)`` without fabricating intronic CDS."""
     blocks = sorted(cds)
@@ -549,7 +621,6 @@ def prepare_partial_cds(
         has_internal = any(sub[i : i + 3] in STOP_CODONS for i in range(0, len(sub) - 3, 3))
         if has_internal:
             continue
-        # If terminal codon is NOT a stop, check if a splice-safe local stop exists within <=45 bp
         cand = (end_i - off, -off, off, end_i)
         if best_choice is None or cand > (best_choice[0], -best_choice[1], best_choice[1], best_choice[2]):
             best_choice = (end_i - off, off, end_i)
@@ -562,18 +633,18 @@ def prepare_partial_cds(
     if len(proj) < len(blocks):
         return None
 
-    # Attempt splice-safe <=45 bp stop extension if 3' lacks stop codon, and <=45 bp start extension if off_5p==0
+    # Attempt strict <= 45 bp splice-safe stop extension ONLY when allowed (not 3'-truncated missing exon)
     mut = [list(b) for b in proj]
     L = genome.lengths.get(contig, 0)
     hi_b = L if L > 0 else mut[-1][1] + MAX_LOCAL_ORF_EXT_BP
     cur_phased = genome.spliced(contig, strand, [tuple(b) for b in mut])[off_5p:].upper()
-    if cur_phased[-3:] not in STOP_CODONS:
-        _extend_to_stop(genome, contig, strand, mut, MAX_LOCAL_ORF_EXT_BP, 0, hi_b, junctions=junctions)
+    if allow_3p_ext and cur_phased[-3:] not in STOP_CODONS:
+        _extend_to_stop(genome, contig, strand, mut, 45, 0, hi_b, junctions=junctions)
     if off_5p == 0:
         cur_seq = genome.spliced(contig, strand, [tuple(b) for b in mut])
         if cur_seq[:3].upper() != "ATG":
             rep_s = _repair_start(
-                genome, contig, strand, mut, cur_seq, MAX_LOCAL_ORF_EXT_BP, 0, hi_b, junctions=junctions
+                genome, contig, strand, mut, cur_seq, 45, 0, hi_b, junctions=junctions
             )
             if rep_s is not None:
                 mut = rep_s

@@ -42,7 +42,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 3763
         },
         {
           "name": "Ab_Cip_t0_sanity",
@@ -73,7 +76,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 0.30966447855572016,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 3763
         },
         {
           "name": "Ab_Cip_early_onset_010m",
@@ -104,7 +110,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 3.9738006373976555e-32,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 39,
+          "n_degs_fdr05": 39,
+          "n_genes_tested": 3763
         },
         {
           "name": "Ab_Cip_growth_drift_030m_vs_000m",
@@ -135,7 +144,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 1.4935274729443342e-22,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 122,
+          "n_degs_fdr05": 122,
+          "n_genes_tested": 3763
         },
         {
           "name": "Ab_Cip_constitutive_R_vs_S_000m",
@@ -166,9 +178,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 3.6164714209562325e-70,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 1783,
+          "n_degs_fdr05": 1783,
+          "n_genes_tested": 3763
         }
-      ]
+      ],
+      "primary_degs_fdr05": 175,
+      "n_degs_fdr05": 175,
+      "primary_genes_tested": 3748,
+      "primary_contrast": "condition:S_plus_030m:S_minus_030m"
     },
     {
       "cohort_id": "Ab_Gent",
@@ -207,7 +226,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 3860
         },
         {
           "name": "Ab_Gent_t0_sanity",
@@ -238,7 +260,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 0.45746085701002653,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 3860
         },
         {
           "name": "Ab_Gent_early_onset_030m",
@@ -269,7 +294,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 3.461351477483974e-14,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 377,
+          "n_degs_fdr05": 377,
+          "n_genes_tested": 3860
         },
         {
           "name": "Ab_Gent_growth_drift_060m_vs_000m",
@@ -300,7 +328,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 3.445762504882804e-29,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 321,
+          "n_degs_fdr05": 321,
+          "n_genes_tested": 3860
         },
         {
           "name": "Ab_Gent_constitutive_R_vs_S_000m",
@@ -331,9 +362,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 1.0451531693677958e-79,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 972,
+          "n_degs_fdr05": 972,
+          "n_genes_tested": 3860
         }
-      ]
+      ],
+      "primary_degs_fdr05": 928,
+      "n_degs_fdr05": 928,
+      "primary_genes_tested": 3826,
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m"
     },
     {
       "cohort_id": "Ab_Mero",
@@ -372,7 +410,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 3978
         },
         {
           "name": "Ab_Mero_t0_sanity",
@@ -403,7 +444,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 3978
         },
         {
           "name": "Ab_Mero_early_onset_030m",
@@ -434,7 +478,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 0.007316907016083384,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 3,
+          "n_degs_fdr05": 3,
+          "n_genes_tested": 3978
         },
         {
           "name": "Ab_Mero_growth_drift_060m_vs_000m",
@@ -465,7 +512,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 0.008167771121920285,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 2,
+          "n_degs_fdr05": 2,
+          "n_genes_tested": 3978
         },
         {
           "name": "Ab_Mero_constitutive_R_vs_S_000m",
@@ -496,9 +546,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 3.20290724455806e-38,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 914,
+          "n_degs_fdr05": 914,
+          "n_genes_tested": 3978
         }
-      ]
+      ],
+      "primary_degs_fdr05": 45,
+      "n_degs_fdr05": 45,
+      "primary_genes_tested": 3969,
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m"
     },
     {
       "cohort_id": "Ec_Cip_32bp_Logan",
@@ -537,7 +594,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1823
         },
         {
           "name": "Ec_Cip_Logan_R_neg_ctrl_030m",
@@ -568,7 +628,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1823
         },
         {
           "name": "Ec_Cip_Logan_t0_sanity",
@@ -599,7 +662,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1823
         },
         {
           "name": "Ec_Cip_Logan_early_onset_010m",
@@ -630,7 +696,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1823
         },
         {
           "name": "Ec_Cip_Logan_constitutive_R_vs_S_000m",
@@ -661,9 +730,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1823
         }
-      ]
+      ],
+      "primary_degs_fdr05": 0,
+      "n_degs_fdr05": 0,
+      "primary_genes_tested": 1788,
+      "primary_contrast": "condition:S_plus_030m:S_minus_030m"
     },
     {
       "cohort_id": "Ec_Cip_32bp_Raw",
@@ -702,7 +778,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1111
         },
         {
           "name": "Ec_Cip_Raw_R_neg_ctrl_030m",
@@ -733,7 +812,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1101
         },
         {
           "name": "Ec_Cip_Raw_t0_sanity",
@@ -764,7 +846,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1104
         },
         {
           "name": "Ec_Cip_Raw_early_onset_010m",
@@ -795,7 +880,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1105
         },
         {
           "name": "Ec_Cip_Raw_constitutive_R_vs_S_000m",
@@ -826,9 +914,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 1106
         }
-      ]
+      ],
+      "primary_degs_fdr05": 0,
+      "n_degs_fdr05": 0,
+      "primary_genes_tested": 1098,
+      "primary_contrast": "condition:S_plus_030m:S_minus_030m"
     },
     {
       "cohort_id": "Ec_Mero",
@@ -867,7 +962,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 0.0030428856915426026,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 1,
+          "n_degs_fdr05": 1,
+          "n_genes_tested": 5895
         },
         {
           "name": "Ec_Mero_t0_sanity",
@@ -898,7 +996,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 5895
         },
         {
           "name": "Ec_Mero_early_onset_030m",
@@ -929,7 +1030,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 1.1631381920834738e-19,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 620,
+          "n_degs_fdr05": 620,
+          "n_genes_tested": 5895
         },
         {
           "name": "Ec_Mero_growth_drift_060m_vs_000m",
@@ -960,7 +1064,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 8.832321088415239e-33,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 1409,
+          "n_degs_fdr05": 1409,
+          "n_genes_tested": 5895
         },
         {
           "name": "Ec_Mero_constitutive_R_vs_S_000m",
@@ -991,9 +1098,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 6.469587489428781e-45,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 186,
+          "n_degs_fdr05": 186,
+          "n_genes_tested": 5895
         }
-      ]
+      ],
+      "primary_degs_fdr05": 975,
+      "n_degs_fdr05": 975,
+      "primary_genes_tested": 5874,
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m"
     },
     {
       "cohort_id": "Kp_Cip",
@@ -1032,7 +1146,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 5759
         },
         {
           "name": "Kp_Cip_t0_sanity",
@@ -1063,7 +1180,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 5759
         },
         {
           "name": "Kp_Cip_early_onset_010m",
@@ -1094,7 +1214,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 4.110544933201491e-150,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 489,
+          "n_degs_fdr05": 489,
+          "n_genes_tested": 5759
         },
         {
           "name": "Kp_Cip_growth_drift_030m_vs_000m",
@@ -1125,7 +1248,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 6.766873782814827e-13,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 270,
+          "n_degs_fdr05": 270,
+          "n_genes_tested": 5759
         },
         {
           "name": "Kp_Cip_constitutive_R_vs_S_000m",
@@ -1156,9 +1282,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 2.2236872197640265e-24,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 31,
+          "n_degs_fdr05": 31,
+          "n_genes_tested": 5759
         }
-      ]
+      ],
+      "primary_degs_fdr05": 897,
+      "n_degs_fdr05": 897,
+      "primary_genes_tested": 5736,
+      "primary_contrast": "condition:S_plus_030m:S_minus_030m"
     },
     {
       "cohort_id": "Kp_Gent",
@@ -1197,7 +1330,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 5697
         },
         {
           "name": "Kp_Gent_t0_sanity",
@@ -1228,7 +1364,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 0.013267511548605173,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 2,
+          "n_degs_fdr05": 2,
+          "n_genes_tested": 5697
         },
         {
           "name": "Kp_Gent_early_onset_030m",
@@ -1259,7 +1398,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 6.83633182817476e-34,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 1570,
+          "n_degs_fdr05": 1570,
+          "n_genes_tested": 5697
         },
         {
           "name": "Kp_Gent_growth_drift_060m_vs_000m",
@@ -1290,7 +1432,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 1.6082575594755864e-35,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 1762,
+          "n_degs_fdr05": 1762,
+          "n_genes_tested": 5697
         },
         {
           "name": "Kp_Gent_constitutive_R_vs_S_000m",
@@ -1321,9 +1466,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 2.5355593289752204e-09,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 17,
+          "n_degs_fdr05": 17,
+          "n_genes_tested": 5697
         }
-      ]
+      ],
+      "primary_degs_fdr05": 2428,
+      "n_degs_fdr05": 2428,
+      "primary_genes_tested": 5630,
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m"
     },
     {
       "cohort_id": "Kp_Mero",
@@ -1362,7 +1514,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 5744
         },
         {
           "name": "Kp_Mero_t0_sanity",
@@ -1393,7 +1548,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 5744
         },
         {
           "name": "Kp_Mero_early_onset_030m",
@@ -1424,7 +1582,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 2.6301469171026202e-05,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 24,
+          "n_degs_fdr05": 24,
+          "n_genes_tested": 5744
         },
         {
           "name": "Kp_Mero_growth_drift_060m_vs_000m",
@@ -1455,7 +1616,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 4.1518746860625287e-10,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 218,
+          "n_degs_fdr05": 218,
+          "n_genes_tested": 5744
         },
         {
           "name": "Kp_Mero_constitutive_R_vs_S_000m",
@@ -1486,9 +1650,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 1.3199262548886891e-39,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 76,
+          "n_degs_fdr05": 76,
+          "n_genes_tested": 5744
         }
-      ]
+      ],
+      "primary_degs_fdr05": 380,
+      "n_degs_fdr05": 380,
+      "primary_genes_tested": 5731,
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m"
     },
     {
       "cohort_id": "Pa_Cip",
@@ -1527,7 +1698,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 0.0927134352908109,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 6006
         },
         {
           "name": "Pa_Cip_t0_sanity",
@@ -1558,7 +1732,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 6006
         },
         {
           "name": "Pa_Cip_early_onset_030m",
@@ -1589,7 +1766,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 2.7752477301671725e-62,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 925,
+          "n_degs_fdr05": 925,
+          "n_genes_tested": 6006
         },
         {
           "name": "Pa_Cip_growth_drift_060m_vs_000m",
@@ -1620,7 +1800,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 3.4283331042999395e-06,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 16,
+          "n_degs_fdr05": 16,
+          "n_genes_tested": 6006
         },
         {
           "name": "Pa_Cip_constitutive_R_vs_S_000m",
@@ -1651,9 +1834,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 1.5478121059284904e-16,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 67,
+          "n_degs_fdr05": 67,
+          "n_genes_tested": 6006
         }
-      ]
+      ],
+      "primary_degs_fdr05": 1214,
+      "n_degs_fdr05": 1214,
+      "primary_genes_tested": 5999,
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m"
     },
     {
       "cohort_id": "Pa_PA14_CRISPRi_170",
@@ -1692,6 +1882,30 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 7.329086867420262e-65,
             "technical_concordant": false
+          },
+          "degs_fdr05": 147,
+          "n_degs_fdr05": 147,
+          "n_genes_tested": 5961,
+          "target_gene": "lpxC",
+          "target_locus": "PA14_RS23345",
+          "paper_role": "active_ref",
+          "target_log2FC": -4.1562,
+          "target_pvalue": 7.329089999999999e-65,
+          "target_padj": 1.4878e-61,
+          "target_rank_by_padj": 1,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS23345",
+            "gene_name": "lpxC",
+            "target_symbol": "lpxC",
+            "paper_role": "active_ref",
+            "log2fc": -4.1562,
+            "pvalue": 7.329089999999999e-65,
+            "padj": 1.4878e-61,
+            "genome_wide_rank": 1,
+            "rank_by_padj": 1,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -1723,6 +1937,30 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 1.67279854960963e-18,
             "technical_concordant": false
+          },
+          "degs_fdr05": 103,
+          "n_degs_fdr05": 103,
+          "n_genes_tested": 5961,
+          "target_gene": "mreB",
+          "target_locus": "PA14_RS23720",
+          "paper_role": "active_ref",
+          "target_log2FC": -3.5528,
+          "target_pvalue": 1.6728e-18,
+          "target_padj": 2.37537e-15,
+          "target_rank_by_padj": 2,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS23720",
+            "gene_name": "mreB",
+            "target_symbol": "mreB",
+            "paper_role": "active_ref",
+            "log2fc": -3.5528,
+            "pvalue": 1.6728e-18,
+            "padj": 2.37537e-15,
+            "genome_wide_rank": 2,
+            "rank_by_padj": 2,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -1754,6 +1992,30 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 4.714129896723768e-08,
             "technical_concordant": false
+          },
+          "degs_fdr05": 20,
+          "n_degs_fdr05": 20,
+          "n_genes_tested": 5961,
+          "target_gene": "lptD",
+          "target_locus": "PA14_RS03105",
+          "paper_role": "active_ref",
+          "target_log2FC": -1.1758,
+          "target_pvalue": 4.71413e-08,
+          "target_padj": 2.82691e-05,
+          "target_rank_by_padj": 3,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS03105",
+            "gene_name": "lptD",
+            "target_symbol": "lptD",
+            "paper_role": "active_ref",
+            "log2fc": -1.1758,
+            "pvalue": 4.71413e-08,
+            "padj": 2.82691e-05,
+            "genome_wide_rank": 3,
+            "rank_by_padj": 3,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -1785,6 +2047,30 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 0.0004968252194388817,
             "technical_concordant": false
+          },
+          "degs_fdr05": 74,
+          "n_degs_fdr05": 74,
+          "n_genes_tested": 5961,
+          "target_gene": "parC",
+          "target_locus": "PA14_RS26800",
+          "paper_role": "active_ref",
+          "target_log2FC": -1.8893,
+          "target_pvalue": 0.000496825,
+          "target_padj": 0.0274248,
+          "target_rank_by_padj": 60,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS26800",
+            "gene_name": "parC",
+            "target_symbol": "parC",
+            "paper_role": "active_ref",
+            "log2fc": -1.8893,
+            "pvalue": 0.000496825,
+            "padj": 0.0274248,
+            "genome_wide_rank": 60,
+            "rank_by_padj": 60,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -1816,6 +2102,30 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 9.35601042344629e-14,
             "technical_concordant": false
+          },
+          "degs_fdr05": 10,
+          "n_degs_fdr05": 10,
+          "n_genes_tested": 5961,
+          "target_gene": "leuS",
+          "target_locus": "PA14_RS04955",
+          "paper_role": "active_nonref",
+          "target_log2FC": -2.419,
+          "target_pvalue": 9.35601e-14,
+          "target_padj": 4.39732e-10,
+          "target_rank_by_padj": 1,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS04955",
+            "gene_name": "leuS",
+            "target_symbol": "leuS",
+            "paper_role": "active_nonref",
+            "log2fc": -2.419,
+            "pvalue": 9.35601e-14,
+            "padj": 4.39732e-10,
+            "genome_wide_rank": 1,
+            "rank_by_padj": 1,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -1847,6 +2157,30 @@
             "query_index": 6,
             "selection_adjusted_pvalue": 0.0025229574237968693,
             "technical_concordant": false
+          },
+          "degs_fdr05": 231,
+          "n_degs_fdr05": 231,
+          "n_genes_tested": 5961,
+          "target_gene": "lptA",
+          "target_locus": "PA14_RS23615",
+          "paper_role": "active_ref",
+          "target_log2FC": -1.0981,
+          "target_pvalue": 0.00252296,
+          "target_padj": 0.0370622,
+          "target_rank_by_padj": 200,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS23615",
+            "gene_name": "lptA",
+            "target_symbol": "lptA",
+            "paper_role": "active_ref",
+            "log2fc": -1.0981,
+            "pvalue": 0.00252296,
+            "padj": 0.0370622,
+            "genome_wide_rank": 205,
+            "rank_by_padj": 200,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -1878,6 +2212,30 @@
             "query_index": 7,
             "selection_adjusted_pvalue": 0.08371510936394606,
             "technical_concordant": false
+          },
+          "degs_fdr05": 7,
+          "n_degs_fdr05": 7,
+          "n_genes_tested": 5961,
+          "target_gene": "dxr_ispC",
+          "target_locus": "PA14_RS06875",
+          "paper_role": "active_ref",
+          "target_log2FC": -0.8812,
+          "target_pvalue": 0.0837151,
+          "target_padj": 0.763884,
+          "target_rank_by_padj": 307,
+          "target_sig_kd_fdr05": false,
+          "on_target_gene": {
+            "gene_id": "PA14_RS06875",
+            "gene_name": "ispC",
+            "target_symbol": "dxr_ispC",
+            "paper_role": "active_ref",
+            "log2fc": -0.8812,
+            "pvalue": 0.0837151,
+            "padj": 0.763884,
+            "genome_wide_rank": 435,
+            "rank_by_padj": 307,
+            "sig_kd_fdr05": false,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -1909,6 +2267,30 @@
             "query_index": 8,
             "selection_adjusted_pvalue": 3.491168705636969e-10,
             "technical_concordant": false
+          },
+          "degs_fdr05": 69,
+          "n_degs_fdr05": 69,
+          "n_genes_tested": 5961,
+          "target_gene": "gyrB",
+          "target_locus": "PA14_RS00020",
+          "paper_role": "active_ref",
+          "target_log2FC": -1.4579,
+          "target_pvalue": 3.49117e-10,
+          "target_padj": 7.89004e-07,
+          "target_rank_by_padj": 1,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS00020",
+            "gene_name": "gyrB",
+            "target_symbol": "gyrB",
+            "paper_role": "active_ref",
+            "log2fc": -1.4579,
+            "pvalue": 3.49117e-10,
+            "padj": 7.89004e-07,
+            "genome_wide_rank": 1,
+            "rank_by_padj": 1,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -1940,6 +2322,30 @@
             "query_index": 9,
             "selection_adjusted_pvalue": 0.0003708734708836983,
             "technical_concordant": false
+          },
+          "degs_fdr05": 75,
+          "n_degs_fdr05": 75,
+          "n_genes_tested": 5961,
+          "target_gene": "pbpA_mrdA",
+          "target_locus": "PA14_RS04875",
+          "paper_role": "active_ref",
+          "target_log2FC": -1.6508,
+          "target_pvalue": 0.000370873,
+          "target_padj": 0.0120321,
+          "target_rank_by_padj": 37,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS04875",
+            "gene_name": "mrdA",
+            "target_symbol": "pbpA_mrdA",
+            "paper_role": "active_ref",
+            "log2fc": -1.6508,
+            "pvalue": 0.000370873,
+            "padj": 0.0120321,
+            "genome_wide_rank": 40,
+            "rank_by_padj": 37,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -1971,6 +2377,30 @@
             "query_index": 10,
             "selection_adjusted_pvalue": 1.319098264156845e-16,
             "technical_concordant": false
+          },
+          "degs_fdr05": 274,
+          "n_degs_fdr05": 274,
+          "n_genes_tested": 5961,
+          "target_gene": "rpsL",
+          "target_locus": "PA14_RS03555",
+          "paper_role": "active_ref",
+          "target_log2FC": -1.728,
+          "target_pvalue": 1.3191e-16,
+          "target_padj": 7.18909e-14,
+          "target_rank_by_padj": 5,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS03555",
+            "gene_name": "rpsL",
+            "target_symbol": "rpsL",
+            "paper_role": "active_ref",
+            "log2fc": -1.728,
+            "pvalue": 1.3191e-16,
+            "padj": 7.18909e-14,
+            "genome_wide_rank": 5,
+            "rank_by_padj": 5,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -2002,6 +2432,30 @@
             "query_index": 11,
             "selection_adjusted_pvalue": 0.0033340634234011574,
             "technical_concordant": false
+          },
+          "degs_fdr05": 276,
+          "n_degs_fdr05": 276,
+          "n_genes_tested": 5961,
+          "target_gene": "rplJ",
+          "target_locus": "PA14_RS03535",
+          "paper_role": "active_ref",
+          "target_log2FC": -0.5873,
+          "target_pvalue": 0.00333406,
+          "target_padj": 0.0440228,
+          "target_rank_by_padj": 263,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS03535",
+            "gene_name": "rplJ",
+            "target_symbol": "rplJ",
+            "paper_role": "active_ref",
+            "log2fc": -0.5873,
+            "pvalue": 0.00333406,
+            "padj": 0.0440228,
+            "genome_wide_rank": 267,
+            "rank_by_padj": 263,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -2033,6 +2487,30 @@
             "query_index": 12,
             "selection_adjusted_pvalue": 0.0026898287529746037,
             "technical_concordant": false
+          },
+          "degs_fdr05": 173,
+          "n_degs_fdr05": 173,
+          "n_genes_tested": 5961,
+          "target_gene": "gyrA",
+          "target_locus": "PA14_RS09415",
+          "paper_role": "active_ref",
+          "target_log2FC": -0.6143,
+          "target_pvalue": 0.00268983,
+          "target_padj": 0.0492014,
+          "target_rank_by_padj": 166,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS09415",
+            "gene_name": "gyrA",
+            "target_symbol": "gyrA",
+            "paper_role": "active_ref",
+            "log2fc": -0.6143,
+            "pvalue": 0.00268983,
+            "padj": 0.0492014,
+            "genome_wide_rank": 178,
+            "rank_by_padj": 166,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -2064,6 +2542,30 @@
             "query_index": 13,
             "selection_adjusted_pvalue": 0.005845189351656171,
             "technical_concordant": false
+          },
+          "degs_fdr05": 3,
+          "n_degs_fdr05": 3,
+          "n_genes_tested": 5961,
+          "target_gene": "lptE",
+          "target_locus": "PA14_RS04950",
+          "paper_role": "no_kd_paper",
+          "target_log2FC": -1.5226,
+          "target_pvalue": 0.00584519,
+          "target_padj": 0.998958,
+          "target_rank_by_padj": 25,
+          "target_sig_kd_fdr05": false,
+          "on_target_gene": {
+            "gene_id": "PA14_RS04950",
+            "gene_name": "lptE",
+            "target_symbol": "lptE",
+            "paper_role": "no_kd_paper",
+            "log2fc": -1.5226,
+            "pvalue": 0.00584519,
+            "padj": 0.998958,
+            "genome_wide_rank": 25,
+            "rank_by_padj": 25,
+            "sig_kd_fdr05": false,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -2095,6 +2597,30 @@
             "query_index": 14,
             "selection_adjusted_pvalue": 0.6595325990006704,
             "technical_concordant": false
+          },
+          "degs_fdr05": 51,
+          "n_degs_fdr05": 51,
+          "n_genes_tested": 5961,
+          "target_gene": "dhfR_folA",
+          "target_locus": "PA14_RS01860",
+          "paper_role": "excluded_weak",
+          "target_log2FC": -0.567,
+          "target_pvalue": 0.659533,
+          "target_padj": null,
+          "target_rank_by_padj": 3954,
+          "target_sig_kd_fdr05": false,
+          "on_target_gene": {
+            "gene_id": "PA14_RS01860",
+            "gene_name": "PA14_RS01860",
+            "target_symbol": "dhfR_folA",
+            "paper_role": "excluded_weak",
+            "log2fc": -0.567,
+            "pvalue": 0.659533,
+            "padj": null,
+            "genome_wide_rank": 3954,
+            "rank_by_padj": 3954,
+            "sig_kd_fdr05": false,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -2126,6 +2652,30 @@
             "query_index": 15,
             "selection_adjusted_pvalue": 0.1476635241764795,
             "technical_concordant": false
+          },
+          "degs_fdr05": 12,
+          "n_degs_fdr05": 12,
+          "n_genes_tested": 5961,
+          "target_gene": "gyrA",
+          "target_locus": "PA14_RS09415",
+          "paper_role": "inactive_guide",
+          "target_log2FC": 0.2895,
+          "target_pvalue": 0.147664,
+          "target_padj": 0.995765,
+          "target_rank_by_padj": 624,
+          "target_sig_kd_fdr05": false,
+          "on_target_gene": {
+            "gene_id": "PA14_RS09415",
+            "gene_name": "gyrA",
+            "target_symbol": "gyrA",
+            "paper_role": "inactive_guide",
+            "log2fc": 0.2895,
+            "pvalue": 0.147664,
+            "padj": 0.995765,
+            "genome_wide_rank": 711,
+            "rank_by_padj": 624,
+            "sig_kd_fdr05": false,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -2157,6 +2707,30 @@
             "query_index": 16,
             "selection_adjusted_pvalue": 0.14083901305330246,
             "technical_concordant": false
+          },
+          "degs_fdr05": 300,
+          "n_degs_fdr05": 300,
+          "n_genes_tested": 5961,
+          "target_gene": "rpoB",
+          "target_locus": "PA14_RS03545",
+          "paper_role": "no_kd_paper",
+          "target_log2FC": 0.1924,
+          "target_pvalue": 0.140839,
+          "target_padj": 0.419426,
+          "target_rank_by_padj": 1184,
+          "target_sig_kd_fdr05": false,
+          "on_target_gene": {
+            "gene_id": "PA14_RS03545",
+            "gene_name": "rpoB",
+            "target_symbol": "rpoB",
+            "paper_role": "no_kd_paper",
+            "log2fc": 0.1924,
+            "pvalue": 0.140839,
+            "padj": 0.419426,
+            "genome_wide_rank": 1601,
+            "rank_by_padj": 1184,
+            "sig_kd_fdr05": false,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -2188,6 +2762,30 @@
             "query_index": 17,
             "selection_adjusted_pvalue": 0.033695369832320514,
             "technical_concordant": false
+          },
+          "degs_fdr05": 86,
+          "n_degs_fdr05": 86,
+          "n_genes_tested": 5961,
+          "target_gene": "ssb",
+          "target_locus": "PA14_RS03735",
+          "paper_role": "no_kd_paper",
+          "target_log2FC": 0.8861,
+          "target_pvalue": 0.0336954,
+          "target_padj": 0.295307,
+          "target_rank_by_padj": 284,
+          "target_sig_kd_fdr05": false,
+          "on_target_gene": {
+            "gene_id": "PA14_RS03735",
+            "gene_name": "ssb",
+            "target_symbol": "ssb",
+            "paper_role": "no_kd_paper",
+            "log2fc": 0.8861,
+            "pvalue": 0.0336954,
+            "padj": 0.295307,
+            "genome_wide_rank": 437,
+            "rank_by_padj": 284,
+            "sig_kd_fdr05": false,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -2219,7 +2817,10 @@
             "query_index": 18,
             "selection_adjusted_pvalue": 8.965032110383144e-06,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 28,
+          "n_degs_fdr05": 28,
+          "n_genes_tested": 5891
         },
         {
           "name": "negctrl_C26_ara0p125_vs_ara0",
@@ -2250,7 +2851,10 @@
             "query_index": 19,
             "selection_adjusted_pvalue": 0.12363041884930281,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 5891
         },
         {
           "name": "dose0p125_murA_vs_C26",
@@ -2281,6 +2885,30 @@
             "query_index": 20,
             "selection_adjusted_pvalue": 6.142477279425495e-24,
             "technical_concordant": false
+          },
+          "degs_fdr05": 13,
+          "n_degs_fdr05": 13,
+          "n_genes_tested": 5961,
+          "target_gene": "murA",
+          "target_locus": "PA14_RS23565",
+          "paper_role": "",
+          "target_log2FC": -2.5293,
+          "target_pvalue": 6.1424800000000005e-24,
+          "target_padj": 2.0257899999999998e-20,
+          "target_rank_by_padj": 1,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS23565",
+            "gene_name": "murA",
+            "target_symbol": "murA",
+            "paper_role": "",
+            "log2fc": -2.5293,
+            "pvalue": 6.1424800000000005e-24,
+            "padj": 2.0257899999999998e-20,
+            "genome_wide_rank": 1,
+            "rank_by_padj": 1,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         },
         {
@@ -2312,9 +2940,54 @@
             "query_index": 21,
             "selection_adjusted_pvalue": 1.1000268892615531e-42,
             "technical_concordant": false
+          },
+          "degs_fdr05": 74,
+          "n_degs_fdr05": 74,
+          "n_genes_tested": 5961,
+          "target_gene": "lpxC",
+          "target_locus": "PA14_RS23345",
+          "paper_role": "",
+          "target_log2FC": -3.59,
+          "target_pvalue": 1.10003e-42,
+          "target_padj": 7.095170000000001e-40,
+          "target_rank_by_padj": 1,
+          "target_sig_kd_fdr05": true,
+          "on_target_gene": {
+            "gene_id": "PA14_RS23345",
+            "gene_name": "lpxC",
+            "target_symbol": "lpxC",
+            "paper_role": "",
+            "log2fc": -3.59,
+            "pvalue": 1.10003e-42,
+            "padj": 7.095170000000001e-40,
+            "genome_wide_rank": 1,
+            "rank_by_padj": 1,
+            "sig_kd_fdr05": true,
+            "n_genes_ranked": 5961
           }
         }
-      ]
+      ],
+      "primary_degs_fdr05": 32,
+      "n_degs_fdr05": 32,
+      "primary_genes_tested": 5961,
+      "primary_on_target_gene": {
+        "gene_id": "PA14_RS23565",
+        "gene_name": "murA",
+        "target_symbol": "murA",
+        "paper_role": "primary_active_ref",
+        "log2fc": -2.7624,
+        "pvalue": 7.7515799999999995e-22,
+        "padj": 1.84023e-18,
+        "genome_wide_rank": 1,
+        "rank_by_padj": 1,
+        "sig_kd_fdr05": true,
+        "n_genes_ranked": 5961
+      },
+      "target_sig_kd_fdr05": true,
+      "target_log2FC": -2.7624,
+      "target_padj": 1.84023e-18,
+      "target_rank_by_padj": 1,
+      "primary_contrast": "condition:CRISPRi-murA_ara0p5:CRISPRi-C26_ara0p5"
     },
     {
       "cohort_id": "Pa_PA14_MOC1430_90m_smoke",
@@ -2353,7 +3026,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 0.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 3670,
+          "n_degs_fdr05": 3670,
+          "n_genes_tested": 5962
         },
         {
           "name": "ami_vs_water_90m",
@@ -2384,7 +3060,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 0.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 3724,
+          "n_degs_fdr05": 3724,
+          "n_genes_tested": 5962
         },
         {
           "name": "pa0918_vs_dmso_90m",
@@ -2415,9 +3094,16 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 0.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 3926,
+          "n_degs_fdr05": 3926,
+          "n_genes_tested": 5962
         }
-      ]
+      ],
+      "primary_degs_fdr05": 1473,
+      "n_degs_fdr05": 1473,
+      "primary_genes_tested": 5962,
+      "primary_contrast": "condition:cip:water"
     },
     {
       "cohort_id": "Sa_Levo",
@@ -2456,7 +3142,10 @@
             "query_index": 1,
             "selection_adjusted_pvalue": 1.0,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 3089
         },
         {
           "name": "Sa_Levo_t0_sanity",
@@ -2487,7 +3176,10 @@
             "query_index": 2,
             "selection_adjusted_pvalue": 0.9540327282259617,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 0,
+          "n_degs_fdr05": 0,
+          "n_genes_tested": 3089
         },
         {
           "name": "Sa_Levo_early_onset_030m",
@@ -2518,7 +3210,10 @@
             "query_index": 3,
             "selection_adjusted_pvalue": 1.0736441745428487e-87,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 113,
+          "n_degs_fdr05": 113,
+          "n_genes_tested": 3089
         },
         {
           "name": "Sa_Levo_growth_drift_060m_vs_000m",
@@ -2549,7 +3244,10 @@
             "query_index": 4,
             "selection_adjusted_pvalue": 2.767708481451843e-08,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 390,
+          "n_degs_fdr05": 390,
+          "n_genes_tested": 3089
         },
         {
           "name": "Sa_Levo_constitutive_R_vs_S_000m",
@@ -2580,9 +3278,16 @@
             "query_index": 5,
             "selection_adjusted_pvalue": 1.0088014314157219e-64,
             "technical_concordant": false
-          }
+          },
+          "degs_fdr05": 39,
+          "n_degs_fdr05": 39,
+          "n_genes_tested": 3089
         }
-      ]
+      ],
+      "primary_degs_fdr05": 459,
+      "n_degs_fdr05": 459,
+      "primary_genes_tested": 3071,
+      "primary_contrast": "condition:S_plus_060m:S_minus_060m"
     }
   ]
 }

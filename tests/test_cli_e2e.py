@@ -71,34 +71,130 @@ def test_query_is_zero_byte_and_ledger_accumulates(panexpr_run, tmp_path: Path) 
                    "--out-table", tmp_path / "x.tsv", "--out-verdict", tmp_path / "x.json") == 2
 
 
-def test_biological_holdout_4v4_confirms_and_earns_wealth(panexpr_data: Path, tmp_path: Path) -> None:
-    import shutil
+def test_biological_holdout_opt_in_confirms_and_earns_wealth(panexpr_data: Path, tmp_path: Path) -> None:
+    import hashlib
+    import numpy as np
+    from focaloop.panexpr.catalog import load_fasta, revcomp
 
-    shutil.copyfile(panexpr_data / "ctrl1.fastq.gz", panexpr_data / "ctrl4.fastq.gz")
-    shutil.copyfile(panexpr_data / "trt1.fastq.gz", panexpr_data / "trt4.fastq.gz")
+    targets_fa = load_fasta(panexpr_data / "targets.fa")
+    ctrl_means = {
+        "g1.strainA": 130.0,
+        "g2.strainA": 80.0,
+        "g3.strainA": 130.0,
+        "g4.strainA": 200.0,
+        "g5.strainA": 75.0,
+        "g6.strainA": 80.0,
+        "g7.strainA": 95.0,
+        "g8.strainA": 90.0,
+        "phage_v1": 50.0,
+    }
+    trt_means = {
+        **ctrl_means,
+        "g2.strainA": 360.0,
+        "g4.strainA": 35.0,
+    }
+
+    def _sim_independent_fastq(out_gz: Path, sample_tag: str, means: dict[str, float], batch_lbl: str, seed: int) -> None:
+        rng = np.random.default_rng(seed)
+        batch_mult = 1.15 if batch_lbl == "b2" else 1.0
+        recs: list[str] = []
+        r_idx = 1
+        qual = "I" * 100
+        for tid, base_lam in means.items():
+            tseq = targets_fa[tid]
+            disp_rate = float(rng.gamma(shape=20.0, scale=1.0 / 20.0))
+            n_draws = int(rng.poisson(base_lam * batch_mult * disp_rate))
+            max_st = max(1, len(tseq) - 100)
+            for _ in range(n_draws):
+                st = int(rng.integers(0, max_st))
+                frag = tseq[st : st + 100]
+                if bool(rng.integers(0, 2)):
+                    frag = revcomp(frag)
+                recs.append(f"@{sample_tag}.{r_idx}\n{frag}\n+\n{qual}\n")
+                r_idx += 1
+        rng.shuffle(recs)
+        with gzip.open(out_gz, "wt", encoding="utf-8") as fh:
+            fh.write("".join(recs))
+
+    extra = ((4, "b2", "b1"), (5, "b1", "b2"), (6, "b2", "b1"), (7, "b1", "b2"), (8, "b2", "b1"))
+    for idx, b_ctrl, b_trt in extra:
+        _sim_independent_fastq(panexpr_data / f"ctrl{idx}.fastq.gz", f"ctrl{idx}", ctrl_means, b_ctrl, 1000 + idx)
+        _sim_independent_fastq(panexpr_data / f"trt{idx}.fastq.gz", f"trt{idx}", trt_means, b_trt, 2000 + idx)
+
+    all_fq_hashes = {
+        hashlib.sha256((panexpr_data / f"{p}{i}.fastq.gz").read_bytes()).hexdigest()
+        for p in ("ctrl", "trt")
+        for i in range(1, 9)
+    }
+    assert len(all_fq_hashes) == 16, "All 16 biological replicates must be genuinely distinct simulated FASTQ files"
+
     spec = yaml.safe_load((panexpr_data / "spec.yml").read_text())
-    spec["samples"].append({"sample": "ctrl4", "condition": "control", "batch": "b2", "reads": "ctrl4.fastq.gz"})
-    spec["samples"].append({"sample": "trt4", "condition": "treated", "batch": "b1", "reads": "trt4.fastq.gz"})
-    spec_4v4 = panexpr_data / "spec_4v4.yml"
-    spec_4v4.write_text(yaml.safe_dump(spec))
+    for idx, b_ctrl, b_trt in extra:
+        spec["samples"].append({"sample": f"ctrl{idx}", "condition": "control", "batch": b_ctrl, "reads": f"ctrl{idx}.fastq.gz"})
+        spec["samples"].append({"sample": f"trt{idx}", "condition": "treated", "batch": b_trt, "reads": f"trt{idx}.fastq.gz"})
+    spec_8v8 = panexpr_data / "spec_8v8.yml"
+    spec_8v8.write_text(yaml.safe_dump(spec))
 
+    # Default (no --enable-bio-holdout) keeps 100% of biological samples in discovery
+    assert run_cli(
+        "run", "--blueprint", "panexpr", "--spec", spec_8v8, "--state-dir", tmp_path / "st_def",
+        "--out-table", tmp_path / "de_def.tsv", "--out-telemetry", tmp_path / "tel_def.json",
+    ) == 0
+    tel_def = json.loads((tmp_path / "tel_def.json").read_text())
+    assert tel_def["holdout_kind"] == "technical_split"
+    assert len(tel_def["discovery_samples"]) == 16 and len(tel_def["holdout_samples"]) == 0
+
+    # --no-bio-holdout must override enable_bio_holdout: true in spec.yml
+    spec_with_flag = dict(spec, enable_bio_holdout=True)
+    spec_flag_p = panexpr_data / "spec_8v8_flag.yml"
+    spec_flag_p.write_text(yaml.safe_dump(spec_with_flag))
+    assert run_cli(
+        "run", "--blueprint", "panexpr", "--spec", spec_flag_p, "--no-bio-holdout",
+        "--state-dir", tmp_path / "st_override",
+        "--out-table", tmp_path / "de_override.tsv", "--out-telemetry", tmp_path / "tel_override.json",
+    ) == 0
+    tel_ov = json.loads((tmp_path / "tel_override.json").read_text())
+    assert tel_ov["holdout_kind"] == "technical_split"
+    assert len(tel_ov["discovery_samples"]) == 16 and len(tel_ov["holdout_samples"]) == 0
+
+    # stop_gate.holdout_fraction=0.0 + --enable-bio-holdout MUST still isolate holdout samples from primary table
+    bp_zero_hf = yaml.safe_load((BLUEPRINTS / "panexpr" / "blueprint.focaloop.yml").read_text())
+    bp_zero_hf["stop_gate"]["holdout_fraction"] = 0.0
+    bp_zero_p = tmp_path / "bp_zero_hf.focaloop.yml"
+    bp_zero_p.write_text(yaml.safe_dump(bp_zero_hf))
     arc_bio = tmp_path / "bio.tar.zst"
     assert run_cli(
-        "run", "--blueprint", "panexpr", "--spec", spec_4v4, "--state-dir", tmp_path / "st_bio",
-        "--state-archive", arc_bio, "--out-table", tmp_path / "de_bio.tsv", "--out-telemetry", tmp_path / "tel_bio.json",
+        "run", "--blueprint", bp_zero_p, "--spec", spec_8v8, "--enable-bio-holdout",
+        "--state-dir", tmp_path / "st_bio", "--state-archive", arc_bio,
+        "--out-table", tmp_path / "de_bio.tsv", "--out-telemetry", tmp_path / "tel_bio.json",
     ) == 0
     tel_bio = json.loads((tmp_path / "tel_bio.json").read_text())
     assert tel_bio["holdout_kind"] == "biological_sample"
-    assert len(tel_bio["holdout_samples"]) == 2 and len(tel_bio["discovery_samples"]) == 6
+    assert tel_bio["table_partitions"] == ["discovery"]
+    assert len(tel_bio["holdout_samples"]) == 6 and len(tel_bio["discovery_samples"]) == 10
 
     assert run_cli(
         "query", "--state-dir", arc_bio, "--contrast", "treated:control", "--actor", "agent:ci",
-        "--out-table", tmp_path / "qb.tsv", "--out-verdict", tmp_path / "vb.json",
+        "--hypothesis", "group=g2", "--out-table", tmp_path / "qb.tsv", "--out-verdict", tmp_path / "vb.json",
+        "--out-state-archive", tmp_path / "bio_q1.tar.zst",
     ) == 0
     vb = json.loads((tmp_path / "vb.json").read_text())
     assert vb["verdict"]["holdout_kind"] == "biological_sample"
     assert vb["verdict"]["confirmed"] is True
     assert vb["verdict"]["alpha_wealth_after"] > 0.05
+
+    # Null genes on the independent biological holdout are not falsely confirmed
+    cur_arc = tmp_path / "bio_q1.tar.zst"
+    for idx_n, null_g in enumerate(("g1", "g5", "g6", "g7", "g8"), 1):
+        nxt_arc = tmp_path / f"bio_qn_{idx_n}.tar.zst"
+        assert run_cli(
+            "query", "--state-dir", cur_arc, "--contrast", "treated:control", "--actor", "human",
+            "--hypothesis", f"group={null_g}", "--out-table", tmp_path / f"qn_{idx_n}.tsv",
+            "--out-verdict", tmp_path / f"vn_{idx_n}.json", "--out-state-archive", nxt_arc,
+        ) == 0
+        vn = json.loads((tmp_path / f"vn_{idx_n}.json").read_text())
+        assert vn["verdict"]["confirmed"] is False
+        cur_arc = nxt_arc
 
 
 def test_bait_screens_runs(tmp_path: Path) -> None:

@@ -8,15 +8,15 @@
         <file path="tool-data/kraken2_databases.loc"/>
     </table>
     <table name="dada2_taxonomy" comment_char="#">
-        <columns>value, name, path</columns>
+        <columns>value, name, path, taxlevels</columns>
         <file path="tool-data/dada2_taxonomy.loc"/>
     </table>
     <table name="sylph_databases" comment_char="#">
-        <columns>value, name, version, path</columns>
+        <columns>value, name, path, clade, sylph_tax_identifier, version</columns>
         <file path="tool-data/sylph_databases.loc"/>
     </table>
-    <table name="amrfinderplus_database" comment_char="#">
-        <columns>value, name, db_format, path</columns>
-        <file path="tool-data/amrfinderplus_database.loc"/>
+    <table name="amrfinderplus_versioned_database" comment_char="#">
+        <columns>value, name, db_version, path</columns>
+        <file path="tool-data/amrfinderplus_versioned.loc"/>
     </table>
 </tables>

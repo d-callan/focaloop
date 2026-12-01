@@ -1,13 +1,13 @@
-# ghcr.io/nekrut/focaloop:0.5.0
+# ghcr.io/nekrut/focaloop:0.5.1
 #
 # Standalone multi-stage Docker build (no host-staged files required):
-#   docker build -f container/Dockerfile -t ghcr.io/nekrut/focaloop:0.5.0 .
+#   docker build -f container/Dockerfile -t ghcr.io/nekrut/focaloop:0.5.1 .
 # Convert to Apptainer/Singularity SIF for CVMFS/Galaxy:
-#   apptainer build focaloop_0.5.0.sif docker-daemon://ghcr.io/nekrut/focaloop:0.5.0
+#   apptainer build focaloop_0.5.1.sif docker-daemon://ghcr.io/nekrut/focaloop:0.5.1
 # Or build the SIF directly from container/Apptainer.def:
-#   apptainer build focaloop_0.5.0.sif container/Apptainer.def
+#   apptainer build focaloop_0.5.1.sif container/Apptainer.def
 #
-# Licensing: LicenseRef-Mixed-MIT-GPL-CCBY (see DATA_LICENSES.md).
+# Licensing: LicenseRef-Mixed-MIT-GPL-CCBY-NC (see DATA_LICENSES.md).
 
 FROM ubuntu:24.04 AS xsra_builder
 
@@ -38,10 +38,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM mambaorg/micromamba:2.0.5-ubuntu24.04
 
 LABEL org.opencontainers.image.title="focaloop" \
-      org.opencontainers.image.version="0.5.0" \
+      org.opencontainers.image.version="0.5.1" \
       org.opencontainers.image.description="Stateful streaming genomics tools for ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query (see DATA_LICENSES.md)" \
       org.opencontainers.image.source="https://github.com/nekrut/focaloop" \
-      org.opencontainers.image.licenses="LicenseRef-Mixed-MIT-GPL-CCBY"
+      org.opencontainers.image.licenses="LicenseRef-Mixed-MIT-GPL-CCBY-NC"
 
 ARG THEMISTO_VERSION=3.2.2
 ARG TIBERIUS_TAG=v2.0.9
@@ -110,8 +110,8 @@ RUN set -eu; \
     unpack_weights "https://bioinf.uni-greifswald.de/bioinf/tiberius/models/chlorophyta.tar.gz" "chlorophyta_weights"; \
     unpack_weights "https://bioinf.uni-greifswald.de/bioinf/tiberius/models/diatoms_unmasked.tar.gz" "diatoms_weights"
 
-# Install Focaloop 0.5.0 and precompile all portable (-msse4.2 -mpopcnt) C99/OpenMP binaries and libs
-COPY --chown=$MAMBA_USER:$MAMBA_USER pyproject.toml MANIFEST.in README.md DATA_LICENSES.md Makefile /opt/focaloop/src/
+# Install Focaloop 0.5.1 and precompile all portable (-msse4.2 -mpopcnt) C99/OpenMP binaries and libs
+COPY --chown=$MAMBA_USER:$MAMBA_USER pyproject.toml MANIFEST.in LICENSE README.md DATA_LICENSES.md Makefile /opt/focaloop/src/
 COPY --chown=$MAMBA_USER:$MAMBA_USER DATA_LICENSES.md /opt/focaloop/DATA_LICENSES.md
 COPY --chown=$MAMBA_USER:$MAMBA_USER scripts /opt/focaloop/src/scripts
 COPY --chown=$MAMBA_USER:$MAMBA_USER blueprints /opt/focaloop/src/blueprints
@@ -122,7 +122,7 @@ RUN (cd /opt/focaloop/src && FOCALOOP_PORTABLE_ISA=1 make install-native PREFIX=
        FOCALOOP_BUILD_NATIVE_DIR=/opt/focaloop/native_cache \
        FOCALOOP_NATIVE_CACHE=/opt/focaloop/native_cache \
        FOCALOOP_BIN_CACHE=/opt/focaloop/native_cache \
-       python -c "from focaloop.galaxy_runners import prebuild_all_native_libs; libs = prebuild_all_native_libs(); print('Native libs:', len(libs), sorted(libs))" \
+       python -c "import shutil; from pathlib import Path; from focaloop.galaxy_runners import prebuild_all_native_libs; from focaloop._native_cache import stamp_prebuilt_directory; libs = prebuild_all_native_libs(); sdir = Path('/opt/focaloop/native_cache'); tdir = Path('/opt/conda/share/focaloop/native_cache'); [shutil.copy2(p, tdir / p.name) for p in sdir.iterdir() if p.is_file() and not p.name.startswith('.') and not p.name.endswith('.sha256')]; stamp_prebuilt_directory(sdir); stamp_prebuilt_directory(tdir, sdir); print('Native libs:', len(libs), sorted(libs))" \
     && chmod -R u+rwX,go+rX,go-w /opt/focaloop /opt/Tiberius /opt/themisto
 
 # Built-in legacy blueprints
@@ -168,7 +168,7 @@ prep, pile = ensure_var_logan_bins(); \
 r = subprocess.run([str(prep),'1.5','0','-','0','0','3.0'], input='>0 ka:f:12.0'+chr(10)+('ACGT'*8500)+chr(10), capture_output=True, text=True, check=True); \
 tiles = [ln for ln in r.stdout.splitlines() if ln.startswith('>')]; \
 assert len(tiles) >= 16 and 'c' in tiles[0], tiles[:3]; \
-print('FOCALOOP_050_DOCKER_VERIFIED_OK', len(found), prep, len(tiles))" \
+print('FOCALOOP_051_DOCKER_VERIFIED_OK', len(found), prep, len(tiles))" \
     && ((bwa 2>&1 || true) | grep -q '^Version: 0.7') && bwa-mem2 version && strobealign --version \
     && minimap2 --version && bowtie2 --version && hisat2 --version \
     && salmon --version && piscem --version && kallisto version \

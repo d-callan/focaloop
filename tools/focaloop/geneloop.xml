@@ -320,7 +320,7 @@ focaloop geneloop
         </section>
 
         <section name="advanced_options" title="Advanced and benchmarking options" expanded="false">
-            <param argument="--orphan-orf-scout" type="boolean" truevalue="--orphan-orf-scout" falsevalue="" checked="false" label="Scan intergenic windows for long orphan ORFs" help="Enable optional post-synthesis scan across unannotated intergenic intervals to rescue long open reading frames lacking homology or splice support."/>
+            <param argument="--orphan-orf-scout" type="boolean" truevalue="--orphan-orf-scout" falsevalue="" checked="false" label="Scan intergenic windows for long orphan ORFs during targeted CPU seeding" help="Scans unannotated nuclear intergenic intervals outside homology and rRNA loci for long low-copy open reading frames (at least 450 bp) and passes those candidate windows to targeted CPU Tiberius seeding (records candidate ORF counts only in Evidence-only mode)."/>
             <param argument="--exclude-genus" type="text" value="" label="Exclude genus from protein set (benchmarking only, optional)" help="Optional genus name to strip from homology protein headers to prevent self-annotation leakage during benchmarking.">
                 <validator type="regex" message="Letters, digits, spaces, underscores, or hyphens only">^[A-Za-z0-9_ -]*$</validator>
             </param>
@@ -520,6 +520,7 @@ RUN_ACCESSION_2	long	Example species
 - **Annotate structural non-coding RNAs:** Leave on **Automatic** so `tRNA`, `rRNA`, `snRNA`, and `snoRNA` models are added whenever Rfam databases are staged on the server and skipped gracefully otherwise.
 - **Rescue short micro-exons and filter processed retrocopies:** Enabled by default. Recovers 3-27 bp internal exons missed by standard splice aligners and labels processed intronless retrocopies as pseudogenes while protecting intact single-exon gene families.
 - **RNA-seq reading budget:** Leave on **Automatic**. Choose **Uncapped adaptive (up to 100%)** when you want remote libraries to stream past the 35% cap until splice discovery converges.
+- **Orphan ORF intergenic scan (`--orphan-orf-scout`):** Optional seed-stage scan across unannotated nuclear intergenic intervals for long (`>= 450 bp`), low-copy open reading frames that feeds candidate delta windows into targeted CPU Tiberius prediction (`cpu_tiberius`). In `fast_evidence` mode without Tiberius weights, it records candidate orphan ORF counts in seed telemetry only.
 
 -----
 
@@ -549,5 +550,7 @@ RUN_ACCESSION_2	long	Example species
         <citation type="doi">10.1093/bioinformatics/bty191</citation>
         <citation type="doi">10.1093/nar/gkab688</citation>
         <citation type="doi">10.1093/bioinformatics/btt509</citation>
+        <citation type="doi">10.1038/s41592-021-01101-x</citation>
+        <citation type="doi">10.1371/journal.pcbi.1002195</citation>
     </expand>
 </tool>

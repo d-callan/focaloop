@@ -1,0 +1,30 @@
+{
+  "vgp_bmerser1_1375mb": {
+    "retained_work_bytes": 1502532908,
+    "armc_peak_scratch_bytes": 716169216,
+    "armc_retained_state_bytes": 304295936,
+    "single_node_peak_gb_si": 1.91,
+    "single_node_peak_gib": 1.78
+  },
+  "vgp_fatrspa1_1183mb": {
+    "retained_work_bytes": 2903647528,
+    "armc_peak_scratch_bytes": 12903755776,
+    "armc_retained_state_bytes": 4820054016,
+    "single_node_peak_gb_si": 10.99,
+    "single_node_peak_gib": 10.23
+  },
+  "vgp_mgligli1_2474mb": {
+    "retained_work_bytes": 1172023643,
+    "armc_peak_scratch_bytes": 303804416,
+    "armc_retained_state_bytes": 106823680,
+    "single_node_peak_gb_si": 1.37,
+    "single_node_peak_gib": 1.27
+  },
+  "vgp_rplameg1_2209mb": {
+    "retained_work_bytes": 1316859456,
+    "armc_peak_scratch_bytes": 692617216,
+    "armc_retained_state_bytes": 284135424,
+    "single_node_peak_gb_si": 1.73,
+    "single_node_peak_gib": 1.61
+  }
+}

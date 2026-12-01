@@ -5,12 +5,14 @@ from __future__ import annotations
 import csv
 from dataclasses import asdict
 import gzip
+import hashlib
 import io
 import ipaddress
 import json
 import math
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import socket
@@ -19,16 +21,19 @@ import sys
 import tempfile
 import time
 from typing import Any, Sequence
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
+import warnings
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from . import __version__
 from .archive import pack_state
 from .engine import STATE_META, write_json
 from .hooks import HypothesisLedger, partition_biological_holdout
+from .panexpr.reports import postprocess_panexpr_report_html
 from .reports import render_panexpr_report
 from .state import FocaloopStateStore, HYPOTHESIS_LEDGER_SCHEMA
 
@@ -127,7 +132,7 @@ def _detect_organism_mode(gtf_path: Path, requested: str) -> str:
             bt = _extract_biotype(feat.attrs, feat.ftype, parent_biotype="")
             if bt:
                 id_to_biotype[fid] = bt
-            if feat.ftype in ("gene", "pseudogene", "ncRNA_gene"):
+            if feat.ftype in ("gene", "pseudogene", "ncRNA_gene", "protein_coding_gene"):
                 gene_level_ids.add(fid)
 
     def _resolve_gene_and_bt(feat) -> tuple[str, str]:
@@ -186,12 +191,12 @@ def _detect_organism_mode(gtf_path: Path, requested: str) -> str:
     if cds_ivs_by_gene:
         n_spliced_cds = sum(1 for ivs in cds_ivs_by_gene.values() if _has_real_intron(ivs))
         multi_exon_cds_frac = float(n_spliced_cds) / float(len(cds_ivs_by_gene))
-        return "eukaryotic" if multi_exon_cds_frac >= 0.05 else "prokaryotic"
+        return "eukaryotic" if multi_exon_cds_frac >= 0.01 else "prokaryotic"
 
     if exon_ivs_by_nonstruct_gene:
         n_spliced_ex = sum(1 for ivs in exon_ivs_by_nonstruct_gene.values() if _has_real_intron(ivs))
         multi_exon_ex_frac = float(n_spliced_ex) / float(len(exon_ivs_by_nonstruct_gene))
-        return "eukaryotic" if multi_exon_ex_frac >= 0.05 else "prokaryotic"
+        return "eukaryotic" if multi_exon_ex_frac >= 0.01 else "prokaryotic"
 
     return "prokaryotic"
 
@@ -285,7 +290,7 @@ def _ipv4_session():
 
     _conn.allowed_gai_family = lambda: socket.AF_INET  # type: ignore[assignment]
     s = requests.Session()
-    s.headers["User-Agent"] = "focaloop/0.4.1"
+    s.headers["User-Agent"] = f"focaloop/{__version__}"
     return s
 
 
@@ -297,7 +302,6 @@ _PUBLIC_ARCHIVE_DOMAIN_SUFFIXES = (
     "ebi.ac.uk",
     "ncbi.nlm.nih.gov",
     "nih.gov",
-    "amazonaws.com",
     "googleapis.com",
     "storage.googleapis.com",
     "ucsc.edu",
@@ -312,14 +316,30 @@ _PUBLIC_ARCHIVE_DOMAIN_SUFFIXES = (
     "sanger.ac.uk",
 )
 
+_S3_AWS_HOST_RE = re.compile(
+    r"^(?:[a-z0-9][a-z0-9.-]*\.)?s3(?:-(?:accelerate(?:\.dualstack)?|[a-z0-9-]+)|(?:\.dualstack)?(?:\.[a-z0-9-]+)?)?\.amazonaws\.com$"
+)
+
+
+def _is_allowed_s3_amazonaws_host(host: str) -> bool:
+    h = host.strip().lower().rstrip(".")
+    if not h.endswith(".amazonaws.com"):
+        return False
+    if "s3-website" in h or "compute" in h or h.startswith("ec2"):
+        return False
+    return bool(_S3_AWS_HOST_RE.match(h))
+
 
 def _host_matches_archive_allowlist(host: str) -> bool:
+    h = host.strip().lower().rstrip(".")
+    if _is_allowed_s3_amazonaws_host(h):
+        return True
     extra = os.environ.get("FOCALOOP_ALLOWED_REMOTE_DOMAINS", "").strip()
     suffixes = list(_PUBLIC_ARCHIVE_DOMAIN_SUFFIXES)
     if extra:
         suffixes.extend(s.strip().lower().lstrip(".") for s in extra.split(",") if s.strip())
     for suf in suffixes:
-        if host == suf or host.endswith("." + suf):
+        if h == suf or h.endswith("." + suf):
             return True
     return False
 
@@ -356,8 +376,11 @@ def _check_remote_url_ssrf(
     field_name: str = "url",
     disallow_loopback: bool = False,
     allow_private: bool = False,
-) -> None:
-    parts = urlsplit(url.strip())
+    strict_allowlist: bool | None = None,
+) -> str:
+    clean_url = url.strip()
+    strict_mode = disallow_loopback if strict_allowlist is None else bool(strict_allowlist)
+    parts = urlsplit(clean_url)
     scheme = (parts.scheme or "").lower()
     if scheme not in ("http", "https", "ftp"):
         raise ValueError(
@@ -371,7 +394,7 @@ def _check_remote_url_ssrf(
     if host == "localhost" or host.endswith(".localhost"):
         if disallow_loopback:
             raise ValueError(f"Sample {sample_id!r} - loopback host {host!r} in manifest {field_name} is disallowed")
-        return
+        return clean_url
     try:
         ip_obj = ipaddress.ip_address(host)
     except ValueError:
@@ -386,15 +409,15 @@ def _check_remote_url_ssrf(
             disallow_loopback=disallow_loopback,
             allow_private=allow_private,
         )
-        if disallow_loopback and not allow_private:
+        if strict_mode and not allow_private:
             raise ValueError(
                 f"Sample {sample_id!r} - raw IP literal {host!r} in manifest {field_name} is disallowed in strict mode (use an archive domain)"
             )
-        return
+        return clean_url
 
-    # Enforce public genomic archive domain allowlist when running in strict/Galaxy mode (`disallow_loopback=True`)
+    # Enforce public genomic archive domain allowlist when running in strict/Galaxy mode
     allow_any_https = os.environ.get("FOCALOOP_ALLOW_ANY_PUBLIC_HTTPS", "0").strip() == "1"
-    if disallow_loopback and not allow_private and not allow_any_https:
+    if strict_mode and not allow_private and not allow_any_https:
         if not _host_matches_archive_allowlist(host):
             raise ValueError(
                 f"Sample {sample_id!r} - remote host {host!r} in manifest {field_name} is not in the public genomic archive allowlist"
@@ -409,7 +432,7 @@ def _check_remote_url_ssrf(
             raise ValueError(
                 f"Sample {sample_id!r} - unresolvable non-archive host {host!r} in manifest {field_name} is disallowed"
             ) from None
-        return
+        return clean_url
 
     for _fam, _socktype, _proto, _canon, sockaddr in infos:
         addr_str = str(sockaddr[0]).split("%", 1)[0]
@@ -425,6 +448,69 @@ def _check_remote_url_ssrf(
             disallow_loopback=disallow_loopback,
             allow_private=allow_private,
         )
+    return clean_url
+
+
+_HTTP_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+def _request_ssrf_safe(
+    session: Any,
+    method: str,
+    url: str,
+    *,
+    max_redirects: int = 5,
+    disallow_loopback: bool = False,
+    allow_private: bool = False,
+    strict_allowlist: bool | None = None,
+    sample_id: str = "",
+    field_name: str = "url",
+    **kwargs: Any,
+) -> Any:
+    """Execute an HTTP request without automatic redirects, validating every hop via ``_check_remote_url_ssrf``."""
+    cur_url = str(url).strip()
+    cur_method = method.upper()
+    init_netloc = (urlsplit(cur_url).netloc or "").strip().lower()
+    force_no_loopback = bool(disallow_loopback or os.environ.get("FOCALOOP_DISALLOW_LOOPBACK", "").strip() == "1")
+    eff_strict = force_no_loopback if strict_allowlist is None else bool(strict_allowlist)
+    kwargs_no_redir = dict(kwargs)
+    kwargs_no_redir["allow_redirects"] = False
+
+    for hop in range(max_redirects + 1):
+        if hop > 0:
+            kwargs_no_redir.pop("params", None)
+        cur_netloc = (urlsplit(cur_url).netloc or "").strip().lower()
+        hop_no_loopback = force_no_loopback or (hop > 0 and cur_netloc != init_netloc)
+        _check_remote_url_ssrf(
+            cur_url,
+            sample_id=sample_id,
+            field_name=field_name,
+            disallow_loopback=hop_no_loopback,
+            allow_private=(allow_private and hop == 0),
+            strict_allowlist=eff_strict,
+        )
+        fn = getattr(session, cur_method.lower())
+        try:
+            resp = fn(cur_url, **kwargs_no_redir)
+        except TypeError:
+            resp = fn(cur_url, **kwargs)
+        code = int(getattr(resp, "status_code", 200))
+        if code in _HTTP_REDIRECT_STATUSES:
+            headers = getattr(resp, "headers", None) or {}
+            loc = str(headers.get("Location") or headers.get("location") or "").strip()
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                close_fn()
+            if not loc:
+                raise RuntimeError(f"HTTP {code} redirect without Location header for {cur_url}")
+            if hop >= max_redirects:
+                raise ValueError(f"Exceeded maximum HTTP redirects ({max_redirects}) for {url}")
+            cur_url = urljoin(cur_url, loc)
+            if code == 303 and cur_method not in ("GET", "HEAD"):
+                cur_method = "GET"
+            continue
+        return resp
+    raise ValueError(f"Exceeded maximum HTTP redirects ({max_redirects}) for {url}")
 
 
 def _is_sensitive_local_path(raw_path: str) -> bool:
@@ -531,7 +617,14 @@ def _head_content_length(
     last_err: Exception | None = None
     for attempt in range(max(1, retries)):
         try:
-            r_head = s.head(url, allow_redirects=True, timeout=timeout)
+            r_head = _request_ssrf_safe(
+                s,
+                "HEAD",
+                url,
+                disallow_loopback=disallow_loopback,
+                allow_private=allow_private,
+                timeout=timeout,
+            )
             if r_head.status_code in (401, 403, 404, 410):
                 r_head.raise_for_status()
             if r_head.status_code == 200:
@@ -541,7 +634,16 @@ def _head_content_length(
             elif r_head.status_code in (429, 500, 502, 503, 504):
                 r_head.raise_for_status()
 
-            r_get = s.get(url, headers={"Range": "bytes=0-0"}, stream=True, timeout=timeout)
+            r_get = _request_ssrf_safe(
+                s,
+                "GET",
+                url,
+                disallow_loopback=disallow_loopback,
+                allow_private=allow_private,
+                headers={"Range": "bytes=0-0"},
+                stream=True,
+                timeout=timeout,
+            )
             try:
                 if r_get.status_code >= 400:
                     r_get.raise_for_status()
@@ -564,6 +666,8 @@ def _head_content_length(
             finally:
                 r_get.close()
         except Exception as exc:
+            if isinstance(exc, ValueError):
+                raise
             last_err = exc
             resp = getattr(exc, "response", None)
             code = getattr(resp, "status_code", None)
@@ -1036,6 +1140,7 @@ def resolve_expression_manifest(
         cov_extra: dict[str, Any] = {k: v for k, v in row.items() if k not in skip_cols and v != ""}
         run_extra: dict[str, Any] = dict(cov_extra)
         run_extra["_source_kind"] = source_kind
+        run_extra["_disallow_loopback"] = bool(eff_disallow)
         if ena_meta_entry is not None:
             run_extra["_ena_meta"] = ena_meta_entry
 
@@ -1274,73 +1379,8 @@ def _format_de_table(
 
 
 def _postprocess_panexpr_report_html(report_path: str | Path, loop_summary: dict[str, Any]) -> None:
-    """Refine report stop-reason labels, budget-cap notice, and Logan unitig streaming wording."""
-    rp = Path(report_path)
-    if not rp.is_file():
-        return
-    raw_html = rp.read_text(encoding="utf-8")
-    head_part, sep, body_part = raw_html.partition("</head>")
-    if not sep:
-        body_part = raw_html
-        head_part = ""
-
-    stop_raw = str(loop_summary.get("stop_reason") or "")
-    stop_low = stop_raw.lower()
-    is_logan = str(loop_summary.get("source_mode") or "") == "logan_unitigs"
-    converged = bool(loop_summary.get("converged", False))
-    floors_met = bool(loop_summary.get("floors_met", True))
-
-    if stop_low == "converged_at_exhaustion":
-        body_part = body_part.replace(
-            '<div class="label">Loop Stopping</div><div class="val val-sm">Converged</div>',
-            '<div class="label">Loop Stopping</div><div class="val val-sm">Converged at full archive</div>',
-            1,
-        )
-    elif stop_low == "converged_at_budget_cap":
-        body_part = body_part.replace(
-            '<div class="label">Loop Stopping</div><div class="val val-sm">Converged</div>',
-            '<div class="label">Loop Stopping</div><div class="val val-sm">Converged at budget cap</div>',
-            1,
-        )
-    elif stop_low == "budget_cap_reached":
-        body_part = body_part.replace(
-            '<div class="label">Loop Stopping</div><div class="val val-sm">Budget cap reached</div>',
-            '<div class="label">Loop Stopping</div><div class="val val-sm">Reached reading budget cap</div>',
-            1,
-        )
-
-    if is_logan:
-        wire_x = float(loop_summary.get("wire_reduction_x", 1.0) or 1.0)
-        unitig_mb = float(loop_summary.get("bytes_streamed_total", 0)) / 1e6
-        raw_mb = float(loop_summary.get("total_archive_bytes", 0)) / 1e6
-        body_part = re.sub(
-            r'<div class="kpi"><div class="label">Archive Streamed</div>.*?</div></div>',
-            (
-                f'<div class="kpi"><div class="label">Logan Unitigs</div>'
-                f'<div class="val">100.00%</div>'
-                f'<div class="sub">100% of Logan unitigs streamed ({unitig_mb:.1f} MB unitigs vs {raw_mb:.1f} MB raw FASTQ, {wire_x:.1f}x compression)</div></div>'
-            ),
-            body_part,
-            count=1,
-        )
-        body_part = body_part.replace('<th class="num">% Skipped</th>', '<th class="num">Unitigs Skipped</th>', 1)
-
-    if not is_logan and (
-        stop_low in ("budget_cap_reached", "max_bytes_pct_cap")
-        or (stop_low == "converged_at_budget_cap" and not floors_met)
-        or (not converged and not floors_met and stop_low not in ("archive_exhausted", "converged_at_exhaustion"))
-    ):
-        pct_s = float(loop_summary.get("pct_archive_streamed", 0.0))
-        banner = (
-            '  <div class="section">'
-            '<p><span class="badge b-amber">Reading Budget Cap Notice</span> '
-            f'Streaming stopped at {pct_s:.2f}% of the archive ({stop_raw}) before full convergence or sample depth floors were met. '
-            'Low-abundance transcripts may have reduced statistical power — increase max_byte_fraction if deeper sensitivity is needed.</p>'
-            '</div>\n'
-        )
-        body_part = body_part.replace('  <div class="kpis">', banner + '  <div class="kpis">', 1)
-
-    rp.write_text(head_part + sep + body_part, encoding="utf-8")
+    """Refine report stop-reason labels, budget-cap notice, holdout notice, and Logan unitig wording."""
+    postprocess_panexpr_report_html(report_path, loop_summary)
 
 
 def _init_empty_ledger(store: FocaloopStateStore, alpha_budget: float = 0.05) -> HypothesisLedger:
@@ -1399,6 +1439,8 @@ def run_expressionloop_galaxy(
     n_tournament_reads: int = 25_000,
     disallow_local_manifest_paths: bool = False,
     allow_local_manifest_paths: bool = False,
+    enable_bio_holdout: bool = False,
+    adaptive_stop: bool = True,
 ) -> dict[str, Any]:
     """Execute full PanExpr v2.4 adaptive RNA-seq DE loop and emit Galaxy outputs & warm state bundle."""
     from .panexpr.catalog import AssemblySpec, build_catalog
@@ -1418,6 +1460,30 @@ def run_expressionloop_galaxy(
     work_dir = Path(tempfile.mkdtemp(prefix="focaloop_expression_"))
 
     try:
+        eff_logan_mode = str(logan_mode or "auto").strip().lower()
+        if eff_logan_mode not in ("auto", "logan_only", "off"):
+            raise ValueError(f"Unsupported logan_mode {logan_mode!r} - expected 'auto', 'logan_only', or 'off'")
+
+        if eff_logan_mode == "logan_only":
+            if reads or reads_r1 or reads_r2:
+                raise ValueError(
+                    "Logan-only mode applies to public SRA/ENA run accessions, not local Galaxy History FASTQ files."
+                )
+            raw_pre_rows = _read_manifest_table(manifest_path)
+            for pre_row in raw_pre_rows:
+                pre_strat = _pick_col(pre_row, ("strategy", "library_strategy"), "RNA-Seq").strip().upper()
+                if pre_strat in ("WGS", "DNA", "DNA-SEQ", "WGA"):
+                    continue
+                pre_src = _pick_col(pre_row, ("run_or_url", "run_accession", "accession", "source", "fastq_1", "url")).strip()
+                if not pre_src or pre_src.startswith(("http://", "https://", "ftp://", "file:")) or not _INSDC_RUN_RE.match(pre_src):
+                    if pre_src and Path(pre_src).exists():
+                        raise ValueError(
+                            "Logan-only mode applies to public SRA/ENA run accessions, not local Galaxy History FASTQ files."
+                        )
+                    raise ValueError(
+                        "Logan-only mode requires public SRA/ENA run accessions (SRR, ERR, or DRR) for every sample in the manifest."
+                    )
+
         manifest, sample_meta_df, all_local = resolve_expression_manifest(
             manifest_path,
             reads=reads,
@@ -1486,6 +1552,34 @@ def run_expressionloop_galaxy(
         gtf_ext = _sniff_annotation_ext(Path(ref_gtf))
         p_gtf = _gunzip_if_needed(ref_gtf, refs_dir, f"{primary_label}{gtf_ext}")
         org_mode = _detect_organism_mode(p_gtf, organism_mode)
+        gtf_hasher = hashlib.sha256()
+        with open(p_gtf, "rb") as fh_gtf_h:
+            while True:
+                blk_h = fh_gtf_h.read(1 << 20)
+                if not blk_h:
+                    break
+                gtf_hasher.update(blk_h)
+        gtf_sha256 = gtf_hasher.hexdigest()
+        annotation_source_info: dict[str, Any] = {
+            "primary_gtf_name": Path(ref_gtf).name,
+            "primary_gtf_sha256": gtf_sha256,
+            "ncbi_accession": str(ncbi_accession or "").strip() or primary_cvmfs_meta.get("ncbi_accession") or None,
+            "auto_ref_gtf": bool(auto_ref_gtf),
+            "cvmfs_annotation": primary_cvmfs_meta or None,
+        }
+        try:
+            import pydeseq2 as _pydeseq2_mod
+            pydeseq2_ver = getattr(_pydeseq2_mod, "__version__", "unknown")
+        except Exception:
+            pydeseq2_ver = "unavailable"
+        tool_versions_info: dict[str, str] = {
+            "focaloop": __version__,
+            "python": platform.python_version(),
+            "numpy": np.__version__,
+            "pandas": pd.__version__,
+            "pyarrow": pa.__version__,
+            "pydeseq2": str(pydeseq2_ver),
+        }
 
         specs = [AssemblySpec(primary_label, p_fna, p_gtf)]
         used_labels: set[str] = {primary_label}
@@ -1645,10 +1739,6 @@ def run_expressionloop_galaxy(
         write_json(cat_dir / "link_stats.json", catalog.link_stats)
 
         # 0.4.1 Logan unitig streaming branch for genuine public INSDC SRA/ENA cohorts (L14)
-        eff_logan_mode = str(logan_mode or "auto").strip().lower()
-        if eff_logan_mode not in ("auto", "logan_only", "off"):
-            raise ValueError(f"Unsupported logan_mode {logan_mode!r} - expected 'auto', 'logan_only', or 'off'")
-
         if eff_logan_mode in ("auto", "logan_only") and not all_local:
             from .logan import is_insdc_run, probe_logan_runs
             from .panexpr.logan_expr import LoganZeroMappingError, run_logan_expression_cohort
@@ -1774,7 +1864,7 @@ def run_expressionloop_galaxy(
                         _init_empty_ledger(store, alpha_budget=0.05)
                         state_meta = {
                             "engine": "panexpr",
-                            "version": "0.5.0",
+                            "version": __version__,
                             "blueprint_id": "panexpr",
                             "primary_contrast": contrast_list,
                             "design": design,
@@ -1782,6 +1872,9 @@ def run_expressionloop_galaxy(
                             "length_offsets": False,
                             "holdout_saved": False,
                             "holdout_kind": "non_inferential",
+                            "enable_bio_holdout": False,
+                            "tool_versions": {**tool_versions_info, "winner_kernel": str(logan_res["aligner"])},
+                            "annotation_source": annotation_source_info,
                             "regime_decision": None,
                             "catalog_summary": cat_summary,
                             "loop_summary": loop_summary,
@@ -1904,7 +1997,7 @@ def run_expressionloop_galaxy(
         gc.collect()
         _log(f"Stage 1 winner: {winner} ({t_tour:.1f}s)")
 
-        # Partition independent biological holdout replicates when every design cell has >=4 biological samples
+        # Partition independent biological holdout replicates per contrast arm, stratified by covariates
         rna_sample_ids_ordered = list(dict.fromkeys(r.sample for r in manifest.rna_runs))
         bio_meta_sub = sample_meta_df[sample_meta_df["sample"].isin(rna_sample_ids_ordered)].drop_duplicates("sample").set_index("sample")
         parsed_d_terms = parse_design_terms(design)
@@ -1912,19 +2005,35 @@ def run_expressionloop_galaxy(
             c for c, is_cat in parsed_d_terms
             if c in bio_meta_sub.columns and (is_cat or c == fac or not pd.api.types.is_numeric_dtype(bio_meta_sub[c]))
         ]
-        if not cat_d_cols:
-            cat_d_cols = [fac]
-        samples_by_strata: dict[str, list[str]] = {}
+        cov_strata_cols = [c for c in cat_d_cols if c != fac]
+        samples_by_arm: dict[str, list[str]] = {}
+        sample_cov_strata: dict[str, str] = {}
         for sid_u in rna_sample_ids_ordered:
             if sid_u not in bio_meta_sub.index:
                 continue
-            s_key = "|".join(str(bio_meta_sub.loc[sid_u, c]) for c in cat_d_cols)
-            samples_by_strata.setdefault(s_key, []).append(sid_u)
+            arm_key = str(bio_meta_sub.loc[sid_u, fac]) if fac in bio_meta_sub.columns else "cohort"
+            samples_by_arm.setdefault(arm_key, []).append(sid_u)
+            if cov_strata_cols:
+                sample_cov_strata[sid_u] = "|".join(str(bio_meta_sub.loc[sid_u, c]) for c in cov_strata_cols)
 
-        disc_by_grp, hold_by_grp, holdout_kind = partition_biological_holdout(
-            samples_by_strata,
-            min_per_arm=4,
-        )
+        if bool(enable_bio_holdout):
+            _disc_by_grp, hold_by_grp, holdout_kind = partition_biological_holdout(
+                samples_by_arm,
+                min_per_arm=6,
+                holdout_fraction=0.34,
+                sample_strata=sample_cov_strata or None,
+            )
+            if holdout_kind != "biological_sample":
+                w_bio_msg = (
+                    "Biological holdout requested (--enable-bio-holdout) on a cohort with fewer than 6 biological "
+                    "replicates per contrast arm, falling back to technical_split so 100 percent of samples stay "
+                    "in primary differential expression."
+                )
+                warnings.warn(w_bio_msg, UserWarning, stacklevel=2)
+                _log(w_bio_msg)
+        else:
+            hold_by_grp = {g: [] for g in samples_by_arm}
+            holdout_kind = "technical_split"
         hold_sample_set = {s for vs in hold_by_grp.values() for s in vs}
         if holdout_kind == "biological_sample" and hold_sample_set:
             disc_sample_set = {s for s in rna_sample_ids_ordered if s not in hold_sample_set}
@@ -1961,6 +2070,7 @@ def run_expressionloop_galaxy(
         growth_val = 2.2 if max_pct < 100.0 else 1.65
         use_length_offsets = (org_mode == "eukaryotic") or (len(specs) > 1)
         floor_val = int(min_mapped_per_sample) if (min_mapped_per_sample is not None and min_mapped_per_sample > 0) else None
+        eff_delta_lfc_stop = float(delta_lfc_stop) if adaptive_stop else -1.0
         loop_cfg = LoopConfig(
             contrast=contrast_list,
             design=design,
@@ -1971,7 +2081,7 @@ def run_expressionloop_galaxy(
             max_iterations=12,
             min_iterations=2,
             max_bytes_pct=max_pct,
-            delta_lfc_stop=delta_lfc_stop,
+            delta_lfc_stop=eff_delta_lfc_stop,
             tech_var_stop=v_tech_target,
             zoom=enable_zoom,
             zoom_extra_fraction=min(0.01, max_pct / 100.0 * 0.15),
@@ -2178,11 +2288,17 @@ def run_expressionloop_galaxy(
 
         bridge_map = _build_ortholog_bridge_map(catalog)
         de_raw = rep.de_postzoom if (rep.de_postzoom is not None and not rep.de_postzoom.empty) else rep.de_prezoom
+        stop_reason_low = str(rep.stop_reason or "").strip().lower()
+        de_converged = bool(rep.converged) and stop_reason_low not in (
+            "budget_cap_reached",
+            "converged_at_budget_cap",
+            "max_bytes_pct_cap",
+        )
         de_df = _format_de_table(
             de_raw,
             bridge_map,
             stop_reason=rep.stop_reason,
-            converged=rep.converged,
+            converged=de_converged,
         )
         Path(out_de).parent.mkdir(parents=True, exist_ok=True)
         de_df.to_csv(out_de, sep="\t", index=False, float_format="%.6g")
@@ -2255,6 +2371,10 @@ def run_expressionloop_galaxy(
         if zoom_dict and "sieve_mode" in zoom_dict:
             zoom_dict["filter_mode"] = zoom_dict.pop("sieve_mode")
         regime_dict = regime_dec.as_dict()
+        disc_streamed_bytes = int(rep.bytes_global + rep.bytes_zoom)
+        hold_streamed_bytes = int(sum(bytes_by_run.get(r.run_id, 0) for r in hold_runs))
+        cohort_streamed_bytes = disc_streamed_bytes + hold_streamed_bytes
+        cohort_archive_bytes = int(manifest.total_archive_bytes)
         loop_summary = {
             "source_mode": eff_source_mode,
             "strand_mode": strand_label,
@@ -2263,14 +2383,19 @@ def run_expressionloop_galaxy(
             "winner": winner,
             "iterations": rep.iterations,
             "stop_reason": rep.stop_reason,
-            "converged": bool(rep.converged),
+            "converged": de_converged,
+            "adaptive_stop": bool(adaptive_stop),
             "floors_met": bool(rep.floors_met),
             "total_archive_bytes": disc_manifest.total_archive_bytes,
-            "cohort_total_archive_bytes": manifest.total_archive_bytes,
             "bytes_streamed_global": rep.bytes_global,
             "bytes_streamed_zoom": rep.bytes_zoom,
-            "bytes_streamed_total": rep.bytes_global + rep.bytes_zoom,
+            "bytes_streamed_discovery": disc_streamed_bytes,
+            "bytes_streamed_total": disc_streamed_bytes,
             "pct_archive_streamed": rep.pct_archive,
+            "bytes_streamed_holdout": hold_streamed_bytes,
+            "cohort_total_archive_bytes": cohort_archive_bytes,
+            "cohort_bytes_streamed_total": cohort_streamed_bytes,
+            "cohort_pct_archive_streamed": round(100.0 * cohort_streamed_bytes / max(1, cohort_archive_bytes), 4),
             "wall_seconds": round(time.time() - t_start, 2),
             "v_tech_target": v_tech_target,
             "delta_lfc_stop": delta_lfc_stop,
@@ -2317,15 +2442,20 @@ def run_expressionloop_galaxy(
         }
         state_meta = {
             "engine": "panexpr",
-            "version": "0.5.0",
+            "version": __version__,
             "blueprint_id": "panexpr",
             "primary_contrast": contrast_list,
             "design": design,
             "organism_mode": org_mode,
             "length_offsets": use_length_offsets,
+            "enable_bio_holdout": bool(enable_bio_holdout),
             "holdout_saved": bool(holdout_saved),
             "holdout_kind": holdout_kind,
+            "discovery_samples": sorted(disc_sample_set),
+            "holdout_samples": sorted(hold_sample_set),
             "holdout": holdout_meta,
+            "tool_versions": {**tool_versions_info, "winner_kernel": str(winner)},
+            "annotation_source": annotation_source_info,
             "regime_decision": regime_dict,
             "catalog_summary": cat_summary,
             "loop_summary": loop_summary,

@@ -712,7 +712,8 @@ static void pava_nonincreasing(double *y, const double *w, int n) {
     }
 }
 
-/* Exact two-parent prefix/suffix bimera check supporting BOTH equal- and unequal-length parents (ITS / V3-V4 indels) */
+/* Two-parent prefix/suffix bimera check supporting exact bimeras at min_fold_parent AND
+ * high-abundance-skew (>=8x parent) 1-2 mismatch PCR bimeras with >=4 chimera votes per side. */
 static int is_exact_bimera(
     const DerepEntry *cand,
     const DerepEntry *asvs,
@@ -754,6 +755,65 @@ static int is_exact_bimera(
                 int eq_b = (pb_len == clen && memcmp(pb, cand->seq, clen) == 0);
                 if (!eq_a && !eq_b) {
                     return 1;
+                }
+            }
+        }
+    }
+
+    /* UCHIME-style near-exact bimera pass (<=2 PCR/primer mismatches, >=8x parent abundance, >=4 votes vs each single parent) */
+    if (clen >= 120 && clen <= 2048) {
+        uint64_t skew8_cnt = cand->count * 8ULL;
+        int skew_idx[256];
+        int ns = 0;
+        for (int i = 0; i < ne && ns < 256; ++i) {
+            const DerepEntry *pe = &asvs[eligible_idx[i]];
+            if (pe->count >= skew8_cnt && pe->len >= 80) {
+                skew_idx[ns++] = eligible_idx[i];
+            }
+        }
+        if (ns >= 2) {
+            uint16_t pref_mm[2049];
+            uint16_t suf_mm[2049];
+            for (int a = 0; a < ns; ++a) {
+                const DerepEntry *pa_e = &asvs[skew_idx[a]];
+                size_t pa_len = pa_e->len;
+                size_t lim_p = (clen < pa_len) ? clen : pa_len;
+                if (lim_p < 48) continue;
+                pref_mm[0] = 0;
+                for (size_t k = 0; k < lim_p; ++k) {
+                    pref_mm[k + 1] = (uint16_t)(pref_mm[k] + (pa_e->seq[k] != cand->seq[k] ? 1 : 0));
+                }
+                /* Find furthest prefix split s where pref_mm[s] <= 2 */
+                size_t max_s_a = 0;
+                for (size_t s = 24; s <= lim_p; ++s) {
+                    if (pref_mm[s] <= 2) max_s_a = s;
+                }
+                if (max_s_a < 24) continue;
+                int tot_mm_a = (int)pref_mm[lim_p] + (int)((clen > pa_len) ? (clen - pa_len) : (pa_len - clen));
+                if (tot_mm_a < 6) continue;
+
+                for (int b = 0; b < ns; ++b) {
+                    if (a == b) continue;
+                    const DerepEntry *pb_e = &asvs[skew_idx[b]];
+                    size_t pb_len = pb_e->len;
+                    size_t lim_s = (clen < pb_len) ? clen : pb_len;
+                    if (lim_s < 48 || max_s_a + lim_s < clen) continue;
+                    suf_mm[0] = 0;
+                    for (size_t k = 0; k < lim_s; ++k) {
+                        suf_mm[k + 1] = (uint16_t)(suf_mm[k] + (pb_e->seq[pb_len - 1 - k] != cand->seq[clen - 1 - k] ? 1 : 0));
+                    }
+                    int tot_mm_b = (int)suf_mm[lim_s] + (int)((clen > pb_len) ? (clen - pb_len) : (pb_len - clen));
+                    if (tot_mm_b < 6) continue;
+
+                    size_t s_lo = (clen > lim_s) ? (clen - lim_s) : 24;
+                    if (s_lo < 24) s_lo = 24;
+                    size_t s_hi = (max_s_a < clen - 24) ? max_s_a : (clen - 24);
+                    for (size_t s = s_lo; s <= s_hi; ++s) {
+                        int b_mm = (int)pref_mm[s] + (int)suf_mm[clen - s];
+                        if (b_mm <= 2 && tot_mm_a >= b_mm + 4 && tot_mm_b >= b_mm + 4) {
+                            return 1;
+                        }
+                    }
                 }
             }
         }
@@ -1079,7 +1139,72 @@ next_read:;
     return ferr ? -1 : 0;
 }
 
-/* --- OpenMP-Parallel 8-mer Naive Bayes Taxonomic Classifier --- */
+static float extract_best_homologous_window_8mers(
+    const char *ref_seq,
+    size_t win_bp,
+    const uint64_t *q_seen_bits,
+    const float *word_delta,
+    uint16_t *out_win_words,
+    size_t max_win_words,
+    size_t *out_n_words
+) {
+    size_t rlen = strlen(ref_seq);
+    *out_n_words = 0;
+    if (rlen < 8) return 0.0f;
+    if (rlen > 4096) rlen = 4096;
+    if (win_bp >= rlen) win_bp = rlen;
+
+    float pos_wt[4096];
+    memset(pos_wt, 0, rlen * sizeof(float));
+    uint32_t kmer = 0;
+    int valid = 0;
+    for (size_t i = 0; i < rlen; ++i) {
+        int b = meta_base2bit((unsigned char)ref_seq[i]);
+        if (b < 0) { valid = 0; kmer = 0; continue; }
+        kmer = ((kmer << 2) | (uint32_t)b) & 0xFFFFU;
+        if (++valid >= 8) {
+            if ((q_seen_bits[kmer >> 6] & (1ULL << (kmer & 63U))) != 0) {
+                pos_wt[i] = word_delta[kmer];
+            }
+        }
+    }
+
+    float cur_sum = 0.0f;
+    for (size_t i = 0; i < win_bp; ++i) cur_sum += pos_wt[i];
+    float best_sum = cur_sum;
+    size_t best_end = win_bp;
+    for (size_t i = win_bp; i < rlen; ++i) {
+        cur_sum += pos_wt[i] - pos_wt[i - win_bp];
+        if (cur_sum > best_sum) {
+            best_sum = cur_sum;
+            best_end = i + 1U;
+        }
+    }
+
+    size_t w_start = (best_end > win_bp) ? (best_end - win_bp) : 0U;
+    uint64_t seen_w[1024];
+    memset(seen_w, 0, sizeof(seen_w));
+    kmer = 0;
+    valid = 0;
+    float distinct_score = 0.0f;
+    size_t nw_out = 0;
+    for (size_t i = w_start; i < best_end; ++i) {
+        int b = meta_base2bit((unsigned char)ref_seq[i]);
+        if (b < 0) { valid = 0; kmer = 0; continue; }
+        kmer = ((kmer << 2) | (uint32_t)b) & 0xFFFFU;
+        if (++valid >= 8) {
+            uint64_t mask = 1ULL << (kmer & 63U);
+            size_t word = kmer >> 6;
+            if ((seen_w[word] & mask) == 0) {
+                seen_w[word] |= mask;
+                if (nw_out < max_win_words) out_win_words[nw_out++] = (uint16_t)kmer;
+                if ((q_seen_bits[word] & mask) != 0) distinct_score += word_delta[kmer];
+            }
+        }
+    }
+    *out_n_words = nw_out;
+    return distinct_score;
+}
 
 static size_t extract_distinct_8mers(const char *seq, uint16_t *out_8mers, size_t max_out) {
     size_t len = strlen(seq);
@@ -1120,6 +1245,7 @@ int meta_classify_8mer_nb(
     int32_t *out_rank_conf
 ) {
     if (!query_seqs || n_queries <= 0 || !ref_seqs || n_refs <= 0 || !out_best_ref) return -1;
+    (void)threads;
     if (n_bootstraps <= 0) n_bootstraps = 100;
 
     uint32_t *bucket_counts = (uint32_t *)calloc(65536, sizeof(uint32_t));
@@ -1239,16 +1365,24 @@ int meta_classify_8mer_nb(
 
             size_t nw = nw_f;
             int32_t map_best = best_f;
-            if (max_r > max_f * 1.05f) {
+            if (max_r > max_f) {
                 memcpy(qwords, qw_rc, nw_r * sizeof(uint16_t));
                 nw = nw_r;
                 map_best = best_r;
+                /* Recompute scores[] on chosen reverse-complement orientation */
             } else {
                 memcpy(qwords, qw_fwd, nw_f * sizeof(uint16_t));
+                memset(scores, 0, (size_t)n_refs * sizeof(float));
+                for (size_t i = 0; i < nw_f; ++i) {
+                    uint16_t w = qw_fwd[i];
+                    float d = word_delta[w];
+                    uint32_t s = bucket_offs[w], e = bucket_offs[w + 1];
+                    for (uint32_t p = s; p < e; ++p) scores[postings[p]] += d;
+                }
             }
-            out_best_ref[q] = map_best;
 
             if (nw == 0) {
+                out_best_ref[q] = map_best;
                 if (out_boot_hits) out_boot_hits[q] = 0;
                 if (out_rank_conf && n_ranks > 0) {
                     for (int k = 0; k < n_ranks; ++k) out_rank_conf[q * n_ranks + k] = 0;
@@ -1256,40 +1390,174 @@ int meta_classify_8mer_nb(
                 continue;
             }
 
+            /* Localize partial-amplicon scoring (e.g. V4 / V3-V4 vs full-length 16S) across top-48 candidates
+             * so random flanking 8-mer collisions outside the amplified window never override in-window matches. */
+            uint64_t q_bits[1024];
+            memset(q_bits, 0, sizeof(q_bits));
+            for (size_t i = 0; i < nw; ++i) {
+                q_bits[qwords[i] >> 6] |= (1ULL << (qwords[i] & 63U));
+            }
+            int32_t top_idx[48];
+            float top_sc[48];
+            int n_top = 0;
+            for (int32_t r = 0; r < n_refs; ++r) {
+                float sc = scores[r];
+                if (n_top < 48) {
+                    int ins = n_top++;
+                    while (ins > 0 && sc > top_sc[ins - 1]) {
+                        top_sc[ins] = top_sc[ins - 1];
+                        top_idx[ins] = top_idx[ins - 1];
+                        ins--;
+                    }
+                    top_sc[ins] = sc;
+                    top_idx[ins] = r;
+                } else if (sc > top_sc[47]) {
+                    int ins = 47;
+                    while (ins > 0 && sc > top_sc[ins - 1]) {
+                        top_sc[ins] = top_sc[ins - 1];
+                        top_idx[ins] = top_idx[ins - 1];
+                        ins--;
+                    }
+                    top_sc[ins] = sc;
+                    top_idx[ins] = r;
+                }
+            }
+
+            size_t win_bp = qlen + 48;
+            uint16_t (*top_words)[1200] = NULL;
+            size_t top_nw[48];
+            if (qlen < 1050 && n_top > 0) {
+                top_words = (uint16_t (*)[1200])malloc((size_t)n_top * sizeof(*top_words));
+                if (!top_words) { omp_err = 1; continue; }
+                float best_w = -1.0f;
+                for (int t = 0; t < n_top; ++t) {
+                    int32_t r = top_idx[t];
+                    float wsc = extract_best_homologous_window_8mers(
+                        ref_seqs[r], win_bp, q_bits, word_delta, top_words[t], 1200, &top_nw[t]
+                    );
+                    top_sc[t] = wsc;
+                    if (wsc > best_w) {
+                        best_w = wsc;
+                        map_best = r;
+                    }
+                }
+            }
+
             size_t sub_m = nw / 8;
             if (sub_m < 12) sub_m = (nw < 12) ? nw : 12;
             uint64_t rng = meta_splitmix64((uint64_t)seed ^ ((uint64_t)q * 0x9e3779b97f4a7c15ULL));
             int32_t exact_ref_hits = 0;
+            uint8_t *draw_mult = (qlen < 1050 && top_words != NULL) ? (uint8_t *)calloc(65536, 1) : NULL;
 
             for (int32_t b = 0; b < n_bootstraps; ++b) {
-                memset(scores, 0, (size_t)n_refs * sizeof(float));
-                for (size_t m = 0; m < sub_m; ++m) {
-                    rng = meta_splitmix64(rng);
-                    uint16_t w = qwords[rng % nw];
-                    float d = word_delta[w];
-                    uint32_t s = bucket_offs[w], e = bucket_offs[w + 1];
-                    for (uint32_t p = s; p < e; ++p) scores[postings[p]] += d;
-                }
                 int32_t bw = 0;
-                float bmax = scores[0];
-                for (int32_t r = 1; r < n_refs; ++r) {
-                    if (scores[r] > bmax) { bmax = scores[r]; bw = r; }
+                float bmax = -1.0f;
+                uint32_t n_ties = 0;
+                if (draw_mult != NULL && top_words != NULL) {
+                    uint16_t drawn_list[1024];
+                    size_t n_drawn_u = 0;
+                    for (size_t m = 0; m < sub_m; ++m) {
+                        rng = meta_splitmix64(rng);
+                        uint16_t w = qwords[rng % nw];
+                        if (draw_mult[w] == 0 && n_drawn_u < 1024) drawn_list[n_drawn_u++] = w;
+                        if (draw_mult[w] < 255) draw_mult[w]++;
+                    }
+                    for (int t = 0; t < n_top; ++t) {
+                        int32_t r = top_idx[t];
+                        float wsc = 0.0f;
+                        const uint16_t *tw = top_words[t];
+                        size_t tnw = top_nw[t];
+                        for (size_t z = 0; z < tnw; ++z) {
+                            uint16_t kw = tw[z];
+                            uint8_t mu = draw_mult[kw];
+                            if (mu > 0) wsc += (float)mu * word_delta[kw];
+                        }
+                        if (wsc > bmax + 1e-4f) {
+                            bmax = wsc;
+                            bw = r;
+                            n_ties = 1;
+                        } else if (fabsf(wsc - bmax) <= 1e-4f) {
+                            n_ties++;
+                            rng = meta_splitmix64(rng);
+                            if ((rng % n_ties) == 0) bw = r;
+                        }
+                    }
+                    for (size_t z = 0; z < n_drawn_u; ++z) draw_mult[drawn_list[z]] = 0;
+                } else {
+                    memset(scores, 0, (size_t)n_refs * sizeof(float));
+                    for (size_t m = 0; m < sub_m; ++m) {
+                        rng = meta_splitmix64(rng);
+                        uint16_t w = qwords[rng % nw];
+                        float d = word_delta[w];
+                        uint32_t s = bucket_offs[w], e = bucket_offs[w + 1];
+                        for (uint32_t p = s; p < e; ++p) scores[postings[p]] += d;
+                    }
+                    for (int32_t r = 0; r < n_refs; ++r) {
+                        float sc = scores[r];
+                        if (sc > bmax + 1e-4f) {
+                            bmax = sc;
+                            bw = r;
+                            n_ties = 1;
+                        } else if (fabsf(sc - bmax) <= 1e-4f) {
+                            n_ties++;
+                            rng = meta_splitmix64(rng);
+                            if ((rng % n_ties) == 0) bw = r;
+                        }
+                    }
                 }
                 boot_winners[b] = bw;
                 if (bw == map_best) exact_ref_hits++;
             }
 
-            if (out_boot_hits) out_boot_hits[q] = exact_ref_hits;
             if (out_rank_conf && ref_taxon_ranks && n_ranks > 0) {
-                for (int k = 0; k < n_ranks; ++k) {
-                    int32_t target_tax = ref_taxon_ranks[map_best * n_ranks + k];
-                    int32_t cnt = 0;
+                /* Plurality lineage across bootstrap winners with hierarchical parent consistency */
+                int32_t chosen_lineage[16];
+                int max_rk = (n_ranks <= 16) ? n_ranks : 16;
+                for (int k = 0; k < max_rk; ++k) {
+                    int32_t best_tax = 0;
+                    int32_t best_cnt = 0;
                     for (int32_t b = 0; b < n_bootstraps; ++b) {
-                        if (ref_taxon_ranks[boot_winners[b] * n_ranks + k] == target_tax) cnt++;
+                        int32_t r_b = boot_winners[b];
+                        if (k > 0 && ref_taxon_ranks[r_b * n_ranks + (k - 1)] != chosen_lineage[k - 1]) continue;
+                        int32_t cand_tax = ref_taxon_ranks[r_b * n_ranks + k];
+                        if (cand_tax == 0) continue;
+                        int32_t c_cnt = 0;
+                        for (int32_t b2 = 0; b2 < n_bootstraps; ++b2) {
+                            int32_t r_b2 = boot_winners[b2];
+                            if (k > 0 && ref_taxon_ranks[r_b2 * n_ranks + (k - 1)] != chosen_lineage[k - 1]) continue;
+                            if (ref_taxon_ranks[r_b2 * n_ranks + k] == cand_tax) c_cnt++;
+                        }
+                        if (c_cnt > best_cnt) {
+                            best_cnt = c_cnt;
+                            best_tax = cand_tax;
+                        }
                     }
-                    out_rank_conf[q * n_ranks + k] = cnt;
+                    chosen_lineage[k] = best_tax;
+                    out_rank_conf[q * n_ranks + k] = best_cnt;
                 }
+                /* Pick representative reference matching the deepest plurality rank */
+                int32_t best_rep = map_best;
+                int best_match_depth = -1;
+                float best_rep_sc = -1.0f;
+                for (int t = 0; t < n_top; ++t) {
+                    int32_t r = top_idx[t];
+                    int md = 0;
+                    for (int k = 0; k < max_rk; ++k) {
+                        if (chosen_lineage[k] != 0 && ref_taxon_ranks[r * n_ranks + k] == chosen_lineage[k]) md = k + 1;
+                        else break;
+                    }
+                    if (md > best_match_depth || (md == best_match_depth && top_sc[t] > best_rep_sc)) {
+                        best_match_depth = md;
+                        best_rep_sc = top_sc[t];
+                        best_rep = r;
+                    }
+                }
+                map_best = best_rep;
             }
+            out_best_ref[q] = map_best;
+            if (out_boot_hits) out_boot_hits[q] = exact_ref_hits;
+            free(draw_mult);
+            free(top_words);
         }
 
         free(scores);

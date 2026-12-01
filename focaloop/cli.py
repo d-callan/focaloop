@@ -75,7 +75,16 @@ def cmd_run(a: argparse.Namespace) -> int:
     except (OSError, ValueError, KeyError) as exc:
         _err(f"spec: {exc}")
         return EXIT_ERROR
-    run = FocaloopRun(bp, spec, a.state_dir, a.out_table, a.out_telemetry, a.state_archive, a.max_bytes)
+    run = FocaloopRun(
+        bp,
+        spec,
+        a.state_dir,
+        a.out_table,
+        a.out_telemetry,
+        a.state_archive,
+        a.max_bytes,
+        enable_bio_holdout=a.enable_bio_holdout,
+    )
     rc = run.execute()
     tel = run.telemetry
     print(f"focaloop run {bp.id}: status={tel['status']} kernel={tel.get('kernel')} "
@@ -116,6 +125,7 @@ def cmd_panexpr(a: argparse.Namespace) -> int:
             n_tournament_reads=a.tournament_reads,
             disallow_local_manifest_paths=a.disallow_local_manifest_paths,
             allow_local_manifest_paths=a.allow_local_manifest_paths,
+            enable_bio_holdout=a.enable_bio_holdout,
         )
     except Exception as exc:
         _err(str(exc))
@@ -218,6 +228,8 @@ def cmd_expressionloop(a: argparse.Namespace) -> int:
             n_tournament_reads=a.tournament_reads,
             disallow_local_manifest_paths=a.disallow_local_manifest_paths,
             allow_local_manifest_paths=a.allow_local_manifest_paths,
+            enable_bio_holdout=a.enable_bio_holdout,
+            adaptive_stop=a.adaptive_stop,
         )
     except Exception as exc:
         _err(str(exc))
@@ -514,7 +526,8 @@ def cmd_chromatinloop(a: argparse.Namespace) -> int:
     from .chromatinloop.runner import run_chromatinloop_galaxy
 
     try:
-        meta = run_chromatinloop_galaxy(
+        meta = _call_supported(
+            run_chromatinloop_galaxy,
             assay=a.assay,
             ref_fasta=a.ref_fasta,
             ref_dbkey=a.ref_dbkey,
@@ -580,6 +593,8 @@ def cmd_chromatinloop(a: argparse.Namespace) -> int:
             out_pairs=a.out_pairs,
             out_pretext=a.out_pretext,
             out_report=a.out_report,
+            adaptive_stop=a.adaptive_stop,
+            enable_bio_holdout=a.enable_bio_holdout,
         )
     except Exception as exc:
         _err(str(exc))
@@ -651,6 +666,7 @@ def cmd_metaloop(a: argparse.Namespace) -> int:
             pos_control_col=a.pos_control_col,
             decontam_threshold=a.decontam_threshold,
             batch_col=a.batch_col,
+            subject_col=a.subject_col,
             formula=a.formula,
             reference_levels=a.reference_levels,
             contrast=a.contrast,
@@ -686,6 +702,7 @@ def cmd_metaloop(a: argparse.Namespace) -> int:
             threads=a.threads,
             max_byte_fraction=a.max_byte_fraction,
             adaptive_stop=a.adaptive_stop,
+            enable_bio_holdout=a.enable_bio_holdout,
         )
     except Exception as exc:
         _err(str(exc))
@@ -708,6 +725,7 @@ def cmd_query(a: argparse.Namespace) -> int:
     hypothesis = a.hypothesis
     design = a.design
     subset = a.subset
+    subject_col = a.subject_col
     if a.args_json:
         payload = json.loads(Path(a.args_json).read_text(encoding="utf-8"))
         contrast = contrast or payload.get("contrast") or None
@@ -715,6 +733,7 @@ def cmd_query(a: argparse.Namespace) -> int:
         hypothesis = hypothesis or payload.get("hypothesis") or None
         design = design or payload.get("design") or None
         subset = subset or payload.get("subset") or None
+        subject_col = subject_col or payload.get("subject_col") or ""
     if not contrast and a.mode in ("curate", "decon", "gaps"):
         contrast = {"curate": "agp:summary", "decon": "decon:all", "gaps": "gaps:all"}[a.mode]
     if not contrast:
@@ -724,7 +743,7 @@ def cmd_query(a: argparse.Namespace) -> int:
     try:
         out = run_query(a.state_dir, contrast, actor, a.out_table, a.out_verdict, hypothesis, a.mode,
                         a.out_state_archive, a.alpha_budget, a.n_perm, out_report=a.out_report, design=design,
-                        subset=subset, out_fasta=a.out_fasta)
+                        subset=subset, out_fasta=a.out_fasta, subject_col=subject_col)
     except MemoryError:
         _err(
             "Out of memory while executing Focaloop Query. "
@@ -802,6 +821,19 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--out-table", required=True)
     r.add_argument("--out-telemetry", required=True)
     r.add_argument("--max-bytes", type=int, help="override stop_gate.max_bytes")
+    r.add_argument(
+        "--enable-bio-holdout",
+        action="store_true",
+        dest="enable_bio_holdout",
+        default=None,
+        help="reserve independent biological replicates per arm for follow-up query confirmation when >=6 per arm exist",
+    )
+    r.add_argument(
+        "--no-bio-holdout",
+        action="store_false",
+        dest="enable_bio_holdout",
+        help="retain 100 percent of biological replicates in primary discovery (default)",
+    )
     r.set_defaults(func=cmd_run)
 
     pe = sub.add_parser("panexpr", help="production 5-stage adaptive RNA-seq differential expression loop")
@@ -824,6 +856,19 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--v-tech-target", type=float, default=0.25, help="median V_tech/(V_tech+V_bio) stop gate")
     pe.add_argument("--delta-lfc-stop", type=float, default=0.05)
     pe.add_argument("--no-zoom", action="store_true", help="disable Stage-5 31-mer borderline zoom")
+    pe.add_argument(
+        "--enable-bio-holdout",
+        action="store_true",
+        dest="enable_bio_holdout",
+        default=False,
+        help="reserve independent biological replicates per arm for follow-up query confirmation when >=6 per arm exist",
+    )
+    pe.add_argument(
+        "--no-bio-holdout",
+        action="store_false",
+        dest="enable_bio_holdout",
+        help="retain 100 percent of biological replicates in primary discovery (default)",
+    )
     pe.add_argument("--threads", type=int, default=_default_threads())
     pe.add_argument("--kernels", nargs="+", help="optional subset of mapping kernels")
     pe.add_argument("--tournament-reads", type=int, default=25_000)
@@ -882,12 +927,27 @@ def build_parser() -> argparse.ArgumentParser:
     el.add_argument("--max-byte-fraction", type=float, default=0.12, help="max file fraction to read (0.005 to 1.0)")
     el.add_argument("--v-tech-target", type=float, default=0.25, help="target sequencing-noise share of total variance")
     el.add_argument("--delta-lfc-stop", type=float, default=0.05)
+    el.add_argument("--adaptive-stop", action="store_true", dest="adaptive_stop", default=True, help="enable adaptive variance-ratio early stopping")
+    el.add_argument("--no-adaptive-stop", action="store_false", dest="adaptive_stop", help="disable early stopping and stream the full budget")
     el.add_argument("--min-mapped-per-sample", type=int, default=None)
     el.add_argument("--zoom", action="store_false", dest="no_zoom", default=False, help="enable extra scan for borderline genes")
     el.add_argument("--no-zoom", action="store_true", dest="no_zoom", help="disable extra scan for borderline genes")
     el.add_argument("--abundant-filter", action="store_false", dest="no_abundant_filter", default=False, help="skip saturated abundant transcripts during borderline scan")
     el.add_argument("--no-abundant-filter", action="store_true", dest="no_abundant_filter", help="disable abundant-transcript filter")
     el.add_argument("--filter-mode", choices=("auto", "include", "deplete"), default="auto")
+    el.add_argument(
+        "--enable-bio-holdout",
+        action="store_true",
+        dest="enable_bio_holdout",
+        default=False,
+        help="reserve independent biological replicates per arm for follow-up query confirmation when >=6 per arm exist",
+    )
+    el.add_argument(
+        "--no-bio-holdout",
+        action="store_false",
+        dest="enable_bio_holdout",
+        help="retain 100 percent of biological replicates in primary discovery (default)",
+    )
     el.add_argument("--threads", type=int, default=_default_threads())
     el.add_argument("--kernels", nargs="*", help="optional subset of aligners")
     el.add_argument("--tournament-reads", type=int, default=25_000)
@@ -927,7 +987,7 @@ def build_parser() -> argparse.ArgumentParser:
     vl.add_argument("--mapper", choices=("auto", "strobealign", "minimap2", "bwa-mem2", "bwa"), default="auto")
     vl.add_argument("--subsample-fraction", type=float, default=1.0)
     vl.add_argument("--max-byte-fraction", type=float, default=1.0, help="maximum fraction of each input stream to read (0.01 to 1.0)")
-    vl.add_argument("--adaptive-stop", action="store_true", dest="adaptive_stop", default=True, help="enable wave genotype-precision saturation stopping when streaming")
+    vl.add_argument("--adaptive-stop", action="store_true", dest="adaptive_stop", default=True, help="enable wave genotype-concordance stopping when streaming")
     vl.add_argument("--no-adaptive-stop", action="store_false", dest="adaptive_stop", help="disable wave stopping and process the full budget")
     vl.add_argument("--reassembly", action="store_false", dest="no_reassembly", default=False, help="enable local haplotype reassembly")
     vl.add_argument("--no-reassembly", action="store_true", dest="no_reassembly", help="disable local haplotype reassembly")
@@ -1110,6 +1170,32 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--capture-bed", help="optional Capture Hi-C bait intervals BED")
     cl.add_argument("--max-byte-fraction", type=float, default=1.0, help="maximum fraction of each input stream to read")
     cl.add_argument("--delta-lfc-stop", type=float, default=0.05, help="median |delta log2FC| wave stopping threshold")
+    cl.add_argument(
+        "--adaptive-stop",
+        action="store_true",
+        dest="adaptive_stop",
+        default=True,
+        help="halt read waves early once locus fold-change estimates stabilize (default)",
+    )
+    cl.add_argument(
+        "--no-adaptive-stop",
+        action="store_false",
+        dest="adaptive_stop",
+        help="disable wave stopping and process full input budget",
+    )
+    cl.add_argument(
+        "--enable-bio-holdout",
+        action="store_true",
+        dest="enable_bio_holdout",
+        default=False,
+        help="reserve independent biological replicates per arm for follow-up query confirmation when >=6 per arm exist",
+    )
+    cl.add_argument(
+        "--no-bio-holdout",
+        action="store_false",
+        dest="enable_bio_holdout",
+        help="retain 100 percent of biological replicates in primary discovery (default)",
+    )
     cl.add_argument("--aligner", choices=("auto", "bowtie2", "strobealign", "bwa-mem2", "minimap2"), default="auto")
     cl.add_argument("--threads", type=int, default=_default_threads())
     cl.add_argument("--state-dir", required=True, help="working state directory")
@@ -1172,6 +1258,11 @@ def build_parser() -> argparse.ArgumentParser:
     ml.add_argument("--pos-control-col", default="")
     ml.add_argument("--decontam-threshold", type=float, default=0.1)
     ml.add_argument("--batch-col", default="")
+    ml.add_argument(
+        "--subject-col",
+        default="",
+        help="optional subject/participant column for longitudinal blocked permutations",
+    )
     ml.add_argument("--formula", default="")
     ml.add_argument("--reference-levels", default="")
     ml.add_argument("--contrast", default="")
@@ -1194,13 +1285,26 @@ def build_parser() -> argparse.ArgumentParser:
     ml.add_argument("--max-byte-fraction", type=float, default=1.0, help="maximum fraction of each FASTQ stream to read (0.05 to 1.0)")
     ml.add_argument("--adaptive-stop", action="store_true", dest="adaptive_stop", default=True, help="halt read waves early once Good-Turing unseen singleton fraction and composition stabilize")
     ml.add_argument("--no-adaptive-stop", action="store_false", dest="adaptive_stop", help="disable wave stopping and process full input")
+    ml.add_argument(
+        "--enable-bio-holdout",
+        action="store_true",
+        dest="enable_bio_holdout",
+        default=False,
+        help="reserve independent biological replicates per arm for follow-up query confirmation when >=6 per arm exist",
+    )
+    ml.add_argument(
+        "--no-bio-holdout",
+        action="store_false",
+        dest="enable_bio_holdout",
+        help="retain 100 percent of biological replicates in primary discovery (default)",
+    )
     ml.add_argument("--threads", type=int, default=_default_threads())
     ml.add_argument("--state-dir", required=True)
     ml.add_argument("--state-archive", help="output .focaloop.tar.zst state bundle")
     ml.add_argument("--out-abundance", help="output feature/clade/MAG abundance TSV")
     ml.add_argument("--out-taxonomy", help="output taxonomic lineage TSV")
     ml.add_argument("--out-assoc", help="output differential association or diversity TSV")
-    ml.add_argument("--out-pathways", help="output metabolic pathway abundance TSV (CPM)")
+    ml.add_argument("--out-pathways", help="output marker-gene category abundance TSV (CPM)")
     ml.add_argument("--out-amr", help="output AMR/virulence or strain-sharing TSV")
     ml.add_argument("--out-mag-summary", help="output MAG quality/dereplication or QUAST TSV")
     ml.add_argument("--out-gene-catalog", help="output 95 percent non-redundant gene catalog FASTA")
@@ -1218,6 +1322,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--hypothesis", help="specific gene ID, peak ID, taxon ID, or chromosome/region to test")
     q.add_argument("--design", help="optional statistical model formula override")
     q.add_argument("--subset", help="optional space-separated sample filter clauses like 'plate_id=P1 timepoint=60m'")
+    q.add_argument("--subject-col", default="", help="optional subject/participant column for repeated-measures blocked PERMANOVA")
     q.add_argument(
         "--mode",
         choices=("auto", "contrast", "fst", "meta_assoc", "diversity", "strain_sharing", "curate", "decon", "gaps"),

@@ -1,0 +1,2 @@
+#value	name	path	taxlevels
+silva_test_mini	SILVA 138.1 Mini Test	${__HERE__}/../metaloop/mini_mag.fasta	Kingdom,Phylum,Class,Order,Family,Genus

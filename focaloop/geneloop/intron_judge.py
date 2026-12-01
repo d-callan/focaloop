@@ -390,11 +390,19 @@ class GoodTuringUCBJudge(MultiRunIntronBanditJudge):
         return max(scores, key=lambda r: scores[r]) if scores else None
 
     def saturated(self) -> bool:
-        """All libraries probed, unsettled Good-Turing p0 < p0_stop, and per-locus novel intron rate converged."""
+        """All libraries probed, unsettled & global Good-Turing p0 < p0_stop, and per-locus novel intron rate converged."""
         if any(l.waves_completed == 0 and not l.halted for l in self.libraries.values()):
             return False
         if not (self.unsettled_total > 0 and self.unsettled_p0() < self.p0_stop):
             return False
+        if self.global_total_coding_obs > 0 and self.global_coding_good_turing() >= self.p0_stop:
+            return False
+        if self.global_ncrna_counts:
+            tot_nc = sum(self.global_ncrna_counts.values())
+            if tot_nc > 0:
+                nc_f1 = sum(1 for c in self.global_ncrna_counts.values() if c == 1)
+                if (nc_f1 / float(tot_nc)) >= self.p0_stop:
+                    return False
         if self.n_unsettled_loci > 0:
             n_short = sum(1 for l in self.libraries.values() if not l.is_long_read)
             min_w = min(self.stop_window_waves, max(1, n_short or len(self.libraries)))

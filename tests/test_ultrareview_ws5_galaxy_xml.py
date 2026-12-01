@@ -10,6 +10,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 import pytest
+import yaml
 
 from focaloop import cli
 from focaloop.runners_expression import resolve_expression_manifest
@@ -50,39 +51,61 @@ def _ensure_writable_xdg_cache() -> None:
 
 
 def test_macros_conda_pins_external_requirements_and_decision_a4() -> None:
-    """Verify nonexistent conda pins are replaced, h5py harmonized, external binaries declared, and Decision A4 preserved."""
+    """Verify 0.5.1 version, xsra removal, 100% version parity with container/environment.yml, external binaries, and Decision A4."""
     macros_path = TOOLS_DIR / "macros.xml"
     raw = macros_path.read_text(encoding="utf-8")
     root = ET.parse(macros_path).getroot()
 
-    # 1. Nonexistent conda versions eliminated
+    tokens = {t.attrib.get("name"): (t.text or "").strip() for t in root.findall("./token")}
+    assert tokens.get("@TOOL_VERSION@") == "0.5.1"
+    assert tokens.get("@VERSION_SUFFIX@") == "0"
+
+    # 1. Nonexistent xsra package and stale pins eliminated across macros.xml and all 8 wrappers
+    for xml_file in ("macros.xml", *WRAPPER_FILES):
+        xroot = ET.parse(TOOLS_DIR / xml_file).getroot()
+        req_names = {(r.text or "").strip() for r in xroot.findall(".//requirement")}
+        assert "xsra" not in req_names, f"Nonexistent Bioconda package 'xsra' still present in {xml_file}"
+
     assert 'version="0.1.0">fastga<' not in raw
     assert 'version="472">ucsc-bigwigtowig<' not in raw
     assert 'version="3.11.0">h5py<' not in raw
 
-    # Existing Bioconda versions present and h5py harmonized
-    fastga_vers = [
-        el.attrib.get("version")
-        for el in root.findall(".//requirement")
-        if (el.text or "").strip() == "fastga"
-    ]
-    assert fastga_vers == ["1.5", "1.5"]
+    # 2. Enforce 100% version equality between tools/focaloop/*.xml + macros.xml and container/environment.yml
+    env_doc = yaml.safe_load((REPO_ROOT / "container" / "environment.yml").read_text(encoding="utf-8"))
+    env_pins: dict[str, str] = {}
+    for spec in env_doc["dependencies"]:
+        pkg, ver = str(spec).split("=", 1)
+        env_pins[pkg.strip()] = ver.strip()
 
-    bw2wig_vers = [
-        el.attrib.get("version")
-        for el in root.findall(".//requirement")
-        if (el.text or "").strip() == "ucsc-bigwigtowig"
-    ]
-    assert bw2wig_vers == ["482"]
+    # Container-built packages whose Bioconda release versions are pinned explicitly
+    container_built_bioconda_pins = {
+        "focaloop": "0.5.1",
+        "hifiasm": "0.25.0",
+        "compleasm": "0.2.10",
+        "kallisto": "0.51.1",
+    }
 
-    h5py_vers = [
-        el.attrib.get("version")
-        for el in root.findall(".//requirement")
-        if (el.text or "").strip() == "h5py"
-    ]
-    assert h5py_vers == ["3.12.1", "3.12.1"]
+    checked_pkgs: set[str] = set()
+    for xml_file in ("macros.xml", *WRAPPER_FILES):
+        xroot = ET.parse(TOOLS_DIR / xml_file).getroot()
+        for req in xroot.findall(".//requirement[@type='package']"):
+            pkg_name = (req.text or "").strip()
+            raw_ver = (req.attrib.get("version") or "").strip()
+            ver = raw_ver.replace("@TOOL_VERSION@", tokens["@TOOL_VERSION@"])
+            assert pkg_name and ver, f"Unversioned requirement {pkg_name!r} in {xml_file}"
+            if pkg_name in container_built_bioconda_pins:
+                expected = container_built_bioconda_pins[pkg_name]
+                assert ver == expected, f"{xml_file} pins {pkg_name}={ver}, expected {expected}"
+            else:
+                assert pkg_name in env_pins, f"{xml_file} requires {pkg_name}, which is missing from container/environment.yml"
+                assert ver == env_pins[pkg_name], (
+                    f"Version drift for {pkg_name} in {xml_file}: wrapper has {ver}, container/environment.yml has {env_pins[pkg_name]}"
+                )
+            checked_pkgs.add(pkg_name)
 
-    # Explicit external requirement macros declared for ExpressionLoop, VariationLoop, and GeneLoop
+    assert len(checked_pkgs) >= 35
+
+    # Explicit external requirement macros declared for ExpressionLoop, VariationLoop, and GeneLoop (without xsra)
     macro_pkgs: dict[str, set[str]] = {}
     for xml_macro in root.findall("./xml"):
         mname = xml_macro.attrib.get("name", "")
@@ -104,7 +127,6 @@ def test_macros_conda_pins_external_requirements_and_decision_a4() -> None:
         "bowtie2",
         "samtools",
         "htslib",
-        "xsra",
     }.issubset(macro_pkgs["expressionloop_requirements"])
 
     assert {
@@ -115,11 +137,12 @@ def test_macros_conda_pins_external_requirements_and_decision_a4() -> None:
         "strobealign",
         "bwa-mem2",
         "bwa",
-        "xsra",
     }.issubset(macro_pkgs["variationloop_requirements"])
 
     assert {
         "miniprot",
+        "diamond",
+        "tantan",
         "hisat2",
         "minimap2",
         "stringtie",
@@ -129,7 +152,6 @@ def test_macros_conda_pins_external_requirements_and_decision_a4() -> None:
         "infernal",
         "barrnap",
         "hmmer",
-        "xsra",
     }.issubset(macro_pkgs["geneloop_requirements"])
 
     # Decision A4: explicit container tag preserved
@@ -138,7 +160,7 @@ def test_macros_conda_pins_external_requirements_and_decision_a4() -> None:
 
 
 def test_citations_fixed_and_all_required_dois_present() -> None:
-    """Verify Vistla DOI btaf036 is removed, 'Galaxy Project' author removed from BibTeX, and all 12 DOIs present."""
+    """Verify wrong Vistla/RagTag/aPEAR DOIs are removed and true Strobealign, compleasm, FastGA, and BWA DOIs are present."""
     macros_raw = (TOOLS_DIR / "macros.xml").read_text(encoding="utf-8")
     assert "Nekrutenko, Anton and Galaxy Project" not in macros_raw
     assert "author = {Nekrutenko, Anton}" in macros_raw
@@ -147,39 +169,56 @@ def test_citations_fixed_and_all_required_dois_present() -> None:
         (TOOLS_DIR / name).read_text(encoding="utf-8")
         for name in ("macros.xml", *WRAPPER_FILES)
     )
-    assert "10.1093/bioinformatics/btaf036" not in all_xml_text
+    # Wrong DOIs must be completely absent
+    assert "10.1093/bioinformatics/btaf036" not in all_xml_text   # Vistla (not minimap2)
     assert "btaf036" not in all_xml_text
+    assert "10.1186/s13059-022-02823-7" not in all_xml_text       # RagTag (not strobealign)
+    assert "10.1093/bioinformatics/btad672" not in all_xml_text   # aPEAR (not compleasm)
 
     required_dois = {
         "10.1101/2024.07.30.605881",          # Logan
         "10.1111/j.1467-9868.2007.00643.x",   # Foster & Stine alpha-investing
         "10.1093/bioinformatics/btad547",     # PyDESeq2
         "10.1109/IPDPS.2019.00041",           # bwa-mem2
-        "10.1186/s13059-022-02823-7",         # strobealign
-        "10.1093/bioinformatics/btad672",     # compleasm
+        "10.1093/bioinformatics/btp324",      # BWA
+        "10.1186/s13059-022-02831-7",         # Strobealign (Sahlin 2022)
+        "10.1093/bioinformatics/btad595",     # compleasm (Huang & Li 2023)
+        "10.1093/bioadv/vbaf238",             # FastGA (Myers 2025)
         "10.1093/bioinformatics/btae685",     # Tiberius
         "10.1186/s13059-019-1891-0",         # Kraken2
         "10.1093/bioinformatics/btv033",      # MEGAHIT
         "10.7717/peerj.7359",                 # MetaBAT2
         "10.1038/nbt.3988",                   # MMseqs2
         "10.1371/journal.pone.0009490",       # FastTree
+        "10.1038/s41592-021-01101-x",         # DIAMOND
+        "10.1371/journal.pcbi.1002195",       # HMMER
+        "10.1007/978-3-031-29119-7_2",        # Piscem
+        "10.21105/joss.04296",                # Pyrodigal
+        "10.1093/bioinformatics/btad214",     # PyHMMER
     }
+    wrapper_dois: dict[str, set[str]] = {}
     found_dois: set[str] = set()
     for fname in WRAPPER_FILES:
         root = ET.parse(TOOLS_DIR / fname).getroot()
-        for cit in root.findall(".//citation[@type='doi']"):
-            if cit.text:
-                found_dois.add(cit.text.strip())
+        wset = {
+            cit.text.strip()
+            for cit in root.findall(".//citation[@type='doi']")
+            if cit.text
+        }
+        wrapper_dois[fname] = wset
+        found_dois.update(wset)
 
     missing = required_dois - found_dois
     assert not missing, f"Missing required citation DOIs: {sorted(missing)}"
 
-    # Verify Tiberius DOI specifically in geneloop.xml
-    gl_dois = {
-        (c.text or "").strip()
-        for c in ET.parse(TOOLS_DIR / "geneloop.xml").findall(".//citation[@type='doi']")
-    }
-    assert "10.1093/bioinformatics/btae685" in gl_dois
+    for w_strobe in ("assemblyloop.xml", "chromatinloop.xml", "expressionloop.xml", "variationloop.xml"):
+        assert "10.1186/s13059-022-02831-7" in wrapper_dois[w_strobe], f"Missing Strobealign DOI in {w_strobe}"
+    assert "10.1093/bioinformatics/btad595" in wrapper_dois["assemblyloop.xml"]
+    for w_fga in ("assemblyloop.xml", "chrom_align.xml"):
+        assert "10.1093/bioadv/vbaf238" in wrapper_dois[w_fga], f"Missing FastGA DOI in {w_fga}"
+    for w_bwa in ("expressionloop.xml", "variationloop.xml"):
+        assert "10.1093/bioinformatics/btp324" in wrapper_dois[w_bwa], f"Missing BWA DOI in {w_bwa}"
+    assert "10.1093/bioinformatics/btae685" in wrapper_dois["geneloop.xml"]
 
 
 @pytest.mark.parametrize("wrapper_name", WRAPPER_FILES)
@@ -214,9 +253,18 @@ def test_expressionloop_disallow_local_manifest_and_duplicate_collection_id_pref
 
     desc_text = (root.findtext("description") or "").strip()
     assert "adaptive differential gene expression and isoform abundance" in desc_text
+    bh_param = root.find(".//param[@argument='--enable-bio-holdout']")
+    assert bh_param is not None and bh_param.attrib.get("checked") == "false"
+    assert bh_param.attrib.get("falsevalue") == "--no-bio-holdout"
+    assert "$enable_bio_holdout" in cmd_text
+
     help_text = root.findtext("help") or ""
-    assert "n >= 4" in help_text
+    assert "n >= 6" in help_text
+    assert "100% of samples" in help_text
+    assert "--enable-bio-holdout" in help_text
     assert "technical_concordant" in help_text
+    for new_col in ("se_source", "present_in_all_strains", "stop_reason", "converged"):
+        assert new_col in help_text, f"Missing DE column {new_col} in expressionloop.xml <help>"
 
     # Verify Cheetah template uses identical ${ga_id}__${el_id} and ${gb_id}__${el_id} in --read-ids and configfile
     cf_el = root.find("./configfiles/configfile[@name='auto_collection_manifest_tsv']")
@@ -326,38 +374,149 @@ def test_metaloop_host_depleted_regex_exposed_params_and_data_tables() -> None:
     assert m_se is not None and m_se.group("designation") == "donor_stool"
     assert rx.match("other.txt") is None
 
-    # Verify newly exposed parameters in <inputs> and <command>
+    # Verify newly exposed parameters in <inputs> and <command> (without vacuous 'or' fallback)
     for arg_flag in (
         "--sampling-depth",
+        "--subject-col",
+        "--enable-bio-holdout",
         "--max-qval",
         "--decontam-threshold",
         "--pos-control-col",
         "--max-byte-fraction",
     ):
-        assert root.find(f".//inputs//param[@argument='{arg_flag}']") is not None, f"Missing {arg_flag} in metaloop.xml"
-        assert arg_flag in cmd_text, f"Missing {arg_flag} in metaloop.xml <command>"
+        param_el = root.find(f".//inputs//param[@argument='{arg_flag}']")
+        assert param_el is not None, f"Missing {arg_flag} in metaloop.xml"
+        if arg_flag == "--enable-bio-holdout":
+            assert param_el.attrib.get("truevalue") == "--enable-bio-holdout"
+            assert "$statistical_options.enable_bio_holdout" in cmd_text
+        else:
+            assert arg_flag in cmd_text, f"Missing {arg_flag} in metaloop.xml <command>"
 
-    # Verify all 5 tables in tool_data_table_conf.xml.sample are wired via from_data_table across tools/focaloop/*.xml
-    sample_tables = {
-        t.attrib["name"]
-        for t in ET.parse(TOOLS_DIR / "tool_data_table_conf.xml.sample").findall("./table")
+    mbh_p = root.find(".//inputs//param[@argument='--enable-bio-holdout']")
+    assert mbh_p is not None and mbh_p.attrib.get("checked") == "false"
+    sdepth_p = root.find(".//inputs//param[@argument='--sampling-depth']")
+    assert sdepth_p is not None and ">= 1000" in (sdepth_p.attrib.get("help") or "")
+
+    # Verify all 5 tables in tool_data_table_conf.xml.sample match IUC / BGruening schemas and ship valid .loc.sample files
+    dt_root = ET.parse(TOOLS_DIR / "tool_data_table_conf.xml.sample").getroot()
+    table_cols = {
+        t.attrib["name"]: [c.strip() for c in (t.findtext("columns") or "").split(",")]
+        for t in dt_root.findall("./table")
+    }
+    assert table_cols == {
+        "all_fasta": ["value", "dbkey", "name", "path"],
+        "kraken2_databases": ["value", "name", "path"],
+        "sylph_databases": ["value", "name", "path", "clade", "sylph_tax_identifier", "version"],
+        "dada2_taxonomy": ["value", "name", "path", "taxlevels"],
+        "amrfinderplus_versioned_database": ["value", "name", "db_version", "path"],
     }
     used_tables = {
         opt.attrib["from_data_table"]
         for fname in WRAPPER_FILES
         for opt in ET.parse(TOOLS_DIR / fname).findall(".//options[@from_data_table]")
     }
-    assert sample_tables == used_tables
+    assert set(table_cols.keys()) == used_tables
+
+    expected_loc_samples: set[str] = set()
+    for t_el in dt_root.findall("./table"):
+        tname = t_el.attrib["name"]
+        file_el = t_el.find("file")
+        assert file_el is not None
+        rel_loc = file_el.attrib["path"]
+        assert rel_loc.startswith("tool-data/") and rel_loc.endswith(".loc"), (
+            f"{tname}: <file path=...> must point to tool-data/<stem>.loc, got {rel_loc!r}"
+        )
+        sample_p = TOOLS_DIR / f"{rel_loc}.sample"
+        assert sample_p.is_file(), f"{tname}: missing shipped sample file {sample_p}"
+        expected_loc_samples.add(sample_p.name)
+
+    actual_loc_samples = {p.name for p in (TOOLS_DIR / "tool-data").glob("*.loc.sample")}
+    assert actual_loc_samples == expected_loc_samples, (
+        f"Stale or unexpected .loc.sample files in tools/focaloop/tool-data: {sorted(actual_loc_samples ^ expected_loc_samples)}"
+    )
+    assert (TOOLS_DIR / "tool_data_table_conf.xml.test").is_file()
+    for t_el in dt_root.findall("./table"):
+        tname = t_el.attrib["name"]
+        ncols = len(table_cols[tname])
+        rel_loc = t_el.find("file").attrib["path"]
+        sample_lines = (TOOLS_DIR / f"{rel_loc}.sample").read_text(encoding="utf-8").splitlines()
+        sample_rows = [
+            ln[1:]
+            for ln in sample_lines
+            if ln.startswith("#")
+            and "\t" in ln
+            and len(ln[1:].split("\t")) == ncols
+            and ln[1:].split("\t")[0].strip() != "value"
+            and not ln[1:].split("\t")[0].strip().startswith("<")
+        ]
+        assert sample_rows, f"{rel_loc}.sample has no valid {ncols}-column example row"
 
     # Decision A4: taxonomy_source=auto remains default
     tax_def = root.find(".//conditional[@name='taxonomy_source']/param[@name='source']/option[@selected='true']")
     assert tax_def is not None and tax_def.attrib.get("value") == "auto"
 
-    # Honest fallback descriptions
+    # Accurate algorithm and bundled-catalog descriptions (no DADA2/RDP overclaims)
+    raw_meta = meta_path.read_text(encoding="utf-8")
+    assert "8-mer Naive Bayes" not in raw_meta
+    assert "exact division-partitioning" not in raw_meta
+    assert "falling back transparently" not in raw_meta and "falls back transparently" not in raw_meta
     help_text = root.findtext("help") or ""
+    assert "weighted k-NN bootstrap" in help_text
+    assert "error-model-guided" in help_text
+    assert "4,052" in help_text
     assert "MaAsLin3-like" in help_text
     assert "NCBI RefSeq" in help_text
     assert "marker-gene category counts" in help_text
+
+    # Verify Galaxy ToolDataTableManager loads the REAL uncommented repo .loc.sample rows AND merges cleanly with IUC/BGruening schemas
+    gx_data = pytest.importorskip("galaxy.tool_util.data")
+    ToolDataTableManager = gx_data.ToolDataTableManager
+
+    with tempfile.TemporaryDirectory() as td_dt:
+        td_p = Path(td_dt)
+        loc_dir = td_p / "tool-data"
+        loc_dir.mkdir()
+        for t_el in dt_root.findall("./table"):
+            tname = t_el.attrib["name"]
+            ncols = len(table_cols[tname])
+            rel_loc = t_el.find("file").attrib["path"]
+            sample_lines = (TOOLS_DIR / f"{rel_loc}.sample").read_text(encoding="utf-8").splitlines()
+            uncommented_rows: list[str] = []
+            for ln in sample_lines:
+                if ln.startswith("#") and "\t" in ln:
+                    candidate = ln[1:]
+                    parts = candidate.split("\t")
+                    if len(parts) == ncols and parts[0].strip() != "value" and not parts[0].strip().startswith("<"):
+                        uncommented_rows.append(candidate)
+            assert uncommented_rows, f"{rel_loc}.sample has no valid {ncols}-column example row"
+            (td_p / rel_loc).write_text("\n".join(uncommented_rows) + "\n", encoding="utf-8")
+
+        local_conf = td_p / "tool_data_table_conf.xml"
+        local_conf.write_text((TOOLS_DIR / "tool_data_table_conf.xml.sample").read_text(encoding="utf-8"), encoding="utf-8")
+
+        iuc_conf = td_p / "iuc_tables.xml"
+        iuc_conf.write_text(
+            "<tables>"
+            "<table name='dada2_taxonomy' comment_char='#'><columns>value, name, path, taxlevels</columns><file path='tool-data/dada2_taxonomy.loc'/></table>"
+            "<table name='amrfinderplus_versioned_database' comment_char='#'><columns>value, name, db_version, path</columns><file path='tool-data/amrfinderplus_versioned.loc'/></table>"
+            "<table name='sylph_databases' comment_char='#'><columns>value, name, path, clade, sylph_tax_identifier, version</columns><file path='tool-data/sylph_databases.loc'/></table>"
+            "</tables>",
+            encoding="utf-8",
+        )
+        tdm = ToolDataTableManager(str(loc_dir), config_filename=str(iuc_conf))
+        tdm.load_from_config_file(str(local_conf), str(loc_dir), from_shed_config=False)
+        for tname, expected_cols in table_cols.items():
+            dt_obj = tdm.data_tables[tname]
+            assert list(dt_obj.get_column_name_list()) == expected_cols
+            assert len(dt_obj.data) >= 1, f"{tname}: sample row from repo .loc.sample was rejected by ToolDataTableManager"
+            assert len(dt_obj.data[0]) == len(expected_cols)
+
+        tdm_test = ToolDataTableManager(
+            str(TOOLS_DIR / "test-data" / "tool-data"),
+            config_filename=str(TOOLS_DIR / "tool_data_table_conf.xml.test"),
+        )
+        for tname in table_cols:
+            assert len(tdm_test.data_tables[tname].data) >= 1, f"{tname}: test .loc fixture failed to load"
 
 
 def test_variation_geneloop_chromalign_chromatin_and_query_targeted_fixes() -> None:
@@ -368,8 +527,12 @@ def test_variation_geneloop_chromalign_chromatin_and_query_targeted_fixes() -> N
     crai_p = vl_root.find(".//param[@argument='--crai']")
     assert crai_p is not None and crai_p.attrib.get("multiple") == "true"
     assert "$crai_overrides[$idx]" in vl_cmd
-    assert vl_root.find(".//param[@argument='--max-byte-fraction']") is not None
+    mbf_p = vl_root.find(".//param[@argument='--max-byte-fraction']")
+    assert mbf_p is not None and "1.0 = full budget" not in (mbf_p.attrib.get("label") or "")
     assert "--max-byte-fraction" in vl_cmd
+    vl_as = vl_root.find(".//param[@argument='--adaptive-stop']")
+    assert vl_as is not None and vl_as.attrib.get("checked") == "true" and vl_as.attrib.get("falsevalue") == "--no-adaptive-stop"
+    assert "$streaming_options.adaptive_stop" in vl_cmd
     t1_vals = [
         el.attrib.get("value")
         for el in vl_root.findall("./tests/test[1]//collection[@type='paired']/element[@name='forward']")
@@ -379,7 +542,9 @@ def test_variation_geneloop_chromalign_chromatin_and_query_targeted_fixes() -> N
     # GeneLoop: --orphan-orf-scout + per-library and pooled max_frac_spots + protein_source=ncbi default
     gl_root = ET.parse(TOOLS_DIR / "geneloop.xml").getroot()
     gl_cmd = gl_root.findtext("command") or ""
-    assert gl_root.find(".//param[@argument='--orphan-orf-scout']") is not None
+    orf_p = gl_root.find(".//param[@argument='--orphan-orf-scout']")
+    assert orf_p is not None and "Evidence-only mode" in (orf_p.attrib.get("help") or "")
+    assert "fast_evidence" in (gl_root.findtext("help") or "")
     assert "$advanced_options.orphan_orf_scout" in gl_cmd
     mfs_p = gl_root.find(".//param[@argument='--max-frac-spots']")
     assert mfs_p is not None and "pooled" in (mfs_p.attrib.get("help") or "").lower()
@@ -395,21 +560,37 @@ def test_variation_geneloop_chromalign_chromatin_and_query_targeted_fixes() -> N
     ref_v = ca_t1.find("./conditional[@name='ref_source']/param[@name='ref_fasta']").attrib["value"]
     assert asm_v != ref_v
 
-    # ChromatinLoop: 4dn_pairs.gz output, filtered 3D/1D slots, 4-wave geometric + biological vs technical holdout wording
+    # ChromatinLoop: 4dn_pairs.gz output, precomputed_pairs -> --assay 'hic', --adaptive-stop, --enable-bio-holdout, 25/50/75/100% waves
     cl_raw = (TOOLS_DIR / "chromatinloop.xml").read_text(encoding="utf-8")
     assert ";" not in cl_raw
     cl_root = ET.parse(TOOLS_DIR / "chromatinloop.xml").getroot()
+    cl_cmd = cl_root.findtext("command") or ""
+    assert "--assay 'hic'" in cl_cmd and "precomputed_pairs" in cl_cmd
+    cl_as = cl_root.find(".//param[@argument='--adaptive-stop']")
+    assert cl_as is not None and cl_as.attrib.get("checked") == "true" and cl_as.attrib.get("falsevalue") == "--no-adaptive-stop"
+    cl_bh = cl_root.find(".//param[@argument='--enable-bio-holdout']")
+    assert cl_bh is not None and cl_bh.attrib.get("checked") == "false" and cl_bh.attrib.get("falsevalue") == "--no-bio-holdout"
+    assert "$stopping_options.adaptive_stop" in cl_cmd and "$statistical_options.enable_bio_holdout" in cl_cmd
     pairs_out = cl_root.find("./outputs/data[@name='hic_pairs']")
     assert pairs_out is not None and pairs_out.attrib.get("format") == "4dn_pairs.gz"
+    assert "precomputed_pairs" in (pairs_out.findtext("filter") or "")
+    peaks_out = cl_root.find("./outputs/data[@name='consensus_peaks']")
+    assert peaks_out is not None and "precomputed_pairs" in (peaks_out.findtext("filter") or "")
     cl_help = cl_root.findtext("help") or ""
-    assert "12.5%" in cl_help and "~C(batch) + condition" in cl_help
+    assert "12.5%" not in cl_help
+    assert "25%" in cl_help and "50%" in cl_help and "75%" in cl_help and "100%" in cl_help
+    assert "~C(batch) + condition" in cl_help
+    assert "continuous covariates" not in cl_help.lower()
     assert "never independent biological confirmation" in cl_help
 
-    # Focaloop Query: chained --out-state-archive lineage, biological n>=4 vs technical_concordant, AssemblyLoop confirmed=null
+    # Focaloop Query: --subject-col, chained --out-state-archive lineage, biological n>=6 opt-in vs technical_concordant, AssemblyLoop confirmed=null
     q_root = ET.parse(TOOLS_DIR / "focaloop_query.xml").getroot()
+    q_cmd = q_root.findtext("command") or ""
+    assert q_root.find(".//param[@argument='--subject-col']") is not None
+    assert "--subject-col" in q_cmd
     q_help = q_root.findtext("help") or ""
     assert "--out-state-archive" in q_help
-    assert "n >= 4" in q_help
+    assert "n >= 6" in q_help and "--enable-bio-holdout" in q_help
     assert "technical_concordant" in q_help
     assert "confirmed=null" in q_help
 
@@ -418,27 +599,11 @@ def test_variation_geneloop_chromalign_chromatin_and_query_targeted_fixes() -> N
 def test_all_wrappers_pass_galaxy_xsd_and_tool_util_lint_zero_warnings(wrapper_name: str) -> None:
     """Validate every wrapper against galaxy.xsd and galaxy.tool_util.lint with 0 errors and 0 warnings, plus CLI flag parity."""
     _ensure_writable_xdg_cache()
-    from lxml import etree
-    from galaxy.tool_util.lint import LintContext, lint_tool_source_with
-    from galaxy.tool_util.parser import get_tool_source
-
     xml_path = TOOLS_DIR / wrapper_name
-    ts = get_tool_source(str(xml_path))
+    raw_tree = ET.parse(xml_path)
 
-    # 1. Official galaxy.tool_util.lint with 0 errors and 0 warnings
-    ctx = LintContext("all")
-    lint_tool_source_with(ctx, ts)
-    assert not ctx.error_messages, f"{wrapper_name} lint errors: {ctx.error_messages}"
-    assert not ctx.warn_messages, f"{wrapper_name} lint warnings: {ctx.warn_messages}"
-
-    # 2. Official galaxy.xsd schema validation on macro-expanded tree
-    xsd_path = next((p for p in XSD_CANDIDATES if p.is_file()), None)
-    assert xsd_path is not None, "galaxy.xsd not found at expected path"
-    schema = etree.XMLSchema(etree.parse(str(xsd_path)))
-    assert schema.validate(ts.xml_tree), f"{wrapper_name} failed galaxy.xsd: {schema.error_log}"
-
-    # 3. Every test-data file referenced in <tests> exists and is < 1 MB
-    for t_el in ts.xml_tree.findall("./tests/test"):
+    # 1. Every test-data file referenced in <tests> exists and is < 1 MB (runs even without galaxy-tool-util)
+    for t_el in raw_tree.findall("./tests/test"):
         assert t_el.get("expect_num_outputs") is not None
         for p_el in t_el.iter("param"):
             val = p_el.get("value") or ""
@@ -450,16 +615,37 @@ def test_all_wrappers_pass_galaxy_xsd_and_tool_util_lint_zero_warnings(wrapper_n
                         assert td_p.is_file(), f"{wrapper_name}: missing test-data {td_p}"
                         assert td_p.stat().st_size < 1_000_000, f"{wrapper_name}: test-data {td_p} >= 1 MB"
 
-    # 4. Every CLI long flag emitted to `focaloop <subcommand>` exists in cli.build_parser()
+    # 2. Every CLI long flag emitted to `focaloop <subcommand>` exists in cli.build_parser() (runs even without galaxy-tool-util)
     parser = cli.build_parser()
     subparsers_action = next(a for a in parser._actions if isinstance(a, cli.argparse._SubParsersAction))
-    cmd_text = ts.xml_tree.findtext("command") or ""
-    m_sub = re.search(r"\bfocaloop\s+([a-z0-9-]+)", cmd_text)
+    raw_cmd_text = raw_tree.findtext("command") or ""
+    m_sub = re.search(r"\bfocaloop\s+([a-z0-9-]+)", raw_cmd_text)
     assert m_sub is not None
     sub_name = m_sub.group(1)
     sub_parser = subparsers_action.choices[sub_name]
     valid_flags = set(sub_parser._option_string_actions.keys())
-    after_sub = cmd_text[m_sub.end():]
+    after_sub = raw_cmd_text[m_sub.end():]
     emitted_flags = set(re.findall(r"(?<!\w)(--[a-z0-9][a-z0-9-]*)", after_sub))
+    for p_bool in raw_tree.findall(".//inputs//param[@type='boolean']"):
+        for bv_attr in ("truevalue", "falsevalue"):
+            bv = (p_bool.get(bv_attr) or "").strip()
+            if bv.startswith("--"):
+                emitted_flags.add(bv)
     unknown_flags = emitted_flags - valid_flags
     assert not unknown_flags, f"{wrapper_name}: unknown CLI flags for `focaloop {sub_name}`: {sorted(unknown_flags)}"
+
+    # 3. Official galaxy.tool_util.lint (0 errors, 0 warnings) + galaxy.xsd validation
+    etree = pytest.importorskip("lxml.etree")
+    gx_lint = pytest.importorskip("galaxy.tool_util.lint")
+    gx_parser = pytest.importorskip("galaxy.tool_util.parser")
+
+    ts = gx_parser.get_tool_source(str(xml_path))
+    ctx = gx_lint.LintContext("all")
+    gx_lint.lint_tool_source_with(ctx, ts)
+    assert not ctx.error_messages, f"{wrapper_name} lint errors: {ctx.error_messages}"
+    assert not ctx.warn_messages, f"{wrapper_name} lint warnings: {ctx.warn_messages}"
+
+    xsd_path = next((p for p in XSD_CANDIDATES if p.is_file()), None)
+    assert xsd_path is not None, "galaxy.xsd not found at expected path"
+    schema = etree.XMLSchema(etree.parse(str(xsd_path)))
+    assert schema.validate(ts.xml_tree), f"{wrapper_name} failed galaxy.xsd: {schema.error_log}"

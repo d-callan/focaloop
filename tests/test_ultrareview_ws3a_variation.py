@@ -364,8 +364,10 @@ def test_03_clonal_300x_indel_wsaf_and_haploid_multiallelic_collapse(tmp_path: P
     indels_df = df_c[df_c["kind"] == "INDEL"]
     assert len(indels_df) == 4, f"Expected all 4 clonal 300x indels called, got:\n{df_c}"
     for _, row in indels_df.iterrows():
-        assert float(row["wsaf"]) >= 0.90, f"Clonal 300x indel WSAF deflated (<0.90): {row.to_dict()}"
-        assert int(row["ad_alt"]) >= 180, f"Clonal 300x indel AD not scaled from 120-read subsample: {row.to_dict()}"
+        assert float(row["wsaf"]) >= 0.95, f"Clonal 300x indel WSAF deflated (<0.95): {row.to_dict()}"
+        assert int(row["ad_alt"]) >= 180, f"Expected full-depth scaled integer AD support at 300x: {row.to_dict()}"
+        assert int(row["ad_ref"]) + int(row["ad_alt"]) == int(row["dp"]), f"Expected sum(AD) == DP at 300x: {row.to_dict()}"
+        assert int(row["dp"]) >= 220, f"Expected full-depth DP preserved at 300x: {row.to_dict()}"
 
     # 3B. Haploid 3-clone mixture (50% REF, 30% ALT1, 20% ALT2 at same POS) -> single multiallelic VCF row
     g = G.from_fasta(ref_fa, need_core=False)
@@ -1030,3 +1032,678 @@ def test_09_adaptive_wave_stop_vs_full_depth_concordance_and_asan(tmp_path: Path
         assert comp_core.returncode == 0, f"varloop_core ASan compile failed: {comp_core.stderr}"
         run_core = subprocess.run([str(harness_bin)], capture_output=True, text=True)
         assert run_core.returncode == 0, f"varloop_core ASan/UBSan runtime failure: {run_core.stderr}"
+
+
+# ============================================================================
+# 10. Round-2 Audit Fixes: Compact Pages, F1R2/F2R1 Dedup, Cohort AD/WSAF,
+#     ODP Mate Pairing, Redirect SSRF, Het Repeat Indels & Trans SNVs
+# ============================================================================
+
+
+def test_10_r2_page_shrink_f1r2_f2r1_dedup_odp_and_ssrf_redirect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    # 10A. Verify vl_page_t shrunk >2.5x below 2.64 MB (< 1 MB per 64 kb page)
+    page_sz = int(VG._lib().vl_acc_page_sizeof())
+    assert 500_000 < page_sz < 1_000_000, f"Expected compact vl_page_t < 1 MB, got {page_sz} B"
+
+    # 10B. Verify F1R2 (99/147) and F2R1 (163/83) PCR duplicates of the same DNA fragment collide
+    ref_seq = _make_non_repetitive_dna(4000, seed=10001)
+    fa = tmp_path / "r2_dedup.fa"
+    fa.write_text(f">chrP\n{ref_seq}\n", encoding="ascii")
+    g = G.from_fasta(fa, need_core=False)
+    s_lo = ref_seq[500:600]
+    s_hi = ref_seq[700:800]
+    q100 = "I" * 100
+    f1r2_f2r1_sam = (
+        f"mol1\t99\tchrP\t501\t60\t100M\t=\t701\t300\t{s_lo}\t{q100}\tNM:i:0\n"
+        f"mol1\t147\tchrP\t701\t60\t100M\t=\t501\t-300\t{s_hi}\t{q100}\tNM:i:0\n"
+        f"mol2\t83\tchrP\t701\t60\t100M\t=\t501\t-300\t{s_hi}\t{q100}\tNM:i:0\n"
+        f"mol2\t163\tchrP\t501\t60\t100M\t=\t701\t300\t{s_lo}\t{q100}\tNM:i:0\n"
+    ).encode("ascii")
+    with VG.PagedContigAccumulator(g, VG.DiploidParams(dedup_bits=12, n_shards=1)) as acc_d:
+        acc_d.feed_bytes(f1r2_f2r1_sam)
+        summ_d = acc_d.summary()
+    assert int(summ_d["stats"][2]) == 2, f"Expected 2 unique mates retained, got {summ_d['stats']}"
+    assert int(summ_d["stats"][10]) == 2, f"Expected F2R1 mates skipped as PCR duplicates of F1R2, got {summ_d['stats']}"
+
+    # 10C. Verify _materialize_odp_paired skips orphan unpaired spots cleanly and rejects single-end streams
+    fake_bin = tmp_path / "odp_bin"
+    fake_bin.mkdir(parents=True, exist_ok=True)
+    fake_xsra = fake_bin / "xsra"
+    fake_xsra.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "acc = sys.argv[2]\n"
+        "if acc == 'SRR999001':\n"
+        "    # Single-end stream: 0 paired spots -> must raise RuntimeError\n"
+        "    for i in range(1, 5):\n"
+        "        sys.stdout.write(f'@{acc}.{i}.1\\nACGTACGTACGT\\n+\\nIIIIIIIIIIII\\n')\n"
+        "else:\n"
+        "    # Paired stream with an orphan technical/filtered single-segment spot #2 in the middle!\n"
+        "    sys.stdout.write(f'@{acc}.1.1\\nAAAAACCCCCGGGGG\\n+\\nIIIIIIIIIIIIIII\\n')\n"
+        "    sys.stdout.write(f'@{acc}.1.2\\nTTTTTGGGGGCCCCC\\n+\\nIIIIIIIIIIIIIII\\n')\n"
+        "    sys.stdout.write(f'@{acc}.2.1\\nCCCCCCCCCCCCCCC\\n+\\nIIIIIIIIIIIIIII\\n')\n"
+        "    sys.stdout.write(f'@{acc}.3.1\\nGGGGGAAAAATTTTT\\n+\\nIIIIIIIIIIIIIII\\n')\n"
+        "    sys.stdout.write(f'@{acc}.3.2\\nCCCCCTTTTTAAAAA\\n+\\nIIIIIIIIIIIIIII\\n')\n",
+        encoding="utf-8",
+    )
+    fake_xsra.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}:{os.environ.get('PATH', '')}")
+
+    with pytest.raises(RuntimeError, match="0 paired spots"):
+        RV._materialize_odp_paired("SRR999001", tmp_path / "se1.fq.gz", tmp_path / "se2.fq.gz", threads=1)
+
+    r1_odp, r2_odp = RV._materialize_odp_paired("SRR999002", tmp_path / "pe1.fq.gz", tmp_path / "pe2.fq.gz", threads=1)
+    with gzip.open(r1_odp, "rt", encoding="ascii") as f1, gzip.open(r2_odp, "rt", encoding="ascii") as f2:
+        l1 = [x.strip() for x in f1.readlines()]
+        l2 = [x.strip() for x in f2.readlines()]
+    assert [l1[0], l1[4]] == ["@SRR999002.1/1", "@SRR999002.3/1"]
+    assert [l2[0], l2[4]] == ["@SRR999002.1/2", "@SRR999002.3/2"]
+    assert [l1[1], l1[5]] == ["AAAAACCCCCGGGGG", "GGGGGAAAAATTTTT"]
+    assert [l2[1], l2[5]] == ["TTTTTGGGGGCCCCC", "CCCCCTTTTTAAAAA"]
+
+    # 10D. Verify HTTP redirect to loopback is blocked by _open_ssrf_checked_response when allow_local=False
+    class _RedirHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:9/secret")
+            self.end_headers()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _RedirHandler)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        orig_chk = None
+        from focaloop import runners_expression as RE_MOD
+
+        orig_chk = RE_MOD._check_remote_url_ssrf
+        calls_seen: list[str] = []
+
+        def _mock_ssrf(u: str, **kw):
+            calls_seen.append(u)
+            if u.endswith("/start"):
+                return
+            return orig_chk(u, **kw)
+
+        monkeypatch.setattr(RE_MOD, "_check_remote_url_ssrf", _mock_ssrf)
+        with pytest.raises(ValueError, match="loopback"):
+            RV._materialize_remote_input(
+                f"http://127.0.0.1:{port}/start",
+                tmp_path / "redir_out.fq.gz",
+                "remote_fastq",
+                retries=1,
+                allow_local=False,
+            )
+        assert len(calls_seen) == 2 and calls_seen[1].startswith("http://127.0.0.1:9/secret")
+    finally:
+        srv.shutdown()
+
+
+def test_11_r2_cohort_subthreshold_alt_strandbias_and_del_trans_snv(tmp_path: Path) -> None:
+    import pyarrow.parquet as pq
+
+    # 11A. 2-sample cohort VCF where Sample A is PASS at 3 sites (SNV1, SNV2, INDEL1) and Sample B has:
+    #   - 10/86 sub-threshold alt reads at SNV1 -> GT=./., AD=76,10, WSAF=0.1163 + in site_nocalls.parquet
+    #   - StrandBias filtered alt reads at SNV2 -> GT=./., exact AD/WSAF preserved + in site_nocalls.parquet, merged FILTER=PASS
+    #   - Clean 30x depth at INDEL1 -> GT=0/0, AD=., WSAF=. (never fabricated AD=dp,0!)
+    ref_seq = _make_non_repetitive_dna(10000, seed=11001)
+    ref_fa = tmp_path / "coh_r2.fa"
+    ref_fa.write_text(f">chrM\n{ref_seq}\n", encoding="ascii")
+
+    p0_sub = 2000
+    p0_sb = 5000
+    p0_ind = 7800
+    alt_sub = next(b for b in "ACGT" if b != ref_seq[p0_sub])
+    alt_sb = next(b for b in "ACGT" if b != ref_seq[p0_sb])
+    ins_alt = ref_seq[p0_ind] + "GTACA"
+
+    hap_a, _ = _apply_mutations(
+        ref_seq,
+        [
+            (p0_sub, ref_seq[p0_sub], alt_sub),
+            (p0_sb, ref_seq[p0_sb], alt_sb),
+            (p0_ind, ref_seq[p0_ind], ins_alt),
+        ],
+    )
+    a_r1, a_r2 = tmp_path / "sampA_R1.fq.gz", tmp_path / "sampA_R2.fq.gz"
+    _simulate_paired_fastq_from_haps(a_r1, a_r2, [(hap_a, 1.0)], total_depth=36.0, seed=11002)
+
+    # Craft Sample B BAM so exact read counts & strand orientations at p0_sub (76 ref + 10 alt) and p0_sb (StrandBias) are deterministic!
+    g = G.from_fasta(ref_fa, need_core=False)
+    sam_b = [f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chrM\tLN:{len(ref_seq)}"]
+    rid = 1
+    q150 = "I" * 150
+    # Background 30x clean reference across chrM except around p0_sub and p0_sb
+    for s0 in range(0, len(ref_seq) - 420, 10):
+        if abs((s0 + 75) - p0_sub) < 220 or abs((s0 + 75) - p0_sb) < 220:
+            continue
+        sam_b.append(f"bg{rid}\t99\tchrM\t{s0 + 1}\t60\t150M\t=\t{s0 + 251}\t400\t{ref_seq[s0:s0+150]}\t{q150}\tNM:i:0")
+        rid += 1
+    # At p0_sub: 76 ref reads + 10 alt reads (both strands balanced -> 11.6% sub-threshold mosaic, uncalled in diploid)
+    for k in range(86):
+        is_alt = k < 10
+        off = p0_sub - 70 + (k % 25)
+        b_ch = alt_sub if is_alt else ref_seq[p0_sub]
+        s_rd = ref_seq[off:p0_sub] + b_ch + ref_seq[p0_sub + 1: off + 150]
+        flg = 99 if (k % 2 == 0) else 147
+        pnext = (off + 240) if flg == 99 else (off - 240)
+        tlen = 390 if flg == 99 else -390
+        sam_b.append(f"sub{k}\t{flg}\tchrM\t{off + 1}\t60\t150M\t=\t{pnext + 1}\t{tlen}\t{s_rd}\t{q150}\tNM:i:{1 if is_alt else 0}")
+    # At p0_sb: 40 ref reads (20 fwd + 20 rev) + 32 alt reads ALL forward (FS > 60 -> FILTER=StrandBias in diploid!)
+    for k in range(40):
+        off = p0_sb - 70 + (k % 25)
+        s_rd = ref_seq[off:off + 150]
+        flg = 99 if (k % 2 == 0) else 147
+        pnext = (off + 240) if flg == 99 else (off - 240)
+        tlen = 390 if flg == 99 else -390
+        sam_b.append(f"sbr{k}\t{flg}\tchrM\t{off + 1}\t60\t150M\t=\t{pnext + 1}\t{tlen}\t{s_rd}\t{q150}\tNM:i:0")
+    for k in range(32):
+        off = p0_sb - 65 + (k % 25)
+        s_rd = ref_seq[off:p0_sb] + alt_sb + ref_seq[p0_sb + 1: off + 150]
+        sam_b.append(f"sba{k}\t99\tchrM\t{off + 1}\t60\t150M\t=\t{off + 241}\t390\t{s_rd}\t{q150}\tNM:i:1")
+
+    bam_a = tmp_path / "sampA.bam"
+    bam_b = tmp_path / "sampB.bam"
+    subprocess.run(["bwa", "index", str(ref_fa)], check=True, capture_output=True)
+    subprocess.run(
+        f"bwa mem -t 2 {ref_fa} {a_r1} {a_r2} | samtools sort -o {bam_a}",
+        shell=True, check=True,
+    )
+    subprocess.run(["samtools", "index", str(bam_a)], check=True)
+    p_sort = subprocess.Popen(["samtools", "sort", "-o", str(bam_b)], stdin=subprocess.PIPE)
+    assert p_sort.stdin is not None
+    p_sort.stdin.write(("\n".join(sam_b) + "\n").encode("ascii"))
+    p_sort.stdin.close()
+    assert p_sort.wait() == 0
+    subprocess.run(["samtools", "index", str(bam_b)], check=True)
+
+    st_r2 = tmp_path / "st_coh_r2"
+    merged_r2 = tmp_path / "coh_r2.vcf.gz"
+    RV.run_variationloop_galaxy(
+        bam_path=[bam_a, bam_b],
+        bam_ids=["SampleA", "SampleB"],
+        ref_fasta=ref_fa,
+        ploidy="diploid",
+        dedup="off",
+        threads=2,
+        state_dir=st_r2,
+        out_variants=tmp_path / "coh_r2.tsv",
+        out_vcf=merged_r2,
+        out_report=tmp_path / "coh_r2.html",
+    )
+
+    nc_df = pq.read_table(st_r2 / "site_nocalls.parquet").to_pandas()
+    _, samples, recs = _read_vcf_records(merged_r2)
+    assert samples == ["SampleA", "SampleB"]
+    by_pos = {r["pos"]: r for r in recs}
+    assert {p0_sub + 1, p0_sb + 1, p0_ind + 1}.issubset(by_pos.keys()), f"Missing expected sites: {by_pos.keys()}"
+
+    # Check 10/86 sub-threshold alt site on SampleB
+    r_sub = by_pos[p0_sub + 1]
+    sb_sub = r_sub["samples"]["SampleB"]
+    assert sb_sub["GT"] == "./.", f"10/86 mosaic alt reads must not be called 0/0: {sb_sub}"
+    assert sb_sub["AD"] == "76,10", f"Expected exact AD=76,10 on SampleB, got {sb_sub}"
+    assert abs(float(sb_sub["WSAF"]) - (10.0 / 86.0)) < 0.002
+    assert "SampleB" in set(nc_df[nc_df["pos"] == p0_sub + 1]["sample_id"])
+
+    # Check StrandBias filtered site on SampleB
+    r_sb = by_pos[p0_sb + 1]
+    assert r_sb["filter"] == "PASS", f"SampleA PASS site must remain PASS under -F x merge: {r_sb}"
+    sb_sb = r_sb["samples"]["SampleB"]
+    assert sb_sb["GT"] == "./.", f"StrandBias site on SampleB must be masked to ./.: {sb_sb}"
+    assert sb_sb["AD"] == "40,32", f"Expected exact AD=40,32 preserved at StrandBias site, got {sb_sb}"
+    assert abs(float(sb_sb["WSAF"]) - (32.0 / 72.0)) < 0.002
+    assert "SampleB" in set(nc_df[nc_df["pos"] == p0_sb + 1]["sample_id"])
+
+    # Check indel depth-mask hom-ref fill on SampleB: never invent AD=dp,0 or WSAF=0.0000
+    r_ind = by_pos[p0_ind + 1]
+    sb_ind = r_ind["samples"]["SampleB"]
+    assert sb_ind["GT"] == "0/0"
+    assert sb_ind["AD"] == "." and sb_ind["WSAF"] == ".", f"Indel depth-mask fill must not invent AD/WSAF: {sb_ind}"
+
+    # 11B. Verify 20x heterozygous STR indel + 0/1 deletion with trans SNV + haploid WSAF under spanning deletion
+    base_d = list(_make_non_repetitive_dna(9000, seed=11009))
+    base_d[2500:2521] = list("G" + "AT" * 10)
+    ref_d = "".join(base_d)
+    fa_d = tmp_path / "del_trans.fa"
+    fa_d.write_text(f">chrT\n{ref_d}\n", encoding="ascii")
+    g_d = G.from_fasta(fa_d, need_core=False)
+
+    del_pos0 = 5500
+    snv_in_del = 5508
+    alt_trans = next(b for b in "ACGT" if b != ref_d[snv_in_del])
+    h1_d, _ = _apply_mutations(
+        ref_d,
+        [
+            (2500, "GATAT", "G"),
+            (del_pos0, ref_d[del_pos0: del_pos0 + 16], ref_d[del_pos0]),
+        ],
+    )
+    h2_d, _ = _apply_mutations(ref_d, [(snv_in_del, ref_d[snv_in_del], alt_trans)])
+    d_r1, d_r2 = tmp_path / "dt_R1.fq.gz", tmp_path / "dt_R2.fq.gz"
+    _simulate_paired_fastq_from_haps(d_r1, d_r2, [(h1_d, 0.5), (h2_d, 0.5)], total_depth=24.0, seed=11010)
+
+    dt_vcf = tmp_path / "dt.vcf.gz"
+    VG.run_varloop_fastq(
+        g_d, fa_d, d_r1, d_r2, dt_vcf,
+        params=VG.DiploidParams(enable_reassembly=True, dedup_bits=0, ploidy="diploid"),
+        map_threads=2, sample="DT20X", adaptive_stop=False,
+    )
+    _, _, dt_recs = _read_vcf_records(dt_vcf)
+    str_calls = [r for r in dt_recs if 2495 <= r["pos"] <= 2525]
+    assert len(str_calls) == 1 and str_calls[0]["samples"]["DT20X"]["GT"] == "0/1", f"20x het STR indel mis-genotyped: {str_calls}"
+    del_calls = [r for r in dt_recs if r["pos"] == del_pos0 + 1 and len(r["ref"]) == 16]
+    trans_snv_calls = [r for r in dt_recs if r["pos"] == snv_in_del + 1 and r["alt"] == alt_trans]
+    assert len(del_calls) == 1 and del_calls[0]["samples"]["DT20X"]["GT"] == "0/1", f"Missing 0/1 15-bp deletion: {dt_recs}"
+    assert len(trans_snv_calls) == 1 and trans_snv_calls[0]["samples"]["DT20X"]["GT"] == "0/1", (
+        f"Trans SNV on intact homolog inside 0/1 deletion was wrongly deleted: {dt_recs}"
+    )
+
+    # Haploid mixture: 60% deletion clone + 40% trans-SNV clone -> SNV WSAF must be ~0.40 (not 1.00!)
+    hp_vcf = tmp_path / "dt_hap.vcf.gz"
+    VG.run_varloop_fastq(
+        g_d, fa_d, d_r1, d_r2, hp_vcf,
+        params=VG.DiploidParams(enable_reassembly=True, dedup_bits=0, ploidy="haploid", haploid_min_wsaf=0.20),
+        map_threads=2, sample="DTHAP", adaptive_stop=False,
+    )
+    _, _, hp_recs = _read_vcf_records(hp_vcf)
+    hp_snv = [r for r in hp_recs if r["pos"] == snv_in_del + 1 and r["alt"] == alt_trans]
+    assert len(hp_snv) == 1, f"Haploid trans SNV under partial deletion missing: {hp_recs}"
+    ws_hp = float(hp_snv[0]["samples"]["DTHAP"]["WSAF"])
+    assert 0.25 <= ws_hp <= 0.75, f"Haploid SNV WSAF ignored spanning deletion depth (got {ws_hp}): {hp_snv}"
+
+
+# ============================================================================
+# 12. Round-3 Audit Fixes: 0-Based xsra Pairing & Auto-Layout, 300x Diploid
+#     AD==DP Scaling, Bounded Cohort Lookup Memory, Uncalled Indel/DP6 Nocalls,
+#     and Per-Hop Redirect SSRF Blocking
+# ============================================================================
+
+
+def test_12_r3_xsra_0based_highdepth_300x_cohort_memory_and_ssrf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ctypes
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import tracemalloc
+    from focaloop.malariavar.native import _loader as NL
+    from focaloop.malariavar import streamer as ST
+
+    # 12A. Realistic 0-based `xsra` (`@SRR123456.1.0` / `@SRR123456.1.1`) pairing + auto-layout + pla_sieve
+    assert ST.parse_fastq_spot_header("@SRR123456.1.0 length=150") == ("SRR123456.1", 0, "dot")
+    assert ST.parse_fastq_spot_header("@SRR123456.1.1 length=150") == ("SRR123456.1", 1, "dot")
+    assert ST.parse_fastq_spot_header("@SRR123456.1.2 length=150") == ("SRR123456.1", 2, "dot")
+    assert ST.parse_fastq_spot_header("@frag99/1 extra") == ("frag99", 1, "slash")
+    assert ST.parse_fastq_spot_header("@frag99/2 extra") == ("frag99", 2, "slash")
+
+    pe_0based_lines = [
+        "@SRR123456.1.0\nAAAAACCCCCGGGGGTTTTT\n+\nIIIIIIIIIIIIIIIIIIII\n",
+        "@SRR123456.1.1\nTTTTTGGGGGCCCCCAAAAA\n+\nIIIIIIIIIIIIIIIIIIII\n",
+        "@SRR123456.2.0\nCCCCCGGGGCTTTTAAAAAT\n+\nIIIIIIIIIIIIIIIIIIII\n",
+        "@SRR123456.2.1\nATTTTAAAAGCCCCGGGGGA\n+\nIIIIIIIIIIIIIIIIIIII\n",
+    ]
+    se_0based_lines = [
+        "@SRR123456.1.0\nAAAAACCCCCGGGGGTTTTT\n+\nIIIIIIIIIIIIIIIIIIII\n",
+        "@SRR123456.2.0\nCCCCCGGGGCTTTTAAAAAT\n+\nIIIIIIIIIIIIIIIIIIII\n",
+        "@SRR123456.3.0\nGGGGGTTTTTAAAAACCCCC\n+\nIIIIIIIIIIIIIIIIIIII\n",
+    ]
+    assert ST.is_interleaved_paired_fastq("".join(pe_0based_lines).splitlines(True)) is True
+    assert ST.is_interleaved_paired_fastq("".join(se_0based_lines).splitlines(True)) is False
+
+    fake_bin = tmp_path / "r3_xsra_bin"
+    fake_bin.mkdir(parents=True, exist_ok=True)
+    fake_xsra = fake_bin / "xsra"
+    fake_xsra.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "acc = [a for a in sys.argv[1:] if a.startswith(('SRR', 'ERR', 'DRR'))][0]\n"
+        "if acc == 'SRR123456':\n"
+        "    # Realistic 0-based xsra paired output (9 paired spots + 1 technical single-segment spot #5)\n"
+        "    for idx in range(1, 11):\n"
+        "        sys.stdout.write(f'@{acc}.{idx}.0 length=32\\n' + ('ACGTACGT' * 4) + '\\n+\\n' + ('I' * 32) + '\\n')\n"
+        "        if idx != 5:\n"
+        "            sys.stdout.write(f'@{acc}.{idx}.1 length=32\\n' + ('TGCATGCA' * 4) + '\\n+\\n' + ('I' * 32) + '\\n')\n"
+        "elif acc == 'SRR123457':\n"
+        "    # Realistic 0-based xsra single-end output (.0 only)\n"
+        "    for idx in range(1, 6):\n"
+        "        sys.stdout.write(f'@{acc}.{idx}.0 length=32\\n' + ('ACGTACGT' * 4) + '\\n+\\n' + ('I' * 32) + '\\n')\n"
+        "else:\n"
+        "    # Corrupted stream with <80% paired spots (1 paired + 55 orphans >= 50 records)\n"
+        "    sys.stdout.write(f'@{acc}.1.0\\n' + ('ACGT' * 8) + '\\n+\\n' + ('I' * 32) + '\\n')\n"
+        "    sys.stdout.write(f'@{acc}.1.1\\n' + ('TGCA' * 8) + '\\n+\\n' + ('I' * 32) + '\\n')\n"
+        "    for idx in range(2, 57):\n"
+        "        sys.stdout.write(f'@{acc}.{idx}.0\\n' + ('CCCC' * 8) + '\\n+\\n' + ('I' * 32) + '\\n')\n",
+        encoding="utf-8",
+    )
+    fake_xsra.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}:{os.environ.get('PATH', '')}")
+
+    odp_stats: dict = {}
+    r1_0b, r2_0b = RV._materialize_odp_paired(
+        "SRR123456", tmp_path / "srr0_R1.fq.gz", tmp_path / "srr0_R2.fq.gz", threads=1, stats_out=odp_stats
+    )
+    assert odp_stats["odp_pairs_emitted"] == 9 and odp_stats["odp_orphan_records"] == 1
+    with gzip.open(r1_0b, "rt", encoding="ascii") as f1, gzip.open(r2_0b, "rt", encoding="ascii") as f2:
+        h1_list = [ln.strip() for i, ln in enumerate(f1) if i % 4 == 0]
+        h2_list = [ln.strip() for i, ln in enumerate(f2) if i % 4 == 0]
+    assert len(h1_list) == 9 and h1_list[0] == "@SRR123456.1/1" and h2_list[0] == "@SRR123456.1/2"
+    assert "@SRR123456.5/1" not in h1_list
+
+    with pytest.raises(RuntimeError, match="0 paired spots"):
+        RV._materialize_odp_paired("SRR123457", tmp_path / "se0_1.fq.gz", tmp_path / "se0_2.fq.gz", threads=1)
+    with pytest.raises(RuntimeError, match="paired"):
+        RV._materialize_odp_paired("SRR123458", tmp_path / "bad0_1.fq.gz", tmp_path / "bad0_2.fq.gz", threads=1)
+
+    with ST.OdpXsra("SRR123456", layout="auto") as s_pe:
+        assert s_pe.paired is True
+        raw_pe_stream = b"".join(iter(lambda: s_pe.read(65536), b""))
+    assert raw_pe_stream.count(b"\n@\n"[1:2]) >= 19  # 19 FASTQ records (9 pairs + 1 orphan)
+
+    with ST.OdpXsra("SRR123457", layout="auto") as s_se:
+        assert s_se.paired is False
+        raw_se_stream = b"".join(iter(lambda: s_se.read(65536), b""))
+    assert raw_se_stream.startswith(b"@SRR123457.1.0")
+
+    # Verify pla_sieve.c C kernel (`pla_fastq_block` + Numba `K._stem_len`) pairs 0-based @SRR123456.1.0 / @SRR123456.1.1 stems
+    from focaloop.malariavar import pla_sieve as PS
+
+    bait_seq = _make_non_repetitive_dna(80, seed=12099)
+    nonbait_seq = "TTTTTTTT" * 10
+    sync_keys = np.unique(PS.extract_open_syncmers_u64(bait_seq, use_splitmix=True))
+    with PS.PLAIndex.build(sync_keys, use_splitmix_syncmer=True) as pla_idx:
+        ilv_0based = (
+            f"@SRR123456.1.0 length=80\n{bait_seq}\n+\n{'I'*80}\n"
+            f"@SRR123456.1.1 length=80\n{nonbait_seq}\n+\n{'I'*80}\n"
+        ).encode("ascii")
+        buf_u8 = np.frombuffer(ilv_0based, dtype=np.uint8)
+        out_u8 = np.empty(len(ilv_0based) * 2, dtype=np.uint8)
+        st_arr = np.zeros(12, dtype=np.int64)
+        qh_arr = np.zeros(128, dtype=np.int64)
+        used_b, out_o, out_spot = pla_idx.fastq_block(
+            buf_u8, len(buf_u8), out_u8, 0, (1 << 64) - 1, 1, 1, st_arr, qh_arr, K.ADAPTER, 20
+        )
+        assert used_b == len(buf_u8) and out_spot == 1 and int(st_arr[5]) == 0
+        emitted_fq = out_u8[:out_o].tobytes().decode("ascii")
+        assert bait_seq in emitted_fq and nonbait_seq in emitted_fq
+
+    # 12B. 300x High-Depth Diploid Reassembly: 1/1 WSAF ~ 1.0, 0/1 WSAF ~ 0.5, sum(AD) == DP, cis vs trans SNVs
+    ref_hd = _make_non_repetitive_dna(10500, seed=12001)
+    fa_hd = tmp_path / "hd300.fa"
+    fa_hd.write_text(f">chrHD\n{ref_hd}\n", encoding="ascii")
+    g_hd = G.from_fasta(fa_hd, need_core=False)
+
+    p_hom_ins = 2000
+    p_het_del = 4500
+    p_cis_blk = 6800
+    p_cpx_blk = 8400
+    cis_snv_b = next(b for b in "ACGT" if b != ref_hd[p_cis_blk])
+    # Complex 5-bp -> 7-bp event on hap1 at 8400..8405, plus distinct trans SNV on hap2 at 8402!
+    cpx_ref = ref_hd[p_cpx_blk: p_cpx_blk + 5]
+    cpx_b0 = next(b for b in "ACGT" if b != cpx_ref[0])
+    cpx_b4 = next(b for b in "ACGT" if b != cpx_ref[4])
+    cpx_alt_h1 = cpx_b0 + cpx_ref[1:4] + cpx_b4 + "GG"
+    trans_b_h2 = next(b for b in "ACGT" if b != cpx_ref[2])
+
+    h1_hd, _ = _apply_mutations(
+        ref_hd,
+        [
+            (p_hom_ins, ref_hd[p_hom_ins], ref_hd[p_hom_ins] + "CATGATC"),
+            (p_het_del, ref_hd[p_het_del: p_het_del + 7], ref_hd[p_het_del]),
+            (p_cis_blk, ref_hd[p_cis_blk: p_cis_blk + 10], cis_snv_b + ref_hd[p_cis_blk + 1: p_cis_blk + 3]),
+            (p_cpx_blk, cpx_ref, cpx_alt_h1),
+        ],
+    )
+    h2_hd, _ = _apply_mutations(
+        ref_hd,
+        [
+            (p_hom_ins, ref_hd[p_hom_ins], ref_hd[p_hom_ins] + "CATGATC"),
+            (p_cpx_blk + 2, ref_hd[p_cpx_blk + 2], trans_b_h2),
+        ],
+    )
+    hd_r1 = tmp_path / "hd300_R1.fq.gz"
+    hd_r2 = tmp_path / "hd300_R2.fq.gz"
+    _simulate_paired_fastq_from_haps(
+        hd_r1, hd_r2, [(h1_hd, 0.5), (h2_hd, 0.5)], total_depth=305.0, seed=12002
+    )
+    hd_vcf = tmp_path / "hd300.vcf.gz"
+    VG.run_varloop_fastq(
+        g_hd, fa_hd, hd_r1, hd_r2, hd_vcf,
+        params=VG.DiploidParams(enable_reassembly=True, dedup_bits=0, ploidy="diploid"),
+        map_threads=2, sample="DIP300", adaptive_stop=False,
+    )
+    _, _, hd_recs = _read_vcf_records(hd_vcf)
+    hom_ins_recs = [r for r in hd_recs if abs(r["pos"] - (p_hom_ins + 1)) <= 5 and len(r["alt"]) > len(r["ref"])]
+    assert len(hom_ins_recs) == 1, f"Expected single 300x 1/1 insertion, got: {hom_ins_recs}"
+    s_hom = hom_ins_recs[0]["samples"]["DIP300"]
+    ad_hom = [int(x) for x in s_hom["AD"].split(",")]
+    dp_hom = int(s_hom["DP"])
+    assert s_hom["GT"] == "1/1"
+    assert dp_hom >= 240 and sum(ad_hom) == dp_hom and ad_hom[1] >= 230
+    assert float(s_hom["WSAF"]) >= 0.95, f"300x 1/1 WSAF deflated: {s_hom}"
+
+    het_del_recs = [r for r in hd_recs if abs(r["pos"] - (p_het_del + 1)) <= 5 and len(r["ref"]) > len(r["alt"])]
+    assert len(het_del_recs) == 1, f"Expected single 300x 0/1 deletion, got: {het_del_recs}"
+    s_het = het_del_recs[0]["samples"]["DIP300"]
+    ad_het = [int(x) for x in s_het["AD"].split(",")]
+    dp_het = int(s_het["DP"])
+    assert s_het["GT"] == "0/1"
+    assert dp_het >= 240 and sum(ad_het) == dp_het
+    assert 0.40 <= float(s_het["WSAF"]) <= 0.60, f"300x 0/1 WSAF out of range: {s_het}"
+
+    cis_window = [r for r in hd_recs if p_cis_blk - 2 <= r["pos"] <= p_cis_blk + 15]
+    assert len(cis_window) == 1, f"Duplicate cis SNV leaked alongside cis deletion/complex event: {cis_window}"
+
+    cpx_window = [r for r in hd_recs if p_cpx_blk <= r["pos"] <= p_cpx_blk + 8]
+    assert any(r["pos"] == p_cpx_blk + 3 and r["alt"] == trans_b_h2 and r["samples"]["DIP300"]["GT"] == "0/1" for r in cpx_window), (
+        f"Trans SNV on homologous haplotype inside 0/1 complex variant was lost: {cpx_window}"
+    )
+
+    # 12C. Bounded Cohort Lookup Memory (< 5 MiB for 100k sites) + Uncalled Indel / DP6 1-Alt / Filtered-Only / FS Strip
+    cov_tsv = tmp_path / "cov_100k.tsv"
+    cov_tsv.write_text("chr1\t0\t2000000\t30\n", encoding="ascii")
+    pre_100k = {"chr1": np.arange(0, 1_500_000, 15, dtype=np.int32)}  # 100,000 sorted int32 cohort sites
+    tracemalloc.start()
+    snap_before = tracemalloc.take_snapshot()
+    lookup_100k = RV._SampleCoverageLookup(None, cov_tsv, 5, preindexed_sites=pre_100k)
+    snap_after = tracemalloc.take_snapshot()
+    tracemalloc.stop()
+    retained_bytes = sum(st.size_diff for st in snap_after.compare_to(snap_before, "lineno") if st.size_diff > 0)
+    assert retained_bytes < 5 * 1024 * 1024, f"_SampleCoverageLookup retained {retained_bytes} B (>5 MiB) for 100k sites!"
+    assert lookup_100k.site_evidence_with_indel("chr1", 15)[:2] == (True, 30)
+
+    ref_coh = _make_non_repetitive_dna(10000, seed=12011)
+    fa_coh = tmp_path / "coh_r3.fa"
+    fa_coh.write_text(f">chrC3\n{ref_coh}\n", encoding="ascii")
+    p_ins3 = 1800
+    p_del3 = 3800
+    p_dp6 = 5800
+    p_sb_pass = 7400
+    p_flt_only = 8900
+    alt_dp6 = next(b for b in "ACGT" if b != ref_coh[p_dp6])
+    alt_sbp = next(b for b in "ACGT" if b != ref_coh[p_sb_pass])
+    alt_flo = next(b for b in "ACGT" if b != ref_coh[p_flt_only])
+
+    hap_ca, _ = _apply_mutations(
+        ref_coh,
+        [
+            (p_ins3, ref_coh[p_ins3], ref_coh[p_ins3] + "GTTCA"),
+            (p_del3, ref_coh[p_del3: p_del3 + 6], ref_coh[p_del3]),
+            (p_dp6, ref_coh[p_dp6], alt_dp6),
+            (p_sb_pass, ref_coh[p_sb_pass], alt_sbp),
+        ],
+    )
+    ca_r1, ca_r2 = tmp_path / "ca_R1.fq.gz", tmp_path / "ca_R2.fq.gz"
+    _simulate_paired_fastq_from_haps(ca_r1, ca_r2, [(hap_ca, 1.0)], total_depth=36.0, seed=12012)
+
+    q150 = "I" * 150
+    sam_b3 = [f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chrC3\tLN:{len(ref_coh)}"]
+    sam_c3 = [f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chrC3\tLN:{len(ref_coh)}"]
+    # Sample B: 30x clean everywhere except:
+    #  - p_ins3: 26 ref + 4 5-bp GTTCA insertion reads (uncalled ~13% indel!)
+    #  - p_del3: 26 ref + 4 5-bp deletion reads (uncalled ~13% indel!)
+    #  - p_dp6: ONLY 5 ref + 1 alt reads (DP=6 with 1 alt -> ll_00 < ll_01 -> must be ./.!)
+    for s0 in range(0, len(ref_coh) - 420, 10):
+        mid = s0 + 75
+        if min(abs(mid - p_ins3), abs(mid - p_del3), abs(mid - p_dp6)) < 220:
+            continue
+        sam_b3.append(f"bbg{s0}\t99\tchrC3\t{s0 + 1}\t60\t150M\t=\t{s0 + 241}\t390\t{ref_coh[s0:s0+150]}\t{q150}\tNM:i:0")
+    for k in range(30):
+        off_i = p_ins3 - 65 + (k % 20)
+        flg = 99 if k % 2 == 0 else 147
+        pnx = (off_i + 240) if flg == 99 else (off_i - 240)
+        tln = 390 if flg == 99 else -390
+        if k < 4:
+            left_len = (p_ins3 + 1) - off_i
+            right_len = 150 - left_len - 5
+            seq_i = ref_coh[off_i: p_ins3 + 1] + "GTTCA" + ref_coh[p_ins3 + 1: p_ins3 + 1 + right_len]
+            sam_b3.append(f"bins{k}\t{flg}\tchrC3\t{off_i + 1}\t60\t{left_len}M5I{right_len}M\t=\t{pnx + 1}\t{tln}\t{seq_i}\t{q150}\tNM:i:5")
+        else:
+            sam_b3.append(f"bins{k}\t{flg}\tchrC3\t{off_i + 1}\t60\t150M\t=\t{pnx + 1}\t{tln}\t{ref_coh[off_i:off_i+150]}\t{q150}\tNM:i:0")
+
+        off_d = p_del3 - 65 + (k % 20)
+        pnx_d = (off_d + 240) if flg == 99 else (off_d - 240)
+        if k < 4:
+            left_d = (p_del3 + 1) - off_d
+            right_d = 150 - left_d
+            seq_d = ref_coh[off_d: p_del3 + 1] + ref_coh[p_del3 + 6: p_del3 + 6 + right_d]
+            sam_b3.append(f"bdel{k}\t{flg}\tchrC3\t{off_d + 1}\t60\t{left_d}M5D{right_d}M\t=\t{pnx_d + 1}\t{tln}\t{seq_d}\t{q150}\tNM:i:5")
+        else:
+            sam_b3.append(f"bdel{k}\t{flg}\tchrC3\t{off_d + 1}\t60\t150M\t=\t{pnx_d + 1}\t{tln}\t{ref_coh[off_d:off_d+150]}\t{q150}\tNM:i:0")
+
+    for k in range(6):
+        off_6 = p_dp6 - 65 + k * 5
+        flg = 99 if k % 2 == 0 else 147
+        pnx_6 = (off_6 + 240) if flg == 99 else (off_6 - 240)
+        tln = 390 if flg == 99 else -390
+        b6 = alt_dp6 if k == 0 else ref_coh[p_dp6]
+        seq_6 = ref_coh[off_6:p_dp6] + b6 + ref_coh[p_dp6 + 1: off_6 + 150]
+        sam_b3.append(f"bdp6_{k}\t{flg}\tchrC3\t{off_6 + 1}\t60\t150M\t=\t{pnx_6 + 1}\t{tln}\t{seq_6}\t{q150}\tNM:i:{1 if k == 0 else 0}")
+
+    # Sample C: 30x clean everywhere except StrandBias alt reads at BOTH p_sb_pass (shared with PASS Sample A) and p_flt_only (unique to C)
+    for s0 in range(0, len(ref_coh) - 420, 10):
+        mid = s0 + 75
+        if min(abs(mid - p_sb_pass), abs(mid - p_flt_only)) < 220:
+            continue
+        sam_c3.append(f"cbg{s0}\t99\tchrC3\t{s0 + 1}\t60\t150M\t=\t{s0 + 241}\t390\t{ref_coh[s0:s0+150]}\t{q150}\tNM:i:0")
+    for p_sb_t, alt_t, tag in ((p_sb_pass, alt_sbp, "csbp"), (p_flt_only, alt_flo, "cflo")):
+        for k in range(40):
+            off = p_sb_t - 70 + (k % 25)
+            flg = 99 if k % 2 == 0 else 147
+            pnx = (off + 240) if flg == 99 else (off - 240)
+            tln = 390 if flg == 99 else -390
+            sam_c3.append(f"{tag}_r{k}\t{flg}\tchrC3\t{off + 1}\t60\t150M\t=\t{pnx + 1}\t{tln}\t{ref_coh[off:off+150]}\t{q150}\tNM:i:0")
+        for k in range(32):
+            off = p_sb_t - 65 + (k % 25)
+            seq_a = ref_coh[off:p_sb_t] + alt_t + ref_coh[p_sb_t + 1: off + 150]
+            sam_c3.append(f"{tag}_a{k}\t99\tchrC3\t{off + 1}\t60\t150M\t=\t{off + 241}\t390\t{seq_a}\t{q150}\tNM:i:1")
+
+    bam_ca = tmp_path / "ca.bam"
+    bam_b3 = tmp_path / "b3.bam"
+    bam_c3 = tmp_path / "c3.bam"
+    subprocess.run(["bwa", "index", str(fa_coh)], check=True, capture_output=True)
+    subprocess.run(f"bwa mem -t 2 {fa_coh} {ca_r1} {ca_r2} | samtools sort -o {bam_ca}", shell=True, check=True)
+    subprocess.run(["samtools", "index", str(bam_ca)], check=True)
+    for bam_out, sam_lines in ((bam_b3, sam_b3), (bam_c3, sam_c3)):
+        ps = subprocess.Popen(["samtools", "sort", "-o", str(bam_out)], stdin=subprocess.PIPE)
+        assert ps.stdin is not None
+        ps.stdin.write(("\n".join(sam_lines) + "\n").encode("ascii"))
+        ps.stdin.close()
+        assert ps.wait() == 0
+        subprocess.run(["samtools", "index", str(bam_out)], check=True)
+
+    st_c3 = tmp_path / "st_coh_r3"
+    vcf_c3 = tmp_path / "coh_r3.vcf.gz"
+    RV.run_variationloop_galaxy(
+        bam_path=[bam_ca, bam_b3, bam_c3],
+        bam_ids=["CarrierA", "SampleB", "SampleC"],
+        ref_fasta=fa_coh,
+        ploidy="diploid",
+        dedup="off",
+        threads=2,
+        state_dir=st_c3,
+        out_variants=tmp_path / "coh_r3.tsv",
+        out_vcf=vcf_c3,
+        out_report=tmp_path / "coh_r3.html",
+    )
+    nc3_df = pq.read_table(st_c3 / "site_nocalls.parquet").to_pandas()
+    _, _, recs_c3 = _read_vcf_records(vcf_c3)
+    by_p3 = {r["pos"]: r for r in recs_c3}
+
+    for p_ind_1 in (p_ins3 + 1, p_del3 + 1):
+        assert p_ind_1 in by_p3, f"Expected cohort indel at {p_ind_1}, got {by_p3.keys()}"
+        assert by_p3[p_ind_1]["samples"]["SampleB"]["GT"] == "./.", (
+            f"SampleB with 4/30 indel reads must NOT be filled 0/0 at {p_ind_1}: {by_p3[p_ind_1]}"
+        )
+        assert "SampleB" in set(nc3_df[nc3_df["pos"] == p_ind_1]["sample_id"])
+
+    assert by_p3[p_dp6 + 1]["samples"]["SampleB"]["GT"] == "./.", (
+        f"SampleB with DP=6 (5 ref, 1 alt) must be ./. (ambiguous low-depth alt), got: {by_p3[p_dp6 + 1]}"
+    )
+    assert "SampleB" in set(nc3_df[nc3_df["pos"] == p_dp6 + 1]["sample_id"])
+
+    r_sbp = by_p3[p_sb_pass + 1]
+    assert r_sbp["filter"] == "PASS"
+    assert r_sbp["samples"]["SampleC"]["GT"] == "./."
+    info_kv = dict(kv.split("=", 1) for kv in r_sbp["info"].split(";") if "=" in kv)
+    if "FS" in info_kv:
+        assert float(info_kv["FS"]) < 20.0, f"Masked StrandBias carrier leaked stale FS into PASS INFO: {r_sbp}"
+
+    assert (p_flt_only + 1) in by_p3, f"Filtered-only cohort row was dropped from merged VCF: {by_p3.keys()}"
+    assert by_p3[p_flt_only + 1]["filter"] == "StrandBias"
+
+    # 12D. Per-hop redirect SSRF protection across RV._head_content_length, VG._probe_remote_cram_size,
+    #      VG._fetch_remote_range_chunked, and ST.pull_range
+    hit_secret = [False]
+
+    class _SsrfHopHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _redir(self):
+            if self.path == "/secret":
+                hit_secret[0] = True
+                self.send_response(200)
+                self.send_header("Content-Length", "6")
+                self.end_headers()
+                self.wfile.write(b"SECRET")
+                return
+            target = (
+                f"http://127.0.0.1:{self.server.server_address[1]}/secret"
+                if "loop" in self.path
+                else "http://169.254.169.254/latest/meta-data/"
+            )
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.end_headers()
+
+        do_HEAD = _redir
+        do_GET = _redir
+
+    srv_ssrf = ThreadingHTTPServer(("127.0.0.1", 0), _SsrfHopHandler)
+    p_ssrf = srv_ssrf.server_address[1]
+    th_ssrf = threading.Thread(target=srv_ssrf.serve_forever, daemon=True)
+    th_ssrf.start()
+    try:
+        ssrf_pat = "(?i)loopback|private|non-global|link-local|non-routable|disallowed|blocked"
+        for path_sfx in ("/redir_loop", "/redir_meta"):
+            u = f"http://127.0.0.1:{p_ssrf}{path_sfx}"
+            with pytest.raises(ValueError, match=ssrf_pat):
+                RV._head_content_length(u, timeout=3.0, retries=1, allow_local=True)
+            with pytest.raises(ValueError, match=ssrf_pat):
+                VG._probe_remote_cram_size(u, disallow_loopback=False, allow_private=True)
+            with pytest.raises(ValueError, match=ssrf_pat):
+                VG._fetch_remote_range_chunked(u, 0, 16, [].append, disallow_loopback=False, allow_private=True)
+            with open(tmp_path / "ssrf_sink.bin", "wb") as sink_f:
+                with pytest.raises(ValueError, match=ssrf_pat):
+                    ST.pull_range(u, sink_f.fileno(), 0, 15, tries=1, disallow_loopback=False, allow_private=True)
+        assert hit_secret[0] is False, "Redirect SSRF hop actually connected to /secret before blocking!"
+    finally:
+        srv_ssrf.shutdown()

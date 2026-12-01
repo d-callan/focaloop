@@ -2021,12 +2021,13 @@ static int cmd_stream(int argc, char **argv) {
     free(line);
     if (fin != stdin) fclose(fin);
 
-    if (!coord_bam && pe_qgroups_matched == 0 &&
-        ((header_so_coord && paired_mapped_seen >= 2) || paired_mapped_seen >= 40)) {
+    if (!coord_bam &&
+        ((header_so_coord && paired_mapped_seen >= 2) ||
+         (paired_mapped_seen >= 40 && pe_qgroups_matched * 3 < paired_mapped_seen))) {
         fprintf(stderr,
             "chrom_core stream: coordinate-sorted paired alignments detected without --coord-bam "
-            "(0 adjacent mate pairs formed across %" PRIu64 " paired alignments), pass --coord-bam or name-grouped SAM\n",
-            paired_mapped_seen);
+            "(%" PRIu64 " adjacent mate pairs formed across %" PRIu64 " paired alignments), pass --coord-bam or name-grouped SAM\n",
+            pe_qgroups_matched, paired_mapped_seen);
         free(ctrl_cfrags);
         dedup_free(&ds);
         dedup_free(&spike_ds);

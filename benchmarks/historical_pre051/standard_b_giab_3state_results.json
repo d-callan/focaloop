@@ -1,0 +1,3987 @@
+{
+  "standard": "Standard_B_GIAB_Three_Cell_State_Standard",
+  "panexpr_version": "2.4.0",
+  "hardware": "Jetstream2 m3.2xl (64 AMD EPYC Milan vCPUs, 245 GiB RAM, 215 GiB /dev/shm tmpfs)",
+  "manifest_summary": {
+    "n_runs": 9,
+    "n_samples": 9,
+    "total_fastq_gz_bytes": 601919914419,
+    "total_fastq_gz_gb": 601.92,
+    "total_fastq_gz_gib": 560.582
+  },
+  "performance": {
+    "star_100pct": {
+      "n_samples_completed": 9,
+      "wall_s_64t_compute_only": 42949.4,
+      "wall_s_64t_incl_download": 45266.9,
+      "wall_s_64t_4vm_sharded": 11316.7,
+      "cpu_hours_64t": 266.057,
+      "wall_s_20t_compute_only": 50091.8,
+      "wall_s_20t_incl_download": 52409.3,
+      "cpu_hours_20t": 264.541,
+      "calib_20t_over_64t_wall_ratio": 1.1663,
+      "n_calib_samples": 2,
+      "peak_scratch_gb": 149.927,
+      "cumulative_scratch_gb": 1156.831,
+      "pct_archive_streamed": 100.0
+    },
+    "hisat2_100pct": {
+      "n_samples_completed": 9,
+      "wall_s_64t_compute_only": 92239.3,
+      "wall_s_64t_incl_download": 94556.8,
+      "wall_s_64t_4vm_sharded": 23639.2,
+      "cpu_hours_64t": 1227.467,
+      "wall_s_20t_compute_only": 91572.7,
+      "wall_s_20t_incl_download": 93890.1,
+      "cpu_hours_20t": 404.585,
+      "calib_20t_over_64t_wall_ratio": 0.9928,
+      "n_calib_samples": 2,
+      "peak_scratch_gb": 148.366,
+      "cumulative_scratch_gb": 1135.877,
+      "pct_archive_streamed": 100.0
+    },
+    "salmon_100pct": {
+      "n_samples_completed": 9,
+      "wall_s_64t_compute_only": 6467.4,
+      "wall_s_64t_incl_download": 8784.8,
+      "wall_s_64t_4vm_sharded": 2196.2,
+      "cpu_hours_64t": 97.878,
+      "wall_s_20t_compute_only": 17902.1,
+      "wall_s_20t_incl_download": 20219.6,
+      "cpu_hours_20t": 90.613,
+      "calib_20t_over_64t_wall_ratio": 2.7681,
+      "n_calib_samples": 2,
+      "peak_scratch_gb": 81.368,
+      "cumulative_scratch_gb": 602.094,
+      "pct_archive_streamed": 100.0
+    },
+    "panexpr_v24": {
+      "run_64t": {
+        "panexpr_version": "2.4.0",
+        "threads": 64,
+        "source_mode": "http_range_zero_disk_ram",
+        "winner_kernel": "piscem",
+        "tournament_scores": {
+          "piscem": {
+            "kernel": "piscem",
+            "label": "piscem map-bulk (SSHash cDBG + RAD, Salmon/pufferfish successor)",
+            "real_mapped_pct": 89.31,
+            "dominant_strand_purity_pct": 96.46,
+            "cross_assembly_tie_retention_pct": 0.0,
+            "recall": {
+              "normal_0.5pct_err": 97.0,
+              "divergent_3pct_SNP": 88.0,
+              "adapter_overhang": 98.67,
+              "short_edge_or_splice_junction": 96.67,
+              "paralog_or_strain_tie": 99.0,
+              "unannotated_exon_skip_junction": 83.67
+            },
+            "overall_synthetic_recall_pct": 92.8,
+            "mate_tie_symmetry": 1.0,
+            "reads_per_sec": 3508.35,
+            "wall_sec": 2.05,
+            "gate_passed": true,
+            "composite_raw": 0.9047,
+            "optimality_score": 0.9047,
+            "error": "",
+            "core4_recall_pct": 95.08,
+            "n_synthetic_cases": 1800,
+            "n_tie_cases": 300,
+            "conditioning_active": true,
+            "synthetic_frag_len": 320,
+            "synthetic_orientation": "reverse",
+            "empirical_insert": {
+              "layout": "PE",
+              "n_pairs": 4000,
+              "overlap_frac": 0.4562,
+              "readthrough_frac": 0.362,
+              "read_len": 151,
+              "median_overlapping": 188,
+              "p10_overlapping": 157,
+              "p90_overlapping": 250,
+              "measurable": false,
+              "median_insert": null,
+              "lower_bound_insert_if_not_measurable": 282
+            },
+            "n_exon_skip_cases": 300
+          },
+          "salmon": {
+            "kernel": "salmon",
+            "label": "salmon selective alignment (--dumpEqWeights)",
+            "real_mapped_pct": 96.06,
+            "dominant_strand_purity_pct": 96.59,
+            "cross_assembly_tie_retention_pct": 0.0,
+            "recall": {
+              "normal_0.5pct_err": 99.67,
+              "divergent_3pct_SNP": 99.67,
+              "adapter_overhang": 99.67,
+              "short_edge_or_splice_junction": 99.33,
+              "paralog_or_strain_tie": 98.33,
+              "unannotated_exon_skip_junction": 98.67
+            },
+            "overall_synthetic_recall_pct": 99.4,
+            "mate_tie_symmetry": 0.9932,
+            "reads_per_sec": 1829.91,
+            "wall_sec": 3.93,
+            "gate_passed": true,
+            "composite_raw": 0.948,
+            "optimality_score": 0.8499,
+            "error": "",
+            "core4_recall_pct": 99.58,
+            "n_synthetic_cases": 1800,
+            "n_tie_cases": 300,
+            "conditioning_active": true,
+            "synthetic_frag_len": 320,
+            "synthetic_orientation": "reverse",
+            "empirical_insert": {
+              "layout": "PE",
+              "n_pairs": 4000,
+              "overlap_frac": 0.4562,
+              "readthrough_frac": 0.362,
+              "read_len": 151,
+              "median_overlapping": 188,
+              "p10_overlapping": 157,
+              "p90_overlapping": 250,
+              "measurable": false,
+              "median_insert": null,
+              "lower_bound_insert_if_not_measurable": 282
+            },
+            "n_exon_skip_cases": 300
+          }
+        },
+        "tournament_wall_s": 22.31,
+        "loop_wall_s": 7195.01,
+        "total_wall_s": 7229.39,
+        "io_s": 2499.54,
+        "map_s": 1287.9,
+        "solve_s": 302.49,
+        "cpu_s": 20110.13,
+        "cpu_hours": 5.5861,
+        "iterations": 3,
+        "stop_reason": "converged_tech_var_below_bio_var",
+        "bytes_streamed_global": 53628855749,
+        "bytes_streamed_zoom": 18770099364,
+        "bytes_streamed_total": 72398955113,
+        "archive_bytes": 601919914419,
+        "pct_archive_streamed": 12.028,
+        "peak_disk_mb": 353.87,
+        "cumulative_scratch_mb": 353.87,
+        "zoom": {
+          "bytes_scanned": 18770099364,
+          "reads_scanned": 115414383,
+          "reads_kept": 59558470,
+          "reads_mapped": 51922798,
+          "sieve_mode": "include"
+        },
+        "telemetry": [
+          {
+            "iteration": 1,
+            "stage": "global",
+            "cum_bytes": 15047997839,
+            "pct_archive": 2.4999999964322495,
+            "total_reads": 91658928,
+            "mapped_reads": 81661475,
+            "n_expressed_genes": 19011,
+            "median_abs_delta_lfc": null,
+            "p90_abs_delta_lfc": null,
+            "p95_abs_delta_lfc": null,
+            "median_tech_var_fraction": 0.2824534757183881,
+            "n_deg_fdr05": 13696,
+            "wall_seconds": 1278.2790186405182,
+            "stop_reason": ""
+          },
+          {
+            "iteration": 2,
+            "stage": "global",
+            "cum_bytes": 34599261793,
+            "pct_archive": 5.74815037086732,
+            "total_reads": 212010444,
+            "mapped_reads": 188897154,
+            "n_expressed_genes": 21742,
+            "median_abs_delta_lfc": 0.08640493488010415,
+            "p90_abs_delta_lfc": 1.0049378616490479,
+            "p95_abs_delta_lfc": 1.1638894272531541,
+            "median_tech_var_fraction": 0.14553168037520517,
+            "n_deg_fdr05": 16319,
+            "wall_seconds": 1499.1429286003113,
+            "stop_reason": ""
+          },
+          {
+            "iteration": 3,
+            "stage": "global",
+            "cum_bytes": 53628855749,
+            "pct_archive": 8.909633069835373,
+            "total_reads": 328983675,
+            "mapped_reads": 293179013,
+            "n_expressed_genes": 23413,
+            "median_abs_delta_lfc": 0.0467221987937938,
+            "p90_abs_delta_lfc": 0.5423611302932494,
+            "p95_abs_delta_lfc": 0.6272992202388984,
+            "median_tech_var_fraction": 0.09668848038629292,
+            "n_deg_fdr05": 19746,
+            "wall_seconds": 1472.6041452884674,
+            "stop_reason": "converged_tech_var_below_bio_var"
+          },
+          {
+            "iteration": 3,
+            "stage": "zoom",
+            "cum_bytes": 72398955113,
+            "pct_archive": 12.028004619664845,
+            "total_reads": 115414383,
+            "mapped_reads": 51922798,
+            "n_expressed_genes": 66135,
+            "median_abs_delta_lfc": null,
+            "p90_abs_delta_lfc": null,
+            "p95_abs_delta_lfc": null,
+            "median_tech_var_fraction": null,
+            "n_deg_fdr05": 18945,
+            "wall_seconds": 2171.9286630153656,
+            "stop_reason": "zoom_complete"
+          }
+        ]
+      },
+      "run_20t": {
+        "panexpr_version": "2.4.0",
+        "threads": 20,
+        "source_mode": "http_range_zero_disk_ram",
+        "winner_kernel": "piscem",
+        "tournament_scores": {
+          "piscem": {
+            "kernel": "piscem",
+            "label": "piscem map-bulk (SSHash cDBG + RAD, Salmon/pufferfish successor)",
+            "real_mapped_pct": 89.31,
+            "dominant_strand_purity_pct": 96.46,
+            "cross_assembly_tie_retention_pct": 0.0,
+            "recall": {
+              "normal_0.5pct_err": 97.0,
+              "divergent_3pct_SNP": 88.0,
+              "adapter_overhang": 98.67,
+              "short_edge_or_splice_junction": 96.67,
+              "paralog_or_strain_tie": 99.0,
+              "unannotated_exon_skip_junction": 83.67
+            },
+            "overall_synthetic_recall_pct": 92.8,
+            "mate_tie_symmetry": 1.0,
+            "reads_per_sec": 3805.62,
+            "wall_sec": 1.89,
+            "gate_passed": true,
+            "composite_raw": 0.9054,
+            "optimality_score": 0.9054,
+            "error": "",
+            "core4_recall_pct": 95.08,
+            "n_synthetic_cases": 1800,
+            "n_tie_cases": 300,
+            "conditioning_active": true,
+            "synthetic_frag_len": 320,
+            "synthetic_orientation": "reverse",
+            "empirical_insert": {
+              "layout": "PE",
+              "n_pairs": 4000,
+              "overlap_frac": 0.4562,
+              "readthrough_frac": 0.362,
+              "read_len": 151,
+              "median_overlapping": 188,
+              "p10_overlapping": 157,
+              "p90_overlapping": 250,
+              "measurable": false,
+              "median_insert": null,
+              "lower_bound_insert_if_not_measurable": 282
+            },
+            "n_exon_skip_cases": 300
+          },
+          "salmon": {
+            "kernel": "salmon",
+            "label": "salmon selective alignment (--dumpEqWeights)",
+            "real_mapped_pct": 96.06,
+            "dominant_strand_purity_pct": 96.59,
+            "cross_assembly_tie_retention_pct": 0.0,
+            "recall": {
+              "normal_0.5pct_err": 99.67,
+              "divergent_3pct_SNP": 99.67,
+              "adapter_overhang": 99.67,
+              "short_edge_or_splice_junction": 99.33,
+              "paralog_or_strain_tie": 98.33,
+              "unannotated_exon_skip_junction": 98.67
+            },
+            "overall_synthetic_recall_pct": 99.4,
+            "mate_tie_symmetry": 0.9932,
+            "reads_per_sec": 1829.93,
+            "wall_sec": 3.93,
+            "gate_passed": true,
+            "composite_raw": 0.948,
+            "optimality_score": 0.8499,
+            "error": "",
+            "core4_recall_pct": 99.58,
+            "n_synthetic_cases": 1800,
+            "n_tie_cases": 300,
+            "conditioning_active": true,
+            "synthetic_frag_len": 320,
+            "synthetic_orientation": "reverse",
+            "empirical_insert": {
+              "layout": "PE",
+              "n_pairs": 4000,
+              "overlap_frac": 0.4562,
+              "readthrough_frac": 0.362,
+              "read_len": 151,
+              "median_overlapping": 188,
+              "p10_overlapping": 157,
+              "p90_overlapping": 250,
+              "measurable": false,
+              "median_insert": null,
+              "lower_bound_insert_if_not_measurable": 282
+            },
+            "n_exon_skip_cases": 300
+          }
+        },
+        "tournament_wall_s": 19.43,
+        "loop_wall_s": 7535.49,
+        "total_wall_s": 7564.13,
+        "io_s": 2486.87,
+        "map_s": 1578.99,
+        "solve_s": 287.78,
+        "cpu_s": 18036.39,
+        "cpu_hours": 5.0101,
+        "iterations": 3,
+        "stop_reason": "converged_tech_var_below_bio_var",
+        "bytes_streamed_global": 53628855749,
+        "bytes_streamed_zoom": 18770099364,
+        "bytes_streamed_total": 72398955113,
+        "archive_bytes": 601919914419,
+        "pct_archive_streamed": 12.028,
+        "peak_disk_mb": 353.88,
+        "cumulative_scratch_mb": 353.88,
+        "zoom": {
+          "bytes_scanned": 18770099364,
+          "reads_scanned": 115414383,
+          "reads_kept": 59558470,
+          "reads_mapped": 51922798,
+          "sieve_mode": "include"
+        },
+        "telemetry": [
+          {
+            "iteration": 1,
+            "stage": "global",
+            "cum_bytes": 15047997839,
+            "pct_archive": 2.4999999964322495,
+            "total_reads": 91658928,
+            "mapped_reads": 81661475,
+            "n_expressed_genes": 19011,
+            "median_abs_delta_lfc": null,
+            "p90_abs_delta_lfc": null,
+            "p95_abs_delta_lfc": null,
+            "median_tech_var_fraction": 0.2824534757183881,
+            "n_deg_fdr05": 13696,
+            "wall_seconds": 1288.0154280662537,
+            "stop_reason": ""
+          },
+          {
+            "iteration": 2,
+            "stage": "global",
+            "cum_bytes": 34599261793,
+            "pct_archive": 5.74815037086732,
+            "total_reads": 212010444,
+            "mapped_reads": 188897154,
+            "n_expressed_genes": 21742,
+            "median_abs_delta_lfc": 0.08640493488010415,
+            "p90_abs_delta_lfc": 1.0049378616490479,
+            "p95_abs_delta_lfc": 1.1638894272531541,
+            "median_tech_var_fraction": 0.14553168037520514,
+            "n_deg_fdr05": 16319,
+            "wall_seconds": 1632.7966873645782,
+            "stop_reason": ""
+          },
+          {
+            "iteration": 3,
+            "stage": "global",
+            "cum_bytes": 53628855749,
+            "pct_archive": 8.909633069835373,
+            "total_reads": 328983675,
+            "mapped_reads": 293179013,
+            "n_expressed_genes": 23413,
+            "median_abs_delta_lfc": 0.0467221987937938,
+            "p90_abs_delta_lfc": 0.5423611302932494,
+            "p95_abs_delta_lfc": 0.6272992202388984,
+            "median_tech_var_fraction": 0.09668848038629292,
+            "n_deg_fdr05": 19746,
+            "wall_seconds": 1594.6408953666687,
+            "stop_reason": "converged_tech_var_below_bio_var"
+          },
+          {
+            "iteration": 3,
+            "stage": "zoom",
+            "cum_bytes": 72398955113,
+            "pct_archive": 12.028004619664845,
+            "total_reads": 115414383,
+            "mapped_reads": 51922798,
+            "n_expressed_genes": 66135,
+            "median_abs_delta_lfc": null,
+            "p90_abs_delta_lfc": null,
+            "p95_abs_delta_lfc": null,
+            "median_tech_var_fraction": null,
+            "n_deg_fdr05": 18945,
+            "wall_seconds": 2273.5637085437775,
+            "stop_reason": "zoom_complete"
+          }
+        ]
+      },
+      "wall_s_64t": 7229.39,
+      "cpu_hours_64t": 5.5861,
+      "wall_s_20t": 7564.13,
+      "cpu_hours_20t": 5.0101,
+      "pct_archive_streamed": 12.028,
+      "peak_scratch_gb": 0.3539,
+      "cumulative_scratch_gb": 0.3539
+    }
+  },
+  "longread_pacbio_masseq_isoform_concordance": {
+    "salmon_100pct": {
+      "mean_tx_log2_tpm_pearson_r_ge1": 0.5952486979960622,
+      "mean_tx_log2_tpm_pearson_r_ge5": 0.5777910014984118,
+      "mean_isoform_psi_pearson_r": 0.6582140763286172,
+      "mean_isoform_psi_spearman_rho": 0.5822469577576214,
+      "mean_isoform_psi_rmse": 0.2602719201280708,
+      "mean_major_isoform_agreement": 0.6711,
+      "per_cell_state": {
+        "LCL_blood": {
+          "n_fsm_transcripts_ge1": 39093,
+          "n_fsm_transcripts_ge5": 28542,
+          "tx_log2_tpm_pearson_r_ge1": 0.5391352054545843,
+          "tx_log2_tpm_spearman_rho_ge1": 0.47850219421676526,
+          "tx_log2_tpm_pearson_r_ge5": 0.5177588726508877,
+          "tx_log2_tpm_spearman_rho_ge5": 0.4577554178305793,
+          "n_multi_isoform_genes_ge20_reads": 7269,
+          "n_multi_isoform_transcripts": 29989,
+          "isoform_psi_pearson_r": 0.568680572094095,
+          "isoform_psi_spearman_rho": 0.5068592292800572,
+          "isoform_psi_rmse": 0.2742262272056613,
+          "major_isoform_genes_tested": 6885,
+          "major_isoform_agreement": 0.5878
+        },
+        "iPSC_from_LCL": {
+          "n_fsm_transcripts_ge1": 44630,
+          "n_fsm_transcripts_ge5": 34075,
+          "tx_log2_tpm_pearson_r_ge1": 0.6281458140760534,
+          "tx_log2_tpm_spearman_rho_ge1": 0.5746211356121798,
+          "tx_log2_tpm_pearson_r_ge5": 0.6138593507233092,
+          "tx_log2_tpm_spearman_rho_ge5": 0.5748479131499309,
+          "n_multi_isoform_genes_ge20_reads": 8889,
+          "n_multi_isoform_transcripts": 35571,
+          "isoform_psi_pearson_r": 0.7029894079171062,
+          "isoform_psi_spearman_rho": 0.617465570847588,
+          "isoform_psi_rmse": 0.25264509734887036,
+          "major_isoform_genes_tested": 8584,
+          "major_isoform_agreement": 0.7138
+        },
+        "iPSC_from_PBMC": {
+          "n_fsm_transcripts_ge1": 42451,
+          "n_fsm_transcripts_ge5": 32545,
+          "tx_log2_tpm_pearson_r_ge1": 0.6184650744575492,
+          "tx_log2_tpm_spearman_rho_ge1": 0.572085072467556,
+          "tx_log2_tpm_pearson_r_ge5": 0.6017547811210384,
+          "tx_log2_tpm_spearman_rho_ge5": 0.5709756717990486,
+          "n_multi_isoform_genes_ge20_reads": 8546,
+          "n_multi_isoform_transcripts": 33838,
+          "isoform_psi_pearson_r": 0.7029722489746504,
+          "isoform_psi_spearman_rho": 0.622416073145219,
+          "isoform_psi_rmse": 0.2539444358296808,
+          "major_isoform_genes_tested": 8255,
+          "major_isoform_agreement": 0.7117
+        }
+      }
+    },
+    "panexpr_v24": {
+      "mean_tx_log2_tpm_pearson_r_ge1": 0.5871767962853719,
+      "mean_tx_log2_tpm_pearson_r_ge5": 0.5667541723247668,
+      "mean_isoform_psi_pearson_r": 0.6142756011967551,
+      "mean_isoform_psi_spearman_rho": 0.547399585290947,
+      "mean_isoform_psi_rmse": 0.2743329695893608,
+      "mean_major_isoform_agreement": 0.6156999999999999,
+      "per_cell_state": {
+        "LCL_blood": {
+          "n_fsm_transcripts_ge1": 39119,
+          "n_fsm_transcripts_ge5": 28557,
+          "tx_log2_tpm_pearson_r_ge1": 0.5486220003590834,
+          "tx_log2_tpm_spearman_rho_ge1": 0.4878209262430782,
+          "tx_log2_tpm_pearson_r_ge5": 0.5271647724787815,
+          "tx_log2_tpm_spearman_rho_ge5": 0.46134785985736376,
+          "n_multi_isoform_genes_ge20_reads": 7273,
+          "n_multi_isoform_transcripts": 30003,
+          "isoform_psi_pearson_r": 0.5696519860489558,
+          "isoform_psi_spearman_rho": 0.499465064232966,
+          "isoform_psi_rmse": 0.2727899362257715,
+          "major_isoform_genes_tested": 6889,
+          "major_isoform_agreement": 0.5757
+        },
+        "iPSC_from_LCL": {
+          "n_fsm_transcripts_ge1": 44660,
+          "n_fsm_transcripts_ge5": 34099,
+          "tx_log2_tpm_pearson_r_ge1": 0.6157574657279309,
+          "tx_log2_tpm_spearman_rho_ge1": 0.5668415895188941,
+          "tx_log2_tpm_pearson_r_ge5": 0.5971323965578679,
+          "tx_log2_tpm_spearman_rho_ge5": 0.5526786184896211,
+          "n_multi_isoform_genes_ge20_reads": 8896,
+          "n_multi_isoform_transcripts": 35592,
+          "isoform_psi_pearson_r": 0.6405612459383468,
+          "isoform_psi_spearman_rho": 0.5746068742607371,
+          "isoform_psi_rmse": 0.2732482055777168,
+          "major_isoform_genes_tested": 8593,
+          "major_isoform_agreement": 0.6395
+        },
+        "iPSC_from_PBMC": {
+          "n_fsm_transcripts_ge1": 42482,
+          "n_fsm_transcripts_ge5": 32567,
+          "tx_log2_tpm_pearson_r_ge1": 0.5971509227691018,
+          "tx_log2_tpm_spearman_rho_ge1": 0.5555017327977203,
+          "tx_log2_tpm_pearson_r_ge5": 0.5759653479376506,
+          "tx_log2_tpm_spearman_rho_ge5": 0.54029214979645,
+          "n_multi_isoform_genes_ge20_reads": 8551,
+          "n_multi_isoform_transcripts": 33858,
+          "isoform_psi_pearson_r": 0.6326135716029623,
+          "isoform_psi_spearman_rho": 0.5681268173791378,
+          "isoform_psi_rmse": 0.2769607669645941,
+          "major_isoform_genes_tested": 8261,
+          "major_isoform_agreement": 0.6319
+        }
+      }
+    }
+  },
+  "longread_pacbio_masseq_gene_concordance": {
+    "star_100pct": {
+      "mean_log2_tpm_pearson_r": 0.6172815966015734,
+      "mean_log2_tpm_spearman_rho": 0.6022598535777941,
+      "per_cell_state": {
+        "LCL_blood": {
+          "n_genes_lr_tpm_ge1": 10628,
+          "log2_tpm_pearson_r": 0.609556270799566,
+          "log2_tpm_spearman_rho": 0.5820501925504404
+        },
+        "iPSC_from_LCL": {
+          "n_genes_lr_tpm_ge1": 11338,
+          "log2_tpm_pearson_r": 0.6338580519051682,
+          "log2_tpm_spearman_rho": 0.6237718542289916
+        },
+        "iPSC_from_PBMC": {
+          "n_genes_lr_tpm_ge1": 11084,
+          "log2_tpm_pearson_r": 0.6084304670999863,
+          "log2_tpm_spearman_rho": 0.6009575139539503
+        }
+      },
+      "lineage_lfc_vs_longread": {
+        "LCL_blood_vs_iPSC_from_LCL": {
+          "n_genes": 9275,
+          "lfc_pearson_r": 0.7690335117831196,
+          "lfc_spearman_rho": 0.7213269062474051,
+          "lfc_rmse": 1.4511375487252718
+        },
+        "LCL_blood_vs_iPSC_from_PBMC": {
+          "n_genes": 9227,
+          "lfc_pearson_r": 0.7367561267134378,
+          "lfc_spearman_rho": 0.6935780040481407,
+          "lfc_rmse": 1.608820284284946
+        }
+      }
+    },
+    "hisat2_100pct": {
+      "mean_log2_tpm_pearson_r": 0.6140811536913521,
+      "mean_log2_tpm_spearman_rho": 0.6004361999265865,
+      "per_cell_state": {
+        "LCL_blood": {
+          "n_genes_lr_tpm_ge1": 10628,
+          "log2_tpm_pearson_r": 0.6057593190692151,
+          "log2_tpm_spearman_rho": 0.5807344831788931
+        },
+        "iPSC_from_LCL": {
+          "n_genes_lr_tpm_ge1": 11338,
+          "log2_tpm_pearson_r": 0.6304300875054837,
+          "log2_tpm_spearman_rho": 0.6213677061993876
+        },
+        "iPSC_from_PBMC": {
+          "n_genes_lr_tpm_ge1": 11084,
+          "log2_tpm_pearson_r": 0.6060540544993575,
+          "log2_tpm_spearman_rho": 0.5992064104014789
+        }
+      },
+      "lineage_lfc_vs_longread": {
+        "LCL_blood_vs_iPSC_from_LCL": {
+          "n_genes": 9275,
+          "lfc_pearson_r": 0.7678743757738566,
+          "lfc_spearman_rho": 0.719019974070132,
+          "lfc_rmse": 1.457178068860519
+        },
+        "LCL_blood_vs_iPSC_from_PBMC": {
+          "n_genes": 9227,
+          "lfc_pearson_r": 0.7345049637129482,
+          "lfc_spearman_rho": 0.6901312685189244,
+          "lfc_rmse": 1.6160402250591452
+        }
+      }
+    },
+    "salmon_100pct": {
+      "mean_log2_tpm_pearson_r": 0.6932683971588088,
+      "mean_log2_tpm_spearman_rho": 0.68412097580328,
+      "per_cell_state": {
+        "LCL_blood": {
+          "n_genes_lr_tpm_ge1": 10627,
+          "log2_tpm_pearson_r": 0.6895645014070733,
+          "log2_tpm_spearman_rho": 0.6749620389372075
+        },
+        "iPSC_from_LCL": {
+          "n_genes_lr_tpm_ge1": 11336,
+          "log2_tpm_pearson_r": 0.7147499161313569,
+          "log2_tpm_spearman_rho": 0.7062563098148555
+        },
+        "iPSC_from_PBMC": {
+          "n_genes_lr_tpm_ge1": 11082,
+          "log2_tpm_pearson_r": 0.6754907739379965,
+          "log2_tpm_spearman_rho": 0.671144578657777
+        }
+      },
+      "lineage_lfc_vs_longread": {
+        "LCL_blood_vs_iPSC_from_LCL": {
+          "n_genes": 9274,
+          "lfc_pearson_r": 0.7749400900856158,
+          "lfc_spearman_rho": 0.7244690916336366,
+          "lfc_rmse": 1.4280046355272682
+        },
+        "LCL_blood_vs_iPSC_from_PBMC": {
+          "n_genes": 9226,
+          "lfc_pearson_r": 0.7401691322004249,
+          "lfc_spearman_rho": 0.6961556778424355,
+          "lfc_rmse": 1.5996049169072681
+        }
+      }
+    },
+    "panexpr_v24": {
+      "mean_log2_tpm_pearson_r": 0.6972155707124811,
+      "mean_log2_tpm_spearman_rho": 0.6896304206117229,
+      "per_cell_state": {
+        "LCL_blood": {
+          "n_genes_lr_tpm_ge1": 10628,
+          "log2_tpm_pearson_r": 0.6955491024832271,
+          "log2_tpm_spearman_rho": 0.6805546280889755
+        },
+        "iPSC_from_LCL": {
+          "n_genes_lr_tpm_ge1": 11338,
+          "log2_tpm_pearson_r": 0.7179076123494448,
+          "log2_tpm_spearman_rho": 0.7117814942978686
+        },
+        "iPSC_from_PBMC": {
+          "n_genes_lr_tpm_ge1": 11084,
+          "log2_tpm_pearson_r": 0.6781899973047713,
+          "log2_tpm_spearman_rho": 0.6765551394483246
+        }
+      },
+      "lineage_lfc_vs_longread": {
+        "LCL_blood_vs_iPSC_from_LCL": {
+          "n_genes": 9275,
+          "lfc_pearson_r": 0.7775647181580675,
+          "lfc_spearman_rho": 0.7298462244674362,
+          "lfc_rmse": 1.4345401972528873
+        },
+        "LCL_blood_vs_iPSC_from_PBMC": {
+          "n_genes": 9227,
+          "lfc_pearson_r": 0.7433092128527754,
+          "lfc_spearman_rho": 0.7016198312259697,
+          "lfc_rmse": 1.5971455104203816
+        }
+      }
+    }
+  },
+  "panexpr_vs_salmon_100pct_tx_log2_tpm_pearson_r": 0.7057,
+  "lineage_switch_de_congruence": {
+    "LCL_blood_vs_iPSC_from_LCL": {
+      "panexpr_vs_salmon": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 35201,
+            "pearson_r": 0.9384532131870276,
+            "spearman_rho": 0.9454701226606659,
+            "rmse_lfc": 1.5860644474055194,
+            "sign_agree": 0.9342632311582058,
+            "deg_jaccard_fdr05": 0.6764387048121789,
+            "n_deg_ref": 20690,
+            "n_deg_test": 14879,
+            "deg_auroc": 0.9231613546683922,
+            "ci95_coverage": 0.8616232493395074
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 7200,
+              "pearson_r": 0.8178887795932793,
+              "spearman_rho": 0.8300218727578926,
+              "rmse_lfc": 2.213175588881416,
+              "sign_agree": 0.8638888888888889,
+              "deg_jaccard_fdr05": 0.02421875,
+              "n_deg_ref": 2492,
+              "n_deg_test": 130,
+              "deg_auroc": 0.7582085528406278,
+              "ci95_coverage": 0.9752777777777778
+            },
+            "10_to_50": {
+              "n_genes": 6276,
+              "pearson_r": 0.9173577242578694,
+              "spearman_rho": 0.9327261610801618,
+              "rmse_lfc": 1.9999546151177712,
+              "sign_agree": 0.9130019120458891,
+              "deg_jaccard_fdr05": 0.39114549752847627,
+              "n_deg_ref": 4607,
+              "n_deg_test": 1866,
+              "deg_auroc": 0.8705920458915583,
+              "ci95_coverage": 0.9506054811982154
+            },
+            "50_to_200": {
+              "n_genes": 4445,
+              "pearson_r": 0.9510913920485042,
+              "spearman_rho": 0.9668208306259931,
+              "rmse_lfc": 1.7116167469046888,
+              "sign_agree": 0.9475815523059617,
+              "deg_jaccard_fdr05": 0.8145320893412497,
+              "n_deg_ref": 3472,
+              "n_deg_test": 2946,
+              "deg_auroc": 0.9299724473219317,
+              "ci95_coverage": 0.9124859392575928
+            },
+            "gt_200": {
+              "n_genes": 17280,
+              "pearson_r": 0.9797959180274272,
+              "spearman_rho": 0.9906846852350336,
+              "rmse_lfc": 0.9366484966595663,
+              "sign_agree": 0.9678819444444444,
+              "deg_jaccard_fdr05": 0.9161173211044235,
+              "n_deg_ref": 10119,
+              "n_deg_test": 9937,
+              "deg_auroc": 0.955859022914291,
+              "ci95_coverage": 0.7688657407407408
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 35201,
+            "pearson_r": 0.9384532131870276,
+            "spearman_rho": 0.9454701226606659,
+            "rmse_lfc": 1.5860644474055194,
+            "sign_agree": 0.9342632311582058,
+            "deg_jaccard_fdr05": 0.7172774869109948,
+            "n_deg_ref": 27330,
+            "n_deg_test": 20230,
+            "deg_auroc": 0.9232182401710569,
+            "ci95_coverage": 0.8616232493395074
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 7200,
+              "pearson_r": 0.8178887795932793,
+              "spearman_rho": 0.8300218727578926,
+              "rmse_lfc": 2.213175588881416,
+              "sign_agree": 0.8638888888888889,
+              "deg_jaccard_fdr05": 0.02421875,
+              "n_deg_ref": 2492,
+              "n_deg_test": 130,
+              "deg_auroc": 0.7596630798845174,
+              "ci95_coverage": 0.9752777777777778
+            },
+            "10_to_50": {
+              "n_genes": 6276,
+              "pearson_r": 0.9173577242578694,
+              "spearman_rho": 0.9327261610801618,
+              "rmse_lfc": 1.9999546151177712,
+              "sign_agree": 0.9130019120458891,
+              "deg_jaccard_fdr05": 0.3854784081287045,
+              "n_deg_ref": 4673,
+              "n_deg_test": 1872,
+              "deg_auroc": 0.8684024403740098,
+              "ci95_coverage": 0.9506054811982154
+            },
+            "50_to_200": {
+              "n_genes": 4445,
+              "pearson_r": 0.9510913920485042,
+              "spearman_rho": 0.9668208306259931,
+              "rmse_lfc": 1.7116167469046888,
+              "sign_agree": 0.9475815523059617,
+              "deg_jaccard_fdr05": 0.7423780487804879,
+              "n_deg_ref": 3902,
+              "n_deg_test": 2956,
+              "deg_auroc": 0.9099472528136395,
+              "ci95_coverage": 0.9124859392575928
+            },
+            "gt_200": {
+              "n_genes": 17280,
+              "pearson_r": 0.9797959180274272,
+              "spearman_rho": 0.9906846852350336,
+              "rmse_lfc": 0.9366484966595663,
+              "sign_agree": 0.9678819444444444,
+              "deg_jaccard_fdr05": 0.9141122913505311,
+              "n_deg_ref": 16263,
+              "n_deg_test": 15272,
+              "deg_auroc": 0.940163835953399,
+              "ci95_coverage": 0.7688657407407408
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          29.0,
+          1837.83
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 10162,
+              "pearson_r": 0.867809060936732,
+              "spearman_rho": 0.8814956081680885,
+              "rmse_lfc": 2.170003101296418,
+              "sign_agree": 0.8835859082857705,
+              "deg_jaccard_fdr05": 0.1585019524316649,
+              "n_deg_ref": 5558,
+              "n_deg_test": 969,
+              "deg_auroc": 0.810791885367137,
+              "ci95_coverage": 0.9690021649281637
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 5878,
+                "pearson_r": 0.8330469753431157,
+                "spearman_rho": 0.8440186696352947,
+                "rmse_lfc": 2.2430436058799907,
+                "sign_agree": 0.8690030622660769,
+                "deg_jaccard_fdr05": 0.02444794952681388,
+                "n_deg_ref": 2492,
+                "n_deg_test": 106,
+                "deg_auroc": 0.7559259328611154,
+                "ci95_coverage": 0.977883633889078
+              },
+              "10_to_50": {
+                "n_genes": 4284,
+                "pearson_r": 0.9031565724593169,
+                "spearman_rho": 0.9193455055120419,
+                "rmse_lfc": 2.065586750974228,
+                "sign_agree": 0.9035947712418301,
+                "deg_jaccard_fdr05": 0.26823757262750164,
+                "n_deg_ref": 3066,
+                "n_deg_test": 863,
+                "deg_auroc": 0.849055186552656,
+                "ci95_coverage": 0.9568160597572363
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 11822,
+              "pearson_r": 0.9581214205493601,
+              "spearman_rho": 0.9732785745615635,
+              "rmse_lfc": 1.6031690883448504,
+              "sign_agree": 0.9544916257824395,
+              "deg_jaccard_fdr05": 0.8332977131865783,
+              "n_deg_ref": 9159,
+              "n_deg_test": 7997,
+              "deg_auroc": 0.9318692665238155,
+              "ci95_coverage": 0.9006090340043986
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 1992,
+                "pearson_r": 0.9423784579608621,
+                "spearman_rho": 0.9552540549593938,
+                "rmse_lfc": 1.8509383756461106,
+                "sign_agree": 0.9332329317269076,
+                "deg_jaccard_fdr05": 0.6360128617363344,
+                "n_deg_ref": 1541,
+                "n_deg_test": 1003,
+                "deg_auroc": 0.9107873339366984,
+                "ci95_coverage": 0.9372489959839357
+              },
+              "50_to_200": {
+                "n_genes": 4445,
+                "pearson_r": 0.9510913920485042,
+                "spearman_rho": 0.9668208306259931,
+                "rmse_lfc": 1.7116167469046888,
+                "sign_agree": 0.9475815523059617,
+                "deg_jaccard_fdr05": 0.8145320893412497,
+                "n_deg_ref": 3472,
+                "n_deg_test": 2946,
+                "deg_auroc": 0.9299724473219317,
+                "ci95_coverage": 0.9124859392575928
+              },
+              "gt_200": {
+                "n_genes": 5385,
+                "pearson_r": 0.9698112359671152,
+                "spearman_rho": 0.9842107412756953,
+                "rmse_lfc": 1.3988704096720177,
+                "sign_agree": 0.9680594243268338,
+                "deg_jaccard_fdr05": 0.9207688701359588,
+                "n_deg_ref": 4146,
+                "n_deg_test": 4048,
+                "deg_auroc": 0.9535587068761785,
+                "ci95_coverage": 0.8772516248839368
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 11895,
+              "pearson_r": 0.988279192204699,
+              "spearman_rho": 0.9926736830902078,
+              "rmse_lfc": 0.6233746524720627,
+              "sign_agree": 0.967801597309794,
+              "deg_jaccard_fdr05": 0.9129172714078374,
+              "n_deg_ref": 5973,
+              "n_deg_test": 5889,
+              "deg_auroc": 0.9618400725136355,
+              "ci95_coverage": 0.7197982345523329
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 11895,
+                "pearson_r": 0.988279192204699,
+                "spearman_rho": 0.9926736830902078,
+                "rmse_lfc": 0.6233746524720627,
+                "sign_agree": 0.967801597309794,
+                "deg_jaccard_fdr05": 0.9129172714078374,
+                "n_deg_ref": 5973,
+                "n_deg_test": 5889,
+                "deg_auroc": 0.9618400725136355,
+                "ci95_coverage": 0.7197982345523329
+              }
+            }
+          }
+        }
+      },
+      "panexpr_vs_star": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 34732,
+            "pearson_r": 0.9272362959243202,
+            "spearman_rho": 0.9249557409328868,
+            "rmse_lfc": 1.6327626802657538,
+            "sign_agree": 0.9124438558102038,
+            "deg_jaccard_fdr05": 0.6162985805632397,
+            "n_deg_ref": 21009,
+            "n_deg_test": 14632,
+            "deg_auroc": 0.8837901410945261,
+            "ci95_coverage": 0.8092825060462974
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 6208,
+              "pearson_r": 0.7742053899189265,
+              "spearman_rho": 0.7949666242468366,
+              "rmse_lfc": 2.2984247712652097,
+              "sign_agree": 0.8484213917525774,
+              "deg_jaccard_fdr05": 0.04590049053959355,
+              "n_deg_ref": 2696,
+              "n_deg_test": 289,
+              "deg_auroc": 0.7101856268123534,
+              "ci95_coverage": 0.9502255154639175
+            },
+            "10_to_50": {
+              "n_genes": 6714,
+              "pearson_r": 0.8924300171254754,
+              "spearman_rho": 0.9119684723439146,
+              "rmse_lfc": 2.0337999178157755,
+              "sign_agree": 0.897974381888591,
+              "deg_jaccard_fdr05": 0.3392405063291139,
+              "n_deg_ref": 5063,
+              "n_deg_test": 1814,
+              "deg_auroc": 0.8272986296348624,
+              "ci95_coverage": 0.9374441465594281
+            },
+            "50_to_200": {
+              "n_genes": 4802,
+              "pearson_r": 0.9393234707988871,
+              "spearman_rho": 0.9509795382327703,
+              "rmse_lfc": 1.6806028232511854,
+              "sign_agree": 0.9189920866305706,
+              "deg_jaccard_fdr05": 0.7644230769230769,
+              "n_deg_ref": 3637,
+              "n_deg_test": 2969,
+              "deg_auroc": 0.8957712872350343,
+              "ci95_coverage": 0.8817159516867972
+            },
+            "gt_200": {
+              "n_genes": 17008,
+              "pearson_r": 0.9724900758980828,
+              "spearman_rho": 0.9654731646202812,
+              "rmse_lfc": 1.0418929024359207,
+              "sign_agree": 0.9396754468485419,
+              "deg_jaccard_fdr05": 0.8582089552238806,
+              "n_deg_ref": 9613,
+              "n_deg_test": 9560,
+              "deg_auroc": 0.9265806523127945,
+              "ci95_coverage": 0.6867944496707432
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 34732,
+            "pearson_r": 0.9272362959243202,
+            "spearman_rho": 0.9249557409328868,
+            "rmse_lfc": 1.6327626802657538,
+            "sign_agree": 0.9124438558102038,
+            "deg_jaccard_fdr05": 0.669454179534335,
+            "n_deg_ref": 28173,
+            "n_deg_test": 19939,
+            "deg_auroc": 0.8747377889038306,
+            "ci95_coverage": 0.8092825060462974
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 6208,
+              "pearson_r": 0.7742053899189265,
+              "spearman_rho": 0.7949666242468366,
+              "rmse_lfc": 2.2984247712652097,
+              "sign_agree": 0.8484213917525774,
+              "deg_jaccard_fdr05": 0.04732080723729993,
+              "n_deg_ref": 2696,
+              "n_deg_test": 314,
+              "deg_auroc": 0.7008865956821209,
+              "ci95_coverage": 0.9502255154639175
+            },
+            "10_to_50": {
+              "n_genes": 6714,
+              "pearson_r": 0.8924300171254754,
+              "spearman_rho": 0.9119684723439146,
+              "rmse_lfc": 2.0337999178157755,
+              "sign_agree": 0.897974381888591,
+              "deg_jaccard_fdr05": 0.3337740838685304,
+              "n_deg_ref": 5219,
+              "n_deg_test": 1842,
+              "deg_auroc": 0.8204658050947112,
+              "ci95_coverage": 0.9374441465594281
+            },
+            "50_to_200": {
+              "n_genes": 4802,
+              "pearson_r": 0.9393234707988871,
+              "spearman_rho": 0.9509795382327703,
+              "rmse_lfc": 1.6806028232511854,
+              "sign_agree": 0.9189920866305706,
+              "deg_jaccard_fdr05": 0.6877598152424942,
+              "n_deg_ref": 4279,
+              "n_deg_test": 3029,
+              "deg_auroc": 0.8610544984465465,
+              "ci95_coverage": 0.8817159516867972
+            },
+            "gt_200": {
+              "n_genes": 17008,
+              "pearson_r": 0.9724900758980828,
+              "spearman_rho": 0.9654731646202812,
+              "rmse_lfc": 1.0418929024359207,
+              "sign_agree": 0.9396754468485419,
+              "deg_jaccard_fdr05": 0.8830341278107959,
+              "n_deg_ref": 15979,
+              "n_deg_test": 14754,
+              "deg_auroc": 0.8818604605619705,
+              "ci95_coverage": 0.6867944496707432
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          22.33,
+          909.94
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 8647,
+              "pearson_r": 0.8311188540364577,
+              "spearman_rho": 0.8511824189124632,
+              "rmse_lfc": 2.2540963325509353,
+              "sign_agree": 0.870359662310628,
+              "deg_jaccard_fdr05": 0.11216694615241289,
+              "n_deg_ref": 5230,
+              "n_deg_test": 739,
+              "deg_auroc": 0.7595583548907134,
+              "ci95_coverage": 0.9535098878223661
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 5229,
+                "pearson_r": 0.7965397507452252,
+                "spearman_rho": 0.8155570769970916,
+                "rmse_lfc": 2.310944786208206,
+                "sign_agree": 0.8533180340409257,
+                "deg_jaccard_fdr05": 0.046886184681460275,
+                "n_deg_ref": 2696,
+                "n_deg_test": 229,
+                "deg_auroc": 0.7227535697926831,
+                "ci95_coverage": 0.9556320520175942
+              },
+              "10_to_50": {
+                "n_genes": 3418,
+                "pearson_r": 0.8707121844934848,
+                "spearman_rho": 0.8918274300366301,
+                "rmse_lfc": 2.1642394779582177,
+                "sign_agree": 0.8964306612053833,
+                "deg_jaccard_fdr05": 0.18305479984453946,
+                "n_deg_ref": 2534,
+                "n_deg_test": 510,
+                "deg_auroc": 0.7969637812626112,
+                "ci95_coverage": 0.9502633118782914
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 12043,
+              "pearson_r": 0.9374425439763157,
+              "spearman_rho": 0.9473014290855643,
+              "rmse_lfc": 1.7120295938451011,
+              "sign_agree": 0.9186249273436852,
+              "deg_jaccard_fdr05": 0.719770286078911,
+              "n_deg_ref": 9081,
+              "n_deg_test": 7090,
+              "deg_auroc": 0.8781617219352483,
+              "ci95_coverage": 0.8689695258656481
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 3296,
+                "pearson_r": 0.9129727860830268,
+                "spearman_rho": 0.9285294833589409,
+                "rmse_lfc": 1.8890428458855346,
+                "sign_agree": 0.8995752427184466,
+                "deg_jaccard_fdr05": 0.4960967993754879,
+                "n_deg_ref": 2529,
+                "n_deg_test": 1304,
+                "deg_auroc": 0.8565034130810113,
+                "ci95_coverage": 0.9241504854368932
+              },
+              "50_to_200": {
+                "n_genes": 4802,
+                "pearson_r": 0.9393234707988871,
+                "spearman_rho": 0.9509795382327703,
+                "rmse_lfc": 1.6806028232511854,
+                "sign_agree": 0.9189920866305706,
+                "deg_jaccard_fdr05": 0.7644230769230769,
+                "n_deg_ref": 3637,
+                "n_deg_test": 2969,
+                "deg_auroc": 0.8957712872350343,
+                "ci95_coverage": 0.8817159516867972
+              },
+              "gt_200": {
+                "n_genes": 3945,
+                "pearson_r": 0.9519001079180758,
+                "spearman_rho": 0.9573670636697823,
+                "rmse_lfc": 1.5900487777282113,
+                "sign_agree": 0.9340937896070975,
+                "deg_jaccard_fdr05": 0.85082337746206,
+                "n_deg_ref": 2915,
+                "n_deg_test": 2817,
+                "deg_auroc": 0.9038823294309647,
+                "ci95_coverage": 0.8073510773130546
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 13063,
+              "pearson_r": 0.9816939502785382,
+              "spearman_rho": 0.9693492575197564,
+              "rmse_lfc": 0.8061290060813705,
+              "sign_agree": 0.9413610962259817,
+              "deg_jaccard_fdr05": 0.86137654064534,
+              "n_deg_ref": 6698,
+              "n_deg_test": 6743,
+              "deg_auroc": 0.9359881494915766,
+              "ci95_coverage": 0.6503865880731838
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 13063,
+                "pearson_r": 0.9816939502785382,
+                "spearman_rho": 0.9693492575197564,
+                "rmse_lfc": 0.8061290060813705,
+                "sign_agree": 0.9413610962259817,
+                "deg_jaccard_fdr05": 0.86137654064534,
+                "n_deg_ref": 6698,
+                "n_deg_test": 6743,
+                "deg_auroc": 0.9359881494915766,
+                "ci95_coverage": 0.6503865880731838
+              }
+            }
+          }
+        }
+      },
+      "panexpr_vs_hisat2": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 34529,
+            "pearson_r": 0.9316878052691526,
+            "spearman_rho": 0.9318693886768735,
+            "rmse_lfc": 1.63265129167276,
+            "sign_agree": 0.9161284717194242,
+            "deg_jaccard_fdr05": 0.6162927981109799,
+            "n_deg_ref": 21027,
+            "n_deg_test": 14567,
+            "deg_auroc": 0.8847795725772502,
+            "ci95_coverage": 0.8055837122418836
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 6237,
+              "pearson_r": 0.7632025143228721,
+              "spearman_rho": 0.7867111100075531,
+              "rmse_lfc": 2.3542120805270454,
+              "sign_agree": 0.8467211800545134,
+              "deg_jaccard_fdr05": 0.05013736263736264,
+              "n_deg_ref": 2719,
+              "n_deg_test": 339,
+              "deg_auroc": 0.6929200971580822,
+              "ci95_coverage": 0.9461279461279462
+            },
+            "10_to_50": {
+              "n_genes": 6636,
+              "pearson_r": 0.8953155855649847,
+              "spearman_rho": 0.9162781002131368,
+              "rmse_lfc": 2.0719764164685706,
+              "sign_agree": 0.9006931886678722,
+              "deg_jaccard_fdr05": 0.3152409046214356,
+              "n_deg_ref": 5027,
+              "n_deg_test": 1661,
+              "deg_auroc": 0.8344227683869442,
+              "ci95_coverage": 0.938667872212176
+            },
+            "50_to_200": {
+              "n_genes": 4785,
+              "pearson_r": 0.9469685476498024,
+              "spearman_rho": 0.9594371651792436,
+              "rmse_lfc": 1.6715551489942577,
+              "sign_agree": 0.9287356321839081,
+              "deg_jaccard_fdr05": 0.7716346153846154,
+              "n_deg_ref": 3660,
+              "n_deg_test": 2973,
+              "deg_auroc": 0.9053905282331511,
+              "ci95_coverage": 0.8752351097178683
+            },
+            "gt_200": {
+              "n_genes": 16871,
+              "pearson_r": 0.9789848109888434,
+              "spearman_rho": 0.9763945134365621,
+              "rmse_lfc": 0.9619855222763765,
+              "sign_agree": 0.944283089324877,
+              "deg_jaccard_fdr05": 0.8689816165742632,
+              "n_deg_ref": 9621,
+              "n_deg_test": 9594,
+              "deg_auroc": 0.9264967510008638,
+              "ci95_coverage": 0.6815245095133662
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 34529,
+            "pearson_r": 0.9316878052691526,
+            "spearman_rho": 0.9318693886768735,
+            "rmse_lfc": 1.63265129167276,
+            "sign_agree": 0.9161284717194242,
+            "deg_jaccard_fdr05": 0.6710269289800475,
+            "n_deg_ref": 28015,
+            "n_deg_test": 19890,
+            "deg_auroc": 0.876718531143482,
+            "ci95_coverage": 0.8055837122418836
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 6237,
+              "pearson_r": 0.7632025143228721,
+              "spearman_rho": 0.7867111100075531,
+              "rmse_lfc": 2.3542120805270454,
+              "sign_agree": 0.8467211800545134,
+              "deg_jaccard_fdr05": 0.05144804088586031,
+              "n_deg_ref": 2719,
+              "n_deg_test": 367,
+              "deg_auroc": 0.6832227407787325,
+              "ci95_coverage": 0.9461279461279462
+            },
+            "10_to_50": {
+              "n_genes": 6636,
+              "pearson_r": 0.8953155855649847,
+              "spearman_rho": 0.9162781002131368,
+              "rmse_lfc": 2.0719764164685706,
+              "sign_agree": 0.9006931886678722,
+              "deg_jaccard_fdr05": 0.3110687022900763,
+              "n_deg_ref": 5179,
+              "n_deg_test": 1691,
+              "deg_auroc": 0.8287274396111322,
+              "ci95_coverage": 0.938667872212176
+            },
+            "50_to_200": {
+              "n_genes": 4785,
+              "pearson_r": 0.9469685476498024,
+              "spearman_rho": 0.9594371651792436,
+              "rmse_lfc": 1.6715551489942577,
+              "sign_agree": 0.9287356321839081,
+              "deg_jaccard_fdr05": 0.6957431960921144,
+              "n_deg_ref": 4253,
+              "n_deg_test": 3037,
+              "deg_auroc": 0.8711590580024008,
+              "ci95_coverage": 0.8752351097178683
+            },
+            "gt_200": {
+              "n_genes": 16871,
+              "pearson_r": 0.9789848109888434,
+              "spearman_rho": 0.9763945134365621,
+              "rmse_lfc": 0.9619855222763765,
+              "sign_agree": 0.944283089324877,
+              "deg_jaccard_fdr05": 0.8932320612572557,
+              "n_deg_ref": 15864,
+              "n_deg_test": 14795,
+              "deg_auroc": 0.8930979424913152,
+              "ci95_coverage": 0.6815245095133662
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          22.0,
+          1071.17
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 8584,
+              "pearson_r": 0.8269359327882932,
+              "spearman_rho": 0.8477037271793751,
+              "rmse_lfc": 2.3128774592472525,
+              "sign_agree": 0.869990680335508,
+              "deg_jaccard_fdr05": 0.09949504394987843,
+              "n_deg_ref": 5209,
+              "n_deg_test": 670,
+              "deg_auroc": 0.7539093164963774,
+              "ci95_coverage": 0.9531686859273066
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 5233,
+                "pearson_r": 0.7841363332466853,
+                "spearman_rho": 0.806318131902572,
+                "rmse_lfc": 2.3788162107461126,
+                "sign_agree": 0.8549589145805465,
+                "deg_jaccard_fdr05": 0.05157188272695161,
+                "n_deg_ref": 2719,
+                "n_deg_test": 258,
+                "deg_auroc": 0.7087284359480985,
+                "ci95_coverage": 0.9529906363462641
+              },
+              "10_to_50": {
+                "n_genes": 3351,
+                "pearson_r": 0.8764609282036437,
+                "spearman_rho": 0.8948936450030293,
+                "rmse_lfc": 2.205967230179139,
+                "sign_agree": 0.8934646374216652,
+                "deg_jaccard_fdr05": 0.1534181240063593,
+                "n_deg_ref": 2490,
+                "n_deg_test": 412,
+                "deg_auroc": 0.811896832393453,
+                "ci95_coverage": 0.9534467323187108
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 12224,
+              "pearson_r": 0.9481334843898408,
+              "spearman_rho": 0.9597260873772168,
+              "rmse_lfc": 1.6681322134911565,
+              "sign_agree": 0.9304646596858639,
+              "deg_jaccard_fdr05": 0.7299979110089827,
+              "n_deg_ref": 9304,
+              "n_deg_test": 7259,
+              "deg_auroc": 0.890534248783849,
+              "ci95_coverage": 0.8688645287958116
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 3285,
+                "pearson_r": 0.9138109711181079,
+                "spearman_rho": 0.9344503393440692,
+                "rmse_lfc": 1.9257114710342529,
+                "sign_agree": 0.9080669710806697,
+                "deg_jaccard_fdr05": 0.473725184896847,
+                "n_deg_ref": 2537,
+                "n_deg_test": 1249,
+                "deg_auroc": 0.8561229630347857,
+                "ci95_coverage": 0.9235920852359208
+              },
+              "50_to_200": {
+                "n_genes": 4785,
+                "pearson_r": 0.9469685476498024,
+                "spearman_rho": 0.9594371651792436,
+                "rmse_lfc": 1.6715551489942577,
+                "sign_agree": 0.9287356321839081,
+                "deg_jaccard_fdr05": 0.7716346153846154,
+                "n_deg_ref": 3660,
+                "n_deg_test": 2973,
+                "deg_auroc": 0.9053905282331511,
+                "ci95_coverage": 0.8752351097178683
+              },
+              "gt_200": {
+                "n_genes": 4154,
+                "pearson_r": 0.9684707581894527,
+                "spearman_rho": 0.9766112270591184,
+                "rmse_lfc": 1.427392762633071,
+                "sign_agree": 0.950168512277323,
+                "deg_jaccard_fdr05": 0.8840846366145354,
+                "n_deg_ref": 3107,
+                "n_deg_test": 3037,
+                "deg_auroc": 0.9185869538820588,
+                "ci95_coverage": 0.8182474723158402
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 12717,
+              "pearson_r": 0.9849003932815803,
+              "spearman_rho": 0.9749377563912858,
+              "rmse_lfc": 0.749780606582514,
+              "sign_agree": 0.9423606196429976,
+              "deg_jaccard_fdr05": 0.861965811965812,
+              "n_deg_ref": 6514,
+              "n_deg_test": 6557,
+              "deg_auroc": 0.9347348864195626,
+              "ci95_coverage": 0.6368640402610679
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 12717,
+                "pearson_r": 0.9849003932815803,
+                "spearman_rho": 0.9749377563912858,
+                "rmse_lfc": 0.749780606582514,
+                "sign_agree": 0.9423606196429976,
+                "deg_jaccard_fdr05": 0.861965811965812,
+                "n_deg_ref": 6514,
+                "n_deg_test": 6557,
+                "deg_auroc": 0.9347348864195626,
+                "ci95_coverage": 0.6368640402610679
+              }
+            }
+          }
+        }
+      },
+      "salmon_vs_star": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 39746,
+            "pearson_r": 0.9535980950328646,
+            "spearman_rho": 0.9433497931976238,
+            "rmse_lfc": 1.2512075135744536,
+            "sign_agree": 0.921677653097167,
+            "deg_jaccard_fdr05": 0.774202946807625,
+            "n_deg_ref": 22151,
+            "n_deg_test": 20476,
+            "deg_auroc": 0.9016994813646279,
+            "ci95_coverage": 0.7259850047803552
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 10593,
+              "pearson_r": 0.8967152524713007,
+              "spearman_rho": 0.9051591247657166,
+              "rmse_lfc": 1.5244220848632353,
+              "sign_agree": 0.8999339186255074,
+              "deg_jaccard_fdr05": 0.4814907453726863,
+              "n_deg_ref": 3515,
+              "n_deg_test": 2408,
+              "deg_auroc": 0.8483016917365008,
+              "ci95_coverage": 0.9566694987255735
+            },
+            "10_to_50": {
+              "n_genes": 7022,
+              "pearson_r": 0.9476545808745023,
+              "spearman_rho": 0.9494565429863824,
+              "rmse_lfc": 1.3509640915659817,
+              "sign_agree": 0.9296496724579891,
+              "deg_jaccard_fdr05": 0.7939945404913558,
+              "n_deg_ref": 5237,
+              "n_deg_test": 4621,
+              "deg_auroc": 0.9004528219536813,
+              "ci95_coverage": 0.9111364283679864
+            },
+            "50_to_200": {
+              "n_genes": 4949,
+              "pearson_r": 0.9558685150226958,
+              "spearman_rho": 0.9564394783656716,
+              "rmse_lfc": 1.3800828730377872,
+              "sign_agree": 0.9349363507779349,
+              "deg_jaccard_fdr05": 0.8601877696016239,
+              "n_deg_ref": 3721,
+              "n_deg_test": 3610,
+              "deg_auroc": 0.9158798727532003,
+              "ci95_coverage": 0.8328955344514043
+            },
+            "gt_200": {
+              "n_genes": 17182,
+              "pearson_r": 0.9761875075914085,
+              "spearman_rho": 0.9581780302015385,
+              "rmse_lfc": 0.9456355797023068,
+              "sign_agree": 0.9280060528460017,
+              "deg_jaccard_fdr05": 0.8424282477341389,
+              "n_deg_ref": 9678,
+              "n_deg_test": 9837,
+              "deg_auroc": 0.9174916864618542,
+              "ci95_coverage": 0.47730182749388894
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 39746,
+            "pearson_r": 0.9535980950328646,
+            "spearman_rho": 0.9433497931976238,
+            "rmse_lfc": 1.2512075135744536,
+            "sign_agree": 0.921677653097167,
+            "deg_jaccard_fdr05": 0.8242113080822758,
+            "n_deg_ref": 29439,
+            "n_deg_test": 27055,
+            "deg_auroc": 0.9116885173856515,
+            "ci95_coverage": 0.7259850047803552
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 10593,
+              "pearson_r": 0.8967152524713007,
+              "spearman_rho": 0.9051591247657166,
+              "rmse_lfc": 1.5244220848632353,
+              "sign_agree": 0.8999339186255074,
+              "deg_jaccard_fdr05": 0.4795437639474337,
+              "n_deg_ref": 3515,
+              "n_deg_test": 2452,
+              "deg_auroc": 0.8446348290557925,
+              "ci95_coverage": 0.9566694987255735
+            },
+            "10_to_50": {
+              "n_genes": 7022,
+              "pearson_r": 0.9476545808745023,
+              "spearman_rho": 0.9494565429863824,
+              "rmse_lfc": 1.3509640915659817,
+              "sign_agree": 0.9296496724579891,
+              "deg_jaccard_fdr05": 0.7891108361322255,
+              "n_deg_ref": 5399,
+              "n_deg_test": 4722,
+              "deg_auroc": 0.885873356662087,
+              "ci95_coverage": 0.9111364283679864
+            },
+            "50_to_200": {
+              "n_genes": 4949,
+              "pearson_r": 0.9558685150226958,
+              "spearman_rho": 0.9564394783656716,
+              "rmse_lfc": 1.3800828730377872,
+              "sign_agree": 0.9349363507779349,
+              "deg_jaccard_fdr05": 0.8651685393258427,
+              "n_deg_ref": 4395,
+              "n_deg_test": 4071,
+              "deg_auroc": 0.8862606424267814,
+              "ci95_coverage": 0.8328955344514043
+            },
+            "gt_200": {
+              "n_genes": 17182,
+              "pearson_r": 0.9761875075914085,
+              "spearman_rho": 0.9581780302015385,
+              "rmse_lfc": 0.9456355797023068,
+              "sign_agree": 0.9280060528460017,
+              "deg_jaccard_fdr05": 0.9080047789725209,
+              "n_deg_ref": 16130,
+              "n_deg_test": 15810,
+              "deg_auroc": 0.8701116934885048,
+              "ci95_coverage": 0.47730182749388894
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          22.33,
+          909.94
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 11177,
+              "pearson_r": 0.9214280860914402,
+              "spearman_rho": 0.9274502426781739,
+              "rmse_lfc": 1.4717398189005226,
+              "sign_agree": 0.9120515344010021,
+              "deg_jaccard_fdr05": 0.6104326850595507,
+              "n_deg_ref": 6163,
+              "n_deg_test": 4519,
+              "deg_auroc": 0.8594146191086829,
+              "ci95_coverage": 0.9439026572425516
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 7546,
+                "pearson_r": 0.9079353749059486,
+                "spearman_rho": 0.9153557482384532,
+                "rmse_lfc": 1.517187902856221,
+                "sign_agree": 0.9033925258415054,
+                "deg_jaccard_fdr05": 0.4988338947913967,
+                "n_deg_ref": 3515,
+                "n_deg_test": 2269,
+                "deg_auroc": 0.834438295245983,
+                "ci95_coverage": 0.9526901669758813
+              },
+              "10_to_50": {
+                "n_genes": 3631,
+                "pearson_r": 0.9427801031593238,
+                "spearman_rho": 0.94720949542864,
+                "rmse_lfc": 1.372483574302886,
+                "sign_agree": 0.9300468190581107,
+                "deg_jaccard_fdr05": 0.7656813266041816,
+                "n_deg_ref": 2648,
+                "n_deg_test": 2250,
+                "deg_auroc": 0.8913641036594924,
+                "ci95_coverage": 0.92564031947122
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 12402,
+              "pearson_r": 0.9568946201238463,
+              "spearman_rho": 0.9542756613216418,
+              "rmse_lfc": 1.377933002281386,
+              "sign_agree": 0.9314626673117239,
+              "deg_jaccard_fdr05": 0.8517690117934119,
+              "n_deg_ref": 9282,
+              "n_deg_test": 8932,
+              "deg_auroc": 0.9045059641213488,
+              "ci95_coverage": 0.8095468472826963
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 3391,
+                "pearson_r": 0.9523334427334843,
+                "spearman_rho": 0.9506155378071408,
+                "rmse_lfc": 1.3275348711108874,
+                "sign_agree": 0.9292244175759363,
+                "deg_jaccard_fdr05": 0.822859242925395,
+                "n_deg_ref": 2589,
+                "n_deg_test": 2371,
+                "deg_auroc": 0.9117468014012863,
+                "ci95_coverage": 0.8956060159245061
+              },
+              "50_to_200": {
+                "n_genes": 4949,
+                "pearson_r": 0.9558685150226958,
+                "spearman_rho": 0.9564394783656716,
+                "rmse_lfc": 1.3800828730377872,
+                "sign_agree": 0.9349363507779349,
+                "deg_jaccard_fdr05": 0.8601877696016239,
+                "n_deg_ref": 3721,
+                "n_deg_test": 3610,
+                "deg_auroc": 0.9158798727532003,
+                "ci95_coverage": 0.8328955344514043
+              },
+              "gt_200": {
+                "n_genes": 4062,
+                "pearson_r": 0.960369209542949,
+                "spearman_rho": 0.9538674271644156,
+                "rmse_lfc": 1.4160868800569875,
+                "sign_agree": 0.9290989660265879,
+                "deg_jaccard_fdr05": 0.8660995589161941,
+                "n_deg_ref": 2972,
+                "n_deg_test": 2951,
+                "deg_auroc": 0.9164146714904862,
+                "ci95_coverage": 0.7092565238798622
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 13120,
+              "pearson_r": 0.9834721999524528,
+              "spearman_rho": 0.9616315907595001,
+              "rmse_lfc": 0.7417773521387176,
+              "sign_agree": 0.9276676829268292,
+              "deg_jaccard_fdr05": 0.8322998112698841,
+              "n_deg_ref": 6706,
+              "n_deg_test": 6886,
+              "deg_auroc": 0.9258655736579811,
+              "ci95_coverage": 0.4054878048780488
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 13120,
+                "pearson_r": 0.9834721999524528,
+                "spearman_rho": 0.9616315907595001,
+                "rmse_lfc": 0.7417773521387176,
+                "sign_agree": 0.9276676829268292,
+                "deg_jaccard_fdr05": 0.8322998112698841,
+                "n_deg_ref": 6706,
+                "n_deg_test": 6886,
+                "deg_auroc": 0.9258655736579811,
+                "ci95_coverage": 0.4054878048780488
+              }
+            }
+          }
+        }
+      },
+      "hisat2_vs_star": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 42669,
+            "pearson_r": 0.9858085770365471,
+            "spearman_rho": 0.9800345321425192,
+            "rmse_lfc": 0.687672689145739,
+            "sign_agree": 0.964611310318967,
+            "deg_jaccard_fdr05": 0.9056949124339615,
+            "n_deg_ref": 22991,
+            "n_deg_test": 22820,
+            "deg_auroc": 0.9717875237277278,
+            "ci95_coverage": 0.9674939651737796
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 12695,
+              "pearson_r": 0.9721182781639756,
+              "spearman_rho": 0.9719344338307241,
+              "rmse_lfc": 0.795953126340696,
+              "sign_agree": 0.9472233162662466,
+              "deg_jaccard_fdr05": 0.7883295194508009,
+              "n_deg_ref": 3865,
+              "n_deg_test": 3950,
+              "deg_auroc": 0.9633289283417258,
+              "ci95_coverage": 0.9959038991729027
+            },
+            "10_to_50": {
+              "n_genes": 7468,
+              "pearson_r": 0.9801275645134722,
+              "spearman_rho": 0.9780762374167895,
+              "rmse_lfc": 0.8300841660195567,
+              "sign_agree": 0.9606320299946438,
+              "deg_jaccard_fdr05": 0.8959315522961411,
+              "n_deg_ref": 5523,
+              "n_deg_test": 5335,
+              "deg_auroc": 0.9670759855840055,
+              "ci95_coverage": 0.9721478307445099
+            },
+            "50_to_200": {
+              "n_genes": 5172,
+              "pearson_r": 0.9838635884989388,
+              "spearman_rho": 0.9800819107575864,
+              "rmse_lfc": 0.8230132885864352,
+              "sign_agree": 0.9621036349574633,
+              "deg_jaccard_fdr05": 0.9232710752145381,
+              "n_deg_ref": 3848,
+              "n_deg_test": 3772,
+              "deg_auroc": 0.9711841714768452,
+              "ci95_coverage": 0.9505027068832174
+            },
+            "gt_200": {
+              "n_genes": 17334,
+              "pearson_r": 0.9946947175930811,
+              "spearman_rho": 0.9902452629951418,
+              "rmse_lfc": 0.44845588948748677,
+              "sign_agree": 0.9798084689050421,
+              "deg_jaccard_fdr05": 0.9557114228456913,
+              "n_deg_ref": 9755,
+              "n_deg_test": 9763,
+              "deg_auroc": 0.9856401347460602,
+              "ci95_coverage": 0.9497519326179762
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 42669,
+            "pearson_r": 0.9858085770365471,
+            "spearman_rho": 0.9800345321425192,
+            "rmse_lfc": 0.687672689145739,
+            "sign_agree": 0.964611310318967,
+            "deg_jaccard_fdr05": 0.9214829927635564,
+            "n_deg_ref": 30375,
+            "n_deg_test": 29900,
+            "deg_auroc": 0.9746371805712044,
+            "ci95_coverage": 0.9674939651737796
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 12695,
+              "pearson_r": 0.9721182781639756,
+              "spearman_rho": 0.9719344338307241,
+              "rmse_lfc": 0.795953126340696,
+              "sign_agree": 0.9472233162662466,
+              "deg_jaccard_fdr05": 0.7879688929551693,
+              "n_deg_ref": 3865,
+              "n_deg_test": 3952,
+              "deg_auroc": 0.962360323429916,
+              "ci95_coverage": 0.9959038991729027
+            },
+            "10_to_50": {
+              "n_genes": 7468,
+              "pearson_r": 0.9801275645134722,
+              "spearman_rho": 0.9780762374167895,
+              "rmse_lfc": 0.8300841660195567,
+              "sign_agree": 0.9606320299946438,
+              "deg_jaccard_fdr05": 0.898135593220339,
+              "n_deg_ref": 5689,
+              "n_deg_test": 5510,
+              "deg_auroc": 0.9615950171978684,
+              "ci95_coverage": 0.9721478307445099
+            },
+            "50_to_200": {
+              "n_genes": 5172,
+              "pearson_r": 0.9838635884989388,
+              "spearman_rho": 0.9800819107575864,
+              "rmse_lfc": 0.8230132885864352,
+              "sign_agree": 0.9621036349574633,
+              "deg_jaccard_fdr05": 0.9249300924930093,
+              "n_deg_ref": 4567,
+              "n_deg_test": 4382,
+              "deg_auroc": 0.9625947554048356,
+              "ci95_coverage": 0.9505027068832174
+            },
+            "gt_200": {
+              "n_genes": 17334,
+              "pearson_r": 0.9946947175930811,
+              "spearman_rho": 0.9902452629951418,
+              "rmse_lfc": 0.44845588948748677,
+              "sign_agree": 0.9798084689050421,
+              "deg_jaccard_fdr05": 0.9643725680933852,
+              "n_deg_ref": 16254,
+              "n_deg_test": 16056,
+              "deg_auroc": 0.9817240998227217,
+              "ci95_coverage": 0.9497519326179762
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          22.33,
+          909.94
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 12580,
+              "pearson_r": 0.9771657841227088,
+              "spearman_rho": 0.9769098299005817,
+              "rmse_lfc": 0.7956635173710614,
+              "sign_agree": 0.9549284578696343,
+              "deg_jaccard_fdr05": 0.8342959295929593,
+              "n_deg_ref": 6694,
+              "n_deg_test": 6645,
+              "deg_auroc": 0.9579063632176374,
+              "ci95_coverage": 0.9895866454689984
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 8665,
+                "pearson_r": 0.975993519005222,
+                "spearman_rho": 0.9759212214347557,
+                "rmse_lfc": 0.7817056919807658,
+                "sign_agree": 0.9539526832083093,
+                "deg_jaccard_fdr05": 0.7956120092378753,
+                "n_deg_ref": 3865,
+                "n_deg_test": 3910,
+                "deg_auroc": 0.9547295709357482,
+                "ci95_coverage": 0.9949221004039238
+              },
+              "10_to_50": {
+                "n_genes": 3915,
+                "pearson_r": 0.979178615899943,
+                "spearman_rho": 0.9779560007322703,
+                "rmse_lfc": 0.8257175547341893,
+                "sign_agree": 0.957088122605364,
+                "deg_jaccard_fdr05": 0.8912304554724677,
+                "n_deg_ref": 2829,
+                "n_deg_test": 2735,
+                "deg_auroc": 0.9707166696937207,
+                "ci95_coverage": 0.9777777777777777
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 12895,
+              "pearson_r": 0.9849377272175345,
+              "spearman_rho": 0.9803526628743621,
+              "rmse_lfc": 0.8085048801904992,
+              "sign_agree": 0.9630864676231098,
+              "deg_jaccard_fdr05": 0.919003746076744,
+              "n_deg_ref": 9569,
+              "n_deg_test": 9385,
+              "deg_auroc": 0.9652934910141218,
+              "ci95_coverage": 0.9457153935633966
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 3553,
+                "pearson_r": 0.9810602548187515,
+                "spearman_rho": 0.9777223722839701,
+                "rmse_lfc": 0.8348692255032476,
+                "sign_agree": 0.9645370109766395,
+                "deg_jaccard_fdr05": 0.9008976660682226,
+                "n_deg_ref": 2694,
+                "n_deg_test": 2600,
+                "deg_auroc": 0.9669301331895221,
+                "ci95_coverage": 0.9659442724458205
+              },
+              "50_to_200": {
+                "n_genes": 5172,
+                "pearson_r": 0.9838635884989388,
+                "spearman_rho": 0.9800819107575864,
+                "rmse_lfc": 0.8230132885864352,
+                "sign_agree": 0.9621036349574633,
+                "deg_jaccard_fdr05": 0.9232710752145381,
+                "n_deg_ref": 3848,
+                "n_deg_test": 3772,
+                "deg_auroc": 0.9711841714768452,
+                "ci95_coverage": 0.9505027068832174
+              },
+              "gt_200": {
+                "n_genes": 4170,
+                "pearson_r": 0.9883408138283769,
+                "spearman_rho": 0.9826353480315734,
+                "rmse_lfc": 0.76642403185486,
+                "sign_agree": 0.9630695443645084,
+                "deg_jaccard_fdr05": 0.9297124600638977,
+                "n_deg_ref": 3027,
+                "n_deg_test": 3013,
+                "deg_auroc": 0.972711042437832,
+                "ci95_coverage": 0.9225419664268585
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 13164,
+              "pearson_r": 0.9976819194279679,
+              "spearman_rho": 0.9957015254530979,
+              "rmse_lfc": 0.2806161973671609,
+              "sign_agree": 0.9851109085384382,
+              "deg_jaccard_fdr05": 0.9675912408759124,
+              "n_deg_ref": 6728,
+              "n_deg_test": 6750,
+              "deg_auroc": 0.9903505100804112,
+              "ci95_coverage": 0.9583713157095108
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 13164,
+                "pearson_r": 0.9976819194279679,
+                "spearman_rho": 0.9957015254530979,
+                "rmse_lfc": 0.2806161973671609,
+                "sign_agree": 0.9851109085384382,
+                "deg_jaccard_fdr05": 0.9675912408759124,
+                "n_deg_ref": 6728,
+                "n_deg_test": 6750,
+                "deg_auroc": 0.9903505100804112,
+                "ci95_coverage": 0.9583713157095108
+              }
+            }
+          }
+        }
+      }
+    },
+    "LCL_blood_vs_iPSC_from_PBMC": {
+      "panexpr_vs_salmon": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 34894,
+            "pearson_r": 0.9395365758119096,
+            "spearman_rho": 0.9459537386052959,
+            "rmse_lfc": 1.5750825833079307,
+            "sign_agree": 0.9321086719779905,
+            "deg_jaccard_fdr05": 0.6749237804878049,
+            "n_deg_ref": 20411,
+            "n_deg_test": 14749,
+            "deg_auroc": 0.9215581344487944,
+            "ci95_coverage": 0.8944517682123001
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 7199,
+              "pearson_r": 0.8255639671338086,
+              "spearman_rho": 0.8347399794263444,
+              "rmse_lfc": 2.195934121415289,
+              "sign_agree": 0.8638699819419364,
+              "deg_jaccard_fdr05": 0.020523138832997986,
+              "n_deg_ref": 2431,
+              "n_deg_test": 105,
+              "deg_auroc": 0.764810144208338,
+              "ci95_coverage": 0.9766634254757606
+            },
+            "10_to_50": {
+              "n_genes": 6220,
+              "pearson_r": 0.9192747996642257,
+              "spearman_rho": 0.934745127108897,
+              "rmse_lfc": 1.9708513006672854,
+              "sign_agree": 0.9147909967845659,
+              "deg_jaccard_fdr05": 0.40377113133940185,
+              "n_deg_ref": 4559,
+              "n_deg_test": 1918,
+              "deg_auroc": 0.8722708315973366,
+              "ci95_coverage": 0.9577170418006431
+            },
+            "50_to_200": {
+              "n_genes": 4361,
+              "pearson_r": 0.9510408881344509,
+              "spearman_rho": 0.9690007452719029,
+              "rmse_lfc": 1.7296168848175848,
+              "sign_agree": 0.947947718413208,
+              "deg_jaccard_fdr05": 0.8000577034045009,
+              "n_deg_ref": 3377,
+              "n_deg_test": 2862,
+              "deg_auroc": 0.9206304424237609,
+              "ci95_coverage": 0.9124054116028434
+            },
+            "gt_200": {
+              "n_genes": 17114,
+              "pearson_r": 0.980311191787399,
+              "spearman_rho": 0.9898475405224784,
+              "rmse_lfc": 0.925127222392843,
+              "sign_agree": 0.9630711698025008,
+              "deg_jaccard_fdr05": 0.9092740001918097,
+              "n_deg_ref": 10044,
+              "n_deg_test": 9864,
+              "deg_auroc": 0.955129136185508,
+              "ci95_coverage": 0.8323010400841416
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 34894,
+            "pearson_r": 0.9395365758119096,
+            "spearman_rho": 0.9459537386052959,
+            "rmse_lfc": 1.5750825833079307,
+            "sign_agree": 0.9321086719779905,
+            "deg_jaccard_fdr05": 0.7098838940160762,
+            "n_deg_ref": 26487,
+            "n_deg_test": 19461,
+            "deg_auroc": 0.922474661403994,
+            "ci95_coverage": 0.8944517682123001
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 7199,
+              "pearson_r": 0.8255639671338086,
+              "spearman_rho": 0.8347399794263444,
+              "rmse_lfc": 2.195934121415289,
+              "sign_agree": 0.8638699819419364,
+              "deg_jaccard_fdr05": 0.020506634499396863,
+              "n_deg_ref": 2431,
+              "n_deg_test": 107,
+              "deg_auroc": 0.7652934067511643,
+              "ci95_coverage": 0.9766634254757606
+            },
+            "10_to_50": {
+              "n_genes": 6220,
+              "pearson_r": 0.9192747996642257,
+              "spearman_rho": 0.934745127108897,
+              "rmse_lfc": 1.9708513006672854,
+              "sign_agree": 0.9147909967845659,
+              "deg_jaccard_fdr05": 0.39952921035737216,
+              "n_deg_ref": 4619,
+              "n_deg_test": 1921,
+              "deg_auroc": 0.8735855174949517,
+              "ci95_coverage": 0.9577170418006431
+            },
+            "50_to_200": {
+              "n_genes": 4361,
+              "pearson_r": 0.9510408881344509,
+              "spearman_rho": 0.9690007452719029,
+              "rmse_lfc": 1.7296168848175848,
+              "sign_agree": 0.947947718413208,
+              "deg_jaccard_fdr05": 0.7457805907172996,
+              "n_deg_ref": 3752,
+              "n_deg_test": 2868,
+              "deg_auroc": 0.9116245829263254,
+              "ci95_coverage": 0.9124054116028434
+            },
+            "gt_200": {
+              "n_genes": 17114,
+              "pearson_r": 0.980311191787399,
+              "spearman_rho": 0.9898475405224784,
+              "rmse_lfc": 0.925127222392843,
+              "sign_agree": 0.9630711698025008,
+              "deg_jaccard_fdr05": 0.9001256281407035,
+              "n_deg_ref": 15685,
+              "n_deg_test": 14565,
+              "deg_auroc": 0.945736288676674,
+              "ci95_coverage": 0.8323010400841416
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          28.67,
+          1849.11
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 10074,
+              "pearson_r": 0.8713060941781061,
+              "spearman_rho": 0.8849300437114896,
+              "rmse_lfc": 2.152302805638974,
+              "sign_agree": 0.8849513599364701,
+              "deg_jaccard_fdr05": 0.1602997623834765,
+              "n_deg_ref": 5405,
+              "n_deg_test": 943,
+              "deg_auroc": 0.81672782612262,
+              "ci95_coverage": 0.971312289060949
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 5898,
+                "pearson_r": 0.8417901783577884,
+                "spearman_rho": 0.8514508011590739,
+                "rmse_lfc": 2.219540291213242,
+                "sign_agree": 0.8691081722617836,
+                "deg_jaccard_fdr05": 0.020689655172413793,
+                "n_deg_ref": 2431,
+                "n_deg_test": 85,
+                "deg_auroc": 0.7636505065032865,
+                "ci95_coverage": 0.9772804340454392
+              },
+              "10_to_50": {
+                "n_genes": 4176,
+                "pearson_r": 0.9033341277272398,
+                "spearman_rho": 0.9212858074723395,
+                "rmse_lfc": 2.053592650179518,
+                "sign_agree": 0.9073275862068966,
+                "deg_jaccard_fdr05": 0.27478376580172986,
+                "n_deg_ref": 2974,
+                "n_deg_test": 858,
+                "deg_auroc": 0.8529033375219736,
+                "ci95_coverage": 0.9628831417624522
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 11724,
+              "pearson_r": 0.9592845496023641,
+              "spearman_rho": 0.9746913827446324,
+              "rmse_lfc": 1.5859192346274382,
+              "sign_agree": 0.9527465029000342,
+              "deg_jaccard_fdr05": 0.8293157496486866,
+              "n_deg_ref": 9021,
+              "n_deg_test": 7902,
+              "deg_auroc": 0.931935464595846,
+              "ci95_coverage": 0.9060900716479018
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 2044,
+                "pearson_r": 0.9460496747082943,
+                "spearman_rho": 0.9566927369375777,
+                "rmse_lfc": 1.7899561244057098,
+                "sign_agree": 0.9300391389432485,
+                "deg_jaccard_fdr05": 0.6449004975124378,
+                "n_deg_ref": 1585,
+                "n_deg_test": 1060,
+                "deg_auroc": 0.904412280159172,
+                "ci95_coverage": 0.9471624266144814
+              },
+              "50_to_200": {
+                "n_genes": 4361,
+                "pearson_r": 0.9510408881344509,
+                "spearman_rho": 0.9690007452719029,
+                "rmse_lfc": 1.7296168848175848,
+                "sign_agree": 0.947947718413208,
+                "deg_jaccard_fdr05": 0.8000577034045009,
+                "n_deg_ref": 3377,
+                "n_deg_test": 2862,
+                "deg_auroc": 0.9206304424237609,
+                "ci95_coverage": 0.9124054116028434
+              },
+              "gt_200": {
+                "n_genes": 5319,
+                "pearson_r": 0.9714717968246661,
+                "spearman_rho": 0.9854063466670205,
+                "rmse_lfc": 1.3637522196116019,
+                "sign_agree": 0.9654070313968791,
+                "deg_jaccard_fdr05": 0.9245870241800335,
+                "n_deg_ref": 4059,
+                "n_deg_test": 3980,
+                "deg_auroc": 0.9584514326384245,
+                "ci95_coverage": 0.8851287836059409
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 11795,
+              "pearson_r": 0.9878785805675803,
+              "spearman_rho": 0.9914565752841281,
+              "rmse_lfc": 0.6349180453879162,
+              "sign_agree": 0.9620178041543027,
+              "deg_jaccard_fdr05": 0.89904,
+              "n_deg_ref": 5985,
+              "n_deg_test": 5884,
+              "deg_auroc": 0.9593121357610894,
+              "ci95_coverage": 0.8084781687155574
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 11795,
+                "pearson_r": 0.9878785805675803,
+                "spearman_rho": 0.9914565752841281,
+                "rmse_lfc": 0.6349180453879162,
+                "sign_agree": 0.9620178041543027,
+                "deg_jaccard_fdr05": 0.89904,
+                "n_deg_ref": 5985,
+                "n_deg_test": 5884,
+                "deg_auroc": 0.9593121357610894,
+                "ci95_coverage": 0.8084781687155574
+              }
+            }
+          }
+        }
+      },
+      "panexpr_vs_star": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 34437,
+            "pearson_r": 0.9288481138175138,
+            "spearman_rho": 0.9246244183567056,
+            "rmse_lfc": 1.6322375752103928,
+            "sign_agree": 0.9100095827162645,
+            "deg_jaccard_fdr05": 0.6122197922361946,
+            "n_deg_ref": 20900,
+            "n_deg_test": 14485,
+            "deg_auroc": 0.8830510548265201,
+            "ci95_coverage": 0.8375874785840811
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 6134,
+              "pearson_r": 0.7797763738631635,
+              "spearman_rho": 0.798239512480177,
+              "rmse_lfc": 2.3060526969418143,
+              "sign_agree": 0.8454515813498533,
+              "deg_jaccard_fdr05": 0.04712404712404712,
+              "n_deg_ref": 2738,
+              "n_deg_test": 284,
+              "deg_auroc": 0.7117290268016082,
+              "ci95_coverage": 0.9538637104662536
+            },
+            "10_to_50": {
+              "n_genes": 6634,
+              "pearson_r": 0.8944704249114538,
+              "spearman_rho": 0.9123077463522445,
+              "rmse_lfc": 2.0400675176855674,
+              "sign_agree": 0.8940307506783238,
+              "deg_jaccard_fdr05": 0.3393423137876387,
+              "n_deg_ref": 4992,
+              "n_deg_test": 1769,
+              "deg_auroc": 0.8381666451950405,
+              "ci95_coverage": 0.9410611998794091
+            },
+            "50_to_200": {
+              "n_genes": 4779,
+              "pearson_r": 0.9413651938923462,
+              "spearman_rho": 0.9516972536477168,
+              "rmse_lfc": 1.6867908082466334,
+              "sign_agree": 0.9238334379577318,
+              "deg_jaccard_fdr05": 0.7551622418879056,
+              "n_deg_ref": 3620,
+              "n_deg_test": 2925,
+              "deg_auroc": 0.8987348590659694,
+              "ci95_coverage": 0.8830299225779452
+            },
+            "gt_200": {
+              "n_genes": 16890,
+              "pearson_r": 0.9736528648255177,
+              "spearman_rho": 0.9646279132345488,
+              "rmse_lfc": 1.0300336931242693,
+              "sign_agree": 0.9358200118413262,
+              "deg_jaccard_fdr05": 0.8528925619834711,
+              "n_deg_ref": 9550,
+              "n_deg_test": 9507,
+              "deg_auroc": 0.9280915588398932,
+              "ci95_coverage": 0.7418590882178804
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 34437,
+            "pearson_r": 0.9288481138175138,
+            "spearman_rho": 0.9246244183567056,
+            "rmse_lfc": 1.6322375752103928,
+            "sign_agree": 0.9100095827162645,
+            "deg_jaccard_fdr05": 0.6570639305445936,
+            "n_deg_ref": 27026,
+            "n_deg_test": 19163,
+            "deg_auroc": 0.8631825854477599,
+            "ci95_coverage": 0.8375874785840811
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 6134,
+              "pearson_r": 0.7797763738631635,
+              "spearman_rho": 0.798239512480177,
+              "rmse_lfc": 2.3060526969418143,
+              "sign_agree": 0.8454515813498533,
+              "deg_jaccard_fdr05": 0.04793103448275862,
+              "n_deg_ref": 2738,
+              "n_deg_test": 301,
+              "deg_auroc": 0.7023831263696129,
+              "ci95_coverage": 0.9538637104662536
+            },
+            "10_to_50": {
+              "n_genes": 6634,
+              "pearson_r": 0.8944704249114538,
+              "spearman_rho": 0.9123077463522445,
+              "rmse_lfc": 2.0400675176855674,
+              "sign_agree": 0.8940307506783238,
+              "deg_jaccard_fdr05": 0.3337175792507205,
+              "n_deg_ref": 5147,
+              "n_deg_test": 1795,
+              "deg_auroc": 0.8258055795784174,
+              "ci95_coverage": 0.9410611998794091
+            },
+            "50_to_200": {
+              "n_genes": 4779,
+              "pearson_r": 0.9413651938923462,
+              "spearman_rho": 0.9516972536477168,
+              "rmse_lfc": 1.6867908082466334,
+              "sign_agree": 0.9238334379577318,
+              "deg_jaccard_fdr05": 0.695373665480427,
+              "n_deg_ref": 4163,
+              "n_deg_test": 2983,
+              "deg_auroc": 0.8819364937248675,
+              "ci95_coverage": 0.8830299225779452
+            },
+            "gt_200": {
+              "n_genes": 16890,
+              "pearson_r": 0.9736528648255177,
+              "spearman_rho": 0.9646279132345488,
+              "rmse_lfc": 1.0300336931242693,
+              "sign_agree": 0.9358200118413262,
+              "deg_jaccard_fdr05": 0.8684582743988685,
+              "n_deg_ref": 14978,
+              "n_deg_test": 14084,
+              "deg_auroc": 0.896865227996878,
+              "ci95_coverage": 0.7418590882178804
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          22.0,
+          899.67
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 8508,
+              "pearson_r": 0.8347132349094759,
+              "spearman_rho": 0.852344929471204,
+              "rmse_lfc": 2.2566468281366636,
+              "sign_agree": 0.8662435354960037,
+              "deg_jaccard_fdr05": 0.1046205860255447,
+              "n_deg_ref": 5203,
+              "n_deg_test": 678,
+              "deg_auroc": 0.7600775533026303,
+              "ci95_coverage": 0.9588622472966619
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 5192,
+                "pearson_r": 0.8034755033206533,
+                "spearman_rho": 0.8192562014204127,
+                "rmse_lfc": 2.3096441151359657,
+                "sign_agree": 0.8538135593220338,
+                "deg_jaccard_fdr05": 0.0480395619922289,
+                "n_deg_ref": 2738,
+                "n_deg_test": 229,
+                "deg_auroc": 0.7199055015499211,
+                "ci95_coverage": 0.9599383667180277
+              },
+              "10_to_50": {
+                "n_genes": 3316,
+                "pearson_r": 0.8720087609758924,
+                "spearman_rho": 0.8914547444918873,
+                "rmse_lfc": 2.171069727599522,
+                "sign_agree": 0.8857056694813028,
+                "deg_jaccard_fdr05": 0.16887284396309668,
+                "n_deg_ref": 2465,
+                "n_deg_test": 449,
+                "deg_auroc": 0.8082759097398836,
+                "ci95_coverage": 0.9571773220747889
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 11979,
+              "pearson_r": 0.9393828846970468,
+              "spearman_rho": 0.9482249246783813,
+              "rmse_lfc": 1.709545070817622,
+              "sign_agree": 0.9199432339928207,
+              "deg_jaccard_fdr05": 0.7171434717143472,
+              "n_deg_ref": 8983,
+              "n_deg_test": 6983,
+              "deg_auroc": 0.8829771284344097,
+              "ci95_coverage": 0.8739460722931798
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 3318,
+                "pearson_r": 0.9147353051448246,
+                "spearman_rho": 0.9296411304423033,
+                "rmse_lfc": 1.9001420267823377,
+                "sign_agree": 0.9023508137432188,
+                "deg_jaccard_fdr05": 0.5056751467710372,
+                "n_deg_ref": 2527,
+                "n_deg_test": 1320,
+                "deg_auroc": 0.8657897988700543,
+                "ci95_coverage": 0.9249547920433996
+              },
+              "50_to_200": {
+                "n_genes": 4779,
+                "pearson_r": 0.9413651938923462,
+                "spearman_rho": 0.9516972536477168,
+                "rmse_lfc": 1.6867908082466334,
+                "sign_agree": 0.9238334379577318,
+                "deg_jaccard_fdr05": 0.7551622418879056,
+                "n_deg_ref": 3620,
+                "n_deg_test": 2925,
+                "deg_auroc": 0.8987348590659694,
+                "ci95_coverage": 0.8830299225779452
+              },
+              "gt_200": {
+                "n_genes": 3882,
+                "pearson_r": 0.954757846992575,
+                "spearman_rho": 0.9580779499253375,
+                "rmse_lfc": 1.5587312854698885,
+                "sign_agree": 0.9301906233900051,
+                "deg_jaccard_fdr05": 0.8493696084936961,
+                "n_deg_ref": 2836,
+                "n_deg_test": 2738,
+                "deg_auroc": 0.9123519782528378,
+                "ci95_coverage": 0.8191653786707882
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 13008,
+              "pearson_r": 0.982040096205517,
+              "spearman_rho": 0.9685525278247568,
+              "rmse_lfc": 0.8077832071421555,
+              "sign_agree": 0.9375,
+              "deg_jaccard_fdr05": 0.8543529088158438,
+              "n_deg_ref": 6714,
+              "n_deg_test": 6769,
+              "deg_auroc": 0.9381969995870123,
+              "ci95_coverage": 0.7187884378843789
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 13008,
+                "pearson_r": 0.982040096205517,
+                "spearman_rho": 0.9685525278247568,
+                "rmse_lfc": 0.8077832071421555,
+                "sign_agree": 0.9375,
+                "deg_jaccard_fdr05": 0.8543529088158438,
+                "n_deg_ref": 6714,
+                "n_deg_test": 6769,
+                "deg_auroc": 0.9381969995870123,
+                "ci95_coverage": 0.7187884378843789
+              }
+            }
+          }
+        }
+      },
+      "panexpr_vs_hisat2": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 34248,
+            "pearson_r": 0.9325750709697888,
+            "spearman_rho": 0.9315064516126518,
+            "rmse_lfc": 1.635623916537292,
+            "sign_agree": 0.9135131978509694,
+            "deg_jaccard_fdr05": 0.6120056561601971,
+            "n_deg_ref": 20885,
+            "n_deg_test": 14455,
+            "deg_auroc": 0.8843733060232579,
+            "ci95_coverage": 0.8335669236159776
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 6149,
+              "pearson_r": 0.7670027853635442,
+              "spearman_rho": 0.7912330184430554,
+              "rmse_lfc": 2.368847457682904,
+              "sign_agree": 0.8427386566921451,
+              "deg_jaccard_fdr05": 0.05114217524718718,
+              "n_deg_ref": 2758,
+              "n_deg_test": 325,
+              "deg_auroc": 0.699304711593137,
+              "ci95_coverage": 0.9482842738656693
+            },
+            "10_to_50": {
+              "n_genes": 6666,
+              "pearson_r": 0.898195092013837,
+              "spearman_rho": 0.91747201269846,
+              "rmse_lfc": 2.0600670910201564,
+              "sign_agree": 0.8976897689768977,
+              "deg_jaccard_fdr05": 0.3232402674007078,
+              "n_deg_ref": 5032,
+              "n_deg_test": 1698,
+              "deg_auroc": 0.8418334410081476,
+              "ci95_coverage": 0.9405940594059405
+            },
+            "50_to_200": {
+              "n_genes": 4695,
+              "pearson_r": 0.9479088365629501,
+              "spearman_rho": 0.9600983140292275,
+              "rmse_lfc": 1.6924388043732717,
+              "sign_agree": 0.9329073482428115,
+              "deg_jaccard_fdr05": 0.7577656675749319,
+              "n_deg_ref": 3571,
+              "n_deg_test": 2880,
+              "deg_auroc": 0.9041846587426791,
+              "ci95_coverage": 0.8724174653887113
+            },
+            "gt_200": {
+              "n_genes": 16738,
+              "pearson_r": 0.9793967780189927,
+              "spearman_rho": 0.9757831900094027,
+              "rmse_lfc": 0.9585744791239592,
+              "sign_agree": 0.9403751941689569,
+              "deg_jaccard_fdr05": 0.863982802423295,
+              "n_deg_ref": 9524,
+              "n_deg_test": 9552,
+              "deg_auroc": 0.9287517056700729,
+              "ci95_coverage": 0.7379017803799737
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 34248,
+            "pearson_r": 0.9325750709697888,
+            "spearman_rho": 0.9315064516126518,
+            "rmse_lfc": 1.635623916537292,
+            "sign_agree": 0.9135131978509694,
+            "deg_jaccard_fdr05": 0.6573217691726347,
+            "n_deg_ref": 26923,
+            "n_deg_test": 19129,
+            "deg_auroc": 0.8618831431668547,
+            "ci95_coverage": 0.8335669236159776
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 6149,
+              "pearson_r": 0.7670027853635442,
+              "spearman_rho": 0.7912330184430554,
+              "rmse_lfc": 2.368847457682904,
+              "sign_agree": 0.8427386566921451,
+              "deg_jaccard_fdr05": 0.05166553365057784,
+              "n_deg_ref": 2758,
+              "n_deg_test": 336,
+              "deg_auroc": 0.691112998212861,
+              "ci95_coverage": 0.9482842738656693
+            },
+            "10_to_50": {
+              "n_genes": 6666,
+              "pearson_r": 0.898195092013837,
+              "spearman_rho": 0.91747201269846,
+              "rmse_lfc": 2.0600670910201564,
+              "sign_agree": 0.8976897689768977,
+              "deg_jaccard_fdr05": 0.3155893536121673,
+              "n_deg_ref": 5201,
+              "n_deg_test": 1719,
+              "deg_auroc": 0.8254096580271711,
+              "ci95_coverage": 0.9405940594059405
+            },
+            "50_to_200": {
+              "n_genes": 4695,
+              "pearson_r": 0.9479088365629501,
+              "spearman_rho": 0.9600983140292275,
+              "rmse_lfc": 1.6924388043732717,
+              "sign_agree": 0.9329073482428115,
+              "deg_jaccard_fdr05": 0.6989143546441495,
+              "n_deg_ref": 4095,
+              "n_deg_test": 2947,
+              "deg_auroc": 0.8856978021978023,
+              "ci95_coverage": 0.8724174653887113
+            },
+            "gt_200": {
+              "n_genes": 16738,
+              "pearson_r": 0.9793967780189927,
+              "spearman_rho": 0.9757831900094027,
+              "rmse_lfc": 0.9585744791239592,
+              "sign_agree": 0.9403751941689569,
+              "deg_jaccard_fdr05": 0.877979274611399,
+              "n_deg_ref": 14869,
+              "n_deg_test": 14127,
+              "deg_auroc": 0.9007237129716521,
+              "ci95_coverage": 0.7379017803799737
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          21.67,
+          1055.0
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 8497,
+              "pearson_r": 0.831598173394862,
+              "spearman_rho": 0.8515976389215925,
+              "rmse_lfc": 2.307375295943124,
+              "sign_agree": 0.8684241496998941,
+              "deg_jaccard_fdr05": 0.09734678624813153,
+              "n_deg_ref": 5222,
+              "n_deg_test": 651,
+              "deg_auroc": 0.7554899266462207,
+              "ci95_coverage": 0.9545722019536307
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 5184,
+                "pearson_r": 0.7926315953641858,
+                "spearman_rho": 0.8123099646375607,
+                "rmse_lfc": 2.37509262874605,
+                "sign_agree": 0.8524305555555556,
+                "deg_jaccard_fdr05": 0.05235602094240838,
+                "n_deg_ref": 2758,
+                "n_deg_test": 257,
+                "deg_auroc": 0.7111582613301513,
+                "ci95_coverage": 0.953125
+              },
+              "10_to_50": {
+                "n_genes": 3313,
+                "pearson_r": 0.8773949690671052,
+                "spearman_rho": 0.8962390909866152,
+                "rmse_lfc": 2.1972311659907793,
+                "sign_agree": 0.8934500452761848,
+                "deg_jaccard_fdr05": 0.14917571371129876,
+                "n_deg_ref": 2464,
+                "n_deg_test": 394,
+                "deg_auroc": 0.8142806472090924,
+                "ci95_coverage": 0.9568367038937519
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 12141,
+              "pearson_r": 0.9491362931330722,
+              "spearman_rho": 0.9602027475663938,
+              "rmse_lfc": 1.6698174813494204,
+              "sign_agree": 0.9288361749444033,
+              "deg_jaccard_fdr05": 0.7257775434897206,
+              "n_deg_ref": 9190,
+              "n_deg_test": 7179,
+              "deg_auroc": 0.8914713626888803,
+              "ci95_coverage": 0.870603739395437
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 3353,
+                "pearson_r": 0.9173906178467106,
+                "spearman_rho": 0.9350853478263678,
+                "rmse_lfc": 1.914913659068193,
+                "sign_agree": 0.9018789144050104,
+                "deg_jaccard_fdr05": 0.48980377068103115,
+                "n_deg_ref": 2568,
+                "n_deg_test": 1304,
+                "deg_auroc": 0.8679819731333215,
+                "ci95_coverage": 0.9245451834178348
+              },
+              "50_to_200": {
+                "n_genes": 4695,
+                "pearson_r": 0.9479088365629501,
+                "spearman_rho": 0.9600983140292275,
+                "rmse_lfc": 1.6924388043732717,
+                "sign_agree": 0.9329073482428115,
+                "deg_jaccard_fdr05": 0.7577656675749319,
+                "n_deg_ref": 3571,
+                "n_deg_test": 2880,
+                "deg_auroc": 0.9041846587426791,
+                "ci95_coverage": 0.8724174653887113
+              },
+              "gt_200": {
+                "n_genes": 4093,
+                "pearson_r": 0.969532390574622,
+                "spearman_rho": 0.977797262279849,
+                "rmse_lfc": 1.407582888679792,
+                "sign_agree": 0.9462496946005375,
+                "deg_jaccard_fdr05": 0.8799751243781094,
+                "n_deg_ref": 3051,
+                "n_deg_test": 2995,
+                "deg_auroc": 0.9204936426243308,
+                "ci95_coverage": 0.8243342291717567
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 12645,
+              "pearson_r": 0.9848562013474558,
+              "spearman_rho": 0.9737961199969548,
+              "rmse_lfc": 0.7582703163801866,
+              "sign_agree": 0.9384737050217478,
+              "deg_jaccard_fdr05": 0.8566543174693645,
+              "n_deg_ref": 6473,
+              "n_deg_test": 6557,
+              "deg_auroc": 0.9386851975687633,
+              "ci95_coverage": 0.7099248714907078
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 12645,
+                "pearson_r": 0.9848562013474558,
+                "spearman_rho": 0.9737961199969548,
+                "rmse_lfc": 0.7582703163801866,
+                "sign_agree": 0.9384737050217478,
+                "deg_jaccard_fdr05": 0.8566543174693645,
+                "n_deg_ref": 6473,
+                "n_deg_test": 6557,
+                "deg_auroc": 0.9386851975687633,
+                "ci95_coverage": 0.7099248714907078
+              }
+            }
+          }
+        }
+      },
+      "salmon_vs_star": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 39550,
+            "pearson_r": 0.9551279129351373,
+            "spearman_rho": 0.9430384014068016,
+            "rmse_lfc": 1.230932109290616,
+            "sign_agree": 0.9177496839443742,
+            "deg_jaccard_fdr05": 0.7634673115410273,
+            "n_deg_ref": 22069,
+            "n_deg_test": 20226,
+            "deg_auroc": 0.9007323536802212,
+            "ci95_coverage": 0.7517572692793931
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 10588,
+              "pearson_r": 0.8988854366230691,
+              "spearman_rho": 0.9055672710766471,
+              "rmse_lfc": 1.5099504749739296,
+              "sign_agree": 0.8977143936531923,
+              "deg_jaccard_fdr05": 0.46121644915045557,
+              "n_deg_ref": 3603,
+              "n_deg_test": 2331,
+              "deg_auroc": 0.8456018815148674,
+              "ci95_coverage": 0.9584435209671326
+            },
+            "10_to_50": {
+              "n_genes": 6965,
+              "pearson_r": 0.9477028780086181,
+              "spearman_rho": 0.9496493699459773,
+              "rmse_lfc": 1.350772660370181,
+              "sign_agree": 0.9241923905240488,
+              "deg_jaccard_fdr05": 0.7861763075217151,
+              "n_deg_ref": 5165,
+              "n_deg_test": 4500,
+              "deg_auroc": 0.9052751425190921,
+              "ci95_coverage": 0.9132806891600861
+            },
+            "50_to_200": {
+              "n_genes": 4925,
+              "pearson_r": 0.9604539961174329,
+              "spearman_rho": 0.9569058323387896,
+              "rmse_lfc": 1.3050604667799375,
+              "sign_agree": 0.9360406091370559,
+              "deg_jaccard_fdr05": 0.8561958184599694,
+              "n_deg_ref": 3689,
+              "n_deg_test": 3591,
+              "deg_auroc": 0.920052596672869,
+              "ci95_coverage": 0.8395939086294416
+            },
+            "gt_200": {
+              "n_genes": 17072,
+              "pearson_r": 0.9771356715854982,
+              "spearman_rho": 0.9568177236233614,
+              "rmse_lfc": 0.9275974045841029,
+              "sign_agree": 0.9222703842549204,
+              "deg_jaccard_fdr05": 0.8334277620396601,
+              "n_deg_ref": 9612,
+              "n_deg_test": 9804,
+              "deg_auroc": 0.9232750909553407,
+              "ci95_coverage": 0.5323336457357076
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 39550,
+            "pearson_r": 0.9551279129351373,
+            "spearman_rho": 0.9430384014068016,
+            "rmse_lfc": 1.230932109290616,
+            "sign_agree": 0.9177496839443742,
+            "deg_jaccard_fdr05": 0.8005939613925095,
+            "n_deg_ref": 28318,
+            "n_deg_test": 26249,
+            "deg_auroc": 0.8990983843015898,
+            "ci95_coverage": 0.7517572692793931
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 10588,
+              "pearson_r": 0.8988854366230691,
+              "spearman_rho": 0.9055672710766471,
+              "rmse_lfc": 1.5099504749739296,
+              "sign_agree": 0.8977143936531923,
+              "deg_jaccard_fdr05": 0.4595651111654043,
+              "n_deg_ref": 3603,
+              "n_deg_test": 2371,
+              "deg_auroc": 0.8429516602227007,
+              "ci95_coverage": 0.9584435209671326
+            },
+            "10_to_50": {
+              "n_genes": 6965,
+              "pearson_r": 0.9477028780086181,
+              "spearman_rho": 0.9496493699459773,
+              "rmse_lfc": 1.350772660370181,
+              "sign_agree": 0.9241923905240488,
+              "deg_jaccard_fdr05": 0.7829290206648697,
+              "n_deg_ref": 5324,
+              "n_deg_test": 4598,
+              "deg_auroc": 0.8907174049101467,
+              "ci95_coverage": 0.9132806891600861
+            },
+            "50_to_200": {
+              "n_genes": 4925,
+              "pearson_r": 0.9604539961174329,
+              "spearman_rho": 0.9569058323387896,
+              "rmse_lfc": 1.3050604667799375,
+              "sign_agree": 0.9360406091370559,
+              "deg_jaccard_fdr05": 0.8625902527075813,
+              "n_deg_ref": 4268,
+              "n_deg_test": 3987,
+              "deg_auroc": 0.9006048694828528,
+              "ci95_coverage": 0.8395939086294416
+            },
+            "gt_200": {
+              "n_genes": 17072,
+              "pearson_r": 0.9771356715854982,
+              "spearman_rho": 0.9568177236233614,
+              "rmse_lfc": 0.9275974045841029,
+              "sign_agree": 0.9222703842549204,
+              "deg_jaccard_fdr05": 0.8757940178846747,
+              "n_deg_ref": 15123,
+              "n_deg_test": 15293,
+              "deg_auroc": 0.8773313998803111,
+              "ci95_coverage": 0.5323336457357076
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          22.0,
+          899.67
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 11105,
+              "pearson_r": 0.9217049232431704,
+              "spearman_rho": 0.9273036113762148,
+              "rmse_lfc": 1.4627911881701539,
+              "sign_agree": 0.9076091850517785,
+              "deg_jaccard_fdr05": 0.5900226757369614,
+              "n_deg_ref": 6183,
+              "n_deg_test": 4335,
+              "deg_auroc": 0.8595635501072102,
+              "ci95_coverage": 0.9465105808194507
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 7561,
+                "pearson_r": 0.9089486357473291,
+                "spearman_rho": 0.9148922643350881,
+                "rmse_lfc": 1.5065183346174353,
+                "sign_agree": 0.9016003174183309,
+                "deg_jaccard_fdr05": 0.4768329938900204,
+                "n_deg_ref": 3603,
+                "n_deg_test": 2198,
+                "deg_auroc": 0.8324021010507638,
+                "ci95_coverage": 0.9549001454834016
+              },
+              "10_to_50": {
+                "n_genes": 3544,
+                "pearson_r": 0.9427025017678358,
+                "spearman_rho": 0.9482730314638568,
+                "rmse_lfc": 1.3648260600470996,
+                "sign_agree": 0.9204288939051919,
+                "deg_jaccard_fdr05": 0.7554893933755117,
+                "n_deg_ref": 2580,
+                "n_deg_test": 2137,
+                "deg_auroc": 0.8994340844028434,
+                "ci95_coverage": 0.9286117381489842
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 12342,
+              "pearson_r": 0.9589888906147825,
+              "spearman_rho": 0.9545350783456865,
+              "rmse_lfc": 1.3433108056522927,
+              "sign_agree": 0.93048128342246,
+              "deg_jaccard_fdr05": 0.8458222130979265,
+              "n_deg_ref": 9163,
+              "n_deg_test": 8819,
+              "deg_auroc": 0.9087873818062213,
+              "ci95_coverage": 0.8152649489547885
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 3421,
+                "pearson_r": 0.9522674580034151,
+                "spearman_rho": 0.9506122955582905,
+                "rmse_lfc": 1.336058099002602,
+                "sign_agree": 0.9280912014030985,
+                "deg_jaccard_fdr05": 0.8164464023494861,
+                "n_deg_ref": 2585,
+                "n_deg_test": 2363,
+                "deg_auroc": 0.9135505261306951,
+                "ci95_coverage": 0.8973984215141771
+              },
+              "50_to_200": {
+                "n_genes": 4925,
+                "pearson_r": 0.9604539961174329,
+                "spearman_rho": 0.9569058323387896,
+                "rmse_lfc": 1.3050604667799375,
+                "sign_agree": 0.9360406091370559,
+                "deg_jaccard_fdr05": 0.8561958184599694,
+                "n_deg_ref": 3689,
+                "n_deg_test": 3591,
+                "deg_auroc": 0.920052596672869,
+                "ci95_coverage": 0.8395939086294416
+              },
+              "gt_200": {
+                "n_genes": 3996,
+                "pearson_r": 0.9614413650001774,
+                "spearman_rho": 0.9538565967640299,
+                "rmse_lfc": 1.3949810691392992,
+                "sign_agree": 0.9256756756756757,
+                "deg_jaccard_fdr05": 0.8585271317829457,
+                "n_deg_ref": 2889,
+                "n_deg_test": 2865,
+                "deg_auroc": 0.9238734720334396,
+                "ci95_coverage": 0.714964964964965
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 13076,
+              "pearson_r": 0.9842444713175321,
+              "spearman_rho": 0.9592383638152618,
+              "rmse_lfc": 0.7271172542458343,
+              "sign_agree": 0.9212297338635669,
+              "deg_jaccard_fdr05": 0.8230584467574059,
+              "n_deg_ref": 6723,
+              "n_deg_test": 6939,
+              "deg_auroc": 0.9304080972261644,
+              "ci95_coverage": 0.4765218721321505
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 13076,
+                "pearson_r": 0.9842444713175321,
+                "spearman_rho": 0.9592383638152618,
+                "rmse_lfc": 0.7271172542458343,
+                "sign_agree": 0.9212297338635669,
+                "deg_jaccard_fdr05": 0.8230584467574059,
+                "n_deg_ref": 6723,
+                "n_deg_test": 6939,
+                "deg_auroc": 0.9304080972261644,
+                "ci95_coverage": 0.4765218721321505
+              }
+            }
+          }
+        }
+      },
+      "hisat2_vs_star": {
+        "overall_lfc_ge1": {
+          "overall": {
+            "n_genes": 42492,
+            "pearson_r": 0.9865669582021109,
+            "spearman_rho": 0.9811890907693661,
+            "rmse_lfc": 0.6701527097365731,
+            "sign_agree": 0.9681351783865199,
+            "deg_jaccard_fdr05": 0.910380912515697,
+            "n_deg_ref": 22924,
+            "n_deg_test": 22715,
+            "deg_auroc": 0.9744445729644816,
+            "ci95_coverage": 0.9746069848442059
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 12704,
+              "pearson_r": 0.9733830176840124,
+              "spearman_rho": 0.9734261659552756,
+              "rmse_lfc": 0.776519865835321,
+              "sign_agree": 0.9522197732997482,
+              "deg_jaccard_fdr05": 0.7896034057808649,
+              "n_deg_ref": 3993,
+              "n_deg_test": 3994,
+              "deg_auroc": 0.960248854735829,
+              "ci95_coverage": 0.9948835012594458
+            },
+            "10_to_50": {
+              "n_genes": 7396,
+              "pearson_r": 0.9809328200407811,
+              "spearman_rho": 0.9791849674591507,
+              "rmse_lfc": 0.8160370916324019,
+              "sign_agree": 0.9617360735532721,
+              "deg_jaccard_fdr05": 0.9079907456842855,
+              "n_deg_ref": 5429,
+              "n_deg_test": 5292,
+              "deg_auroc": 0.9688862829053672,
+              "ci95_coverage": 0.9712006489994591
+            },
+            "50_to_200": {
+              "n_genes": 5164,
+              "pearson_r": 0.9855209718583701,
+              "spearman_rho": 0.9812795615362608,
+              "rmse_lfc": 0.7834949839363643,
+              "sign_agree": 0.9643687064291248,
+              "deg_jaccard_fdr05": 0.92755465175394,
+              "n_deg_ref": 3819,
+              "n_deg_test": 3764,
+              "deg_auroc": 0.9742278628380305,
+              "ci95_coverage": 0.9512006196746708
+            },
+            "gt_200": {
+              "n_genes": 17228,
+              "pearson_r": 0.9949279415806441,
+              "spearman_rho": 0.9908420387357514,
+              "rmse_lfc": 0.4395117842817918,
+              "sign_agree": 0.9837473879730672,
+              "deg_jaccard_fdr05": 0.9594895685639052,
+              "n_deg_ref": 9683,
+              "n_deg_test": 9665,
+              "deg_auroc": 0.9879844277650562,
+              "ci95_coverage": 0.9681332714186208
+            }
+          }
+        },
+        "overall_any_lfc": {
+          "overall": {
+            "n_genes": 42492,
+            "pearson_r": 0.9865669582021109,
+            "spearman_rho": 0.9811890907693661,
+            "rmse_lfc": 0.6701527097365731,
+            "sign_agree": 0.9681351783865199,
+            "deg_jaccard_fdr05": 0.9218842975206611,
+            "n_deg_ref": 29273,
+            "n_deg_test": 28864,
+            "deg_auroc": 0.9756534998816299,
+            "ci95_coverage": 0.9746069848442059
+          },
+          "by_depth_stratum": {
+            "lt_10": {
+              "n_genes": 12704,
+              "pearson_r": 0.9733830176840124,
+              "spearman_rho": 0.9734261659552756,
+              "rmse_lfc": 0.776519865835321,
+              "sign_agree": 0.9522197732997482,
+              "deg_jaccard_fdr05": 0.7892497200447929,
+              "n_deg_ref": 3993,
+              "n_deg_test": 3996,
+              "deg_auroc": 0.9593491342026252,
+              "ci95_coverage": 0.9948835012594458
+            },
+            "10_to_50": {
+              "n_genes": 7396,
+              "pearson_r": 0.9809328200407811,
+              "spearman_rho": 0.9791849674591507,
+              "rmse_lfc": 0.8160370916324019,
+              "sign_agree": 0.9617360735532721,
+              "deg_jaccard_fdr05": 0.907040798760544,
+              "n_deg_ref": 5598,
+              "n_deg_test": 5480,
+              "deg_auroc": 0.9659517581561189,
+              "ci95_coverage": 0.9712006489994591
+            },
+            "50_to_200": {
+              "n_genes": 5164,
+              "pearson_r": 0.9855209718583701,
+              "spearman_rho": 0.9812795615362608,
+              "rmse_lfc": 0.7834949839363643,
+              "sign_agree": 0.9643687064291248,
+              "deg_jaccard_fdr05": 0.9269799249944849,
+              "n_deg_ref": 4438,
+              "n_deg_test": 4297,
+              "deg_auroc": 0.9621311438776309,
+              "ci95_coverage": 0.9512006196746708
+            },
+            "gt_200": {
+              "n_genes": 17228,
+              "pearson_r": 0.9949279415806441,
+              "spearman_rho": 0.9908420387357514,
+              "rmse_lfc": 0.4395117842817918,
+              "sign_agree": 0.9837473879730672,
+              "deg_jaccard_fdr05": 0.9643204040665674,
+              "n_deg_ref": 15244,
+              "n_deg_test": 15091,
+              "deg_auroc": 0.9835783817112602,
+              "ci95_coverage": 0.9681332714186208
+            }
+          }
+        },
+        "depth_tercile_cutoffs_ref_reads": [
+          22.0,
+          899.67
+        ],
+        "by_expression_stratum_lfc_ge1": {
+          "low": {
+            "overall": {
+              "n_genes": 12526,
+              "pearson_r": 0.9782122546303365,
+              "spearman_rho": 0.9777923224358713,
+              "rmse_lfc": 0.7733943945681906,
+              "sign_agree": 0.9556921603065623,
+              "deg_jaccard_fdr05": 0.8370207503091933,
+              "n_deg_ref": 6730,
+              "n_deg_test": 6638,
+              "deg_auroc": 0.9576905654050496,
+              "ci95_coverage": 0.9892224173718666
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 8720,
+                "pearson_r": 0.9765459636128601,
+                "spearman_rho": 0.9762186709418078,
+                "rmse_lfc": 0.7693015536166942,
+                "sign_agree": 0.955045871559633,
+                "deg_jaccard_fdr05": 0.7953058000451365,
+                "n_deg_ref": 3993,
+                "n_deg_test": 3962,
+                "deg_auroc": 0.9514075324646564,
+                "ci95_coverage": 0.9936926605504587
+              },
+              "10_to_50": {
+                "n_genes": 3806,
+                "pearson_r": 0.9811852475662056,
+                "spearman_rho": 0.9804106494124813,
+                "rmse_lfc": 0.7826908953644833,
+                "sign_agree": 0.9571728849185497,
+                "deg_jaccard_fdr05": 0.9019676739283204,
+                "n_deg_ref": 2737,
+                "n_deg_test": 2676,
+                "deg_auroc": 0.9722619352373478,
+                "ci95_coverage": 0.9789805570152391
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 0
+              }
+            }
+          },
+          "medium": {
+            "overall": {
+              "n_genes": 12861,
+              "pearson_r": 0.9857168660910134,
+              "spearman_rho": 0.9810703534191506,
+              "rmse_lfc": 0.7897649031589501,
+              "sign_agree": 0.9663323225254646,
+              "deg_jaccard_fdr05": 0.9251924063622371,
+              "n_deg_ref": 9450,
+              "n_deg_test": 9311,
+              "deg_auroc": 0.968612782485547,
+              "ci95_coverage": 0.9485265531451675
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 3590,
+                "pearson_r": 0.9806993936399186,
+                "spearman_rho": 0.9776677006858436,
+                "rmse_lfc": 0.8499621356194779,
+                "sign_agree": 0.9665738161559888,
+                "deg_jaccard_fdr05": 0.9141723764875586,
+                "n_deg_ref": 2692,
+                "n_deg_test": 2616,
+                "deg_auroc": 0.9683759435694973,
+                "ci95_coverage": 0.9629526462395543
+              },
+              "50_to_200": {
+                "n_genes": 5164,
+                "pearson_r": 0.9855209718583701,
+                "spearman_rho": 0.9812795615362608,
+                "rmse_lfc": 0.7834949839363643,
+                "sign_agree": 0.9643687064291248,
+                "deg_jaccard_fdr05": 0.92755465175394,
+                "n_deg_ref": 3819,
+                "n_deg_test": 3764,
+                "deg_auroc": 0.9742278628380305,
+                "ci95_coverage": 0.9512006196746708
+              },
+              "gt_200": {
+                "n_genes": 4107,
+                "pearson_r": 0.9891012428156567,
+                "spearman_rho": 0.9836108540403826,
+                "rmse_lfc": 0.7415187078364508,
+                "sign_agree": 0.9685902118334551,
+                "deg_jaccard_fdr05": 0.9321922317314022,
+                "n_deg_ref": 2939,
+                "n_deg_test": 2931,
+                "deg_auroc": 0.9745417088097247,
+                "ci95_coverage": 0.9325541757974191
+              }
+            }
+          },
+          "high": {
+            "overall": {
+              "n_genes": 13121,
+              "pearson_r": 0.9976093116371868,
+              "spearman_rho": 0.9959804406623588,
+              "rmse_lfc": 0.2855284723034606,
+              "sign_agree": 0.9884917308132002,
+              "deg_jaccard_fdr05": 0.9716208308952604,
+              "n_deg_ref": 6744,
+              "n_deg_test": 6734,
+              "deg_auroc": 0.9913098344603261,
+              "ci95_coverage": 0.9792698727231156
+            },
+            "by_depth_stratum": {
+              "lt_10": {
+                "n_genes": 0
+              },
+              "10_to_50": {
+                "n_genes": 0
+              },
+              "50_to_200": {
+                "n_genes": 0
+              },
+              "gt_200": {
+                "n_genes": 13121,
+                "pearson_r": 0.9976093116371868,
+                "spearman_rho": 0.9959804406623588,
+                "rmse_lfc": 0.2855284723034606,
+                "sign_agree": 0.9884917308132002,
+                "deg_jaccard_fdr05": 0.9716208308952604,
+                "n_deg_ref": 6744,
+                "n_deg_test": 6734,
+                "deg_auroc": 0.9913098344603261,
+                "ci95_coverage": 0.9792698727231156
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "near_null_reprogramming_control": {
+    "star_100pct": {
+      "n_genes_tested": 48373,
+      "n_deg_fdr05_any_lfc": 2459,
+      "pct_deg_fdr05_any_lfc": 5.083,
+      "n_deg_fdr05_abs_lfc_ge1": 1076,
+      "pct_deg_fdr05_abs_lfc_ge1": 2.224,
+      "n_deg_fdr05_abs_lfc_ge2": 629,
+      "median_abs_log2fc": 0.2546,
+      "concordance_vs_salmon_100pct": {
+        "overall": {
+          "n_genes": 36315,
+          "pearson_r": 0.7865861283198933,
+          "spearman_rho": 0.6862475388358744,
+          "rmse_lfc": 0.643366788224602,
+          "sign_agree": 0.7971912432878976,
+          "deg_jaccard_fdr05": 0.699523052464229,
+          "n_deg_ref": 1071,
+          "n_deg_test": 1067,
+          "deg_auroc": 0.9331100559620057,
+          "ci95_coverage": 0.9479553903345725
+        },
+        "by_depth_stratum": {
+          "lt_10": {
+            "n_genes": 10169,
+            "pearson_r": 0.7111829903742587,
+            "spearman_rho": 0.645316892730641,
+            "rmse_lfc": 1.0705940160273197,
+            "sign_agree": 0.7291769102173272,
+            "deg_jaccard_fdr05": 0.35384615384615387,
+            "n_deg_ref": 75,
+            "n_deg_test": 101,
+            "deg_auroc": 0.9148669176408427,
+            "ci95_coverage": 0.9123807650703117
+          },
+          "10_to_50": {
+            "n_genes": 5708,
+            "pearson_r": 0.8494195676777082,
+            "spearman_rho": 0.7232255668798655,
+            "rmse_lfc": 0.5818721655963927,
+            "sign_agree": 0.7780308339173091,
+            "deg_jaccard_fdr05": 0.6691358024691358,
+            "n_deg_ref": 347,
+            "n_deg_test": 329,
+            "deg_auroc": 0.9368700837030384,
+            "ci95_coverage": 0.9351786965662229
+          },
+          "50_to_200": {
+            "n_genes": 3953,
+            "pearson_r": 0.8950312638711437,
+            "spearman_rho": 0.7955464093699274,
+            "rmse_lfc": 0.4562456103522732,
+            "sign_agree": 0.8214014672400708,
+            "deg_jaccard_fdr05": 0.7471590909090909,
+            "n_deg_ref": 316,
+            "n_deg_test": 299,
+            "deg_auroc": 0.9187913080400804,
+            "ci95_coverage": 0.9372628383506197
+          },
+          "gt_200": {
+            "n_genes": 16485,
+            "pearson_r": 0.9347719763400704,
+            "spearman_rho": 0.8358146986162645,
+            "rmse_lfc": 0.1940379506769254,
+            "sign_agree": 0.8399757355171368,
+            "deg_jaccard_fdr05": 0.8086253369272237,
+            "n_deg_ref": 333,
+            "n_deg_test": 338,
+            "deg_auroc": 0.9528348928423223,
+            "ci95_coverage": 0.9768880800727935
+          }
+        }
+      },
+      "concordance_vs_star_100pct": {
+        "overall": {
+          "n_genes": 41449,
+          "pearson_r": 1.0,
+          "spearman_rho": 1.0,
+          "rmse_lfc": 0.0,
+          "sign_agree": 1.0,
+          "deg_jaccard_fdr05": 1.0,
+          "n_deg_ref": 1076,
+          "n_deg_test": 1076,
+          "deg_auroc": 1.0,
+          "ci95_coverage": 1.0
+        },
+        "by_depth_stratum": {
+          "lt_10": {
+            "n_genes": 12773,
+            "pearson_r": 0.9999999999999999,
+            "spearman_rho": 1.0,
+            "rmse_lfc": 0.0,
+            "sign_agree": 1.0,
+            "deg_jaccard_fdr05": 1.0,
+            "n_deg_ref": 91,
+            "n_deg_test": 91,
+            "deg_auroc": 1.0,
+            "ci95_coverage": 1.0
+          },
+          "10_to_50": {
+            "n_genes": 7106,
+            "pearson_r": 0.9999999999999996,
+            "spearman_rho": 1.0,
+            "rmse_lfc": 0.0,
+            "sign_agree": 1.0,
+            "deg_jaccard_fdr05": 1.0,
+            "n_deg_ref": 378,
+            "n_deg_test": 378,
+            "deg_auroc": 1.0,
+            "ci95_coverage": 1.0
+          },
+          "50_to_200": {
+            "n_genes": 4852,
+            "pearson_r": 1.0,
+            "spearman_rho": 1.0,
+            "rmse_lfc": 0.0,
+            "sign_agree": 1.0,
+            "deg_jaccard_fdr05": 1.0,
+            "n_deg_ref": 295,
+            "n_deg_test": 295,
+            "deg_auroc": 1.0,
+            "ci95_coverage": 1.0
+          },
+          "gt_200": {
+            "n_genes": 16718,
+            "pearson_r": 0.9999999999999998,
+            "spearman_rho": 1.0,
+            "rmse_lfc": 0.0,
+            "sign_agree": 1.0,
+            "deg_jaccard_fdr05": 1.0,
+            "n_deg_ref": 312,
+            "n_deg_test": 312,
+            "deg_auroc": 1.0,
+            "ci95_coverage": 1.0
+          }
+        }
+      }
+    },
+    "hisat2_100pct": {
+      "n_genes_tested": 47016,
+      "n_deg_fdr05_any_lfc": 2508,
+      "pct_deg_fdr05_any_lfc": 5.334,
+      "n_deg_fdr05_abs_lfc_ge1": 1132,
+      "pct_deg_fdr05_abs_lfc_ge1": 2.408,
+      "n_deg_fdr05_abs_lfc_ge2": 679,
+      "median_abs_log2fc": 0.2539,
+      "concordance_vs_salmon_100pct": {
+        "overall": {
+          "n_genes": 36160,
+          "pearson_r": 0.8219504307965992,
+          "spearman_rho": 0.7313305238275871,
+          "rmse_lfc": 0.592167606365838,
+          "sign_agree": 0.810591814159292,
+          "deg_jaccard_fdr05": 0.7078477078477079,
+          "n_deg_ref": 1071,
+          "n_deg_test": 1127,
+          "deg_auroc": 0.9448992968899492,
+          "ci95_coverage": 0.95625
+        },
+        "by_depth_stratum": {
+          "lt_10": {
+            "n_genes": 10083,
+            "pearson_r": 0.7691804233375418,
+            "spearman_rho": 0.7235572052922294,
+            "rmse_lfc": 0.9665867499135342,
+            "sign_agree": 0.7706039869086582,
+            "deg_jaccard_fdr05": 0.3897058823529412,
+            "n_deg_ref": 76,
+            "n_deg_test": 113,
+            "deg_auroc": 0.9302507981255227,
+            "ci95_coverage": 0.9387087176435585
+          },
+          "10_to_50": {
+            "n_genes": 5661,
+            "pearson_r": 0.869086992103536,
+            "spearman_rho": 0.752402461712289,
+            "rmse_lfc": 0.5490030738359991,
+            "sign_agree": 0.7929694400282635,
+            "deg_jaccard_fdr05": 0.6778042959427207,
+            "n_deg_ref": 344,
+            "n_deg_test": 359,
+            "deg_auroc": 0.9490043454299724,
+            "ci95_coverage": 0.9457692987104752
+          },
+          "50_to_200": {
+            "n_genes": 3933,
+            "pearson_r": 0.9021992552583724,
+            "spearman_rho": 0.8023662374529393,
+            "rmse_lfc": 0.4596812661734791,
+            "sign_agree": 0.825069921179761,
+            "deg_jaccard_fdr05": 0.7705382436260623,
+            "n_deg_ref": 317,
+            "n_deg_test": 308,
+            "deg_auroc": 0.9376286780101059,
+            "ci95_coverage": 0.9410119501652683
+          },
+          "gt_200": {
+            "n_genes": 16483,
+            "pearson_r": 0.9261610380258767,
+            "spearman_rho": 0.8270946302790733,
+            "rmse_lfc": 0.2093184195531357,
+            "sign_agree": 0.8376509130619426,
+            "deg_jaccard_fdr05": 0.7968337730870713,
+            "n_deg_ref": 334,
+            "n_deg_test": 347,
+            "deg_auroc": 0.9558920427767909,
+            "ci95_coverage": 0.9742158587635746
+          }
+        }
+      },
+      "concordance_vs_star_100pct": {
+        "overall": {
+          "n_genes": 40269,
+          "pearson_r": 0.9047411342635202,
+          "spearman_rho": 0.8410084684134777,
+          "rmse_lfc": 0.42102830139266534,
+          "sign_agree": 0.8802056172241675,
+          "deg_jaccard_fdr05": 0.8619813717188823,
+          "n_deg_ref": 1070,
+          "n_deg_test": 1129,
+          "deg_auroc": 0.9857497318379999,
+          "ci95_coverage": 0.9926494325659937
+        },
+        "by_depth_stratum": {
+          "lt_10": {
+            "n_genes": 12124,
+            "pearson_r": 0.8866897252428075,
+            "spearman_rho": 0.855900384308336,
+            "rmse_lfc": 0.6399039313651498,
+            "sign_agree": 0.8449356647970967,
+            "deg_jaccard_fdr05": 0.6475409836065574,
+            "n_deg_ref": 91,
+            "n_deg_test": 110,
+            "deg_auroc": 0.9956296923387424,
+            "ci95_coverage": 0.9979379742659188
+          },
+          "10_to_50": {
+            "n_genes": 6788,
+            "pearson_r": 0.9101461646020043,
+            "spearman_rho": 0.8405737981494853,
+            "rmse_lfc": 0.4260141394296409,
+            "sign_agree": 0.8506187389510902,
+            "deg_jaccard_fdr05": 0.8433734939759037,
+            "n_deg_ref": 374,
+            "n_deg_test": 391,
+            "deg_auroc": 0.9821949061961718,
+            "ci95_coverage": 0.9945492044784915
+          },
+          "50_to_200": {
+            "n_genes": 4695,
+            "pearson_r": 0.9348814087482691,
+            "spearman_rho": 0.8421862390846648,
+            "rmse_lfc": 0.34743434191478945,
+            "sign_agree": 0.8632587859424921,
+            "deg_jaccard_fdr05": 0.9102564102564102,
+            "n_deg_ref": 293,
+            "n_deg_test": 303,
+            "deg_auroc": 0.9856336632588663,
+            "ci95_coverage": 0.9876464323748669
+          },
+          "gt_200": {
+            "n_genes": 16662,
+            "pearson_r": 0.9607935342512717,
+            "spearman_rho": 0.9214370427248258,
+            "rmse_lfc": 0.15004112182035456,
+            "sign_agree": 0.922698355539551,
+            "deg_jaccard_fdr05": 0.9186746987951807,
+            "n_deg_ref": 312,
+            "n_deg_test": 325,
+            "deg_auroc": 0.9901217360621031,
+            "ci95_coverage": 0.9894370423718641
+          }
+        }
+      }
+    },
+    "salmon_100pct": {
+      "n_genes_tested": 43636,
+      "n_deg_fdr05_any_lfc": 3628,
+      "pct_deg_fdr05_any_lfc": 8.314,
+      "n_deg_fdr05_abs_lfc_ge1": 1102,
+      "pct_deg_fdr05_abs_lfc_ge1": 2.525,
+      "n_deg_fdr05_abs_lfc_ge2": 661,
+      "median_abs_log2fc": 0.266,
+      "concordance_vs_salmon_100pct": {
+        "overall": {
+          "n_genes": 37618,
+          "pearson_r": 0.9999999999999997,
+          "spearman_rho": 0.9999999999999998,
+          "rmse_lfc": 0.0,
+          "sign_agree": 1.0,
+          "deg_jaccard_fdr05": 1.0,
+          "n_deg_ref": 1102,
+          "n_deg_test": 1102,
+          "deg_auroc": 1.0,
+          "ci95_coverage": 1.0
+        },
+        "by_depth_stratum": {
+          "lt_10": {
+            "n_genes": 10813,
+            "pearson_r": 0.9999999999999999,
+            "spearman_rho": 0.9999999999999999,
+            "rmse_lfc": 0.0,
+            "sign_agree": 1.0,
+            "deg_jaccard_fdr05": 1.0,
+            "n_deg_ref": 80,
+            "n_deg_test": 80,
+            "deg_auroc": 1.0,
+            "ci95_coverage": 1.0
+          },
+          "10_to_50": {
+            "n_genes": 5980,
+            "pearson_r": 1.0,
+            "spearman_rho": 1.0,
+            "rmse_lfc": 0.0,
+            "sign_agree": 1.0,
+            "deg_jaccard_fdr05": 1.0,
+            "n_deg_ref": 361,
+            "n_deg_test": 361,
+            "deg_auroc": 1.0,
+            "ci95_coverage": 1.0
+          },
+          "50_to_200": {
+            "n_genes": 4136,
+            "pearson_r": 1.0,
+            "spearman_rho": 1.0,
+            "rmse_lfc": 0.0,
+            "sign_agree": 1.0,
+            "deg_jaccard_fdr05": 1.0,
+            "n_deg_ref": 326,
+            "n_deg_test": 326,
+            "deg_auroc": 1.0,
+            "ci95_coverage": 1.0
+          },
+          "gt_200": {
+            "n_genes": 16689,
+            "pearson_r": 1.0,
+            "spearman_rho": 0.9999999999999998,
+            "rmse_lfc": 0.0,
+            "sign_agree": 1.0,
+            "deg_jaccard_fdr05": 1.0,
+            "n_deg_ref": 335,
+            "n_deg_test": 335,
+            "deg_auroc": 1.0,
+            "ci95_coverage": 1.0
+          }
+        }
+      },
+      "concordance_vs_star_100pct": {
+        "overall": {
+          "n_genes": 37874,
+          "pearson_r": 0.7592296124958358,
+          "spearman_rho": 0.6616744894689531,
+          "rmse_lfc": 0.6921389634824429,
+          "sign_agree": 0.7894069810424038,
+          "deg_jaccard_fdr05": 0.7034372501998402,
+          "n_deg_ref": 1068,
+          "n_deg_test": 1063,
+          "deg_auroc": 0.9478955454462012,
+          "ci95_coverage": 0.9602893805777051
+        },
+        "by_depth_stratum": {
+          "lt_10": {
+            "n_genes": 10410,
+            "pearson_r": 0.6917449307324905,
+            "spearman_rho": 0.6362673863923644,
+            "rmse_lfc": 1.1311405089573008,
+            "sign_agree": 0.7329490874159462,
+            "deg_jaccard_fdr05": 0.3732394366197183,
+            "n_deg_ref": 89,
+            "n_deg_test": 106,
+            "deg_auroc": 0.9688417527697973,
+            "ci95_coverage": 0.9743515850144092
+          },
+          "10_to_50": {
+            "n_genes": 6437,
+            "pearson_r": 0.8175766406657204,
+            "spearman_rho": 0.6811104466169957,
+            "rmse_lfc": 0.6401464367410595,
+            "sign_agree": 0.7579617834394905,
+            "deg_jaccard_fdr05": 0.6863207547169812,
+            "n_deg_ref": 375,
+            "n_deg_test": 340,
+            "deg_auroc": 0.9494219729462223,
+            "ci95_coverage": 0.9697063849619388
+          },
+          "50_to_200": {
+            "n_genes": 4493,
+            "pearson_r": 0.8693744517203558,
+            "spearman_rho": 0.7473115314193888,
+            "rmse_lfc": 0.4871074110431538,
+            "sign_agree": 0.7974627197863343,
+            "deg_jaccard_fdr05": 0.7664670658682635,
+            "n_deg_ref": 293,
+            "n_deg_test": 297,
+            "deg_auroc": 0.9448537298878595,
+            "ci95_coverage": 0.9537057645225907
+          },
+          "gt_200": {
+            "n_genes": 16534,
+            "pearson_r": 0.8834806532117616,
+            "spearman_rho": 0.8105093773908967,
+            "rmse_lfc": 0.2603294686424028,
+            "sign_agree": 0.8350066529575421,
+            "deg_jaccard_fdr05": 0.7977207977207977,
+            "n_deg_ref": 311,
+            "n_deg_test": 320,
+            "deg_auroc": 0.9508212804931587,
+            "ci95_coverage": 0.9495584855449377
+          }
+        }
+      }
+    },
+    "panexpr_v24": {
+      "n_genes_tested": 35773,
+      "n_deg_fdr05_any_lfc": 960,
+      "pct_deg_fdr05_any_lfc": 2.684,
+      "n_deg_fdr05_abs_lfc_ge1": 482,
+      "pct_deg_fdr05_abs_lfc_ge1": 1.347,
+      "n_deg_fdr05_abs_lfc_ge2": 281,
+      "median_abs_log2fc": 0.2465,
+      "concordance_vs_salmon_100pct": {
+        "overall": {
+          "n_genes": 33780,
+          "pearson_r": 0.5970287105383869,
+          "spearman_rho": 0.5147687495903683,
+          "rmse_lfc": 0.8516760595773112,
+          "sign_agree": 0.7359976317347543,
+          "deg_jaccard_fdr05": 0.37828371278458844,
+          "n_deg_ref": 1095,
+          "n_deg_test": 479,
+          "deg_auroc": 0.8984716433256985,
+          "ci95_coverage": 0.985879218472469
+        },
+        "by_depth_stratum": {
+          "lt_10": {
+            "n_genes": 7148,
+            "pearson_r": 0.4281227569914035,
+            "spearman_rho": 0.42062062416357066,
+            "rmse_lfc": 1.5334271014263396,
+            "sign_agree": 0.6439563514269726,
+            "deg_jaccard_fdr05": 0.0,
+            "n_deg_ref": 77,
+            "n_deg_test": 0,
+            "deg_auroc": 0.7966736276027748,
+            "ci95_coverage": 0.9788752098489087
+          },
+          "10_to_50": {
+            "n_genes": 5854,
+            "pearson_r": 0.6109884633467416,
+            "spearman_rho": 0.4728959902651323,
+            "rmse_lfc": 0.984810709179022,
+            "sign_agree": 0.6592073795695251,
+            "deg_jaccard_fdr05": 0.030726256983240222,
+            "n_deg_ref": 357,
+            "n_deg_test": 12,
+            "deg_auroc": 0.8509971570946007,
+            "ci95_coverage": 0.9866757772463273
+          },
+          "50_to_200": {
+            "n_genes": 4101,
+            "pearson_r": 0.8181399002499345,
+            "spearman_rho": 0.5985922334442492,
+            "rmse_lfc": 0.5898809487039818,
+            "sign_agree": 0.6900755913191905,
+            "deg_jaccard_fdr05": 0.39039039039039036,
+            "n_deg_ref": 326,
+            "n_deg_test": 137,
+            "deg_auroc": 0.8858688497948238,
+            "ci95_coverage": 0.9824433065106072
+          },
+          "gt_200": {
+            "n_genes": 16677,
+            "pearson_r": 0.9348576020690179,
+            "spearman_rho": 0.7694527128125451,
+            "rmse_lfc": 0.18810653746668315,
+            "sign_agree": 0.8136955087845535,
+            "deg_jaccard_fdr05": 0.7780748663101604,
+            "n_deg_ref": 335,
+            "n_deg_test": 330,
+            "deg_auroc": 0.9544524958124565,
+            "ci95_coverage": 0.9894465431432512
+          }
+        }
+      },
+      "concordance_vs_star_100pct": {
+        "overall": {
+          "n_genes": 33229,
+          "pearson_r": 0.6109366643738188,
+          "spearman_rho": 0.4898541071219904,
+          "rmse_lfc": 0.7841052373850622,
+          "sign_agree": 0.7312287459749014,
+          "deg_jaccard_fdr05": 0.3728661275831087,
+          "n_deg_ref": 1055,
+          "n_deg_test": 473,
+          "deg_auroc": 0.9005560405107653,
+          "ci95_coverage": 0.9821541424659184
+        },
+        "by_depth_stratum": {
+          "lt_10": {
+            "n_genes": 6347,
+            "pearson_r": 0.4442105875542772,
+            "spearman_rho": 0.40431619351315595,
+            "rmse_lfc": 1.3945603787705407,
+            "sign_agree": 0.6366787458641878,
+            "deg_jaccard_fdr05": 0.024096385542168676,
+            "n_deg_ref": 81,
+            "n_deg_test": 4,
+            "deg_auroc": 0.7942176669700874,
+            "ci95_coverage": 0.9782574444619505
+          },
+          "10_to_50": {
+            "n_genes": 6171,
+            "pearson_r": 0.6159427170389167,
+            "spearman_rho": 0.43078127374190006,
+            "rmse_lfc": 0.9320247948267897,
+            "sign_agree": 0.6381461675579323,
+            "deg_jaccard_fdr05": 0.058981233243967826,
+            "n_deg_ref": 371,
+            "n_deg_test": 24,
+            "deg_auroc": 0.8593633237289711,
+            "ci95_coverage": 0.9857397504456328
+          },
+          "50_to_200": {
+            "n_genes": 4371,
+            "pearson_r": 0.7930175831228085,
+            "spearman_rho": 0.5466135375484275,
+            "rmse_lfc": 0.5968258126207128,
+            "sign_agree": 0.6803935026309769,
+            "deg_jaccard_fdr05": 0.4364820846905538,
+            "n_deg_ref": 293,
+            "n_deg_test": 148,
+            "deg_auroc": 0.9020089483736088,
+            "ci95_coverage": 0.9791809654541295
+          },
+          "gt_200": {
+            "n_genes": 16340,
+            "pearson_r": 0.8668100350827842,
+            "spearman_rho": 0.7459533522297692,
+            "rmse_lfc": 0.26744313191371244,
+            "sign_agree": 0.8167074663402693,
+            "deg_jaccard_fdr05": 0.7342857142857143,
+            "n_deg_ref": 310,
+            "n_deg_test": 297,
+            "deg_auroc": 0.9373169259251806,
+            "ci95_coverage": 0.9831089351285189
+          }
+        }
+      }
+    }
+  }
+}

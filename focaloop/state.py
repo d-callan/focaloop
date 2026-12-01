@@ -136,6 +136,7 @@ HYPOTHESIS_LEDGER_SCHEMA = pa.schema([
     ("n_candidates_selected_from", pa.int64()),
     ("selection_adjusted_pvalue", pa.float64()),
     ("parent_bundle_sha256", pa.string()),
+    ("fork_detected", pa.bool_()),
 ])
 
 SCHEMA_REGISTRY: dict[str, pa.Schema] = {

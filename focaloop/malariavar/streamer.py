@@ -129,16 +129,113 @@ class Source:
         if early:
             self._closed_early = True
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+
+def parse_fastq_spot_header(hdr_line: bytes | str) -> tuple[bytes | str, int | None, str]:
+    """Parse an SRA/xsra/ENA/Illumina FASTQ `@` header line into `(spot_stem, segment_id, scheme)`.
+
+    Handles:
+      - 0-based `xsra` segment IDs: `@SRR123456.1.0` / `@SRR123456.1.1` -> `(b'SRR123456.1', 0|1, 'dot')`
+      - 1-based SRA segment IDs: `@SRR123456.1.1` / `@SRR123456.1.2` -> `(b'SRR123456.1', 1|2, 'dot')`
+      - Slash mate tags: `@readA/1` / `@readA/2` -> `(b'readA', 1|2, 'slash')`
+      - Casava 1.8 comments: `@inst:1:2:3:4 1:N:0:ATCG` -> `(b'inst:1:2:3:4', 1|2, 'casava')`
+      - Untagged single-dot spot headers: `@SRR123456.1` -> `(b'SRR123456.1', None, 'untagged')`
+    """
+    want_str = isinstance(hdr_line, str)
+    raw_b = hdr_line.encode("latin1") if want_str else hdr_line
+    body = raw_b[1:] if raw_b[:1] == b"@" else raw_b
+    body = body.strip()
+    if not body:
+        return ("" if want_str else b""), None, "untagged"
+    parts = body.split(None, 1)
+    tok0 = parts[0]
+    rest = parts[1] if len(parts) > 1 else b""
+
+    def _ret(stem_b: bytes, seg: int | None, scheme: str) -> tuple[bytes | str, int | None, str]:
+        return (stem_b.decode("latin1") if want_str else stem_b), seg, scheme
+
+    sl_idx = tok0.rfind(b"/")
+    if sl_idx > 0 and tok0[sl_idx + 1 :].isdigit():
+        return _ret(tok0[:sl_idx], int(tok0[sl_idx + 1 :]), "slash")
+
+    dot_idx = tok0.rfind(b".")
+    if dot_idx > 0 and tok0[dot_idx + 1 :].isdigit():
+        prefix = tok0[:dot_idx]
+        # Require a spot separator ('.' or ':') inside `prefix` so single-dot `@SRR123.1` / `@SRR123.2`
+        # spot numbers are never mistaken for mate segment suffixes of a common stem `SRR123`.
+        if b"." in prefix or b":" in prefix:
+            return _ret(prefix, int(tok0[dot_idx + 1 :]), "dot")
+
+    if rest.startswith(b"1:"):
+        return _ret(tok0, 1, "casava")
+    if rest.startswith(b"2:"):
+        return _ret(tok0, 2, "casava")
+    return _ret(tok0, None, "untagged")
+
+
+def is_interleaved_paired_fastq(buf: bytes | str | list[str] | list[bytes]) -> bool:
+    """Auto-detect whether an interleaved FASTQ byte prefix (`xsra` `.0`/`.1`, `.1`/`.2`, `/1`,`/2`, or Casava) is paired-end."""
+    if isinstance(buf, list):
+        joined = "".join(x.decode("latin1") if isinstance(x, bytes) else x for x in buf)
+        raw_buf = joined.encode("latin1")
+    elif isinstance(buf, str):
+        raw_buf = buf.encode("latin1")
+    else:
+        raw_buf = bytes(buf)
+    lines = raw_buf.splitlines()
+    recs: list[tuple[bytes, int | None, str]] = []
+    for base in range(0, len(lines) - 3, 4):
+        h_ln, s_ln, p_ln, q_ln = lines[base], lines[base + 1], lines[base + 2], lines[base + 3]
+        if not h_ln.startswith(b"@") or not p_ln.startswith(b"+") or len(s_ln) != len(q_ln):
+            break
+        recs.append(parse_fastq_spot_header(h_ln))
+        if len(recs) >= 6:
+            break
+    if len(recs) < 2:
+        return False
+
+    def _is_mate_pair(a: tuple[bytes, int | None, str], b: tuple[bytes, int | None, str]) -> bool:
+        stem_a, seg_a, sch_a = a
+        stem_b, seg_b, sch_b = b
+        if not stem_a or stem_a != stem_b:
+            return False
+        if seg_a is not None and seg_b is not None:
+            return (seg_a, seg_b) in ((0, 1), (1, 2))
+        return seg_a is None and seg_b is None and sch_a == "untagged" and sch_b == "untagged"
+
+    if not _is_mate_pair(recs[0], recs[1]):
+        return False
+    if len(recs) >= 4:
+        if _is_mate_pair(recs[2], recs[3]):
+            return True
+        # Handle 3-segment multiplexed spot (biological + technical barcode + biological) if `--skip-technical` absent
+        if len(recs) >= 6 and recs[2][0] == recs[0][0] and _is_mate_pair(recs[3], recs[4]):
+            return True
+        return False
+    return True
+
 
 class OdpXsra(Source):
     """sequential xsra dumps of every ENA run of a sample (each run's spot order is the archive order)."""
     kind = "aws_odp_xsra"
 
-    def __init__(self, runs, threads=2, log=None):
+    def __init__(self, runs, threads=2, log=None, layout="auto"):
         super().__init__()
-        self.runs = list(runs)
+        self.runs = [runs] if isinstance(runs, str) else list(runs)
         self.threads = threads
         self.log = log or subprocess.DEVNULL
+        self.layout = str(layout or "auto").strip().lower()
+        if self.layout in ("se", "single", "unpaired", "false", "0"):
+            self.paired = False
+        else:
+            self.paired = True
+        self._peek_buf = bytearray()
+        self._layout_probed = self.layout not in ("auto",)
         self.meter = SocketMeter()
         self.meter.start()
         self.proc = None
@@ -146,6 +243,26 @@ class OdpXsra(Source):
         self.ri = -1
         self.done_bytes = 0
         self._next()
+        if not self._layout_probed:
+            self._probe_layout()
+
+    def _probe_layout(self):
+        self._layout_probed = True
+        while len(self._peek_buf) < 8192 and self._peek_buf.count(b"\n") < 16 and not self._closed_early:
+            proc = self.proc
+            if proc is None:
+                break
+            try:
+                chunk = proc.stdout.read(4096)
+            except (ValueError, OSError):
+                break
+            if not chunk:
+                if not self._next():
+                    break
+                continue
+            self._peek_buf.extend(chunk)
+        if self._peek_buf:
+            self.paired = is_interleaved_paired_fastq(bytes(self._peek_buf))
 
     def _next(self):
         if self._closed_early:
@@ -163,6 +280,11 @@ class OdpXsra(Source):
         return True
 
     def read(self, n):
+        if self._peek_buf:
+            take = min(int(n), len(self._peek_buf))
+            out = bytes(self._peek_buf[:take])
+            del self._peek_buf[:take]
+            return out
         while not self._closed_early:
             proc = self.proc
             if proc is None:
@@ -231,20 +353,123 @@ def shared_pool(name, streams):
         return ex
 
 
-def head_size(url):
-    r = _session().head(url, timeout=120)
-    r.raise_for_status()
-    return int(r.headers["Content-Length"])
+_HTTP_REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 
 
-def pull_range(url, fd, a, b, tries=8, piece=1 << 20, shift=0):
-    """GET bytes a..b (inclusive) on this thread's warm session, pwrite each piece as it arrives at its source
-    offset minus `shift` (memory stays at one piece per thread); a dropped connection resumes from the last
-    byte written."""
+def _validate_remote_url(
+    url: str,
+    *,
+    disallow_loopback: bool = False,
+    allow_private: bool = False,
+    field_name: str = "remote_url",
+) -> None:
+    """Validate a remote HTTP(S)/FTP URL against loopback, private-network, link-local, and archive allowlist rules."""
+    from ..runners_expression import _check_remote_url_ssrf
+
+    _check_remote_url_ssrf(
+        str(url).strip(),
+        field_name=field_name,
+        disallow_loopback=bool(disallow_loopback),
+        allow_private=bool(allow_private),
+    )
+
+
+def _request_ssrf_safe(
+    session,
+    method: str,
+    url: str,
+    *,
+    disallow_loopback: bool = False,
+    allow_private: bool = False,
+    max_redirects: int = 5,
+    field_name: str = "remote_url",
+    **kwargs,
+):
+    """Execute an HTTP request with `allow_redirects=False`, validating EVERY `Location` hop against `_validate_remote_url`."""
+    from urllib.parse import urljoin
+
+    cur_url = str(url).strip()
+    cur_method = method.upper()
+    force_no_loopback = bool(disallow_loopback or os.environ.get("FOCALOOP_DISALLOW_LOOPBACK", "").strip() == "1")
+    req_kw = dict(kwargs)
+    req_kw["allow_redirects"] = False
+
+    for hop in range(max_redirects + 1):
+        # Every redirect hop (`hop > 0`) MUST forbid loopback/private targets even when hop 0 allowed local CLI testing
+        hop_no_loopback = force_no_loopback or (hop > 0)
+        _validate_remote_url(
+            cur_url,
+            disallow_loopback=hop_no_loopback,
+            allow_private=(allow_private and hop == 0),
+            field_name=field_name,
+        )
+        fn = getattr(session, cur_method.lower())
+        resp = fn(cur_url, **req_kw)
+        code = int(getattr(resp, "status_code", 200))
+        if code in _HTTP_REDIRECT_CODES:
+            headers = getattr(resp, "headers", None) or {}
+            loc = str(headers.get("Location") or headers.get("location") or "").strip()
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                close_fn()
+            if not loc:
+                raise RuntimeError(f"HTTP {code} redirect without Location header for {cur_url}")
+            if hop >= max_redirects:
+                raise ValueError(f"Exceeded maximum HTTP redirects ({max_redirects}) for {url}")
+            cur_url = urljoin(cur_url, loc)
+            if code == 303 and cur_method not in ("GET", "HEAD"):
+                cur_method = "GET"
+            continue
+        return resp
+    raise ValueError(f"Exceeded maximum HTTP redirects ({max_redirects}) for {url}")
+
+
+def head_size(url, *, disallow_loopback: bool = False, allow_private: bool = False):
+    r = _request_ssrf_safe(
+        _session(),
+        "HEAD",
+        url,
+        disallow_loopback=disallow_loopback,
+        allow_private=allow_private,
+        timeout=120,
+        field_name="cram_or_odp_url",
+    )
+    try:
+        r.raise_for_status()
+        return int(r.headers["Content-Length"])
+    finally:
+        r.close()
+
+
+def pull_range(
+    url,
+    fd,
+    a,
+    b,
+    tries=8,
+    piece=1 << 20,
+    shift=0,
+    *,
+    disallow_loopback: bool = False,
+    allow_private: bool = False,
+):
+    """GET bytes a..b (inclusive) on this thread's warm session with per-hop SSRF validation, pwrite each piece as it
+    arrives at its source offset minus `shift` (memory stays at one piece per thread)."""
     pos = a
     for t in range(tries):
         try:
-            with _session().get(url, headers={"Range": f"bytes={pos}-{b}"}, timeout=(30, 120), stream=True) as r:
+            r = _request_ssrf_safe(
+                _session(),
+                "GET",
+                url,
+                disallow_loopback=disallow_loopback,
+                allow_private=allow_private,
+                headers={"Range": f"bytes={pos}-{b}"},
+                timeout=(30, 120),
+                stream=True,
+                field_name="cram_range_url",
+            )
+            try:
                 r.raise_for_status()
                 if r.status_code != 206:
                     raise IOError(f"range ignored (HTTP {r.status_code})")
@@ -257,9 +482,13 @@ def pull_range(url, fd, a, b, tries=8, piece=1 << 20, shift=0):
                         n = os.pwrite(fd, mv, pos - shift)
                         pos += n
                         mv = mv[n:]
+            finally:
+                r.close()
             if pos > b:
                 return b - a + 1
             raise IOError(f"range {a}-{b} ended at {pos}")
+        except ValueError:
+            raise
         except Exception:
             if t == tries - 1:
                 raise
@@ -635,10 +864,8 @@ class _CountedPipe(io.RawIOBase):
 
 
 def _qname_stem(hdr):
-    tok = hdr[1:].rstrip(b"\r\n").split(None, 1)[0]
-    if len(tok) > 2 and tok[-2:] in (b"/1", b"/2", b".1", b".2", b".0"):
-        return tok[:-2]
-    return tok
+    stem, _seg, _scheme = parse_fastq_spot_header(hdr)
+    return stem
 
 
 class EnaFastq(Source):
@@ -701,9 +928,23 @@ class EnaFastq(Source):
 
             self._gz = (_open_local(r1_s), _open_local(r2_s))
             return True
-        p1 = subprocess.Popen(["curl", "-fsSL", "--retry", "5", r1_s], stdout=subprocess.PIPE,
+
+        def _resolve_verified_final_url(u_raw: str) -> str:
+            if u_raw.startswith("ftp://"):
+                _validate_remote_url(u_raw, field_name="fastq_url")
+                return u_raw
+            probe = _request_ssrf_safe(_session(), "GET", u_raw, headers={"Range": "bytes=0-0"}, stream=True, timeout=30, field_name="fastq_url")
+            try:
+                final_u = str(getattr(probe, "url", u_raw) or u_raw)
+                return final_u
+            finally:
+                probe.close()
+
+        r1_v = _resolve_verified_final_url(r1_s)
+        r2_v = _resolve_verified_final_url(r2_s)
+        p1 = subprocess.Popen(["curl", "-fsS", "--max-redirs", "0", "--proto", "=http,https,ftp,ftps", "--retry", "5", r1_v], stdout=subprocess.PIPE,
                               stderr=self.log, bufsize=0)
-        p2 = subprocess.Popen(["curl", "-fsSL", "--retry", "5", r2_s], stdout=subprocess.PIPE,
+        p2 = subprocess.Popen(["curl", "-fsS", "--max-redirs", "0", "--proto", "=http,https,ftp,ftps", "--retry", "5", r2_v], stdout=subprocess.PIPE,
                               stderr=self.log, bufsize=0)
         self.procs = [p1, p2]
         self._gz = (gzip.GzipFile(fileobj=io.BufferedReader(_CountedPipe(p1.stdout, self._add_bytes), 65536)),
@@ -819,7 +1060,7 @@ class SangerCram(Source):
         self._tmpdir = Path(tempfile.mkdtemp(prefix="sanger_cram_", dir=tmp_base))
         ref_q = shlex.quote(str(ref or G.REF_FASTA))
         coll_q = shlex.quote(str(self._tmpdir / "coll"))
-        cmd = (f"samtools collate -u -O -r 50000 --reference {ref_q} - {coll_q} | "
+        cmd = (f"samtools collate -u -O -f -r 2000000 --reference {ref_q} - {coll_q} | "
                f"samtools fastq -F 0x900 -s /dev/null -N -")
         self.proc = subprocess.Popen(
             ["bash", "-o", "pipefail", "-c", cmd],
@@ -836,15 +1077,27 @@ class SangerCram(Source):
             if not self.alive:
                 return b""
             try:
-                with _session().get(self.url, headers={"Range": f"bytes={a}-{b - 1}"}, timeout=(30, 300),
-                                    stream=True) as r:
+                r = _request_ssrf_safe(
+                    _session(),
+                    "GET",
+                    self.url,
+                    headers={"Range": f"bytes={a}-{b - 1}"},
+                    timeout=(30, 300),
+                    stream=True,
+                    field_name="sanger_cram_url",
+                )
+                try:
                     r.raise_for_status()
                     if r.status_code != 206:
                         raise IOError(f"range ignored (HTTP {r.status_code})")
                     data = r.raw.read()
+                finally:
+                    r.close()
                 if len(data) != b - a:
                     raise IOError(f"short range {len(data)} != {b - a}")
                 return data
+            except ValueError:
+                raise
             except Exception:
                 if t == self.tries - 1:
                     raise

@@ -1,0 +1,1776 @@
+{
+  "vgp_bmerser1_1375mb": {
+    "gate_id": "vgp_bmerser1_1375mb",
+    "tolid": "bMerSer1",
+    "species": "Mergus serrator",
+    "wall_seconds_stages_sum": 35738.98,
+    "stage_log_cpu_seconds": 431120.24,
+    "seed": {
+      "n_loci": 16111,
+      "LOCKED_HIGH_CONF": 9124,
+      "UNSETTLED_LOCI": 6987,
+      "categories": {
+        "single_exon": 2192,
+        "split_fusion": 1327,
+        "abinitio_only": 854,
+        "discordant_chain": 1888,
+        "safe_locked_miniprot": 7575,
+        "miniprot_only": 523,
+        "intron_chain_match": 1549,
+        "multi_model_cluster": 115,
+        "frameshift_partial": 88
+      },
+      "locked_frac": 0.5663211470423934,
+      "n_tiberius": 11751,
+      "n_hit_chains": 109632,
+      "tiberius_run": "cpu_focaloop",
+      "seed_mode": "inverted_cpu",
+      "safe_locked_loci": 7575,
+      "safe_locked_frac": 0.4702,
+      "orf_scout_enabled": false,
+      "zoom_chunks": 3,
+      "tib_window_bp": 581397486,
+      "tib_window_frac": 0.422768,
+      "orf_delta_bp": 0,
+      "tiberius_wall_s": 33844.325,
+      "tiberius_cpu_s": 391425.227
+    },
+    "armA": {
+      "n_candidates": 48841,
+      "n_genes": 20144,
+      "n_transcripts": 20144,
+      "n_with_utr": 0,
+      "n_single_exon_genes": 3046,
+      "n_microexon_models": 0,
+      "retro_rejected": 0,
+      "single_exon_noise_rejected": 0,
+      "selected_by_source": {
+        "tiberius": 6167,
+        "miniprot+tiberius": 4855,
+        "miniprot": 9122
+      }
+    },
+    "armC": {},
+    "eval": {
+      "armC_structure": {
+        "n_genes": 19772,
+        "n_coding_genes": 19772,
+        "n_noncoding_genes": 0,
+        "n_transcripts": 24873,
+        "n_coding_transcripts": 24873,
+        "single_exon_coding_genes": 2592,
+        "multi_exon_coding_pct": 86.89,
+        "mean_exons_per_tx": 10.05,
+        "mean_cds_bp": 1600.4
+      },
+      "armA_structure": {
+        "n_genes": 20144,
+        "n_coding_genes": 20144,
+        "n_noncoding_genes": 0,
+        "n_transcripts": 20144,
+        "n_coding_transcripts": 20144,
+        "single_exon_coding_genes": 3046,
+        "multi_exon_coding_pct": 84.88,
+        "mean_exons_per_tx": 9.45,
+        "mean_cds_bp": 1623.7
+      },
+      "busco_aves_odb10": {
+        "S": 90.99,
+        "S_n": 7587,
+        "D": 6.88,
+        "D_n": 574,
+        "F": 0.86,
+        "F_n": 72,
+        "M": 1.26,
+        "M_n": 105,
+        "N": 8338,
+        "C": 97.87
+      },
+      "busco_vertebrata_odb10": {
+        "S": 86.67,
+        "S_n": 2907,
+        "D": 11.33,
+        "D_n": 380,
+        "F": 1.16,
+        "F_n": 39,
+        "M": 0.83,
+        "M_n": 28,
+        "N": 3354,
+        "C": 98.0
+      }
+    },
+    "note": "Reconstructed from completed stages/GFF3/compleasm after StageLog.records() summary crash at run_vgp_4taxa.py:148"
+  },
+  "vgp_fatrspa1_1183mb": {
+    "gate_id": "vgp_fatrspa1_1183mb",
+    "tolid": "fAtrSpa1",
+    "species": "Atractosteus spatula",
+    "wall_seconds_stages_sum": 58523.02,
+    "stage_log_cpu_seconds": 654632.36,
+    "seed": {
+      "n_loci": 19904,
+      "LOCKED_HIGH_CONF": 10303,
+      "UNSETTLED_LOCI": 9601,
+      "categories": {
+        "intron_chain_match": 4826,
+        "safe_locked_miniprot": 5477,
+        "discordant_chain": 4317,
+        "miniprot_only": 507,
+        "split_fusion": 1439,
+        "multi_model_cluster": 251,
+        "frameshift_partial": 101,
+        "abinitio_only": 1624,
+        "single_exon": 1362
+      },
+      "locked_frac": 0.5176346463022508,
+      "n_tiberius": 17235,
+      "n_hit_chains": 138021,
+      "tiberius_run": "cpu_focaloop",
+      "seed_mode": "inverted_cpu",
+      "safe_locked_loci": 5477,
+      "safe_locked_frac": 0.2752,
+      "orf_scout_enabled": false,
+      "zoom_chunks": 3,
+      "tib_window_bp": 729562505,
+      "tib_window_frac": 0.616861,
+      "orf_delta_bp": 0,
+      "tiberius_wall_s": 42340.881,
+      "tiberius_cpu_s": 488473.302
+    },
+    "armA": {
+      "n_candidates": 54837,
+      "n_genes": 23252,
+      "n_transcripts": 23252,
+      "n_with_utr": 0,
+      "n_single_exon_genes": 2060,
+      "n_microexon_models": 0,
+      "retro_rejected": 0,
+      "single_exon_noise_rejected": 0,
+      "selected_by_source": {
+        "miniprot+tiberius": 7412,
+        "miniprot": 7199,
+        "tiberius": 8641
+      }
+    },
+    "armC": {
+      "waves": 482,
+      "stop_reason": "MAX_BUDGET_0.35",
+      "spots_streamed_short": 152000000,
+      "spots_streamed_all": 168392039,
+      "total_spots_all": 450081079,
+      "pct_archive_streamed": 37.413712074752645,
+      "wire_bytes": 20899107442,
+      "restream_restarts": 0,
+      "sieve": {
+        "pairs_in": 152000000,
+        "pairs_out": 135107071,
+        "pairs_dropped_locus": 8449538,
+        "pairs_dropped_bait": 8443391,
+        "bypass_pct": 11.113769078947369,
+        "index": {
+          "cand_records": 10303,
+          "cand_syncmers": 665289,
+          "unique": 655719,
+          "multi": 9570,
+          "absent": 0,
+          "genome_bp": 1182717904,
+          "seconds": 2.64
+        },
+        "activation": {
+          "active": 98122,
+          "locus_unique_hits": 96419,
+          "locus_shared_skipped": 1065,
+          "locus_absent": 0,
+          "bait_syncmers": 111359
+        },
+        "hotspots": [
+          [
+            "CM144472.1",
+            6000,
+            7000,
+            226826
+          ],
+          [
+            "CM144472.1",
+            7000,
+            8000,
+            149457
+          ],
+          [
+            "CM144472.1",
+            8000,
+            9000,
+            131246
+          ],
+          [
+            "CM144472.1",
+            9000,
+            10000,
+            75603
+          ]
+        ]
+      },
+      "saturated_loci": 2583,
+      "locked_loci": 10303,
+      "judge_final": {
+        "run_id": "SRR5997682",
+        "wave_bytes": 117724135,
+        "novel_coding": 394,
+        "novel_unsettled": 279,
+        "novel_ncrna": 85,
+        "slope_per_10mb": 40.688343133716806,
+        "lib_halted": false,
+        "unsettled_p0": 0.006728321981432564,
+        "unsettled_f1": 316843,
+        "unsettled_f2": 64865,
+        "unsettled_f3": 29508,
+        "unsettled_sup2": 274714,
+        "unsettled_chao1_sup2_unseen": 71290.2,
+        "novel_unsettled_per_locus_1m": 0.02906,
+        "trailing_novel_per_unsettled_1m": 0.031,
+        "unsettled_obs": 47090939,
+        "unsettled_distinct": 591557,
+        "global_coding_gt": 0.0061513827930820475
+      },
+      "library_state": {
+        "SRR3479908": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 3500000
+        },
+        "SRR3479909": {
+          "waves": 8,
+          "halted": false,
+          "reason": "",
+          "spots": 7500000
+        },
+        "SRR3479910": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 3500000
+        },
+        "SRR3479911": {
+          "waves": 6,
+          "halted": false,
+          "reason": "",
+          "spots": 5500000
+        },
+        "SRR3479912": {
+          "waves": 8,
+          "halted": false,
+          "reason": "",
+          "spots": 8000000
+        },
+        "SRR3479913": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR3479914": {
+          "waves": 6,
+          "halted": false,
+          "reason": "",
+          "spots": 6000000
+        },
+        "SRR3479915": {
+          "waves": 9,
+          "halted": false,
+          "reason": "",
+          "spots": 9000000
+        },
+        "SRR3479916": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR3479917": {
+          "waves": 6,
+          "halted": false,
+          "reason": "",
+          "spots": 6000000
+        },
+        "SRR3479918": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR3479919": {
+          "waves": 10,
+          "halted": false,
+          "reason": "",
+          "spots": 10000000
+        },
+        "SRR3479920": {
+          "waves": 8,
+          "halted": false,
+          "reason": "",
+          "spots": 8000000
+        },
+        "SRR3479921": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR3479922": {
+          "waves": 7,
+          "halted": false,
+          "reason": "",
+          "spots": 7000000
+        },
+        "SRR5856454": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR5856455": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR5856456": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR5856457": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR5856458": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR5856459": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR5856460": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR5856461": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR5997682": {
+          "waves": 17,
+          "halted": false,
+          "reason": "",
+          "spots": 17000000
+        },
+        "SRR11149342": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR30905369": {
+          "waves": 5,
+          "halted": false,
+          "reason": "",
+          "spots": 5000000
+        },
+        "SRR31865040": {
+          "waves": 4,
+          "halted": false,
+          "reason": "",
+          "spots": 4000000
+        },
+        "SRR31865039": {
+          "waves": 328,
+          "halted": true,
+          "reason": "EXHAUSTED",
+          "spots": 16392039
+        }
+      },
+      "loop_wall_s": 12286.128854990005,
+      "cpu_by_tool_s": {
+        "sieve": 799.4321370000001,
+        "hisat2": 60433.65942600002,
+        "junc": 330.1717959999999,
+        "samtools": 424.3559370000002,
+        "minimap2": 61327.55061100003,
+        "xsra": 937.3033160000001,
+        "geneloop_python": 1399.0605739999999
+      },
+      "sieve_index_wall_s": 5.2365827560424805,
+      "post_stringtie_wall_s": 289.3741886615753,
+      "post_cpu_s": 1576.560977,
+      "py_post_cpu_s": 2337.262002,
+      "zoom_wall_s": 1933.5245530605316,
+      "synth_wall_s": 175.02179527282715,
+      "state_wall_s": 67.42807126045227,
+      "synth_stats": {
+        "n_candidates": 106975,
+        "n_genes": 24719,
+        "n_transcripts": 48690,
+        "n_with_utr": 41085,
+        "n_single_exon_genes": 1767,
+        "n_microexon_models": 101,
+        "retro_rejected": 77,
+        "single_exon_noise_rejected": 202,
+        "selected_by_source": {
+          "miniprot+rna_orf+tiberius": 5313,
+          "miniprot+rna_orf": 5797,
+          "rna_orf+tiberius": 2112,
+          "miniprot+tiberius": 1922,
+          "miniprot": 2157,
+          "rna_orf": 2882,
+          "tiberius": 4212,
+          "microexon_zoom+rna_orf": 66,
+          "microexon_zoom+tiberius": 24,
+          "microexon_zoom+miniprot+rna_orf+tiberius": 77,
+          "microexon_zoom+rna_orf+tiberius": 52,
+          "microexon_zoom+miniprot+rna_orf": 74,
+          "microexon_zoom+miniprot": 18,
+          "microexon_zoom+miniprot+tiberius": 13
+        }
+      },
+      "synth_stats_nozoom": {
+        "n_candidates": 101388,
+        "n_genes": 24981,
+        "n_transcripts": 48636,
+        "n_with_utr": 40801,
+        "n_single_exon_genes": 2046,
+        "n_microexon_models": 0,
+        "retro_rejected": 0,
+        "single_exon_noise_rejected": 0,
+        "selected_by_source": {
+          "miniprot+rna_orf+tiberius": 5367,
+          "miniprot+rna_orf": 5866,
+          "rna_orf+tiberius": 2181,
+          "miniprot+tiberius": 1947,
+          "miniprot": 2293,
+          "rna_orf": 2950,
+          "tiberius": 4377
+        }
+      },
+      "microexon_rescues": {
+        "junction_pairs": 22308,
+        "softclip": 7399,
+        "model_called": 1016
+      },
+      "peak_scratch_bytes": 12903755776,
+      "retained_state_bytes": 4820054016,
+      "retained_state_files": {
+        "microexons.json": 1131193,
+        "retrocopy_calls.json": 737197,
+        "models.gff3": 95209933,
+        "junctions.parquet": 60171552,
+        "loci.parquet": 5340351,
+        "capped_long.bam.bai": 2447800,
+        "capped_long.bam": 2957138739,
+        "capped_short.bam.bai": 1473936,
+        "capped_short.bam": 1696303589
+      },
+      "loop_params": {
+        "seed_mode": "targeted",
+        "wave_spots": 1000000,
+        "long_wave_spots": 50000,
+        "p0_stop": 0.005,
+        "ucb_c": 0.005,
+        "max_novel_per_unsettled_1m": 0.12,
+        "stop_window_waves": 3,
+        "max_frac_spots": 0.35,
+        "replicate_slope_floor_per_10mb": 2.0,
+        "patience_waves": 2,
+        "min_junction_depth": 20,
+        "min_exon_depth": 20.0,
+        "max_singleton_ratio": 0.01,
+        "paralog_multimap_frac": 0.5,
+        "caps": [
+          40,
+          120,
+          40
+        ],
+        "hotspot_frac": 0.002,
+        "sieve_min_hits": 2,
+        "sieve_max_miss": 2,
+        "extra_bait_fasta": "",
+        "threads": 56,
+        "hisat_threads": 32,
+        "cpu_only_tiberius": false,
+        "cpu_focaloop_tiberius": true,
+        "orphan_orf_scout": false,
+        "auto_orf_scout_thresh": 0.2,
+        "tiberius_chunk_bp": 250000000,
+        "scout_spots": 2000000,
+        "scout_max_runs": 4
+      }
+    },
+    "eval": {
+      "armA": {
+        "name": "armA",
+        "n_transcripts": 23252,
+        "n_genes": 23252,
+        "all": {
+          "base": {
+            "sn": 43.4,
+            "pr": 94.4,
+            "f1": 59.46
+          },
+          "exon": {
+            "sn": 61.8,
+            "pr": 79.4,
+            "f1": 69.5
+          },
+          "intron": {
+            "sn": 77.1,
+            "pr": 93.6,
+            "f1": 84.55
+          },
+          "intron_chain": {
+            "sn": 16.3,
+            "pr": 39.2,
+            "f1": 23.03
+          },
+          "transcript": {
+            "sn": 12.7,
+            "pr": 37.2,
+            "f1": 18.94
+          },
+          "locus": {
+            "sn": 21.2,
+            "pr": 37.2,
+            "f1": 27.01
+          },
+          "missed_exons": [
+            61675,
+            283292
+          ],
+          "novel_exons": [
+            9805,
+            219953
+          ],
+          "missed_loci": [
+            19675,
+            40674
+          ],
+          "novel_loci": [
+            1347,
+            23252
+          ]
+        },
+        "mrna": {
+          "base": {
+            "sn": 47.8,
+            "pr": 92.4,
+            "f1": 63.01
+          },
+          "exon": {
+            "sn": 69.1,
+            "pr": 78.5,
+            "f1": 73.5
+          },
+          "intron": {
+            "sn": 80.1,
+            "pr": 92.6,
+            "f1": 85.9
+          },
+          "intron_chain": {
+            "sn": 18.2,
+            "pr": 38.8,
+            "f1": 24.78
+          },
+          "transcript": {
+            "sn": 18.5,
+            "pr": 36.6,
+            "f1": 24.58
+          },
+          "locus": {
+            "sn": 40.8,
+            "pr": 36.6,
+            "f1": 38.59
+          },
+          "missed_exons": [
+            33565,
+            250588
+          ],
+          "novel_exons": [
+            13122,
+            219953
+          ],
+          "missed_loci": [
+            652,
+            20808
+          ],
+          "novel_loci": [
+            2251,
+            23252
+          ]
+        },
+        "cds": {
+          "base": {
+            "sn": 94.9,
+            "pr": 92.3,
+            "f1": 93.58
+          },
+          "exon": {
+            "sn": 88.6,
+            "pr": 91.6,
+            "f1": 90.08
+          },
+          "intron": {
+            "sn": 87.8,
+            "pr": 92.6,
+            "f1": 90.14
+          },
+          "intron_chain": {
+            "sn": 37.5,
+            "pr": 64.5,
+            "f1": 47.43
+          },
+          "transcript": {
+            "sn": 39.4,
+            "pr": 64.1,
+            "f1": 48.8
+          },
+          "locus": {
+            "sn": 71.0,
+            "pr": 64.1,
+            "f1": 67.37
+          },
+          "missed_exons": [
+            13408,
+            227766
+          ],
+          "novel_exons": [
+            13483,
+            219953
+          ],
+          "missed_loci": [
+            685,
+            20975
+          ],
+          "novel_loci": [
+            2284,
+            23252
+          ]
+        },
+        "stratified": {
+          "microexon": {
+            "truth_n": 1864,
+            "found": 1380,
+            "sn": 74.03,
+            "pred_n": 2100,
+            "pred_correct": 1380,
+            "pr": 65.71
+          },
+          "single_exon_coding": {
+            "truth_genes": 1323,
+            "exact": 1121,
+            "histone_truth": 6,
+            "histone_exact": 5,
+            "or_truth": 0,
+            "or_exact": 0,
+            "sn": 84.73
+          },
+          "single_exon_pseudogene": {
+            "truth_n": 0,
+            "overlapped_by_pred_cds": 0,
+            "fp_rate_pct": 0.0
+          }
+        },
+        "busco": {
+          "S": 82.83,
+          "D": 14.86,
+          "F": 1.1,
+          "M": 1.21,
+          "C": 97.69
+        }
+      },
+      "armC": {
+        "name": "armC",
+        "n_transcripts": 48690,
+        "n_genes": 24719,
+        "all": {
+          "base": {
+            "sn": 78.1,
+            "pr": 74.8,
+            "f1": 76.41
+          },
+          "exon": {
+            "sn": 75.9,
+            "pr": 77.0,
+            "f1": 76.45
+          },
+          "intron": {
+            "sn": 85.6,
+            "pr": 86.7,
+            "f1": 86.15
+          },
+          "intron_chain": {
+            "sn": 36.7,
+            "pr": 39.3,
+            "f1": 37.96
+          },
+          "transcript": {
+            "sn": 28.0,
+            "pr": 39.2,
+            "f1": 32.67
+          },
+          "locus": {
+            "sn": 39.8,
+            "pr": 68.0,
+            "f1": 50.21
+          },
+          "missed_exons": [
+            40439,
+            283292
+          ],
+          "novel_exons": [
+            26232,
+            286390
+          ],
+          "missed_loci": [
+            19614,
+            40674
+          ],
+          "novel_loci": [
+            2707,
+            23355
+          ]
+        },
+        "mrna": {
+          "base": {
+            "sn": 86.1,
+            "pr": 73.3,
+            "f1": 79.19
+          },
+          "exon": {
+            "sn": 84.6,
+            "pr": 76.0,
+            "f1": 80.07
+          },
+          "intron": {
+            "sn": 88.8,
+            "pr": 85.6,
+            "f1": 87.17
+          },
+          "intron_chain": {
+            "sn": 40.4,
+            "pr": 38.5,
+            "f1": 39.43
+          },
+          "transcript": {
+            "sn": 40.6,
+            "pr": 38.3,
+            "f1": 39.42
+          },
+          "locus": {
+            "sn": 76.3,
+            "pr": 66.7,
+            "f1": 71.18
+          },
+          "missed_exons": [
+            13778,
+            250588
+          ],
+          "novel_exons": [
+            30376,
+            286390
+          ],
+          "missed_loci": [
+            671,
+            20808
+          ],
+          "novel_loci": [
+            3555,
+            23355
+          ]
+        },
+        "cds": {
+          "base": {
+            "sn": 95.4,
+            "pr": 90.0,
+            "f1": 92.62
+          },
+          "exon": {
+            "sn": 92.0,
+            "pr": 87.3,
+            "f1": 89.59
+          },
+          "intron": {
+            "sn": 92.0,
+            "pr": 90.9,
+            "f1": 91.45
+          },
+          "intron_chain": {
+            "sn": 51.2,
+            "pr": 40.7,
+            "f1": 45.35
+          },
+          "transcript": {
+            "sn": 52.4,
+            "pr": 40.8,
+            "f1": 45.88
+          },
+          "locus": {
+            "sn": 85.3,
+            "pr": 73.4,
+            "f1": 78.9
+          },
+          "missed_exons": [
+            9376,
+            227766
+          ],
+          "novel_exons": [
+            19282,
+            239917
+          ],
+          "missed_loci": [
+            722,
+            20975
+          ],
+          "novel_loci": [
+            3857,
+            24201
+          ]
+        },
+        "stratified": {
+          "microexon": {
+            "truth_n": 1864,
+            "found": 1524,
+            "sn": 81.76,
+            "pred_n": 2853,
+            "pred_correct": 1524,
+            "pr": 53.42
+          },
+          "single_exon_coding": {
+            "truth_genes": 1323,
+            "exact": 1082,
+            "histone_truth": 6,
+            "histone_exact": 5,
+            "or_truth": 0,
+            "or_exact": 0,
+            "sn": 81.78
+          },
+          "single_exon_pseudogene": {
+            "truth_n": 0,
+            "overlapped_by_pred_cds": 0,
+            "fp_rate_pct": 0.0
+          }
+        },
+        "busco": {
+          "S": 82.91,
+          "D": 15.58,
+          "F": 0.41,
+          "M": 1.1,
+          "C": 98.49
+        }
+      },
+      "busco_vertebrata_odb10": {
+        "N": 3354,
+        "S": 86.79,
+        "S_n": 2911,
+        "D": 12.4,
+        "D_n": 416,
+        "F": 0.42,
+        "F_n": 14,
+        "M": 0.39,
+        "M_n": 13,
+        "C": 99.19
+      }
+    },
+    "note": "Reconstructed from completed stages/eval/compleasm after StageLog.records() summary crash at run_vgp_4taxa.py:148"
+  },
+  "vgp_mgligli1_2474mb": {
+    "gate_id": "vgp_mgligli1_2474mb",
+    "tolid": "mGliGli1",
+    "species": "Glis glis",
+    "wall_seconds_stages_sum": 53504.38,
+    "stage_log_cpu_seconds": 625167.03,
+    "seed": {
+      "n_loci": 19601,
+      "LOCKED_HIGH_CONF": 11218,
+      "UNSETTLED_LOCI": 8383,
+      "categories": {
+        "split_fusion": 1075,
+        "abinitio_only": 526,
+        "single_exon": 2293,
+        "safe_locked_miniprot": 8460,
+        "discordant_chain": 2784,
+        "miniprot_only": 1500,
+        "multi_model_cluster": 102,
+        "intron_chain_match": 2758,
+        "frameshift_partial": 103
+      },
+      "locked_frac": 0.5723177388908729,
+      "n_tiberius": 12085,
+      "n_hit_chains": 132144,
+      "tiberius_run": "cpu_focaloop",
+      "seed_mode": "inverted_cpu",
+      "safe_locked_loci": 8460,
+      "safe_locked_frac": 0.4316,
+      "orf_scout_enabled": false,
+      "zoom_chunks": 4,
+      "tib_window_bp": 887429187,
+      "tib_window_frac": 0.358721,
+      "orf_delta_bp": 0,
+      "tiberius_wall_s": 49458.698,
+      "tiberius_cpu_s": 497925.811
+    },
+    "armA": {
+      "n_candidates": 56738,
+      "n_genes": 21519,
+      "n_transcripts": 21519,
+      "n_with_utr": 0,
+      "n_single_exon_genes": 3532,
+      "n_microexon_models": 0,
+      "retro_rejected": 0,
+      "single_exon_noise_rejected": 0,
+      "selected_by_source": {
+        "tiberius": 5102,
+        "miniprot+tiberius": 5979,
+        "miniprot": 10438
+      }
+    },
+    "armC": {
+      "waves": 17,
+      "stop_reason": "SATURATED_P0_0.005_RATE_0.12",
+      "spots_streamed_short": 15000000,
+      "spots_streamed_all": 15000000,
+      "total_spots_all": 265958164,
+      "pct_archive_streamed": 5.639984790991413,
+      "wire_bytes": 1183214611,
+      "restream_restarts": 0,
+      "sieve": {
+        "pairs_in": 15000000,
+        "pairs_out": 14941840,
+        "pairs_dropped_locus": 3749,
+        "pairs_dropped_bait": 54411,
+        "bypass_pct": 0.3877333333333333,
+        "index": {
+          "cand_records": 11218,
+          "cand_syncmers": 772305,
+          "unique": 751300,
+          "multi": 21005,
+          "absent": 0,
+          "genome_bp": 2473885194,
+          "seconds": 7.11
+        },
+        "activation": {
+          "active": 8577,
+          "locus_unique_hits": 7068,
+          "locus_shared_skipped": 661,
+          "locus_absent": 0,
+          "bait_syncmers": 5218
+        },
+        "hotspots": []
+      },
+      "saturated_loci": 287,
+      "locked_loci": 11218,
+      "judge_final": {
+        "run_id": "SRR33333299",
+        "wave_bytes": 76108425,
+        "novel_coding": 1103,
+        "novel_unsettled": 294,
+        "novel_ncrna": 28,
+        "slope_per_10mb": 148.60378466641507,
+        "lib_halted": false,
+        "unsettled_p0": 0.004661713557180083,
+        "unsettled_f1": 2501,
+        "unsettled_f2": 1419,
+        "unsettled_f3": 995,
+        "unsettled_sup2": 11043,
+        "unsettled_chao1_sup2_unseen": 1010.1,
+        "novel_unsettled_per_locus_1m": 0.03507,
+        "trailing_novel_per_unsettled_1m": 0.02322,
+        "unsettled_obs": 536498,
+        "unsettled_distinct": 13544,
+        "global_coding_gt": 0.004733002375211567
+      },
+      "library_state": {
+        "SRR33333303": {
+          "waves": 2,
+          "halted": false,
+          "reason": "",
+          "spots": 1500000
+        },
+        "SRR33333304": {
+          "waves": 1,
+          "halted": false,
+          "reason": "",
+          "spots": 500000
+        },
+        "SRR33333298": {
+          "waves": 2,
+          "halted": false,
+          "reason": "",
+          "spots": 1500000
+        },
+        "SRR33333308": {
+          "waves": 3,
+          "halted": false,
+          "reason": "",
+          "spots": 2500000
+        },
+        "SRR33333301": {
+          "waves": 2,
+          "halted": false,
+          "reason": "",
+          "spots": 2000000
+        },
+        "SRR33333299": {
+          "waves": 3,
+          "halted": false,
+          "reason": "",
+          "spots": 3000000
+        },
+        "SRR33333300": {
+          "waves": 2,
+          "halted": false,
+          "reason": "",
+          "spots": 2000000
+        },
+        "SRR33333302": {
+          "waves": 2,
+          "halted": false,
+          "reason": "",
+          "spots": 2000000
+        }
+      },
+      "loop_wall_s": 210.91759085655212,
+      "cpu_by_tool_s": {
+        "sieve": 98.60991800000001,
+        "hisat2": 7143.306915,
+        "junc": 5.685492,
+        "samtools": 8.232342999999998,
+        "xsra": 249.460631,
+        "geneloop_python": 19.132187999999985
+      },
+      "sieve_index_wall_s": 10.370646476745605,
+      "post_stringtie_wall_s": 8.834022760391235,
+      "post_cpu_s": 27.297397000000004,
+      "py_post_cpu_s": 172.64732499999997,
+      "zoom_wall_s": 45.16301918029785,
+      "synth_wall_s": 67.56079506874084,
+      "state_wall_s": 1.5591752529144287,
+      "synth_stats": {
+        "n_candidates": 58422,
+        "n_genes": 20519,
+        "n_transcripts": 20929,
+        "n_with_utr": 900,
+        "n_single_exon_genes": 2801,
+        "n_microexon_models": 6,
+        "retro_rejected": 296,
+        "single_exon_noise_rejected": 449,
+        "selected_by_source": {
+          "tiberius": 4474,
+          "miniprot": 9935,
+          "miniprot+tiberius": 5633,
+          "microexon_zoom+miniprot+tiberius": 24,
+          "miniprot+rna_orf": 250,
+          "rna_orf": 87,
+          "rna_orf+tiberius": 20,
+          "miniprot+rna_orf+tiberius": 77,
+          "microexon_zoom+miniprot": 16,
+          "microexon_zoom+tiberius": 2,
+          "microexon_zoom+miniprot+rna_orf": 1
+        }
+      },
+      "synth_stats_nozoom": {
+        "n_candidates": 58228,
+        "n_genes": 21264,
+        "n_transcripts": 21670,
+        "n_with_utr": 942,
+        "n_single_exon_genes": 3546,
+        "n_microexon_models": 0,
+        "retro_rejected": 0,
+        "single_exon_noise_rejected": 0,
+        "selected_by_source": {
+          "tiberius": 4689,
+          "miniprot+tiberius": 5794,
+          "miniprot": 10322,
+          "miniprot+rna_orf": 264,
+          "rna_orf": 97,
+          "rna_orf+tiberius": 21,
+          "miniprot+rna_orf+tiberius": 77
+        }
+      },
+      "microexon_rescues": {
+        "junction_pairs": 23,
+        "softclip": 77,
+        "model_called": 452
+      },
+      "peak_scratch_bytes": 303804416,
+      "retained_state_bytes": 106823680,
+      "retained_state_files": {
+        "microexons.json": 31697,
+        "retrocopy_calls.json": 1246828,
+        "models.gff3": 37908394,
+        "junctions.parquet": 844702,
+        "loci.parquet": 3908981,
+        "capped_short.bam.bai": 1470624,
+        "capped_short.bam": 61372009
+      },
+      "loop_params": {
+        "seed_mode": "targeted",
+        "wave_spots": 1000000,
+        "long_wave_spots": 50000,
+        "p0_stop": 0.005,
+        "ucb_c": 0.005,
+        "max_novel_per_unsettled_1m": 0.12,
+        "stop_window_waves": 3,
+        "max_frac_spots": 0.35,
+        "replicate_slope_floor_per_10mb": 2.0,
+        "patience_waves": 2,
+        "min_junction_depth": 20,
+        "min_exon_depth": 20.0,
+        "max_singleton_ratio": 0.01,
+        "paralog_multimap_frac": 0.5,
+        "caps": [
+          40,
+          120,
+          40
+        ],
+        "hotspot_frac": 0.002,
+        "sieve_min_hits": 2,
+        "sieve_max_miss": 2,
+        "extra_bait_fasta": "",
+        "threads": 56,
+        "hisat_threads": 32,
+        "cpu_only_tiberius": false,
+        "cpu_focaloop_tiberius": true,
+        "orphan_orf_scout": false,
+        "auto_orf_scout_thresh": 0.2,
+        "tiberius_chunk_bp": 250000000,
+        "scout_spots": 2000000,
+        "scout_max_runs": 4
+      }
+    },
+    "eval": {
+      "armC_structure": {
+        "n_genes": 20519,
+        "n_coding_genes": 20519,
+        "n_noncoding_genes": 0,
+        "n_transcripts": 20929,
+        "n_coding_transcripts": 20929,
+        "single_exon_coding_genes": 2804,
+        "multi_exon_coding_pct": 86.33,
+        "mean_exons_per_tx": 8.85,
+        "mean_cds_bp": 1580.1
+      },
+      "armA_structure": {
+        "n_genes": 21519,
+        "n_coding_genes": 21519,
+        "n_noncoding_genes": 0,
+        "n_transcripts": 21519,
+        "n_coding_transcripts": 21519,
+        "single_exon_coding_genes": 3532,
+        "multi_exon_coding_pct": 83.59,
+        "mean_exons_per_tx": 9.12,
+        "mean_cds_bp": 1625.4
+      },
+      "busco_glires_odb10": {
+        "S": 89.13,
+        "S_n": 12298,
+        "D": 3.38,
+        "D_n": 466,
+        "F": 2.42,
+        "F_n": 334,
+        "M": 5.07,
+        "M_n": 700,
+        "N": 13798,
+        "C": 92.51
+      },
+      "busco_vertebrata_odb10": {
+        "S": 83.04,
+        "S_n": 2785,
+        "D": 10.91,
+        "D_n": 366,
+        "F": 3.49,
+        "F_n": 117,
+        "M": 2.56,
+        "M_n": 86,
+        "N": 3354,
+        "C": 93.95
+      }
+    },
+    "note": "Reconstructed from completed stages/GFF3/compleasm after StageLog.records() summary crash at run_vgp_4taxa.py:148"
+  },
+  "vgp_rplameg1_2209mb": {
+    "gate_id": "vgp_rplameg1_2209mb",
+    "tolid": "rPlaMeg1",
+    "species": "Platysternon megacephalum",
+    "wall_seconds_stages_sum": 68808.26,
+    "stage_log_cpu_seconds": 834233.67,
+    "seed": {
+      "gate_id": "vgp_rplameg1_2209mb",
+      "mode": "cpu_focaloop",
+      "genome_bp": 2209023614,
+      "tib_window_bp": 1076014811,
+      "tib_window_frac": 0.4871,
+      "n_zoom_windows": 5371,
+      "safe_locked_loci": 7439,
+      "safe_lock_wall_s": 2.025,
+      "scout_spots": 2000000,
+      "scout_wire_bytes": 173500866,
+      "scout_wall_s": 42.44,
+      "zoom_tiberius_tag": "tiberius_zoom_chunked",
+      "zoom_tiberius_chunks": [
+        {
+          "chunk": 0,
+          "n_windows": 1385,
+          "bp": 249954219,
+          "wall_s": 15460.766
+        },
+        {
+          "chunk": 1,
+          "n_windows": 1347,
+          "bp": 249688020,
+          "wall_s": 15022.919
+        },
+        {
+          "chunk": 2,
+          "n_windows": 1337,
+          "bp": 249474882,
+          "wall_s": 15126.612
+        },
+        {
+          "chunk": 3,
+          "n_windows": 1009,
+          "bp": 249260973,
+          "wall_s": 15109.982
+        },
+        {
+          "chunk": 4,
+          "n_windows": 293,
+          "bp": 77636717,
+          "wall_s": 4513.667
+        }
+      ],
+      "zoom_tiberius_wall_s": 65233.945,
+      "zoom_tiberius_cpu_s": 748814.755,
+      "orf_scout": {
+        "n_orfs": 0,
+        "n_delta_windows": 0,
+        "delta_bp": 0,
+        "scan_wall_s": 0.0,
+        "tiberius_wall_s": 0.0,
+        "tiberius_cpu_s": 0.0
+      },
+      "tiberius_wall_s": 65233.945,
+      "tiberius_cpu_s": 748814.755,
+      "partition": {
+        "n_loci": 18142,
+        "LOCKED_HIGH_CONF": 9216,
+        "UNSETTLED_LOCI": 8926,
+        "categories": {
+          "discordant_chain": 2578,
+          "safe_locked_miniprot": 7439,
+          "split_fusion": 2035,
+          "frameshift_partial": 88,
+          "miniprot_only": 1237,
+          "single_exon": 1817,
+          "abinitio_only": 958,
+          "intron_chain_match": 1777,
+          "multi_model_cluster": 213
+        },
+        "locked_frac": 0.5079925035828464,
+        "n_tiberius": 14620,
+        "n_hit_chains": 142437,
+        "tiberius_run": "cpu_focaloop",
+        "seed_mode": "inverted_cpu",
+        "safe_locked_loci": 7439,
+        "safe_locked_frac": 0.41,
+        "orf_scout_enabled": false,
+        "zoom_chunks": 5,
+        "tib_window_bp": 1076014811,
+        "tib_window_frac": 0.4871,
+        "orf_delta_bp": 0,
+        "tiberius_wall_s": 65233.945,
+        "tiberius_cpu_s": 748814.755
+      }
+    },
+    "armC": {
+      "waves": 19,
+      "stop_reason": "SATURATED_P0_0.005_RATE_0.12",
+      "spots_streamed_short": 18000000,
+      "spots_streamed_all": 18000000,
+      "total_spots_all": 77796716,
+      "pct_archive_streamed": 23.13722342727166,
+      "wire_bytes": 1392388610,
+      "restream_restarts": 0,
+      "sieve": {
+        "pairs_in": 18000000,
+        "pairs_out": 15092118,
+        "pairs_dropped_locus": 1752555,
+        "pairs_dropped_bait": 1155327,
+        "bypass_pct": 16.1549,
+        "index": {
+          "cand_records": 9216,
+          "cand_syncmers": 641365,
+          "unique": 633163,
+          "multi": 8202,
+          "absent": 0,
+          "genome_bp": 2209042750,
+          "seconds": 6.19
+        },
+        "activation": {
+          "active": 68661,
+          "locus_unique_hits": 66295,
+          "locus_shared_skipped": 974,
+          "locus_absent": 0,
+          "bait_syncmers": 62212
+        },
+        "hotspots": [
+          [
+            "CM176168.1",
+            2000,
+            3000,
+            11719
+          ],
+          [
+            "CM176168.1",
+            3000,
+            4000,
+            9910
+          ],
+          [
+            "CM176168.1",
+            5000,
+            6000,
+            10258
+          ],
+          [
+            "CM176168.1",
+            10000,
+            11000,
+            12217
+          ]
+        ]
+      },
+      "saturated_loci": 1796,
+      "locked_loci": 9216,
+      "judge_final": {
+        "run_id": "SRR23003491",
+        "wave_bytes": 76320164,
+        "novel_coding": 2122,
+        "novel_unsettled": 1081,
+        "novel_ncrna": 249,
+        "slope_per_10mb": 310.664950877202,
+        "lib_halted": false,
+        "unsettled_p0": 0.0014943274393383688,
+        "unsettled_f1": 13715,
+        "unsettled_f2": 9353,
+        "unsettled_f3": 5051,
+        "unsettled_sup2": 56857,
+        "unsettled_chao1_sup2_unseen": 8656.9,
+        "novel_unsettled_per_locus_1m": 0.12111,
+        "trailing_novel_per_unsettled_1m": 0.11976,
+        "unsettled_obs": 9178042,
+        "unsettled_distinct": 70572,
+        "global_coding_gt": 0.00160203218369224
+      },
+      "library_state": {
+        "SRR23003491": {
+          "waves": 7,
+          "halted": false,
+          "reason": "",
+          "spots": 6666667
+        },
+        "SRR23003490": {
+          "waves": 7,
+          "halted": false,
+          "reason": "",
+          "spots": 6666667
+        },
+        "SRR23003489": {
+          "waves": 5,
+          "halted": false,
+          "reason": "",
+          "spots": 4666666
+        }
+      },
+      "loop_wall_s": 258.8983898162842,
+      "cpu_by_tool_s": {
+        "sieve": 128.101085,
+        "hisat2": 8161.480201000001,
+        "junc": 27.896483999999997,
+        "samtools": 30.299326999999998,
+        "xsra": 263.346328,
+        "geneloop_python": 39.940281999999996
+      },
+      "sieve_index_wall_s": 8.846848964691162,
+      "post_stringtie_wall_s": 25.66916847229004,
+      "post_cpu_s": 78.946918,
+      "py_post_cpu_s": 437.703623,
+      "zoom_wall_s": 264.7444019317627,
+      "synth_wall_s": 90.8526566028595,
+      "state_wall_s": 2.5964527130126953,
+      "synth_stats": {
+        "n_candidates": 67372,
+        "n_genes": 22340,
+        "n_transcripts": 26749,
+        "n_with_utr": 9981,
+        "n_single_exon_genes": 2576,
+        "n_microexon_models": 17,
+        "retro_rejected": 126,
+        "single_exon_noise_rejected": 381,
+        "selected_by_source": {
+          "tiberius": 5725,
+          "rna_orf+tiberius": 613,
+          "miniprot+rna_orf+tiberius": 1795,
+          "miniprot+rna_orf": 3907,
+          "miniprot+tiberius": 3739,
+          "rna_orf": 612,
+          "miniprot": 5880,
+          "microexon_zoom+rna_orf": 10,
+          "microexon_zoom+miniprot": 13,
+          "microexon_zoom+miniprot+rna_orf+tiberius": 14,
+          "microexon_zoom+rna_orf+tiberius": 3,
+          "microexon_zoom+miniprot+tiberius": 8,
+          "microexon_zoom+miniprot+rna_orf": 18,
+          "microexon_zoom+tiberius": 3
+        }
+      },
+      "synth_stats_nozoom": {
+        "n_candidates": 66436,
+        "n_genes": 23251,
+        "n_transcripts": 28158,
+        "n_with_utr": 12431,
+        "n_single_exon_genes": 3303,
+        "n_microexon_models": 0,
+        "retro_rejected": 0,
+        "single_exon_noise_rejected": 0,
+        "selected_by_source": {
+          "tiberius": 6388,
+          "rna_orf+tiberius": 622,
+          "miniprot+rna_orf+tiberius": 1812,
+          "miniprot+rna_orf": 3949,
+          "miniprot+tiberius": 3774,
+          "rna_orf": 677,
+          "miniprot": 6029
+        }
+      },
+      "microexon_rescues": {
+        "junction_pairs": 145,
+        "softclip": 716,
+        "model_called": 588
+      },
+      "peak_scratch_bytes": 692617216,
+      "retained_state_bytes": 284135424,
+      "retained_state_files": {
+        "microexons.json": 80051,
+        "retrocopy_calls.json": 1164148,
+        "models.gff3": 52671439,
+        "junctions.parquet": 2326808,
+        "loci.parquet": 4418650,
+        "capped_short.bam.bai": 1494888,
+        "capped_short.bam": 221941394
+      },
+      "loop_params": {
+        "seed_mode": "targeted",
+        "wave_spots": 1000000,
+        "long_wave_spots": 50000,
+        "p0_stop": 0.005,
+        "ucb_c": 0.005,
+        "max_novel_per_unsettled_1m": 0.12,
+        "stop_window_waves": 3,
+        "max_frac_spots": 0.35,
+        "replicate_slope_floor_per_10mb": 2.0,
+        "patience_waves": 2,
+        "min_junction_depth": 20,
+        "min_exon_depth": 20.0,
+        "max_singleton_ratio": 0.01,
+        "paralog_multimap_frac": 0.5,
+        "caps": [
+          40,
+          120,
+          40
+        ],
+        "hotspot_frac": 0.002,
+        "sieve_min_hits": 2,
+        "sieve_max_miss": 2,
+        "extra_bait_fasta": "",
+        "threads": 56,
+        "hisat_threads": 32,
+        "cpu_only_tiberius": false,
+        "cpu_focaloop_tiberius": true,
+        "orphan_orf_scout": false,
+        "auto_orf_scout_thresh": 0.2,
+        "tiberius_chunk_bp": 250000000,
+        "scout_spots": 2000000,
+        "scout_max_runs": 4
+      },
+      "synth_version": "ceae485",
+      "peak_scratch_gb": 0.69
+    },
+    "eval": {
+      "armC_structure": {
+        "n_genes": 22340,
+        "n_coding_genes": 22340,
+        "n_noncoding_genes": 0,
+        "n_transcripts": 26749,
+        "n_coding_transcripts": 26749,
+        "single_exon_coding_genes": 2567,
+        "multi_exon_coding_pct": 88.51,
+        "mean_exons_per_tx": 9.77,
+        "mean_cds_bp": 1615.9
+      },
+      "armA_structure": {
+        "n_genes": 23006,
+        "n_coding_genes": 23006,
+        "n_noncoding_genes": 0,
+        "n_transcripts": 23006,
+        "n_coding_transcripts": 23006,
+        "single_exon_coding_genes": 3154,
+        "multi_exon_coding_pct": 86.29,
+        "mean_exons_per_tx": 9.03,
+        "mean_cds_bp": 1586.4
+      },
+      "busco_sauropsida_odb10": {
+        "S": 88.03,
+        "S_n": 6585,
+        "D": 10.0,
+        "D_n": 748,
+        "F": 0.79,
+        "F_n": 59,
+        "M": 1.18,
+        "M_n": 88,
+        "N": 7480,
+        "C": 98.03
+      },
+      "busco_vertebrata_odb10": {
+        "S": 86.61,
+        "S_n": 2905,
+        "D": 11.72,
+        "D_n": 393,
+        "F": 0.81,
+        "F_n": 27,
+        "M": 0.86,
+        "M_n": 29,
+        "N": 3354,
+        "C": 98.33
+      },
+      "armC": {
+        "name": "armC",
+        "n_transcripts": 26749,
+        "n_genes": 22340,
+        "all": {
+          "base": {
+            "sn": 73.9,
+            "pr": 92.7,
+            "f1": 82.24
+          },
+          "exon": {
+            "sn": 78.6,
+            "pr": 85.6,
+            "f1": 81.95
+          },
+          "intron": {
+            "sn": 84.8,
+            "pr": 92.7,
+            "f1": 88.57
+          },
+          "intron_chain": {
+            "sn": 37.2,
+            "pr": 50.6,
+            "f1": 42.88
+          },
+          "transcript": {
+            "sn": 33.3,
+            "pr": 50.7,
+            "f1": 40.2
+          },
+          "locus": {
+            "sn": 45.4,
+            "pr": 58.1,
+            "f1": 50.97
+          },
+          "missed_exons": [
+            29377,
+            234146
+          ],
+          "novel_exons": [
+            11387,
+            214355
+          ],
+          "missed_loci": [
+            8556,
+            28346
+          ],
+          "novel_loci": [
+            1514,
+            22169
+          ]
+        },
+        "mrna": {
+          "base": {
+            "sn": 78.3,
+            "pr": 91.4,
+            "f1": 84.34
+          },
+          "exon": {
+            "sn": 83.3,
+            "pr": 85.0,
+            "f1": 84.14
+          },
+          "intron": {
+            "sn": 87.0,
+            "pr": 92.2,
+            "f1": 89.52
+          },
+          "intron_chain": {
+            "sn": 40.7,
+            "pr": 50.2,
+            "f1": 44.95
+          },
+          "transcript": {
+            "sn": 42.2,
+            "pr": 49.7,
+            "f1": 45.64
+          },
+          "locus": {
+            "sn": 62.9,
+            "pr": 57.0,
+            "f1": 59.8
+          },
+          "missed_exons": [
+            16836,
+            219293
+          ],
+          "novel_exons": [
+            13298,
+            214355
+          ],
+          "missed_loci": [
+            960,
+            20043
+          ],
+          "novel_loci": [
+            2214,
+            22169
+          ]
+        },
+        "cds": {
+          "base": {
+            "sn": 93.5,
+            "pr": 92.4,
+            "f1": 92.95
+          },
+          "exon": {
+            "sn": 90.2,
+            "pr": 90.1,
+            "f1": 90.15
+          },
+          "intron": {
+            "sn": 90.0,
+            "pr": 92.3,
+            "f1": 91.14
+          },
+          "intron_chain": {
+            "sn": 52.4,
+            "pr": 57.5,
+            "f1": 54.83
+          },
+          "transcript": {
+            "sn": 54.3,
+            "pr": 57.6,
+            "f1": 55.9
+          },
+          "locus": {
+            "sn": 71.6,
+            "pr": 64.8,
+            "f1": 68.03
+          },
+          "missed_exons": [
+            11568,
+            208468
+          ],
+          "novel_exons": [
+            13192,
+            209307
+          ],
+          "missed_loci": [
+            974,
+            20104
+          ],
+          "novel_loci": [
+            2235,
+            22245
+          ]
+        },
+        "stratified": {
+          "microexon": {
+            "truth_n": 1531,
+            "found": 1008,
+            "sn": 65.84,
+            "pred_n": 1847,
+            "pred_correct": 1008,
+            "pr": 54.57
+          },
+          "single_exon_coding": {
+            "truth_genes": 1789,
+            "exact": 1413,
+            "histone_truth": 3,
+            "histone_exact": 3,
+            "or_truth": 2,
+            "or_exact": 2,
+            "sn": 78.98
+          },
+          "single_exon_pseudogene": {
+            "truth_n": 0,
+            "overlapped_by_pred_cds": 0,
+            "fp_rate_pct": 0.0
+          },
+          "family_znf_krab": {
+            "truth_genes": 103,
+            "exact": 78,
+            "sn": 75.73
+          },
+          "family_olfactory_receptor": {
+            "truth_genes": 3,
+            "exact": 2,
+            "sn": 66.67
+          }
+        },
+        "busco": {
+          "S": 88.03,
+          "S_n": 6585,
+          "D": 10.0,
+          "D_n": 748,
+          "F": 0.79,
+          "F_n": 59,
+          "M": 1.18,
+          "M_n": 88,
+          "N": 7480,
+          "C": 98.03
+        },
+        "busco_vertebrata_odb10": {
+          "S": 86.61,
+          "S_n": 2905,
+          "D": 11.72,
+          "D_n": 393,
+          "F": 0.81,
+          "F_n": 27,
+          "M": 0.86,
+          "M_n": 29,
+          "N": 3354,
+          "C": 98.33
+        }
+      }
+    },
+    "synth_version": "ceae485"
+  }
+}

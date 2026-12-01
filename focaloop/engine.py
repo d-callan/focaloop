@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import time
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,7 @@ class RunSpec:
     priors: Path | None = None
     sites: Path | None = None
     base: Path = Path(".")
+    enable_bio_holdout: bool = False
 
     def __post_init__(self) -> None:
         seen_samples: set[str] = set()
@@ -112,6 +114,7 @@ class RunSpec:
             rel(doc.get("priors")),
             rel(doc.get("variant_sites")),
             base,
+            enable_bio_holdout=bool(doc.get("enable_bio_holdout", False)),
         )
 
     @classmethod
@@ -307,6 +310,7 @@ class FocaloopRun:
         state_archive: str | Path | None = None,
         max_bytes: int | None = None,
         log=None,
+        enable_bio_holdout: bool | None = None,
     ) -> None:
         self.bp = bp
         self.spec = spec
@@ -316,6 +320,9 @@ class FocaloopRun:
         self.state_archive = Path(state_archive) if state_archive else None
         self.max_bytes = max_bytes
         self.log = log or (lambda *_: None)
+        self._enable_bio_holdout: bool = bool(
+            spec.enable_bio_holdout if enable_bio_holdout is None else enable_bio_holdout
+        )
         self._holdout_kind: str = "technical_split"
         self._discovery_samples: set[str] = set()
         self._holdout_samples: set[str] = set()
@@ -387,23 +394,48 @@ class FocaloopRun:
         if problems:
             self._trap("CONFOUNDED_DESIGN", ", ".join(problems))
 
-        # Biological vs technical holdout partitioning (S1)
+        # Biological holdout is opt-in (--enable-bio-holdout) and requires >=6 biological replicates per arm
         samples_by_grp: dict[str, list[str]] = {}
+        sample_strata: dict[str, str] = {}
         for s in spec.samples:
-            samples_by_grp.setdefault(str(s["condition"]), []).append(str(s["sample"]))
-        if cfg.holdout_fraction > 0.0:
+            sid_s = str(s["sample"])
+            samples_by_grp.setdefault(str(s["condition"]), []).append(sid_s)
+            sample_strata[sid_s] = str(s.get("batch", "") or "")
+        fallback_kind = "technical_split" if cfg.holdout_fraction > 0.0 else "non_inferential"
+        if self._enable_bio_holdout:
+            eff_bio_frac = max(0.34, float(cfg.holdout_fraction)) if cfg.holdout_fraction > 0.0 else 0.34
             disc_by_g, hold_by_g, holdout_kind = partition_biological_holdout(
                 samples_by_grp,
-                min_per_arm=4,
-                holdout_fraction=cfg.holdout_fraction,
+                min_per_arm=6,
+                holdout_fraction=eff_bio_frac,
+                sample_strata=sample_strata,
             )
-            self._holdout_kind = holdout_kind
-            self._discovery_samples = {sid for v in disc_by_g.values() for sid in v}
-            self._holdout_samples = {sid for v in hold_by_g.values() for sid in v}
+            if holdout_kind == "biological_sample":
+                self._holdout_kind = "biological_sample"
+                self._discovery_samples = {sid for v in disc_by_g.values() for sid in v}
+                self._holdout_samples = {sid for v in hold_by_g.values() for sid in v}
+            else:
+                split_note = (
+                    "with read-block technical_split reserved for follow-up concordance"
+                    if fallback_kind == "technical_split"
+                    else "with 100 percent of reads in primary discovery"
+                )
+                w_bio = (
+                    "Biological holdout requested (--enable-bio-holdout) on a cohort with fewer than 6 biological "
+                    f"replicates per condition arm, falling back to {fallback_kind} ({split_note}) so all biological "
+                    "samples remain in primary discovery."
+                )
+                warnings.warn(w_bio, UserWarning, stacklevel=2)
+                if w_bio not in self.telemetry["warnings"]:
+                    self.telemetry["warnings"].append(w_bio)
+                self._holdout_kind = fallback_kind
+                self._discovery_samples = {str(s["sample"]) for s in spec.samples}
+                self._holdout_samples = set()
         else:
-            self._holdout_kind = "technical_split"
+            self._holdout_kind = fallback_kind
             self._discovery_samples = {str(s["sample"]) for s in spec.samples}
             self._holdout_samples = set()
+        self.telemetry["enable_bio_holdout"] = self._enable_bio_holdout
         self.telemetry["holdout_kind"] = self._holdout_kind
         self.telemetry["discovery_samples"] = sorted(self._discovery_samples)
         self.telemetry["holdout_samples"] = sorted(self._holdout_samples)
@@ -414,6 +446,7 @@ class FocaloopRun:
 
         readers: dict[str, FastqBlockReader | _PairedFastqBlockReader] = {}
         is_paired_any = False
+        eff_hf_by_sample: dict[str, float] = {}
         for s in spec.samples:
             sid = str(s["sample"])
             lay_hint = str(s.get("layout") or "auto")
@@ -421,12 +454,18 @@ class FocaloopRun:
             if self._holdout_kind == "biological_sample":
                 eff_hf = 1.0 if sid in self._holdout_samples else 0.0
             else:
-                eff_hf = cfg.holdout_fraction
+                est_sz = srcs[0].estimated_total_bytes
+                if cfg.holdout_fraction > 0.0 and est_sz is not None and est_sz >= 12 * max(1024, int(cfg.block_bytes)):
+                    eff_hf = min(0.10, float(cfg.holdout_fraction))
+                else:
+                    eff_hf = float(cfg.holdout_fraction)
+            eff_hf_by_sample[sid] = eff_hf
             if len(srcs) >= 2:
                 is_paired_any = True
                 readers[sid] = _PairedFastqBlockReader(srcs[0], srcs[1], s["run_id"], cfg.block_bytes, eff_hf)
             else:
                 readers[sid] = FastqBlockReader(srcs[0], s["run_id"], cfg.block_bytes, eff_hf)
+        self.telemetry["effective_holdout_fraction"] = eff_hf_by_sample
         self.telemetry["stream_tiers"] = {k_: r.tier for k_, r in readers.items()}
 
         targets = load_targets(spec.targets)
@@ -612,11 +651,12 @@ class FocaloopRun:
     def inference_partitions(self) -> tuple[str, ...]:
         """Partitions that runtime decisions (tournament, LOW_MAP_RATE, stop gate, primary table) may read.
 
-        With a reusable holdout (``holdout_fraction > 0``) only ``discovery`` is used, so the holdout is
-        write-only during `focaloop run` and conditionally independent of every adaptive choice until
-        `focaloop query` (Dwork et al. 2015). Without a holdout every block is ``discovery`` anyway.
+        With a reusable holdout (``holdout_kind == 'biological_sample'`` or ``holdout_fraction > 0``) only
+        ``discovery`` is used, so the holdout is write-only during `focaloop run` and conditionally independent
+        of every adaptive choice until `focaloop query` (Dwork et al. 2015). Without a holdout every block is
+        ``discovery`` anyway.
         """
-        if self.bp.stop_gate.holdout_fraction > 0:
+        if getattr(self, "_holdout_kind", "technical_split") == "biological_sample" or self.bp.stop_gate.holdout_fraction > 0:
             return ("discovery",)
         return ("discovery", "holdout")
 
@@ -787,14 +827,17 @@ class FocaloopRun:
         acc = acc_all[acc_all["partition"].isin(parts)]
         self.telemetry["table_partitions"] = list(parts)
         if self.bp.modality == "variants":
-            eff = acc.groupby(["sample", "group_id"], as_index=False)["effective_count"].sum()
+            v_parts = ("discovery", "holdout") if self._holdout_kind == "biological_sample" else parts
+            self.telemetry["table_partitions"] = list(v_parts)
+            acc_v = acc_all[acc_all["partition"].isin(v_parts)]
+            eff = acc_v.groupby(["sample", "group_id"], as_index=False)["effective_count"].sum()
             glen = acc_all.groupby("group_id")["length_bp"].max().to_dict()
             alleles = (
                 store.read("allele_counts").to_pandas()
                 if store.exists("allele_counts")
                 else pd.DataFrame(columns=ALLELE_COUNTS_SCHEMA.names)
             )
-            alleles = alleles[alleles["partition"].isin(parts)]
+            alleles = alleles[alleles["partition"].isin(v_parts)]
             tbl = variant_table(alleles, eff, glen, self.bp.variants)
         else:
             sample_batch = {str(s["sample"]): str(s.get("batch", "") or "") for s in self.spec.samples}

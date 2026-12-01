@@ -6,6 +6,7 @@ import gzip
 import io
 import json
 import math
+import os
 from pathlib import Path
 import random
 import shutil
@@ -119,9 +120,11 @@ def test_ws4b_1_2_pydeseq2_3v3_300_peaks_and_spikein_size_factors_preserved(monk
     assert de_df.attrs["size_factor_mode"] == "spikein"
     assert len(de_df) == n_peaks
 
-    # Verify custom spike-in size factors were preserved in dds.obsm['size_factors'] (NOT overwritten by ~[1.01, 1.01, ...]!)
-    obsm_sf = np.asarray(dds.obsm["size_factors"], dtype=np.float64)
-    obs_sf = np.asarray(dds.obs["size_factors"], dtype=np.float64)
+    # Verify custom spike-in size factors were preserved in dds.obsm['size_factors'] across anndata 0.12 (6, 1) and 0.13 (6,)
+    raw_obsm_sf = np.asarray(dds.obsm["size_factors"], dtype=np.float64)
+    assert raw_obsm_sf.shape in ((6,), (6, 1))
+    obsm_sf = raw_obsm_sf.ravel()
+    obs_sf = np.asarray(dds.obs["size_factors"], dtype=np.float64).ravel()
     assert obsm_sf.shape == (6,)
     assert np.allclose(obsm_sf, expected_sf, rtol=1e-5, atol=1e-6)
     assert np.allclose(obs_sf, expected_sf, rtol=1e-5, atol=1e-6)
@@ -152,7 +155,7 @@ def test_ws4b_1_2_pydeseq2_3v3_300_peaks_and_spikein_size_factors_preserved(monk
 
 
 def test_ws4b_3_small_n_1v1_descriptive_only_and_2v2_3v3_null_calibration(monkeypatch):
-    """3: 1v1 returns NaN padj (0 false DARs on 2,000 null peaks at disp=0.2); 2v2 and 3v3 null cohorts control false positives."""
+    """3: 1v1 returns NaN padj (0 false DARs on 2,000 null peaks at disp=0.2) and 2v2 and 3v3 null cohorts control false positives."""
     rng = np.random.default_rng(20261202)
     n_peaks = 2000
     disp = 0.20
@@ -234,8 +237,8 @@ def test_ws4b_3_small_n_1v1_descriptive_only_and_2v2_3v3_null_calibration(monkey
         assert int((de_eb["padj"].fillna(1.0) < 0.05).sum()) <= 2
 
 
-def test_ws4b_4_holdout_molecule_split_never_confirms_vs_4v4_biological_holdout(tmp_path):
-    """4: 90/10 same-library molecule split sets confirmed=False (0/20 under null); 4v4 biological_sample holdout confirms planted DARs and controls null."""
+def test_ws4b_4_holdout_molecule_split_never_confirms_vs_6v6_opt_in_biological_holdout(tmp_path):
+    """4: 90/10 molecule split sets confirmed=False (0/20 under null), default retains 100% samples, and opt-in 6v6 biological holdout fits independent holdout variance."""
     rng = np.random.default_rng(20261204)
     n_peaks = 150
     disp = 0.20
@@ -299,20 +302,42 @@ def test_ws4b_4_holdout_molecule_split_never_confirms_vs_4v4_biological_holdout(
 
     assert false_conf_tech == 0, f"Expected 0/20 false confirmations on technical molecule split, got {false_conf_tech}/20"
 
-    # 4b. 4v4 biological_sample holdout under null (20 runs) vs planted true DARs
-    sids_4v4 = [f"t{i}" for i in range(1, 5)] + [f"c{i}" for i in range(1, 5)]
+    # 4a-bis. 1v1 holdout (< 2 holdout samples/arm) NEVER borrows discovery dispersion and returns p=1.0
+    c_1v1_h = pd.DataFrame({"peak_id": ["pk0"], "chrom": ["chr1"], "start": [0], "end": [300], "ht1": [500], "hc1": [20]})
+    m_1v1_h = pd.DataFrame({"sample_id": ["ht1", "hc1"], "condition": ["treated", "control"], "dedup_fragments": [10_000, 10_000]})
+    _, p_1v1_hold = diff_peaks.evaluate_biological_holdout_peak(
+        c_1v1_h,
+        m_1v1_h,
+        target_peak="pk0",
+        contrast="condition:treated:control",
+        design="~condition",
+        normalization="rip",
+    )
+    assert math.isnan(p_1v1_hold)
+
+    # 4b. 6v6 biological_sample holdout (4v4 discovery + 2v2 holdout) with heterogeneous holdout dispersion under null
+    sids_6v6 = [f"t{i}" for i in range(1, 7)] + [f"c{i}" for i in range(1, 7)]
     disc_map, hold_map, hkind = partition_biological_holdout(
-        {"treated": sids_4v4[:4], "control": sids_4v4[4:]}
+        {"treated": sids_6v6[:6], "control": sids_6v6[6:]},
+        min_per_arm=6,
+        holdout_fraction=0.34,
     )
     assert hkind == "biological_sample"
-    assert len(disc_map["treated"]) == 3 and len(hold_map["treated"]) == 1
+    assert len(disc_map["treated"]) == 4 and len(hold_map["treated"]) == 2
+    assert len(disc_map["control"]) == 4 and len(hold_map["control"]) == 2
+    hold_set = set(hold_map["treated"]) | set(hold_map["control"])
 
     false_conf_bio = 0
+    n_nb_disc = 1.0 / 0.05
+    n_nb_hold = 1.0 / 0.45  # Much noisier holdout replicates: borrowing discovery dispersion would inflate Type-I error!
     for run_i in range(20):
         st_dir = tmp_path / f"null_bio_{run_i}"
         st_dir.mkdir()
-        mu_p = rng.uniform(40.0, 250.0, size=(n_peaks, 1))
-        full_cnt = rng.negative_binomial(n_nb, n_nb / (n_nb + np.repeat(mu_p, 8, axis=1)))
+        mu_p = rng.uniform(50.0, 260.0, size=(n_peaks, 1))
+        full_cnt = np.zeros((n_peaks, 12), dtype=int)
+        for j, s in enumerate(sids_6v6):
+            r_nb = n_nb_hold if s in hold_set else n_nb_disc
+            full_cnt[:, j] = rng.negative_binomial(r_nb, r_nb / (r_nb + mu_p[:, 0]))
         c_df = pd.DataFrame(
             {
                 "peak_id": [f"pk{k}" for k in range(n_peaks)],
@@ -321,21 +346,20 @@ def test_ws4b_4_holdout_molecule_split_never_confirms_vs_4v4_biological_holdout(
                 "end": np.arange(n_peaks) * 600 + 300,
             }
         )
-        for j, s in enumerate(sids_4v4):
+        for j, s in enumerate(sids_6v6):
             c_df[s] = full_cnt[:, j]
-        hold_set = set(hold_map["treated"]) | set(hold_map["control"])
         m_df = pd.DataFrame(
             {
-                "sample_id": sids_4v4,
-                "sample": sids_4v4,
-                "condition": ["treated"] * 4 + ["control"] * 4,
-                "holdout_role": ["holdout" if s in hold_set else "discovery" for s in sids_4v4],
+                "sample_id": sids_6v6,
+                "sample": sids_6v6,
+                "condition": ["treated"] * 6 + ["control"] * 6,
+                "holdout_role": ["holdout" if s in hold_set else "discovery" for s in sids_6v6],
                 "dedup_fragments": full_cnt.sum(axis=0),
             }
         )
         c_df.to_parquet(st_dir / "peak_counts.parquet", index=False)
         m_df.to_parquet(st_dir / "sample_metadata.parquet", index=False)
-        meta_doc = {"engine": "chromatinloop", "assay": "atac", "design": "~condition", "normalization": "rip"}
+        meta_doc = {"engine": "chromatinloop", "assay": "atac", "design": "~condition", "normalization": "rip", "enable_bio_holdout": True}
         write_json(st_dir / "state_meta.json", meta_doc)
 
         q_out = run_chromatinloop_warm_query(
@@ -350,16 +374,15 @@ def test_ws4b_4_holdout_molecule_split_never_confirms_vs_4v4_biological_holdout(
         if q_out["verdict"]["confirmed"]:
             false_conf_bio += 1
 
-    assert false_conf_bio <= 1, f"4v4 biological holdout inflated null confirmations: {false_conf_bio}/20"
+    assert false_conf_bio <= 1, f"6v6 independent-variance biological holdout inflated null confirmations: {false_conf_bio}/20"
 
-    # 4c. 4v4 cohort with planted true differential peaks MUST confirm (`confirmed is True`)
-    st_planted = tmp_path / "planted_bio_4v4"
+    # 4c. 6v6 cohort with planted true differential peaks MUST confirm (`confirmed is True`)
+    st_planted = tmp_path / "planted_bio_6v6"
     st_planted.mkdir()
     mu_base = rng.uniform(50.0, 200.0, size=(n_peaks, 1))
-    planted_cnt = rng.negative_binomial(n_nb, n_nb / (n_nb + np.repeat(mu_base, 8, axis=1)))
-    # Plant strong biological opening at pk0..pk4 across ALL 4 independent treated biological replicates
-    planted_cnt[:5, :4] = rng.negative_binomial(n_nb, n_nb / (n_nb + 900.0), size=(5, 4))
-    planted_cnt[:5, 4:] = rng.negative_binomial(n_nb, n_nb / (n_nb + 35.0), size=(5, 4))
+    planted_cnt = rng.negative_binomial(n_nb, n_nb / (n_nb + np.repeat(mu_base, 12, axis=1)))
+    planted_cnt[:5, :6] = rng.negative_binomial(n_nb, n_nb / (n_nb + 950.0), size=(5, 6))
+    planted_cnt[:5, 6:] = rng.negative_binomial(n_nb, n_nb / (n_nb + 30.0), size=(5, 6))
     c_pl = pd.DataFrame(
         {
             "peak_id": [f"pk{k}" for k in range(n_peaks)],
@@ -370,21 +393,20 @@ def test_ws4b_4_holdout_molecule_split_never_confirms_vs_4v4_biological_holdout(
             "distance_to_tss": [0.0] * n_peaks,
         }
     )
-    for j, s in enumerate(sids_4v4):
+    for j, s in enumerate(sids_6v6):
         c_pl[s] = planted_cnt[:, j]
-    hold_set = set(hold_map["treated"]) | set(hold_map["control"])
     m_pl = pd.DataFrame(
         {
-            "sample_id": sids_4v4,
-            "sample": sids_4v4,
-            "condition": ["treated"] * 4 + ["control"] * 4,
-            "holdout_role": ["holdout" if s in hold_set else "discovery" for s in sids_4v4],
+            "sample_id": sids_6v6,
+            "sample": sids_6v6,
+            "condition": ["treated"] * 6 + ["control"] * 6,
+            "holdout_role": ["holdout" if s in hold_set else "discovery" for s in sids_6v6],
             "dedup_fragments": planted_cnt.sum(axis=0),
         }
     )
     c_pl.to_parquet(st_planted / "peak_counts.parquet", index=False)
     m_pl.to_parquet(st_planted / "sample_metadata.parquet", index=False)
-    meta_doc = {"engine": "chromatinloop", "assay": "atac", "design": "~condition", "normalization": "rip"}
+    meta_doc = {"engine": "chromatinloop", "assay": "atac", "design": "~condition", "normalization": "rip", "enable_bio_holdout": True}
     write_json(st_planted / "state_meta.json", meta_doc)
 
     q_planted = run_chromatinloop_warm_query(
@@ -401,11 +423,11 @@ def test_ws4b_4_holdout_molecule_split_never_confirms_vs_4v4_biological_holdout(
 
 
 def test_ws4b_5_design_c_batch_dots_hyphens_and_pre_alignment_validation(tmp_path, monkeypatch):
-    """5: '~C(batch) + condition' (and '.'/'-' column names) parses & runs cleanly; invalid design fails BEFORE alignment."""
+    """5: '~C(batch) + condition' (and '.'/'-' column names) parses & runs cleanly, and invalid design fails BEFORE alignment."""
     rng = np.random.default_rng(20261205)
     sids = ["t1", "t2", "t3", "c1", "c2", "c3"]
     n_peaks = 80
-    # Batch 2 has 3x counts across all peaks; peak 0 has true 6x treated opening
+    # Batch 2 has 3x counts across all peaks and peak 0 has true 6x treated opening
     batch_mult = np.array([1.0, 3.0, 1.0, 1.0, 3.0, 3.0])
     base = rng.uniform(50.0, 150.0, size=(n_peaks, 1)) * batch_mult[None, :]
     raw = rng.poisson(base)
@@ -484,7 +506,7 @@ def test_ws4b_5_design_c_batch_dots_hyphens_and_pre_alignment_validation(tmp_pat
 
 
 def test_ws4b_6_juicer_strand_16_space_delimiters_and_malformed_threshold(tmp_path):
-    """6: Juicer medium pairs with strand '16' and space delimiters retain 100% (4000/4000) of valid pairs; >5% malformed fails."""
+    """6: Juicer medium pairs with strand '16' and space delimiters retain 100% (4000/4000) of valid pairs and >5% malformed fails."""
     rng = random.Random(20261206)
     ref_fa = tmp_path / "hic_ref.fa"
     ref_fa.write_text(">chr1\n" + "ACGT" * 25_000 + "\n>chr2\n" + "TGCA" * 20_000 + "\n", encoding="utf-8")
@@ -611,7 +633,8 @@ def test_ws4b_7_public_sra_single_25pct_cap_not_double_6_25pct(tmp_path, monkeyp
             return False
 
     class _MockSession:
-        def get(self, url, headers=None, stream=True, timeout=60.0):
+        def get(self, url, headers=None, stream=True, timeout=60.0, allow_redirects=False):
+            assert allow_redirects is False
             data = url_map[url]
             rng_hdr = (headers or {}).get("Range", "")
             if rng_hdr.startswith("bytes=0-"):
@@ -623,7 +646,7 @@ def test_ws4b_7_public_sra_single_25pct_cap_not_double_6_25pct(tmp_path, monkeyp
     import focaloop.panexpr.manifest as pm_mod
 
     monkeypatch.setattr(gr_mod, "_ipv4_session", lambda: _MockSession())
-    monkeypatch.setattr(gr_mod, "_head_content_length", lambda u, timeout=30.0: len(url_map[u]))
+    monkeypatch.setattr(gr_mod, "_head_content_length", lambda u, timeout=30.0, disallow_loopback=False: len(url_map[u]))
     ena_tsv = (
         "run_accession\tfastq_ftp\tfastq_bytes\n"
         f"SRR9999991\tftp.sra.ebi.ac.uk/vol1/fastq/SRR999/SRR9999991_1.fastq.gz\x3b"
@@ -946,7 +969,7 @@ def test_ws4b_extra_assay_auto_bam_microc_group_bw_spikein_consensus_50pct_and_c
     pk_r1 = tmp_path / "rep1.bed"
     pk_r2 = tmp_path / "rep2.bed"
     cons_bed = tmp_path / "cons50.bed"
-    # pk_grazing [1000, 1200) has only 10 bp overlap (5%) with rep2 [1190, 1390); pk_good [5000, 5200) has 150 bp (75%) overlap!
+    # pk_grazing [1000, 1200) has only 10 bp overlap (5%) with rep2 [1190, 1390) whereas pk_good [5000, 5200) has 150 bp (75%) overlap!
     pk_pool.write_text("chr1\t1000\t1200\tp1\t500\t.\nchr1\t5000\t5200\tp2\t600\t.\n", encoding="utf-8")
     pk_r1.write_text("chr1\t1000\t1200\tr1a\t500\t.\nchr1\t5000\t5200\tr1b\t600\t.\n", encoding="utf-8")
     pk_r2.write_text("chr1\t1190\t1390\tr2a\t500\t.\nchr1\t5050\t5250\tr2b\t600\t.\n", encoding="utf-8")
@@ -1083,4 +1106,871 @@ def test_ws4b_9_hic_3d_three_wave_early_convergence_and_contig_qsort(tmp_path):
     )
     bdg_ctgs = [ln.split("\t")[0] for ln in bdg_scaf.read_text().splitlines() if ln.strip()]
     assert bdg_ctgs == sorted(bdg_ctgs) and len(bdg_ctgs) == 50
+
+
+@pytest.mark.parametrize("norm_mode", ["auto", "spmr", "cpm", "spikein", "raw"])
+def test_ws4b_10_normalization_modes_parametrized_with_and_without_contrast(tmp_path, norm_mode):
+    """R2: Parametrized check of ('auto', 'spmr', 'cpm', 'spikein', 'raw') both with and without contrast."""
+    rng = random.Random(20261211)
+    chr1 = "".join(rng.choices("ACGT", k=30_000))
+    sp1 = "".join(rng.choices("ACGT", k=8_000))
+    ref_fa = tmp_path / "norm_ref.fa"
+    ref_fa.write_text(f">chr1\n{chr1}\n", encoding="utf-8")
+    spike_fa = tmp_path / "norm_sp.fa"
+    spike_fa.write_text(f">sp1\n{sp1}\n", encoding="utf-8")
+
+    def _emit_sample(prefix: Path, n_pk: int, n_sp: int) -> tuple[Path, Path]:
+        p1, p2 = Path(f"{prefix}_1.fq"), Path(f"{prefix}_2.fq")
+        with open(p1, "w", encoding="utf-8") as f1, open(p2, "w", encoding="utf-8") as f2:
+            for i in range(n_pk):
+                st = 8_000 + (i % 40) * 2
+                frag = chr1[st : st + 130 + (i % 25)]
+                f1.write(f"@pk{i}\n{frag[:50]}\n+\n{'I' * 50}\n")
+                f2.write(f"@pk{i}\n{_revcomp(frag[-50:])}\n+\n{'I' * 50}\n")
+            for i in range(n_sp):
+                st = 500 + (i % 60) * 30
+                frag = sp1[st : st + 135 + (i % 15)]
+                f1.write(f"@sp{i}\n{frag[:50]}\n+\n{'I' * 50}\n")
+                f2.write(f"@sp{i}\n{_revcomp(frag[-50:])}\n+\n{'I' * 50}\n")
+        return p1, p2
+
+    t1a, t1b = _emit_sample(tmp_path / f"t1_{norm_mode}", 180, 50)
+    t2a, t2b = _emit_sample(tmp_path / f"t2_{norm_mode}", 190, 55)
+    c1a, c1b = _emit_sample(tmp_path / f"c1_{norm_mode}", 60, 50)
+    c2a, c2b = _emit_sample(tmp_path / f"c2_{norm_mode}", 65, 45)
+
+    # With contrast
+    de_out = tmp_path / f"de_{norm_mode}.tsv"
+    meta_wc = run_chromatinloop_galaxy(
+        assay="atac",
+        ref_fasta=ref_fa,
+        spikein_fasta=spike_fa if norm_mode in ("spikein", "auto") else None,
+        normalization=norm_mode,
+        reads_r1=[str(t1a), str(t2a)],
+        reads_r2=[str(t1b), str(t2b)],
+        read_ids=["t1", "t2"],
+        group_b_r1=[str(c1a), str(c2a)],
+        group_b_r2=[str(c1b), str(c2b)],
+        group_b_ids=["c1", "c2"],
+        min_mapq=10,
+        state_dir=tmp_path / f"st_wc_{norm_mode}",
+        out_de=de_out,
+        out_report=tmp_path / f"rep_wc_{norm_mode}.html",
+    )
+    assert de_out.is_file()
+    if norm_mode == "raw":
+        assert meta_wc["summary"]["normalization"] == "raw"
+        assert meta_wc["summary"]["size_factor_mode"] in ("library", "rip")
+
+    # Without contrast (single-group)
+    meta_nc = run_chromatinloop_galaxy(
+        assay="atac",
+        ref_fasta=ref_fa,
+        spikein_fasta=spike_fa if norm_mode in ("spikein", "auto") else None,
+        normalization=norm_mode,
+        reads_r1=[str(t1a), str(t2a)],
+        reads_r2=[str(t1b), str(t2b)],
+        read_ids=["t1", "t2"],
+        min_mapq=10,
+        state_dir=tmp_path / f"st_nc_{norm_mode}",
+        out_report=tmp_path / f"rep_nc_{norm_mode}.html",
+    )
+    assert int(meta_nc["summary"]["n_samples"]) == 2
+
+
+def test_ws4b_10b_auto_spikein_zero_sample_uniform_spmr_bigwigs_and_6v6_opt_in_holdout_e2e(tmp_path):
+    """R2: auto+spikein with 0 spike reads in one sample rescales ALL BigWigs uniformly to SPMR without losing streamed reads, and 6v6 opt-in holdout discloses IDs."""
+    rng = random.Random(20261212)
+    chr1 = "".join(rng.choices("ACGT", k=40_000))
+    sp1 = "".join(rng.choices("ACGT", k=10_000))
+    ref_fa = tmp_path / "asp_ref.fa"
+    ref_fa.write_text(f">chr1\n{chr1}\n", encoding="utf-8")
+    spike_fa = tmp_path / "asp_sp.fa"
+    spike_fa.write_text(f">sp1\n{sp1}\n", encoding="utf-8")
+
+    def _emit_asp_sample(prefix: Path, n_primary: int, n_spike: int, seed_off: int) -> tuple[Path, Path]:
+        lrng = random.Random(7000 + seed_off)
+        recs = []
+        for i in range(n_primary):
+            if i % 2 == 0:
+                st = 8_000 + (i % 4) * 5_000 + ((i // 4) % 60) * 2
+            else:
+                st = 2_000 + ((i * 19) % 34_000)
+            flen = 115 + (i % 65)
+            frag = chr1[st : st + flen]
+            recs.append((f"pr_{seed_off}_{i}", frag[:50], _revcomp(frag[-50:])))
+        for i in range(n_spike):
+            st = 200 + ((i * 29) % 8_800)
+            frag = sp1[st : st + 135 + (i % 20)]
+            recs.append((f"sp_{seed_off}_{i}", frag[:50], _revcomp(frag[-50:])))
+        lrng.shuffle(recs)
+        p1, p2 = Path(f"{prefix}_R1.fq.gz"), Path(f"{prefix}_R2.fq.gz")
+        with gzip.open(p1, "wt", encoding="utf-8", compresslevel=1) as f1, gzip.open(p2, "wt", encoding="utf-8", compresslevel=1) as f2:
+            for qn, s1, s2 in recs:
+                f1.write(f"@{qn}\n{s1}\n+\n{'I' * 50}\n")
+                f2.write(f"@{qn}\n{s2}\n+\n{'I' * 50}\n")
+        return p1, p2
+
+    # 3 samples have 120 spike reads and c2 has 0 spike reads: 1,600 primary fragments/sample exercises multi-wave (4 waves) cursor path!
+    t1a, t1b = _emit_asp_sample(tmp_path / "asp_t1", 1600, 120, 1)
+    t2a, t2b = _emit_asp_sample(tmp_path / "asp_t2", 1600, 120, 2)
+    c1a, c1b = _emit_asp_sample(tmp_path / "asp_c1", 1600, 120, 3)
+    c2a, c2b = _emit_asp_sample(tmp_path / "asp_c2", 1600, 0, 4)
+
+    bw_dir = tmp_path / "asp_bws"
+    rep_asp = tmp_path / "asp.html"
+    with pytest.warns(UserWarning, match="(?i)zero spike-in"):
+        meta_asp = run_chromatinloop_galaxy(
+            assay="cutandrun",
+            ref_fasta=ref_fa,
+            spikein_fasta=spike_fa,
+            normalization="auto",
+            reads_r1=[str(t1a), str(t2a)],
+            reads_r2=[str(t1b), str(t2b)],
+            read_ids=["t1", "t2"],
+            group_b_r1=[str(c1a), str(c2a)],
+            group_b_r2=[str(c1b), str(c2b)],
+            group_b_ids=["c1", "c2"],
+            min_wave_fragments=400,
+            delta_lfc_stop=0.0,
+            min_mapq=10,
+            state_dir=tmp_path / "asp_state",
+            out_bigwigs_dir=bw_dir,
+            out_report=rep_asp,
+        )
+    assert meta_asp["summary"]["waves"] > 1
+    assert meta_asp["summary"]["size_factor_mode"] in ("spmr", "library", "rip")
+    assert any("zero spike-in" in w.lower() for w in meta_asp["summary"]["warnings"])
+    # Verify zero cursor exhaustion across multi-wave recompute: all 4 samples retain >=1,450 primary fragments
+    for sm in meta_asp["samples"]:
+        assert int(sm["dedup_fragments"]) >= 1450
+
+    # Verify ALL 4 per-sample BigWigs are on uniform SPMR scale (within 25% of one another, never 10,000x spike-in vs SPMR mismatch!)
+    max_by_sid = {}
+    for sid in ("t1", "t2", "c1", "c2"):
+        bdg_tmp = tmp_path / f"chk_{sid}.bdg"
+        io_formats._convert_bigwig_to_wig_pure_python(bw_dir / f"{sid}.bw", bdg_tmp)
+        max_by_sid[sid] = max(float(ln.split("\t")[3]) for ln in bdg_tmp.read_text().splitlines() if ln.strip())
+    ratio_max_min = max(max_by_sid.values()) / max(1e-6, min(max_by_sid.values()))
+    assert ratio_max_min <= 1.35, f"Mixed-scale BigWig values across samples: {max_by_sid}"
+
+    # End-to-end 6v6 ChromatinLoop opt-in biological holdout vs default 100% retention
+    trt_r1_6, trt_r2_6, ctl_r1_6, ctl_r2_6 = [], [], [], []
+    for k in range(1, 7):
+        pa, pb = _emit_asp_sample(tmp_path / f"h6_t{k}", 220, 0, 10 + k)
+        qa, qb = _emit_asp_sample(tmp_path / f"h6_c{k}", 60, 0, 30 + k)
+        trt_r1_6.append(str(pa))
+        trt_r2_6.append(str(pb))
+        ctl_r1_6.append(str(qa))
+        ctl_r2_6.append(str(qb))
+
+    # Default (enable_bio_holdout=False): 100% of samples used in primary discovery
+    meta_def = run_chromatinloop_galaxy(
+        assay="atac",
+        ref_fasta=ref_fa,
+        reads_r1=trt_r1_6,
+        reads_r2=trt_r2_6,
+        read_ids=[f"t{k}" for k in range(1, 7)],
+        group_b_r1=ctl_r1_6,
+        group_b_r2=ctl_r2_6,
+        group_b_ids=[f"c{k}" for k in range(1, 7)],
+        min_mapq=10,
+        adaptive_stop=False,
+        state_dir=tmp_path / "h6_def_state",
+        out_de=tmp_path / "h6_def_de.tsv",
+        out_report=tmp_path / "h6_def.html",
+    )
+    assert meta_def["summary"]["holdout_kind"] == "technical_split"
+    assert meta_def["summary"]["n_discovery_samples"] == 12
+    assert meta_def["summary"]["holdout_sample_ids"] == []
+    assert meta_def["summary"]["stop_reason"] == "adaptive_stop_disabled"
+
+    # Opt-in (enable_bio_holdout=True): 8 discovery + 4 holdout samples, prominently disclosed in HTML report
+    rep_opt = tmp_path / "h6_opt.html"
+    meta_opt = run_chromatinloop_galaxy(
+        assay="atac",
+        ref_fasta=ref_fa,
+        reads_r1=trt_r1_6,
+        reads_r2=trt_r2_6,
+        read_ids=[f"t{k}" for k in range(1, 7)],
+        group_b_r1=ctl_r1_6,
+        group_b_r2=ctl_r2_6,
+        group_b_ids=[f"c{k}" for k in range(1, 7)],
+        enable_bio_holdout=True,
+        min_mapq=10,
+        adaptive_stop=False,
+        state_dir=tmp_path / "h6_opt_state",
+        out_de=tmp_path / "h6_opt_de.tsv",
+        out_report=rep_opt,
+    )
+    assert meta_opt["summary"]["holdout_kind"] == "biological_sample"
+    assert meta_opt["summary"]["n_discovery_samples"] == 8
+    assert len(meta_opt["summary"]["holdout_sample_ids"]) == 4
+    html_opt = rep_opt.read_text(encoding="utf-8")
+    assert "Biological Holdout Enabled" in html_opt and "Sample Partition Disclosure" in html_opt
+    for hsid in meta_opt["summary"]["holdout_sample_ids"]:
+        assert hsid in html_opt
+
+
+def test_ws4b_11_streaming_gzip_o1_ram_redirect_ssrf_and_mixed_local_sra_cap(tmp_path, monkeypatch):
+    """R2: O(1) streaming gzip (<4 MiB heap on ~26 MiB uncompressed stream), redirect-hop SSRF block, and mixed local+SRA single 25% cap."""
+    import tracemalloc
+    import focaloop.galaxy_runners as gr_mod
+    import focaloop.panexpr.manifest as pm_mod
+
+    # 1. Streaming gzip decompression memory test (~26 MiB uncompressed FASTQ -> < 4 MiB Python heap)
+    seq100 = ("ACGTACGTAC" * 10)
+    qual100 = "I" * 100
+    gz_chunks: list[bytes] = []
+    block_rec = "".join(f"@r_{k}\n{seq100}\n+\n{qual100}\n" for k in range(2_000)).encode("ascii")
+    comp_block = gzip.compress(block_rec, compresslevel=1)
+    n_blocks = 60  # 120,000 records ~= 26.2 MiB uncompressed
+    total_gz_len = len(comp_block) * n_blocks
+
+    class _StreamingGzResp:
+        status_code = 200
+        headers = {"Content-Type": "application/gzip"}
+
+        def raise_for_status(self):
+            return None
+
+        def close(self):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def iter_content(self, chunk_size=65536):
+            buf = bytearray()
+            for _ in range(n_blocks):
+                buf.extend(comp_block)
+                while len(buf) >= chunk_size:
+                    yield bytes(buf[:chunk_size])
+                    del buf[:chunk_size]
+            if buf:
+                yield bytes(buf)
+
+    class _StreamingSession:
+        def get(self, url, headers=None, stream=True, timeout=60.0, allow_redirects=False):
+            return _StreamingGzResp()
+
+    monkeypatch.setattr(gr_mod, "_ipv4_session", lambda: _StreamingSession())
+    monkeypatch.setattr(gr_mod, "_head_content_length", lambda u, timeout=30.0, disallow_loopback=False: total_gz_len)
+    monkeypatch.setattr(runner, "_check_remote_url_ssrf", lambda *a, **kw: None)
+
+    tracemalloc.start()
+    tracemalloc.reset_peak()
+    staged_files, src_kind = runner._fetch_remote_or_sra_sample(
+        "https://example.org/big_stream.fastq.gz",
+        "",
+        "big_s1",
+        tmp_path / "stream_mem",
+        1.0,
+        2,
+    )
+    _, peak_bytes = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert len(staged_files) == 1 and staged_files[0].is_file()
+    staged_r1 = staged_files[0]
+    assert src_kind in ("SE", "PE")
+    assert staged_r1.stat().st_size > 24_000_000
+    assert peak_bytes < 5 * 1024 * 1024, f"Streaming gzip exceeded O(1) RAM budget: peak={peak_bytes / (1024*1024):.2f} MiB"
+    staged_r1.unlink()
+
+    # 2. Redirect-hop SSRF validation: public URL redirecting to 127.0.0.1 or 169.254.169.254 MUST fail closed!
+    monkeypatch.undo()
+
+    class _RedirectResp:
+        def __init__(self, location: str):
+            self.status_code = 302
+            self.headers = {"Location": location}
+
+        def close(self):
+            return None
+
+    class _RedirectSession:
+        def __init__(self, target: str):
+            self._target = target
+
+        def get(self, url, headers=None, stream=True, timeout=60.0, allow_redirects=False):
+            assert allow_redirects is False
+            return _RedirectResp(self._target)
+
+    real_ssrf = runner._check_remote_url_ssrf
+
+    def _allow_initial_only(u: str, **kw) -> None:
+        if u.startswith("https://public-mirror.example.edu/"):
+            return None
+        real_ssrf(u, **kw)
+
+    monkeypatch.setattr(runner, "_check_remote_url_ssrf", _allow_initial_only)
+    for evil_loc in ("http://127.0.0.1:8080/private.fq.gz", "http://169.254.169.254/latest/meta-data/"):
+        with pytest.raises(ValueError):
+            runner._open_ssrf_redirect_safe_get(
+                _RedirectSession(evil_loc),
+                "https://public-mirror.example.edu/start.fq.gz",
+                headers={},
+                sample_id="s1",
+                field_name="mate1_url",
+                disallow_loopback=True,
+            )
+
+    # Cloud link-local metadata URL is rejected even when disallow_local_manifest_paths=False, and loopback is rejected when disallow_local_manifest_paths=True
+    ref_tiny = tmp_path / "tiny.fa"
+    ref_tiny.write_text(">chr1\n" + "ACGT" * 2000 + "\n", encoding="utf-8")
+    imds_manifest = tmp_path / "imds_manifest.tsv"
+    imds_manifest.write_text("sample_id\tcondition\trun_or_url\ns1\ttreated\thttp://169.254.169.254/latest/a.fq.gz\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        run_chromatinloop_galaxy(
+            assay="atac",
+            ref_fasta=ref_tiny,
+            manifest_path=imds_manifest,
+            disallow_local_manifest_paths=False,
+            state_dir=tmp_path / "imds_st",
+        )
+
+    bad_manifest = tmp_path / "ssrf_manifest.tsv"
+    bad_manifest.write_text("sample_id\tcondition\trun_or_url\ns1\ttreated\thttp://127.0.0.1:9999/a.fq.gz\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        run_chromatinloop_galaxy(
+            assay="atac",
+            ref_fasta=ref_tiny,
+            manifest_path=bad_manifest,
+            disallow_local_manifest_paths=True,
+            state_dir=tmp_path / "ssrf_st",
+        )
+
+    # 3. Mixed local + SRA cohort with max_byte_fraction=0.25 caps BOTH at ~25% (never 6.25%)
+    rng = random.Random(20261213)
+    chr1 = "".join(rng.choices("ACGT", k=60_000))
+    ref_mix = tmp_path / "mix_ref.fa"
+    ref_mix.write_text(f">chr1\n{chr1}\n", encoding="utf-8")
+
+    recs = []
+    for i in range(10_000):
+        st = 1_000 + (i * 19) % (len(chr1) - 1000)
+        flen = 115 + (i % 70)
+        frag = chr1[st : st + flen]
+        recs.append((f"mx_{i}", frag[:50], _revcomp(frag[-50:])))
+    rng.shuffle(recs)
+
+    def _make_blocked(dst: Path, mate: int) -> bytes:
+        q_pal = ["".join(rng.choices("DEFGHIJK", k=50)) for _ in range(32)]
+        buf = bytearray()
+        for b0 in range(0, len(recs), 200):
+            txt = "".join(
+                f"@{rn}\n{r1 if mate == 1 else r2}\n+\n{q_pal[k & 31]}\n"
+                for k, (rn, r1, r2) in enumerate(recs[b0 : b0 + 200])
+            ).encode("ascii")
+            buf.extend(gzip.compress(txt, compresslevel=1))
+        dst.write_bytes(bytes(buf))
+        return bytes(buf)
+
+    loc_r1 = tmp_path / "local_1.fq.gz"
+    loc_r2 = tmp_path / "local_2.fq.gz"
+    b_r1 = _make_blocked(loc_r1, 1)
+    b_r2 = _make_blocked(loc_r2, 2)
+    url_map = {
+        "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR888/SRR8888881_1.fastq.gz": b_r1,
+        "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR888/SRR8888881_2.fastq.gz": b_r2,
+    }
+
+    class _RangeResp:
+        status_code = 206
+        headers = {"Content-Type": "application/gzip"}
+
+        def __init__(self, payload: bytes):
+            self._p = payload
+
+        def raise_for_status(self):
+            return None
+
+        def close(self):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def iter_content(self, chunk_size=65536):
+            for o in range(0, len(self._p), chunk_size):
+                yield self._p[o : o + chunk_size]
+
+    class _RangeSess:
+        def get(self, url, headers=None, stream=True, timeout=60.0, allow_redirects=False):
+            d = url_map[url]
+            rh = (headers or {}).get("Range", "")
+            if rh.startswith("bytes=0-"):
+                d = d[: int(rh.split("-", 1)[1]) + 1]
+            return _RangeResp(d)
+
+    monkeypatch.setattr(runner, "_check_remote_url_ssrf", lambda *a, **kw: None)
+    monkeypatch.setattr(gr_mod, "_ipv4_session", lambda: _RangeSess())
+    monkeypatch.setattr(gr_mod, "_head_content_length", lambda u, timeout=30.0, disallow_loopback=False: len(url_map[u]))
+    ena_mix = (
+        "run_accession\tfastq_ftp\tfastq_bytes\n"
+        f"SRR8888881\tftp.sra.ebi.ac.uk/vol1/fastq/SRR888/SRR8888881_1.fastq.gz\x3b"
+        f"ftp.sra.ebi.ac.uk/vol1/fastq/SRR888/SRR8888881_2.fastq.gz\t{len(b_r1)}\x3b{len(b_r2)}\n"
+    )
+    monkeypatch.setattr(pm_mod, "fetch_ena_filereport", lambda acc, timeout=35.0: ena_mix)
+
+    mix_man = tmp_path / "mix_manifest.tsv"
+    mix_man.write_text(
+        f"sample_id\tcondition\trun_or_url\tread2_url\n"
+        f"local_s\ttreated\t{loc_r1}\t{loc_r2}\n"
+        f"sra_s\tcontrol\tSRR8888881\t\n",
+        encoding="utf-8",
+    )
+    meta_mix = run_chromatinloop_galaxy(
+        assay="atac",
+        ref_fasta=ref_mix,
+        manifest_path=mix_man,
+        disallow_local_manifest_paths=False,
+        max_byte_fraction=0.25,
+        min_mapq=10,
+        state_dir=tmp_path / "mix_state",
+        out_report=tmp_path / "mix.html",
+    )
+    by_sid = {s["sample"]: int(s["dedup_fragments"]) for s in meta_mix["samples"]}
+    assert 1_800 <= by_sid["local_s"] <= 3_400, f"Local sample mis-capped: {by_sid}"
+    assert 1_800 <= by_sid["sra_s"] <= 3_400, f"SRA sample double-capped: {by_sid}"
+
+
+def test_ws4b_12_pairs_promotes_hic_wave0_contradiction_adaptive_stop_false_and_juicer16_dist_corr(tmp_path):
+    """R2: --pairs promotes assay='atac' to hic, explicit assay Wave-0 contradiction warns, adaptive_stop=False runs 100%, Juicer 16-col + 4DN numeric contigs parse accurately, and distance-stratified Hi-C corr distinguishes compartments."""
+    rng = random.Random(20261214)
+    chr1 = "".join(rng.choices("ACGT", k=120_000))
+    chr2 = "".join(rng.choices("ACGT", k=100_000))
+    ref_num = tmp_path / "num_ref.fa"
+    ref_num.write_text(f">1\n{chr1}\n>2\n{chr2}\n", encoding="utf-8")
+
+    # 1. Juicer 16-col merged_nodups long format (mq1=f[8], mq2=f[11], numeric contigs '1','2') + assay='atac' promoted to 'hic' by --pairs
+    j16 = tmp_path / "merged_nodups_16col.txt"
+    j16_lines = []
+    for i in range(600):
+        # First 400 have mq2=38 (kept at min_mapq=20), last 200 have mq2=0 (filtered out!)
+        mq2 = 38 if i < 400 else 0
+        p1 = 1_000 + (i * 53) % 90_000
+        p2 = 2_000 + (i * 71) % 80_000
+        j16_lines.append(f"0 1 {p1} 0 16 2 {p2} 1 42 50M {'A'*50} {mq2} 50M {'C'*50} rd_{i}/1 rd_{i}/2")
+    j16.write_text("\n".join(j16_lines) + "\n", encoding="utf-8")
+
+    with pytest.warns(UserWarning, match="promot"):
+        meta_j16 = run_chromatinloop_galaxy(
+            assay="atac",  # Wrapper default when --pairs is supplied!
+            ref_fasta=ref_num,
+            pairs_files=[str(j16)],
+            hic_bin_size=10_000,
+            min_mapq=20,
+            state_dir=tmp_path / "j16_st",
+            out_cool=tmp_path / "j16.cool",
+            out_report=tmp_path / "j16.html",
+        )
+    assert meta_j16["assay"] == "hic"
+    assert meta_j16["summary"]["total_pairs"] == 400
+    assert meta_j16["summary"]["dedup_valid_pairs"] == 400
+
+    # 2. 4DN .pairs with numeric contigs '1' and '2' parses c1='1', c2='2' accurately
+    rec_4dn = io_formats.parse_hic_pair_record(
+        "read_num_1\t1\t10500\t2\t20500\t+\t-\tUU\t35\t40",
+        valid_chroms={"1", "2"},
+    )
+    assert rec_4dn == ("read_num_1", "1", 10500, "2", 20500, "+", "-", 35, 40)
+
+    # 3. Distance-stratified Hi-C correlation excludes d=0 diagonal and distinguishes A/B checkerboard from flat 1/s decay
+    n_bins = 24
+    bin_w = 50_000
+    p_flat = tmp_path / "flat_1s.pairs"
+    p_ab = tmp_path / "comp_ab.pairs"
+    p_ab2 = tmp_path / "comp_ab_2x.pairs"
+    with open(p_flat, "w", encoding="utf-8") as ff, open(p_ab, "w", encoding="utf-8") as fa, open(p_ab2, "w", encoding="utf-8") as fa2:
+        rid_p = 0
+        for bi in range(n_bins):
+            pos_i = bi * bin_w + 1_000
+            # Huge main-diagonal self-ligation (400 pairs/bin = 9,600 diagonal pairs) that previously forced raw Pearson > 0.999!
+            for _ in range(400):
+                rid_p += 1
+                ln_d = f"d{rid_p}\t1\t{pos_i}\t1\t{pos_i + 200}\t+\t-\tUU\n"
+                ff.write(ln_d)
+                fa.write(ln_d)
+                fa2.write(ln_d)
+                fa2.write(ln_d)
+            for bj in range(bi + 1, n_bins):
+                pos_j = bj * bin_w + 1_000
+                d = bj - bi
+                base_c = max(2, int(round(36.0 / d)))
+                same_comp = ((bi // 3) % 2) == ((bj // 3) % 2)
+                ab_c = base_c * 4 if same_comp else max(1, base_c // 4)
+                for _ in range(base_c):
+                    rid_p += 1
+                    ff.write(f"f{rid_p}\t1\t{pos_i}\t1\t{pos_j}\t+\t-\tUU\n")
+                for _ in range(ab_c):
+                    rid_p += 1
+                    ln_o = f"a{rid_p}\t1\t{pos_i}\t1\t{pos_j}\t+\t-\tUU\n"
+                    fa.write(ln_o)
+                    fa2.write(ln_o)
+                    fa2.write(ln_o)
+
+    chroms_24 = [("1", n_bins * bin_w)]
+    r_flat_vs_ab = hic3d._coarse_matrix_corr(p_flat, p_ab, chroms_24, bin_bp=bin_w)
+    r_ab_vs_2x = hic3d._coarse_matrix_corr(p_ab, p_ab2, chroms_24, bin_bp=bin_w)
+    assert r_flat_vs_ab < 0.25, f"Distance-stratified correlation failed to separate compartments from 1/s decay: r={r_flat_vs_ab:.4f}"
+    assert r_ab_vs_2x > 0.995
+
+    # 4. Explicit assay='atac' on proximity-ligation 3D FASTQs emits Wave-0 contradiction warning, and adaptive_stop=False runs 100% in 3D
+    hic_r1 = tmp_path / "contradict_R1.fq.gz"
+    hic_r2 = tmp_path / "contradict_R2.fq.gz"
+    with gzip.open(hic_r1, "wt", encoding="utf-8") as f1, gzip.open(hic_r2, "wt", encoding="utf-8") as f2:
+        for i in range(400):
+            s1 = chr1[1000 + (i * 97) % 80_000 : 1050 + (i * 97) % 80_000]
+            s2 = chr2[1500 + (i * 83) % 70_000 : 1550 + (i * 83) % 70_000]
+            f1.write(f"@hc{i}\n{s1}\n+\n{'I' * 50}\n")
+            f2.write(f"@hc{i}\n{_revcomp(s2)}\n+\n{'I' * 50}\n")
+
+    rep_contra = tmp_path / "contra.html"
+    with pytest.warns(UserWarning, match="3D proximity-ligation"):
+        meta_contra = run_chromatinloop_galaxy(
+            assay="atac",
+            ref_fasta=ref_num,
+            reads_r1=[str(hic_r1)],
+            reads_r2=[str(hic_r2)],
+            read_ids=["s_hic_mislabelled"],
+            min_mapq=10,
+            state_dir=tmp_path / "contra_st",
+            out_report=rep_contra,
+        )
+    assert any("3D proximity-ligation" in w for w in meta_contra["summary"]["warnings"])
+    assert "3D proximity-ligation" in rep_contra.read_text(encoding="utf-8")
+
+    hic_no_adap = hic3d.run_hic_3d_pipeline(
+        ref_fasta=ref_num,
+        chroms=[("1", 120_000), ("2", 100_000)],
+        r1_files=[hic_r1],
+        r2_files=[hic_r2],
+        pairs_inputs=[],
+        work_dir=tmp_path / "hic_noadap_wd",
+        out_cool=tmp_path / "hic_noadap.cool",
+        out_mcool=None,
+        out_pairs_gz=None,
+        hic_preset="mnase_dnase",
+        min_mapq=10,
+        bin_size=10_000,
+        adaptive_stop=False,
+        threads=2,
+    )
+    assert hic_no_adap["stop_reason"] == "adaptive_stop_disabled"
+    assert hic_no_adap["waves"] == 1
+
+
+def test_ws4b_13_r3_norm_raw_2x_depth_null_sanitize_id_single_hic_index_and_convergence(tmp_path, monkeypatch):
+    """R3: normalization='raw' controls false DARs (<5%) on 2x-depth-shifted null while leaving BigWigs unscaled, _sanitize_id preserves WT_1/WT_2/Input_1/Input_2 and rejects duplicates, explicit Hi-C builds index once, and human-scale Hi-C convergence is calibrated."""
+    import focaloop.chromatinloop as cl_init
+    import focaloop.galaxy_runners as gr_mod
+
+    rng = np.random.default_rng(20261220)
+
+    # 1. 2x-depth-shifted null cohort (3v3 NB, disp=0.10, 1,000 peaks) under normalization='raw' (with & without dedup_fragments + warm query)
+    n_peaks = 1000
+    disp = 0.10
+    n_nb = 1.0 / disp
+    mu_null = rng.uniform(40.0, 300.0, size=(n_peaks, 1))
+    depth_mult = np.array([2.0, 2.0, 2.0, 1.0, 1.0, 1.0], dtype=np.float64)
+    lam_null = mu_null * depth_mult[None, :]
+    raw_null = rng.negative_binomial(n_nb, n_nb / (n_nb + lam_null))
+    sids_null = ["WT_1", "WT_2", "WT_3", "KO_1", "KO_2", "KO_3"]
+    cnt_null_df = pd.DataFrame(
+        {
+            "peak_id": [f"pk_{i:04d}" for i in range(n_peaks)],
+            "chrom": ["chr1"] * n_peaks,
+            "start": np.arange(n_peaks, dtype=int) * 600,
+            "end": np.arange(n_peaks, dtype=int) * 600 + 300,
+        }
+    )
+    for j, sid in enumerate(sids_null):
+        cnt_null_df[sid] = raw_null[:, j]
+
+    meta_no_lib = pd.DataFrame({"sample_id": sids_null, "condition": ["treated"] * 3 + ["control"] * 3})
+    meta_with_lib = meta_no_lib.copy()
+    meta_with_lib["dedup_fragments"] = [400_000, 405_000, 395_000, 200_000, 202_000, 198_000]
+
+    for m_df in (meta_no_lib, meta_with_lib):
+        de_raw = fit_differential_peaks(
+            cnt_null_df,
+            m_df,
+            contrast="condition:treated:control",
+            design="~condition",
+            normalization="raw",
+            n_cpus=1,
+        )
+        false_dars = int((de_raw["padj"].fillna(1.0) < 0.05).sum())
+        assert false_dars < int(0.05 * n_peaks), f"normalization='raw' produced {false_dars}/{n_peaks} false DARs on 2x-depth null!"
+        assert abs(float(de_raw["log2FoldChange"].median())) < 0.15
+
+    # Warm query on state saved with normalization='raw' must also estimate size factors (<5% false DARs)
+    st_raw_q = tmp_path / "warm_raw_null"
+    st_raw_q.mkdir()
+    cnt_null_df.to_parquet(st_raw_q / "peak_counts.parquet", index=False)
+    meta_with_lib.assign(sample=sids_null).to_parquet(st_raw_q / "sample_metadata.parquet", index=False)
+    meta_doc_raw = {"engine": "chromatinloop", "assay": "atac", "design": "~condition", "normalization": "raw"}
+    write_json(st_raw_q / "state_meta.json", meta_doc_raw)
+    run_chromatinloop_warm_query(
+        state_dir=st_raw_q,
+        meta=meta_doc_raw,
+        contrast="condition:treated:control",
+        actor="raw_null_check",
+        out_table=st_raw_q / "q_raw.tsv",
+        out_verdict=st_raw_q / "q_raw.json",
+    )
+    q_raw_df = pd.read_csv(st_raw_q / "q_raw.tsv", sep="\t")
+    assert int((q_raw_df["padj"].fillna(1.0) < 0.05).sum()) < int(0.05 * n_peaks)
+
+    # 2. _sanitize_id preserves WT_1, WT_2, Input_1, Input_2 for remote manifests & control collections, strips mate suffixes only from filenames, and rejects duplicates
+    assert runner._sanitize_id("WT_1") == "WT_1"
+    assert runner._sanitize_id("WT_2") == "WT_2"
+    assert runner._sanitize_id("Input_1") == "Input_1"
+    assert runner._sanitize_id("Input_2") == "Input_2"
+    assert runner._sanitize_id("WT_1_R1.fastq.gz", strip_mate_suffix=True) == "WT_1"
+    assert runner._sanitize_id("SRR12345_2.fastq.gz", strip_mate_suffix=True) == "SRR12345"
+
+    py_rng = random.Random(20261221)
+    chr_seq = "".join(py_rng.choices("ACGT", k=35_000))
+    ref_fa = tmp_path / "r3_ref.fa"
+    ref_fa.write_text(f">chr1\n{chr_seq}\n>chr2\n{chr_seq[::-1]}\n", encoding="utf-8")
+
+    def _gz_payload(tag: str, center: int) -> bytes:
+        lines = []
+        for i in range(120):
+            st = center + (i % 35) * 2
+            s1 = chr_seq[st : st + 50]
+            lines.append(f"@{tag}_{i}\n{s1}\n+\n{'I' * 50}\n")
+        return gzip.compress("".join(lines).encode("ascii"), compresslevel=1)
+
+    remote_blobs = {
+        "https://ftp.sra.ebi.ac.uk/wt1.fq.gz": _gz_payload("wt1", 6_000),
+        "https://ftp.sra.ebi.ac.uk/wt2.fq.gz": _gz_payload("wt2", 18_000),
+        "https://ftp.sra.ebi.ac.uk/ko1.fq.gz": _gz_payload("ko1", 6_000),
+        "https://ftp.sra.ebi.ac.uk/ko2.fq.gz": _gz_payload("ko2", 18_000),
+        "https://ftp.sra.ebi.ac.uk/in1.fq.gz": _gz_payload("in1", 2_000),
+        "https://ftp.sra.ebi.ac.uk/in2.fq.gz": _gz_payload("in2", 26_000),
+    }
+
+    class _BlobResp:
+        status_code = 200
+        headers = {"Content-Type": "application/gzip"}
+
+        def __init__(self, b: bytes):
+            self._b = b
+
+        def raise_for_status(self):
+            return None
+
+        def close(self):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def iter_content(self, chunk_size=65536):
+            yield self._b
+
+    class _BlobSess:
+        def get(self, url, headers=None, stream=True, timeout=60.0, allow_redirects=False):
+            assert allow_redirects is False
+            return _BlobResp(remote_blobs[url])
+
+    monkeypatch.setattr(gr_mod, "_ipv4_session", lambda: _BlobSess())
+    monkeypatch.setattr(gr_mod, "_head_content_length", lambda u, timeout=30.0, disallow_loopback=False: len(remote_blobs[u]))
+
+    man_ids = tmp_path / "wt_ids_manifest.tsv"
+    man_ids.write_text(
+        "sample_id\tcondition\trole\tinput_control\trun_or_url\n"
+        "WT_1\ttreated\ttreatment\tInput_1\thttps://ftp.sra.ebi.ac.uk/wt1.fq.gz\n"
+        "WT_2\ttreated\ttreatment\tInput_2\thttps://ftp.sra.ebi.ac.uk/wt2.fq.gz\n"
+        "KO_1\tcontrol\ttreatment\tInput_1\thttps://ftp.sra.ebi.ac.uk/ko1.fq.gz\n"
+        "KO_2\tcontrol\ttreatment\tInput_2\thttps://ftp.sra.ebi.ac.uk/ko2.fq.gz\n"
+        "Input_1\tbg\tinput\t\thttps://ftp.sra.ebi.ac.uk/in1.fq.gz\n"
+        "Input_2\tbg\tinput\t\thttps://ftp.sra.ebi.ac.uk/in2.fq.gz\n",
+        encoding="utf-8",
+    )
+    bw_ids = tmp_path / "bw_ids"
+    cnt_ids = tmp_path / "cnt_ids.tsv"
+    pk_two = tmp_path / "two_loci.bed"
+    pk_two.write_text("chr1\t5950\t6300\tlocus_wt1\nchr1\t17950\t18300\tlocus_wt2\n", encoding="utf-8")
+    meta_ids = run_chromatinloop_galaxy(
+        assay="chip",
+        ref_fasta=ref_fa,
+        manifest_path=man_ids,
+        input_peaks=[str(pk_two)],
+        disallow_local_manifest_paths=True,
+        min_mapq=10,
+        state_dir=tmp_path / "st_ids",
+        out_bigwigs_dir=bw_ids,
+        out_counts=cnt_ids,
+        out_report=tmp_path / "rep_ids.html",
+    )
+    out_sids = [s["sample_id"] for s in meta_ids["samples"]]
+    assert out_sids == ["WT_1", "WT_2", "KO_1", "KO_2"]
+    for sid_exp in ("WT_1", "WT_2", "KO_1", "KO_2"):
+        assert (bw_ids / f"{sid_exp}.bw").is_file()
+    cnt_ids_df = pd.read_csv(cnt_ids, sep="\t")
+    assert len(cnt_ids_df) == 2
+    # WT_1 (locus 6000) and WT_2 (locus 18000) MUST have distinct peak count vectors (never overwritten!)
+    assert not np.array_equal(cnt_ids_df["WT_1"].to_numpy(), cnt_ids_df["WT_2"].to_numpy())
+
+    # Duplicate post-sanitization sample IDs MUST raise ValueError immediately
+    dup_man = tmp_path / "dup_manifest.tsv"
+    dup_man.write_text(
+        "sample_id\tcondition\trun_or_url\nWT_1\ttreated\thttps://ftp.sra.ebi.ac.uk/wt1.fq.gz\nWT_1\tcontrol\thttps://ftp.sra.ebi.ac.uk/wt2.fq.gz\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Duplicate"):
+        run_chromatinloop_galaxy(
+            assay="chip",
+            ref_fasta=ref_fa,
+            manifest_path=dup_man,
+            disallow_local_manifest_paths=True,
+            state_dir=tmp_path / "st_dup",
+        )
+
+    # 3. Explicit assay='hic' builds the aligner index ONCE (never twice!)
+    hic_r1 = tmp_path / "h1_R1.fq.gz"
+    hic_r2 = tmp_path / "h1_R2.fq.gz"
+    with gzip.open(hic_r1, "wt", encoding="utf-8") as f1, gzip.open(hic_r2, "wt", encoding="utf-8") as f2:
+        for i in range(300):
+            s1 = chr_seq[1000 + (i * 61) % 25_000 : 1050 + (i * 61) % 25_000]
+            s2 = chr_seq[::-1][1200 + (i * 53) % 25_000 : 1250 + (i * 53) % 25_000]
+            f1.write(f"@hx{i}\n{s1}\n+\n{'I' * 50}\n")
+            f2.write(f"@hx{i}\n{_revcomp(s2)}\n+\n{'I' * 50}\n")
+
+    real_sub_run = subprocess.run
+    index_builds: list[list[str]] = []
+
+    def _spy_run(cmd, *a, **kw):
+        if isinstance(cmd, (list, tuple)) and cmd:
+            exe = Path(str(cmd[0])).name
+            if exe == "bowtie2-build" or (exe == "bwa-mem2" and len(cmd) > 1 and cmd[1] == "index"):
+                index_builds.append([str(x) for x in cmd])
+        return real_sub_run(cmd, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", _spy_run)
+    run_chromatinloop_galaxy(
+        assay="hic",
+        ref_fasta=ref_fa,
+        reads_r1=[str(hic_r1)],
+        reads_r2=[str(hic_r2)],
+        read_ids=["hic_rep_1"],
+        hic_bin_size=10_000,
+        min_mapq=10,
+        state_dir=tmp_path / "st_hic_once",
+        out_cool=tmp_path / "hic_once.cool",
+        out_report=tmp_path / "hic_once.html",
+    )
+    assert len(index_builds) <= 1, f"Explicit assay='hic' built genome index {len(index_builds)} times: {index_builds}"
+    monkeypatch.setattr(subprocess, "run", real_sub_run)
+
+    # 4. Calibrated Hi-C convergence on mammalian-scale 500-kb cis compartment/TAD strata (~25M human-equivalent density converges >=0.955, shallow & flat 1/s do not)
+    human_chrom = [("chr1", 50_000_000)]  # 100 bins at 500 kb (= 1/60th of 3 Gb human genome)
+    p_w1_struct = tmp_path / "hum_w1_struct.pairs"
+    p_w2_struct = tmp_path / "hum_w2_struct.pairs"
+    p_w1_shallow = tmp_path / "hum_w1_shallow.pairs"
+    p_w2_shallow = tmp_path / "hum_w2_shallow.pairs"
+    p_w1_flat = tmp_path / "hum_w1_flat.pairs"
+    p_w2_flat = tmp_path / "hum_w2_flat.pairs"
+    nb_h = 100
+    bw_h = 500_000
+    with (
+        open(p_w1_struct, "w", encoding="utf-8") as fs1,
+        open(p_w2_struct, "w", encoding="utf-8") as fs2,
+        open(p_w1_shallow, "w", encoding="utf-8") as fsh1,
+        open(p_w2_shallow, "w", encoding="utf-8") as fsh2,
+        open(p_w1_flat, "w", encoding="utf-8") as ff1,
+        open(p_w2_flat, "w", encoding="utf-8") as ff2,
+    ):
+        rid_h = 0
+        for bi in range(nb_h):
+            pi = bi * bw_h + 10_000
+            for d in range(1, 22):
+                bj = bi + d
+                if bj >= nb_h:
+                    break
+                pj = bj * bw_h + 10_000
+                # ~25M human pairs -> ~125k Wave-1 cis contacts per 50 Mb (~115/d per 500 kb bin pair)
+                lam_flat = max(2.0, 115.0 / float(d))
+                same_ab = ((bi // 4) % 2) == ((bj // 4) % 2)
+                same_tad = (bi // 2) == (bj // 2)
+                fold = 3.2 if same_tad else (1.8 if same_ab else 0.35)
+                lam_struct = lam_flat * fold
+                lam_shallow = (lam_flat * 0.08) * fold
+                c1_s = int(rng.poisson(lam_struct))
+                c2_s = c1_s + int(rng.poisson(lam_struct))
+                for k in range(c2_s):
+                    rid_h += 1
+                    ln = f"s{rid_h}\tchr1\t{pi}\tchr1\t{pj}\t+\t-\tUU\n"
+                    if k < c1_s:
+                        fs1.write(ln)
+                    fs2.write(ln)
+                c1_sh = int(rng.poisson(lam_shallow))
+                c2_sh = c1_sh + int(rng.poisson(lam_shallow))
+                for k in range(c2_sh):
+                    rid_h += 1
+                    ln = f"h{rid_h}\tchr1\t{pi}\tchr1\t{pj}\t+\t-\tUU\n"
+                    if k < c1_sh:
+                        fsh1.write(ln)
+                    fsh2.write(ln)
+                c1_f = int(rng.poisson(lam_flat))
+                c2_f = c1_f + int(rng.poisson(lam_flat))
+                for k in range(c2_f):
+                    rid_h += 1
+                    ln = f"f{rid_h}\tchr1\t{pi}\tchr1\t{pj}\t+\t-\tUU\n"
+                    if k < c1_f:
+                        ff1.write(ln)
+                    ff2.write(ln)
+
+    r_struct = hic3d._coarse_matrix_corr(p_w1_struct, p_w2_struct, human_chrom, bin_bp=bw_h, dense_strata_only=True)
+    r_shallow = hic3d._coarse_matrix_corr(p_w1_shallow, p_w2_shallow, human_chrom, bin_bp=bw_h, dense_strata_only=True)
+    r_flat = hic3d._coarse_matrix_corr(p_w1_flat, p_w2_flat, human_chrom, bin_bp=bw_h, dense_strata_only=True)
+    assert r_struct >= 0.955, f"Structured ~25M-depth 3D Hi-C TAD/compartment map failed to converge: r={r_struct:.4f}"
+    assert r_shallow < 0.93, f"Shallow ~2M-depth 3D Hi-C falsely converged: r={r_shallow:.4f}"
+    assert r_flat < 0.80, f"Unstructured 1/s Poisson noise falsely converged: r={r_flat:.4f}"
+
+    # 5. Unwritable XDG_CACHE_HOME fallback + mixed pairs/FASTQ rejection + chrom_core partial-match coord-SAM guard
+    monkeypatch.setenv("XDG_CACHE_HOME", "/proc/unwritable_xdg_cache")
+    monkeypatch.delenv("NUMBA_CACHE_DIR", raising=False)
+    cl_init._init_runtime_cache_env()
+    assert Path(os.environ["NUMBA_CACHE_DIR"]).is_dir()
+
+    j_pair = tmp_path / "one.pairs"
+    j_pair.write_text("## pairs format v1.0.0\n#columns: readID chrom1 pos1 chrom2 pos2 strand1 strand2\np1\tchr1\t1000\tchr1\t9000\t+\t-\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Mixed precomputed Hi-C pairs"):
+        run_chromatinloop_galaxy(
+            assay="hic",
+            ref_fasta=ref_fa,
+            pairs_files=[str(j_pair)],
+            reads_r1=[str(hic_r1)],
+            reads_r2=[str(hic_r2)],
+            state_dir=tmp_path / "st_mix_err",
+        )
+
+    chrom_bin, _ = runner.ensure_chromatinloop_bins()
+    partial_coord: list[tuple[int, str]] = []
+    for i in range(100):
+        # First 20 pairs are non-overlapping (adjacent in coord order), remaining 80 overlap so mates split apart!
+        s1 = (1000 + i * 300) if i < 20 else (20_000 + i * 4)
+        s2 = s1 + 150
+        partial_coord.append((s1, f"pc{i}\t99\tchr1\t{s1}\t42\t50M\t=\t{s2}\t200\t{'A'*50}\t{'I'*50}"))
+        partial_coord.append((s2, f"pc{i}\t147\tchr1\t{s2}\t42\t50M\t=\t{s1}\t-200\t{'A'*50}\t{'I'*50}"))
+    partial_coord.sort(key=lambda x: x[0])
+    partial_sam = "\n".join(["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50000"] + [x[1] for x in partial_coord]) + "\n"
+    res_pc = real_sub_run([str(chrom_bin), "stream", "--min-mapq", "20", "--skip-peaks"], input=partial_sam, text=True, capture_output=True)
+    assert res_pc.returncode != 0 and "coord-bam" in res_pc.stderr
+
 
