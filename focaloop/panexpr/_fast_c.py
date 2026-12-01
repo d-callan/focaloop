@@ -35,6 +35,7 @@ _C_SOURCE = r"""
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 #include <pthread.h>
 
 /* =========================================================================
@@ -48,6 +49,8 @@ int panexpr_em_sparse(
     int32_t two_way,
     int32_t em_iters,
     double dirichlet_alpha,
+    double em_tol,
+    double prior_weight,
     const int64_t *starts,
     const int64_t *lens,
     const double *ec_cnt,
@@ -59,6 +62,9 @@ int panexpr_em_sparse(
     const double *base_prob,
     const double *prior_arr,
     const double *inv_len,
+    const double *anchor_eff,
+    const uint8_t *zoom_mask,
+    double zoom_ds,
     double *out_eff,
     double *out_var,
     double *out_ws,
@@ -97,12 +103,31 @@ int panexpr_em_sparse(
             return 0;
         }
         double *theta = (double *)malloc((size_t)(M + 1) * sizeof(double));
-        if (!theta) return -2;
-        for (int32_t i = 0; i < M; ++i) {
-            theta[i] = base_prob[i] * (prior_arr[i] + dirichlet_alpha) * inv_len[i];
+        double *prev_eff = (double *)malloc((size_t)(M > 0 ? M : 1) * sizeof(double));
+        if (!theta || !prev_eff) {
+            free(theta);
+            free(prev_eff);
+            return -2;
+        }
+        const double alpha_tail = 1e-4 * (dirichlet_alpha > 0.0 ? dirichlet_alpha : 1.0);
+        const double pw = prior_weight >= 0.0 ? prior_weight : 1e-4;
+        const int has_anchor = (anchor_eff != NULL && zoom_mask != NULL);
+        const double eff_ds = zoom_ds > 0.0 ? zoom_ds : 1.0;
+
+        if (has_anchor) {
+            for (int32_t i = 0; i < M; ++i) {
+                double base_c = zoom_mask[i]
+                    ? ((anchor_eff[i] + uniq_arr[i]) * eff_ds)
+                    : anchor_eff[i];
+                theta[i] = base_prob[i] * (base_c + pw * prior_arr[i] + alpha_tail) * inv_len[i];
+            }
+        } else {
+            const double init_pw = pw > 1e-2 ? pw : 1e-2;
+            for (int32_t i = 0; i < M; ++i) {
+                theta[i] = base_prob[i] * (uniq_arr[i] + init_pw * prior_arr[i] + dirichlet_alpha) * inv_len[i];
+            }
         }
         theta[M] = 1e-8;
-        const double alpha_tail = 0.05 * dirichlet_alpha;
 
         for (int32_t it = 0; it < em_iters; ++it) {
             if (M > 0) memcpy(out_eff, uniq_arr, (size_t)M * sizeof(double));
@@ -140,10 +165,32 @@ int panexpr_em_sparse(
                     }
                 }
             }
-            for (int32_t i = 0; i < M; ++i) {
-                theta[i] = base_prob[i] * (out_eff[i] + 0.05 * prior_arr[i] + alpha_tail) * inv_len[i];
+            if (it >= 1 && em_tol > 0.0) {
+                double max_rel = 0.0;
+                for (int32_t i = 0; i < M; ++i) {
+                    double denom = out_eff[i] > 1.0 ? out_eff[i] : 1.0;
+                    double rel = fabs(out_eff[i] - prev_eff[i]) / denom;
+                    if (rel > max_rel) max_rel = rel;
+                }
+                if (max_rel < em_tol) {
+                    break;
+                }
+            }
+            if (M > 0) memcpy(prev_eff, out_eff, (size_t)M * sizeof(double));
+            if (has_anchor) {
+                for (int32_t i = 0; i < M; ++i) {
+                    double base_c = zoom_mask[i]
+                        ? ((anchor_eff[i] + out_eff[i]) * eff_ds)
+                        : anchor_eff[i];
+                    theta[i] = base_prob[i] * (base_c + pw * prior_arr[i] + alpha_tail) * inv_len[i];
+                }
+            } else {
+                for (int32_t i = 0; i < M; ++i) {
+                    theta[i] = base_prob[i] * (out_eff[i] + pw * prior_arr[i] + alpha_tail) * inv_len[i];
+                }
             }
         }
+        free(prev_eff);
         free(theta);
 
         for (int64_t k = 0; k < K; ++k) {
@@ -1213,9 +1260,10 @@ def _bind_signatures(lib: ctypes.CDLL) -> None:
     p_dbl = ctypes.POINTER(ctypes.c_double)
 
     lib.panexpr_em_sparse.argtypes = [
-        c_i32, c_i64, c_i64, c_i32, c_i32, c_i32, c_dbl,
+        c_i32, c_i64, c_i64, c_i32, c_i32, c_i32, c_dbl, c_dbl, c_dbl,
         p_i64, p_i64, p_dbl, p_i32, p_i32, p_dbl, p_u8,
         p_dbl, p_dbl, p_dbl, p_dbl,
+        p_dbl, p_u8, c_dbl,
         p_dbl, p_dbl, p_dbl, p_dbl,
     ]
     lib.panexpr_em_sparse.restype = c_i32
@@ -1277,6 +1325,12 @@ def c_em_sparse(
     base_prob: np.ndarray,
     prior_arr: np.ndarray,
     inv_len: np.ndarray,
+    *,
+    em_tol: float = 1e-5,
+    prior_weight: float = 1e-4,
+    anchor_eff: np.ndarray | None = None,
+    zoom_mask: np.ndarray | None = None,
+    zoom_ds: float = 1.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
     """Run sparse CSR EM + cross-group variance in C (GIL released); returns (eff, var, ws, gvar) or None."""
     lib = get_fast_lib()
@@ -1293,6 +1347,15 @@ def c_em_sparse(
     base_c = np.ascontiguousarray(base_prob, dtype=np.float64)
     prior_c = np.ascontiguousarray(prior_arr, dtype=np.float64)
     inv_c = np.ascontiguousarray(inv_len, dtype=np.float64)
+    if anchor_eff is not None and zoom_mask is not None:
+        anch_c = np.ascontiguousarray(anchor_eff, dtype=np.float64)
+        zmask_c = np.ascontiguousarray(zoom_mask, dtype=np.uint8)
+        anch_ptr = anch_c.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+        zmask_ptr = zmask_c.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8))
+    else:
+        anch_c = zmask_c = None
+        anch_ptr = ctypes.POINTER(ctypes.c_double)()
+        zmask_ptr = ctypes.POINTER(ctypes.c_uint8)()
 
     out_eff = np.empty(M, dtype=np.float64)
     out_var = np.empty(M, dtype=np.float64)
@@ -1300,7 +1363,7 @@ def c_em_sparse(
     out_gvar = np.empty(max(1, n_g), dtype=np.float64)
 
     rc = lib.panexpr_em_sparse(
-        M, K, L, n_g, 1 if two_way else 0, em_iters, float(dirichlet_alpha),
+        M, K, L, n_g, 1 if two_way else 0, em_iters, float(dirichlet_alpha), float(em_tol), float(prior_weight),
         starts_c.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
         lens_c.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
         ec_cnt_c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
@@ -1312,6 +1375,9 @@ def c_em_sparse(
         base_c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
         prior_c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
         inv_c.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        anch_ptr,
+        zmask_ptr,
+        float(zoom_ds),
         out_eff.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
         out_var.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
         out_ws.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),

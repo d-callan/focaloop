@@ -46,7 +46,11 @@ class Run:
     def __post_init__(self) -> None:
         if self.layout not in ("PE", "SE"):
             raise ValueError(f"layout must be PE or SE, got {self.layout!r}")
-        if self.layout == "PE" and len(self.files) != 2:
+        is_sra_odp = len(self.files) == 1 and (
+            "sra-pub-run-odp.s3.amazonaws.com/sra/" in self.files[0].url
+            or bool((self.extra or {}).get("_odp_sra_only"))
+        )
+        if self.layout == "PE" and len(self.files) != 2 and not is_sra_odp:
             raise ValueError(f"PE run {self.run_id} needs 2 files, got {len(self.files)}")
         if self.layout == "SE" and len(self.files) != 1:
             raise ValueError(f"SE run {self.run_id} needs 1 file, got {len(self.files)}")

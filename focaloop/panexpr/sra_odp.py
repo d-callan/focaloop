@@ -205,9 +205,11 @@ class XsraRunStream:
                  line_source=None, cache_dir: str | Path | None = None, max_retries: int = 3,
                  retry_backoff_s: float = 0.2, fallback_factory=None) -> None:
         self.run = run
-        self.plan = plan or SpotBlockPlan(run.run_id, max(1, run.read_count))
+        self._read_count_known = (plan is not None) or (int(run.read_count) > 0)
+        est_spots = max(1, int(run.read_count)) if int(run.read_count) > 0 else max(1, int(run.total_bytes) // 120)
+        self.plan = plan or SpotBlockPlan(run.run_id, est_spots)
         self._holdout = set(self.plan.holdout)
-        self.bytes_per_spot = run.total_bytes / max(1, run.read_count)
+        self.bytes_per_spot = run.total_bytes / max(1, self.plan.n_spots)
         self.threads = int(threads) if threads is not None else int(os.environ.get("PANEXPR_XSRA_THREADS", "4"))
         self.max_concurrent_procs = max(1, int(os.environ.get("PANEXPR_MAX_XSRA_PROCS", "24")))
         self.cache_dir = cache_dir
@@ -256,6 +258,8 @@ class XsraRunStream:
     def consumed_bytes(self) -> int:
         if self._fallback_stream is not None:
             return self._fallback_stream.consumed_bytes
+        if not self._read_count_known and self.exhausted:
+            return self.total_bytes
         return int(self.consumed_spots * self.bytes_per_spot)
 
     @property
@@ -488,7 +492,7 @@ class XsraRunStream:
                         self.retries = 0
                         self._spot_at_spawn = self._last_raw_spot
                     spots_seen = max(self._last_raw_spot, self.consumed_spots + self.dropped_holdout_spots)
-                    short_eof = self.plan.n_spots >= 20 and spots_seen < int(0.90 * self.plan.n_spots)
+                    short_eof = self._read_count_known and self.plan.n_spots >= 20 and spots_seen < int(0.90 * self.plan.n_spots)
                     premature = (rc not in (0, None)) or (self._last_raw_spot == 0 and self.plan.n_spots > 0) or short_eof
                     if premature and self.retries < self.max_retries and self.total_retries < max_total_restarts:
                         self.retries += 1
