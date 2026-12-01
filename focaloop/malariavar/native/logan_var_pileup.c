@@ -8,10 +8,10 @@
 
 /*
  * Organism-agnostic, interval-backed ka-weighted SAM pileup + indel extractor
- * for Focaloop VariationLoop 0.4.1 Logan unitigs.
+ * for Focaloop VariationLoop 0.5.0 Logan unitigs.
  *
  * Usage:
- *   logan_var_pileup <ref.fa> <targets.bed|-> <out_cand.tsv> [min_mapq=20] [max_mm_frac=0.12] [midpoint_only=1] [out_cov.tsv]
+ *   logan_var_pileup <ref.fa> <targets.bed|-> <out_cand.tsv> [min_mapq=20] [max_mm_frac=0.12] [midpoint_only=1] [out_cov.tsv] [min_cov_dp=1.0]
  */
 
 static const uint8_t ENC[256] = {
@@ -249,6 +249,8 @@ int main(int argc, char **argv) {
     double max_mm_frac = (argc > 5) ? atof(argv[5]) : 0.12;
     int midpoint_only = (argc > 6) ? atoi(argv[6]) : 1;
     const char *cov_path = (argc > 7 && argv[7][0] && strcmp(argv[7], "-") != 0) ? argv[7] : NULL;
+    float min_cov_dp = (argc > 8) ? (float)atof(argv[8]) : 1.0f;
+    if (min_cov_dp < 1.0f) min_cov_dp = 1.0f;
 
     static char line[1 << 20];
 
@@ -424,44 +426,70 @@ int main(int argc, char **argv) {
         int32_t cid = cm_get(&cmap, f[2]);
         if (cid < 0 || ctgs[cid].reg_count == 0 || !ctgs[cid].seq) continue;
         int64_t pos0 = atoll(f[3]) - 1;
+        if (pos0 < 0 || pos0 >= ctgs[cid].len) continue;
         int mapq = atoi(f[4]);
         primary_mapped++;
         if (mapq < min_mapq) continue;
 
-        /* First CIGAR pass for rspan & indel */
-        int rspan = 0, indel = 0, num = 0;
+        const char *qseq = f[9];
+        int qlen = (int)strlen(qseq);
+        if (qlen <= 0 || qseq[0] == '*') continue;
+
+        /* First CIGAR pass for rspan, indel & strict overflow/length validation */
+        int64_t rspan = 0, indel = 0, num = 0, q_cur = 0;
+        int cig_bad = 0;
         for (const char *cp = f[5]; *cp; cp++) {
             if (*cp >= '0' && *cp <= '9') {
+                if (num > (1LL << 26)) { cig_bad = 1; break; }
                 num = num * 10 + (*cp - '0');
             } else {
+                if (num <= 0) { cig_bad = 1; break; }
                 char op = *cp;
-                if (op == 'M' || op == '=' || op == 'X' || op == 'D' || op == 'N') rspan += num;
-                if (op == 'I' || op == 'D') indel += num;
+                if (op == 'M' || op == '=' || op == 'X') {
+                    rspan += num;
+                    q_cur += num;
+                } else if (op == 'I') {
+                    indel += num;
+                    q_cur += num;
+                } else if (op == 'D') {
+                    rspan += num;
+                    indel += num;
+                } else if (op == 'N') {
+                    rspan += num;
+                } else if (op == 'S') {
+                    q_cur += num;
+                } else if (op == 'H' || op == 'P') {
+                    /* non-SEQ-consuming */
+                } else {
+                    cig_bad = 1;
+                    break;
+                }
+                if (rspan > (1LL << 28) || indel > (1LL << 28) || q_cur > (int64_t)qlen) {
+                    cig_bad = 1;
+                    break;
+                }
                 num = 0;
             }
         }
-        if (rspan <= 0) continue;
+        if (cig_bad || num != 0 || q_cur != (int64_t)qlen || rspan <= 0) continue;
 
         /* NM tag filter */
         char *nm_p = strstr(p, "NM:i:");
         if (nm_p) {
-            int nm = atoi(nm_p + 5);
-            if ((nm - indel) > max_mm_frac * (double)rspan) {
+            int64_t nm = atoll(nm_p + 5);
+            if ((double)(nm - indel) > max_mm_frac * (double)rspan) {
                 mm_filtered++;
                 continue;
             }
         }
 
-        const char *qseq = f[9];
-        int qlen = (int)strlen(qseq);
-        if (qlen <= 0 || qseq[0] == '*') continue;
         int q_lo = (midpoint_only && qlen > 30) ? 15 : 0;
         int q_hi = (midpoint_only && qlen > 30) ? (qlen - 15) : qlen;
         double w = parse_ka_from_qname(f[0]);
         float wf = (float)w;
         uint64_t uid_hash = unitig_parent_hash(f[0]);
 
-        /* Walk CIGAR */
+        /* Walk CIGAR with reference and query bounds checks */
         int qp = 0;
         int64_t rpos = pos0;
         num = 0;
@@ -469,14 +497,16 @@ int main(int argc, char **argv) {
         const Contig *ctg = &ctgs[cid];
         for (const char *cp = f[5]; *cp; cp++) {
             if (*cp >= '0' && *cp <= '9') {
-                num = num * 10 + (*cp - '0');
+                if (num <= (1LL << 26)) num = num * 10 + (*cp - '0');
                 continue;
             }
             char op = *cp;
+            int op_len = (int)num;
             if (op == 'M' || op == '=' || op == 'X') {
-                for (int t = 0; t < num; t++) {
+                for (int t = 0; t < op_len; t++) {
+                    if (rpos + t >= ctg->len) break;
                     int qi = qp + t;
-                    if (qi < q_lo || qi >= q_hi) continue;
+                    if (qi < q_lo || qi >= q_hi || qi >= qlen) continue;
                     uint8_t b = ENC[(uint8_t)qseq[qi]];
                     if (b < 4) {
                         int64_t idx = map_pos_to_pile(ctg, regs, rpos + t);
@@ -486,15 +516,15 @@ int main(int argc, char **argv) {
                         }
                     }
                 }
-                qp += num;
-                rpos += num;
+                qp += op_len;
+                rpos += op_len;
             } else if (op == 'I') {
-                if (rpos > 0 && num > 0 && num <= 200 && qp + num <= qlen) {
+                if (rpos > 0 && rpos <= ctg->len && op_len > 0 && op_len <= 200 && qp >= 0 && qp + op_len <= qlen) {
                     /* Compute full repeat-equivalent placement interval [qp_left, qp_right] (#70) */
                     int qp_left = qp;
                     int64_t r_left = rpos;
-                    while (qp_left > 0 && r_left > 1 &&
-                           (char)toupper((unsigned char)qseq[qp_left + num - 1]) == ctg->seq[r_left - 1] &&
+                    while (qp_left > 0 && r_left > 1 && (r_left - 1) < ctg->len &&
+                           (char)toupper((unsigned char)qseq[qp_left + op_len - 1]) == ctg->seq[r_left - 1] &&
                            (char)toupper((unsigned char)qseq[qp_left - 1]) == ctg->seq[r_left - 1]) {
                         /* Cyclic left-shift of inserted sequence matches left-flanking ref base */
                         qp_left--;
@@ -502,55 +532,55 @@ int main(int argc, char **argv) {
                     }
                     int qp_right = qp;
                     int64_t r_right = rpos;
-                    while (qp_right + num < qlen && r_right < ctg->len &&
+                    while (qp_right + op_len < qlen && r_right < ctg->len &&
                            (char)toupper((unsigned char)qseq[qp_right]) == ctg->seq[r_right] &&
-                           (char)toupper((unsigned char)qseq[qp_right + num]) == ctg->seq[r_right]) {
+                           (char)toupper((unsigned char)qseq[qp_right + op_len]) == ctg->seq[r_right]) {
                         qp_right++;
                         r_right++;
                     }
                     int ok_pos = (!midpoint_only) || (qlen <= 30) || (qp_right >= q_lo && qp_left < q_hi);
-                    if (ok_pos && r_left > 0) {
+                    if (ok_pos && r_left > 0 && (r_left - 1) < ctg->len) {
                         int64_t idx = map_pos_to_pile(ctg, regs, r_left - 1);
                         if (idx >= 0) {
                             int ok_b = 1;
-                            for (int t = 0; t < num; t++) {
+                            for (int t = 0; t < op_len; t++) {
                                 uint8_t enc_b = ENC[(uint8_t)qseq[qp_left + t]];
                                 if (enc_b > 3) { ok_b = 0; break; }
                                 ins_buf[t] = DEC[enc_b];
                             }
-                            ins_buf[num] = '\0';
+                            ins_buf[op_len] = '\0';
                             if (ok_b) {
-                                im_add(&imap, cid, r_left - 1, r_right, 2, num, ins_buf, w, uid_hash);
+                                im_add(&imap, cid, r_left - 1, r_right, 2, op_len, ins_buf, w, uid_hash);
                             }
                         }
                     }
                 }
-                qp += num;
+                qp += op_len;
             } else if (op == 'D') {
-                if (rpos > 0 && num > 0 && num <= 200 && rpos + num <= ctg->len) {
+                if (rpos > 0 && op_len > 0 && op_len <= 200 && rpos + op_len <= ctg->len && qp >= 0 && qp <= qlen) {
                     /* Compute full repeat-equivalent placement interval [qp_left, qp_right] (#70) */
                     int qp_left = qp;
                     int64_t r_left = rpos;
-                    while (qp_left > 0 && r_left > 1 &&
-                           ctg->seq[r_left - 1] == ctg->seq[r_left + num - 1] &&
+                    while (qp_left > 0 && r_left > 1 && (r_left + op_len - 1) < ctg->len &&
+                           ctg->seq[r_left - 1] == ctg->seq[r_left + op_len - 1] &&
                            (char)toupper((unsigned char)qseq[qp_left - 1]) == ctg->seq[r_left - 1]) {
                         qp_left--;
                         r_left--;
                     }
                     int qp_right = qp;
                     int64_t r_right = rpos;
-                    while (qp_right < qlen && r_right + num < ctg->len &&
-                           ctg->seq[r_right] == ctg->seq[r_right + num] &&
+                    while (qp_right < qlen && r_right + op_len < ctg->len &&
+                           ctg->seq[r_right] == ctg->seq[r_right + op_len] &&
                            (char)toupper((unsigned char)qseq[qp_right]) == ctg->seq[r_right]) {
                         qp_right++;
                         r_right++;
                     }
                     int ok_pos = (!midpoint_only) || (qlen <= 30) || (qp_right >= q_lo && qp_left < q_hi);
-                    if (ok_pos && r_left > 0) {
+                    if (ok_pos && r_left > 0 && (r_left - 1) < ctg->len) {
                         int64_t anchor_idx = map_pos_to_pile(ctg, regs, r_left - 1);
                         if (anchor_idx >= 0) {
-                            if (im_add(&imap, cid, r_left, r_right, 1, num, NULL, w, uid_hash)) {
-                                for (int t = 0; t < num; t++) {
+                            if (im_add(&imap, cid, r_left, r_right, 1, op_len, NULL, w, uid_hash)) {
+                                for (int t = 0; t < op_len && (r_left + t) < ctg->len; t++) {
                                     int64_t didx = map_pos_to_pile(ctg, regs, r_left + t);
                                     if (didx >= 0) delc[didx] += wf;
                                 }
@@ -558,11 +588,11 @@ int main(int argc, char **argv) {
                         }
                     }
                 }
-                rpos += num;
+                rpos += op_len;
             } else if (op == 'N') {
-                rpos += num;
+                rpos += op_len;
             } else if (op == 'S') {
-                qp += num;
+                qp += op_len;
             }
             num = 0;
         }
@@ -589,16 +619,19 @@ int main(int argc, char **argv) {
         const Contig *ctg = &ctgs[rg->cid];
         int in_cov = 0;
         int64_t cov_s0 = 0;
+        double cov_dp_sum = 0.0;
         for (int64_t p0 = rg->start0; p0 < rg->end0; p0++) {
             int64_t idx = rg->pile_off + (p0 - rg->start0);
             const float *c = &counts[(size_t)idx * 4ULL];
             float tot = c[0] + c[1] + c[2] + c[3];
             float dp = tot + delc[idx];
             if (cf) {
-                if (dp >= 1.0f) {
-                    if (!in_cov) { cov_s0 = p0; in_cov = 1; }
+                if (dp >= min_cov_dp) {
+                    if (!in_cov) { cov_s0 = p0; cov_dp_sum = 0.0; in_cov = 1; }
+                    cov_dp_sum += (double)dp;
                 } else if (in_cov) {
-                    fprintf(cf, "%s\t%lld\t%lld\n", ctg->name, (long long)cov_s0, (long long)p0);
+                    int mean_d = (int)llround(cov_dp_sum / (double)(p0 - cov_s0));
+                    fprintf(cf, "%s\t%lld\t%lld\t%d\n", ctg->name, (long long)cov_s0, (long long)p0, mean_d);
                     in_cov = 0;
                 }
             }
@@ -621,7 +654,8 @@ int main(int argc, char **argv) {
             }
         }
         if (cf && in_cov) {
-            fprintf(cf, "%s\t%lld\t%lld\n", ctg->name, (long long)cov_s0, (long long)rg->end0);
+            int mean_d = (int)llround(cov_dp_sum / (double)(rg->end0 - cov_s0));
+            fprintf(cf, "%s\t%lld\t%lld\t%d\n", ctg->name, (long long)cov_s0, (long long)rg->end0, mean_d);
         }
     }
     if (cf) fclose(cf);

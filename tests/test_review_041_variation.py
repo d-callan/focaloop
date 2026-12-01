@@ -1135,10 +1135,15 @@ def test_reassembly_hom_snv_near_het_indel_compound_het_12_and_haploid_multiclon
         h_calls = VG.call_contig_diploid(g, acc_h, 0, hp_params)
     snvs_5501 = [c for c in h_calls if c["pos"] == 5501]
     dels_5701 = [c for c in h_calls if c["pos"] == 5701]
-    assert {c["alt"] for c in snvs_5501} == {"T", "G"}, f"#32 missing second haploid SNV clone: {snvs_5501}"
-    assert len(dels_5701) == 2, f"#32 missing second haploid indel clone: {dels_5701}"
+    assert len(snvs_5501) == 1, f"#32 expected single collapsed multiallelic haploid SNV record: {snvs_5501}"
+    assert set(snvs_5501[0]["alt"].split(",")) == {"T", "G"}, f"#32 missing second haploid SNV clone: {snvs_5501}"
+    assert snvs_5501[0]["gt"] == "1" and len(snvs_5501[0]["ad"]) == 3 and len(snvs_5501[0]["wsaf"]) == 2
+    assert len(dels_5701) == 1, f"#32 expected single collapsed multiallelic haploid indel record: {dels_5701}"
+    assert len(dels_5701[0]["alt"].split(",")) == 2, f"#32 missing second haploid indel clone: {dels_5701}"
+    assert dels_5701[0]["gt"] == "1" and len(dels_5701[0]["ad"]) == 3 and len(dels_5701[0]["wsaf"]) == 2
     for c_item in snvs_5501 + dels_5701:
-        assert 0.35 <= c_item["wsaf"][0] <= 0.65, f"#32 inflated haploid WSAF: {c_item}"
+        for w_val in c_item["wsaf"]:
+            assert 0.35 <= w_val <= 0.65, f"#32 inflated haploid WSAF: {c_item}"
 
     # L33 & L34: Logan diploid 1/2 multiallelic genotyping + "01" / "NA" string preservation
     gt_12, gq_12 = LV._multiallelic_diploid_gt(ad_ref=0.0, ad_alt1=22.0, ad_alt2=20.0, err=0.005)

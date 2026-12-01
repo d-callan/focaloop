@@ -122,8 +122,8 @@ def kmer_zoom_baseline_assemble(
 
 
 def diff_alleles(ref: str, alt: str) -> tuple[int, str, str] | None:
-    """Exact reproduction of MalariaVar `kmer_zoom.py:diff_alleles` (lines 79-95)."""
-    if ref == alt:
+    """Exact reproduction of MalariaVar `kmer_zoom.py:diff_alleles` with p == 0 right-anchor guard."""
+    if ref == alt or not ref or not alt:
         return None
     p = 0
     while p < min(len(ref), len(alt)) and ref[p] == alt[p]:
@@ -135,7 +135,10 @@ def diff_alleles(ref: str, alt: str) -> tuple[int, str, str] | None:
     a = alt[p:len(alt) - s]
     if len(r) != len(a) or len(r) == 0:
         if p == 0:
-            return 0, ref[:len(ref) - s], alt[:len(alt) - s]
+            if s > 0:
+                s -= 1
+                return 0, ref[:len(ref) - s], alt[:len(alt) - s]
+            return 0, ref, alt
         p -= 1  # anchor base for indels
         r = ref[p:len(ref) - s]
         a = alt[p:len(alt) - s]
@@ -461,17 +464,19 @@ def extract_simple_omnitigs(
     """
     left_id = graph.node_to_id.get(anchor_left, -1) if anchor_left else -1
     right_id = graph.node_to_id.get(anchor_right, -1) if anchor_right else -1
-    stops = {v for v in (left_id, right_id) if v >= 0} if not return_core_indices else set()
+    stops = {v for v in (left_id, right_id) if v >= 0}
     cores = extract_core_unitigs(graph, stop_vertices=stops)
     if not cores:
         return ([], [], []) if return_core_indices else ([], [])
 
-    # If both anchors exist and right_id is reachable from left_id, identify vertices that can
-    # reach right_id and vertices reachable from left_id so sinkless/sourceless noise cycles
-    # (lollipop traps) are never unrolled!
+    # Identify vertices within the anchor-bounded flow subgraph so pre-anchor / post-anchor
+    # read overhangs at clonal (non-branching) loci and sinkless/sourceless noise cycles
+    # (lollipop traps) are never unrolled past [anchor_left, anchor_right].
     valid_for_ext: list[bool] | None = None
-    if left_id >= 0 and right_id >= 0:
-        n_v = len(graph.nodes)
+    n_v = len(graph.nodes)
+    fwd: list[bool] | None = None
+    bwd: list[bool] | None = None
+    if left_id >= 0:
         fwd = [False] * n_v
         stack = [left_id]
         fwd[left_id] = True
@@ -482,27 +487,35 @@ def extract_simple_omnitigs(
                 if not fwd[v]:
                     fwd[v] = True
                     stack.append(v)
-        if fwd[right_id]:
-            bwd = [False] * n_v
-            stack = [right_id]
-            bwd[right_id] = True
-            while stack:
-                v = stack.pop()
-                for eid in graph.in_edges[v]:
-                    u = graph.edge_u[eid]
-                    if not bwd[u]:
-                        bwd[u] = True
-                        stack.append(u)
-            valid_for_ext = [fwd[i] and bwd[i] for i in range(n_v)]
+    if right_id >= 0:
+        bwd = [False] * n_v
+        stack = [right_id]
+        bwd[right_id] = True
+        while stack:
+            v = stack.pop()
+            for eid in graph.in_edges[v]:
+                u = graph.edge_u[eid]
+                if not bwd[u]:
+                    bwd[u] = True
+                    stack.append(u)
+    if fwd is not None and bwd is not None and fwd[right_id]:
+        valid_for_ext = [fwd[i] and bwd[i] for i in range(n_v)]
+    elif fwd is not None and any(fwd[graph.edge_v[e]] for e in graph.out_edges[left_id]):
+        valid_for_ext = fwd
+    elif bwd is not None and any(bwd[graph.edge_u[e]] for e in graph.in_edges[right_id]):
+        valid_for_ext = bwd
 
     raw_walks: list[tuple[list[int], int]] = []
     for c_idx, core in enumerate(cores):
-        # Skip noise tips completely outside the s-t flow subgraph when a valid s-t flow exists,
-        # UNLESS no s-t flow exists (in which case keep all components).
+        # Skip noise tips and read overhangs outside the anchor flow subgraph when anchors exist
         if valid_for_ext is not None:
             u0 = graph.edge_u[core[0]]
             v1 = graph.edge_v[core[-1]]
             if not (valid_for_ext[u0] and valid_for_ext[v1]):
+                continue
+            if left_id >= 0 and v1 == left_id and u0 != left_id:
+                continue
+            if right_id >= 0 and u0 == right_id and v1 != right_id:
                 continue
 
         # 1. Univocal Left Extension: in_deg(v_first) == 1 (even if out_deg(v_first) > 1)
@@ -511,6 +524,7 @@ def extract_simple_omnitigs(
         v_first = graph.edge_u[core[0]]
         while (
             v_first != left_id
+            and v_first != right_id
             and len(graph.in_edges[v_first]) == 1
             and not graph.guarded_in_merge[v_first]
             and len(left_ext) + len(core) < max_walk_edges
@@ -532,6 +546,7 @@ def extract_simple_omnitigs(
         v_last = graph.edge_v[core[-1]]
         while (
             v_last != right_id
+            and v_last != left_id
             and len(graph.out_edges[v_last]) == 1
             and not graph.guarded_out_branch[v_last]
             and len(left_ext) + len(core) + len(right_ext) < max_walk_edges

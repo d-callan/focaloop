@@ -70,9 +70,9 @@ class Accumulator:
         self.g, self.p = g, p
         self.flt = np.array([p.mask_indel_flank, p.mask_clip_flank, p.mask_end_trim, p.mask_mm_win, p.mask_mm_n],
                             np.int64)
-        self.counts = np.zeros((L, 4), np.uint16)
-        self.delc = np.zeros(L, np.uint16)
-        self.insc = np.zeros(L, np.uint16)
+        self.counts = np.zeros((L, 4), np.uint32)
+        self.delc = np.zeros(L, np.uint32)
+        self.insc = np.zeros(L, np.uint32)
         self.binbases = np.zeros(int(g.bin_offsets[-1]), np.int64)
         self.ev = np.zeros((ev_cap, 4), np.int64)
         self.ev_n = np.zeros(1, np.int64)
@@ -80,7 +80,7 @@ class Accumulator:
         self.ev_cnt = np.zeros(0, np.int64)
         self.ccount = np.zeros(len(g.names), np.int64)
         self.prev = np.full(4, -1, np.int64)
-        self.stats = np.zeros(11, np.int64)
+        self.stats = np.zeros(12, np.int64)
         names = [n.encode() for n in g.names]
         self.names = np.frombuffer(b"".join(names), np.uint8)
         self.name_off = np.concatenate([[0], np.cumsum([len(n) for n in names])]).astype(np.int64)
@@ -96,7 +96,7 @@ class Accumulator:
         self.ins_meta = np.zeros((16_384, 3), np.int64)
         self.ins_n = np.zeros(2, np.int64)
         self.ins_seqs = {}
-        self.dedup_tab = np.zeros(65_536 if p.dedup else 0, np.uint64)
+        self.dedup_tab = np.zeros((1 << 20) if p.dedup else 0, np.uint64)
 
     def _flush_ins_seqs(self):
         n = int(self.ins_n[0])
@@ -188,7 +188,7 @@ class Accumulator:
         return acc
 
     def depth(self):
-        return self.counts.sum(1, dtype=np.int32) + self.delc
+        return self.counts.sum(1, dtype=np.int64) + self.delc.astype(np.int64)
 
     def zoom_reads(self):
         k = min(int(self.zn[0]), len(self.zmeta))
@@ -245,8 +245,8 @@ def call_snvs(g, acc: Accumulator, p: CallParams, clonal=False, fws=None, panel_
     counts = acc.counts
     ref = g.seq
     valid = ref < 4
-    tot = counts.sum(1, dtype=np.int32)
-    rc_all = np.zeros(g.L, np.int32)
+    tot = counts.sum(1, dtype=np.int64)
+    rc_all = np.zeros(g.L, np.int64)
     rc_all[valid] = counts[np.where(valid)[0], ref[valid]]
     nonref = tot - rc_all
     cand = np.where(valid & (nonref >= p.cand_min_alt))[0]
@@ -255,7 +255,7 @@ def call_snvs(g, acc: Accumulator, p: CallParams, clonal=False, fws=None, panel_
         pm = np.zeros(g.L, bool)
         pm[np.asarray(panel_goffs, dtype=np.int64)] = True
         pmask = pm[cand]
-    c = counts[cand].astype(np.int32)
+    c = counts[cand].astype(np.int64)
     r = ref[cand]
     c_masked = c.copy()
     c_masked[np.arange(len(cand)), r] = -1
@@ -381,7 +381,7 @@ def call_indels(g, acc: Accumulator, p: CallParams, clonal=False, fws=None):
     kind = keys[:, 1]
     cstart = g.offsets[np.searchsorted(g.offsets, goff, side="right") - 1]
     dpos = goff
-    dp = acc.counts[dpos].sum(1, dtype=np.int32) + acc.delc[dpos]
+    dp = acc.counts[dpos].sum(1, dtype=np.int64) + acc.delc[dpos].astype(np.int64)
     dp = np.maximum(dp, cnt)
     anchor = np.where(kind == 1, np.maximum(goff - 1, cstart), goff)
     hp = homopolymer_len(g.seq, anchor)
@@ -428,9 +428,9 @@ def vcf_alleles(g, rec, ins_seqs=None):
 # ----------------------------------------------------------------------------------------------- WSAF / F_WS
 def wsaf_at(acc: Accumulator, panel):
     goff, rb, ab = panel["goff"], panel["ref"], panel["alt"]
-    c = acc.counts[goff].astype(np.int32)
+    c = acc.counts[goff].astype(np.int64)
     ac = c[np.arange(len(goff)), ab]
-    d = c.sum(1, dtype=np.int32)
+    d = c.sum(1, dtype=np.int64)
     w = np.where(d > 0, ac / np.maximum(d, 1), np.nan).astype(np.float32)
     return w, d
 
