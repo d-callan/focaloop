@@ -306,6 +306,72 @@ def genomic_to_tx(blocks: list[tuple[int, int]], strand: str, g: int) -> int | N
     return None
 
 
+MAX_LOCAL_ORF_EXT_BP = 45  # <= 15 codons local boundary repair window
+
+
+def _junc_has_5p_acceptor(junctions, contig: str, strand: str, pos: int, min_support: int = 1) -> bool:
+    """True when an empirical canonical RNA junction ends at 5' exon boundary ``pos``."""
+    if junctions is None:
+        return False
+    for ja, jb, jsup, jst in junctions.by_contig(min_support=min_support, canonical_only=True).get(contig, ()):
+        if jst not in (strand, "."):
+            continue
+        if strand != "-" and jb == pos:
+            return True
+        if strand == "-" and ja == pos:
+            return True
+    return False
+
+
+def _junc_has_3p_donor(junctions, contig: str, strand: str, pos: int, min_support: int = 1) -> bool:
+    """True when an empirical canonical RNA junction begins at 3' exon boundary ``pos``."""
+    if junctions is None:
+        return False
+    for ja, jb, jsup, jst in junctions.by_contig(min_support=min_support, canonical_only=True).get(contig, ()):
+        if jst not in (strand, "."):
+            continue
+        if strand != "-" and ja == pos:
+            return True
+        if strand == "-" and jb == pos:
+            return True
+    return False
+
+
+def _has_5p_splice_acceptor_motif(genome: Genome, contig: str, strand: str, pos: int) -> bool:
+    """True when ``pos`` sits immediately downstream of a canonical '...AG' + polypyrimidine 3' splice acceptor."""
+    L = genome.lengths.get(contig, 0)
+    if strand != "-":
+        if pos < 6 or genome.fetch(contig, pos - 2, pos).upper() != "AG":
+            return False
+        if genome.fetch(contig, pos - 3, pos).upper() == "ATG":
+            return False
+        tract = genome.fetch(contig, max(0, pos - 18), pos - 2).upper()
+    else:
+        if (L > 0 and pos + 6 > L) or revcomp(genome.fetch(contig, pos, pos + 2)).upper() != "AG":
+            return False
+        if revcomp(genome.fetch(contig, pos, pos + 3)).upper() == "ATG":
+            return False
+        tract = revcomp(genome.fetch(contig, pos + 2, min(L, pos + 18) if L > 0 else pos + 18)).upper()
+    if len(tract) < 6:
+        return False
+    ct = sum(1 for b in tract if b in ("C", "T"))
+    return (ct / float(len(tract))) >= 0.60
+
+
+def _has_3p_splice_donor_motif(genome: Genome, contig: str, strand: str, pos: int) -> bool:
+    """True when ``pos`` sits immediately upstream of a canonical 5' splice donor ('GTA'/'GTG'/'GCA'/'GCG')."""
+    L = genome.lengths.get(contig, 0)
+    if strand != "-":
+        if L > 0 and pos + 3 > L:
+            return False
+        tri = genome.fetch(contig, pos, pos + 3).upper()
+    else:
+        if pos < 3:
+            return False
+        tri = revcomp(genome.fetch(contig, pos - 3, pos)).upper()
+    return len(tri) == 3 and tri in ("GTA", "GTG", "GCA", "GCG")
+
+
 def _extend_to_stop(
     genome: Genome,
     contig: str,
@@ -314,27 +380,57 @@ def _extend_to_stop(
     max_ext: int,
     lo_bound: int,
     hi_bound: int,
+    junctions=None,
 ) -> bool:
-    """Extend ``blocks`` downstream in-frame up to ``max_ext`` bp to hit a stop codon; mutates ``blocks`` on success."""
-    for _step in range(0, max_ext, 3):
+    """Extend ``blocks`` downstream in-frame up to ``<= 45`` bp unless a splice donor/RNA junction intervenes."""
+    eff_ext = max(0, min(int(max_ext), MAX_LOCAL_ORF_EXT_BP))
+    if eff_ext < 3:
+        return False
+    orig_end = blocks[-1][1] if strand != "-" else blocks[0][0]
+    if _junc_has_3p_donor(junctions, contig, strand, orig_end) or _has_3p_splice_donor_motif(
+        genome, contig, strand, orig_end
+    ):
+        return False
+    saved = blocks[-1][1] if strand != "-" else blocks[0][0]
+    for _step in range(0, eff_ext, 3):
         if strand != "-":
             a = blocks[-1][1]
             if a + 3 > hi_bound:
+                blocks[-1][1] = saved
+                return False
+            if a != orig_end and (
+                _junc_has_3p_donor(junctions, contig, strand, a)
+                or _has_3p_splice_donor_motif(genome, contig, strand, a)
+            ):
+                blocks[-1][1] = saved
                 return False
             cod = genome.fetch(contig, a, a + 3).upper()
             if len(cod) < 3:
+                blocks[-1][1] = saved
                 return False
             blocks[-1][1] = a + 3
         else:
             a = blocks[0][0]
             if a - 3 < lo_bound:
+                blocks[0][0] = saved
+                return False
+            if a != orig_end and (
+                _junc_has_3p_donor(junctions, contig, strand, a)
+                or _has_3p_splice_donor_motif(genome, contig, strand, a)
+            ):
+                blocks[0][0] = saved
                 return False
             cod = revcomp(genome.fetch(contig, a - 3, a)).upper()
             if len(cod) < 3:
+                blocks[0][0] = saved
                 return False
             blocks[0][0] = a - 3
         if cod in STOP_CODONS:
             return True
+    if strand != "-":
+        blocks[-1][1] = saved
+    else:
+        blocks[0][0] = saved
     return False
 
 
@@ -348,46 +444,70 @@ def _repair_start(
     lo_bound: int,
     hi_bound: int,
     partial_edge: bool = False,
+    junctions=None,
 ) -> list[list[int]] | None:
-    """Ensure ``blocks`` begins with an in-frame ATG by upstream extension or short forward trim."""
+    """Ensure ``blocks`` begins with an in-frame ATG by short splice-safe upstream extension (<=45 bp) or <=15 bp trim."""
     if seq[:3].upper() == "ATG":
         return blocks
+    eff_ext = max(0, min(int(max_ext), MAX_LOCAL_ORF_EXT_BP))
     found = False
     hit_open_edge = False
     L = genome.lengths.get(contig, 0)
-    if strand != "-":
-        a = blocks[0][0]
-        for step in range(3, max_ext + 3, 3):
-            if a - step < lo_bound:
-                if lo_bound <= 3:
-                    hit_open_edge = True
-                break
-            cod = genome.fetch(contig, a - step, a - step + 3).upper()
-            if len(cod) < 3 or cod in STOP_CODONS:
-                break
-            if cod == "ATG":
-                blocks[0][0] = a - step
-                found = True
-                break
-    else:
-        b = blocks[-1][1]
-        for step in range(3, max_ext + 3, 3):
-            if b + step > hi_bound:
-                if L > 0 and hi_bound >= L - 3:
-                    hit_open_edge = True
-                break
-            cod = revcomp(genome.fetch(contig, b + step - 3, b + step)).upper()
-            if len(cod) < 3 or cod in STOP_CODONS:
-                break
-            if cod == "ATG":
-                blocks[-1][1] = b + step
-                found = True
-                break
+    p5_pos = blocks[0][0] if strand != "-" else blocks[-1][1]
+    splice_blocked_5p = _junc_has_5p_acceptor(junctions, contig, strand, p5_pos) or _has_5p_splice_acceptor_motif(
+        genome, contig, strand, p5_pos
+    )
+    if not splice_blocked_5p and eff_ext >= 3:
+        if strand != "-":
+            a = blocks[0][0]
+            for step in range(3, eff_ext + 3, 3):
+                if a - step < lo_bound:
+                    if lo_bound <= 3:
+                        hit_open_edge = True
+                    break
+                cur_p = a - step
+                if _junc_has_5p_acceptor(junctions, contig, strand, cur_p + 3):
+                    splice_blocked_5p = True
+                    break
+                cod = genome.fetch(contig, cur_p, cur_p + 3).upper()
+                if len(cod) < 3 or cod in STOP_CODONS:
+                    break
+                if cod == "ATG":
+                    blocks[0][0] = cur_p
+                    found = True
+                    break
+                if _has_5p_splice_acceptor_motif(genome, contig, strand, cur_p):
+                    splice_blocked_5p = True
+                    break
+        else:
+            b = blocks[-1][1]
+            for step in range(3, eff_ext + 3, 3):
+                if b + step > hi_bound:
+                    if L > 0 and hi_bound >= L - 3:
+                        hit_open_edge = True
+                    break
+                cur_p = b + step
+                if _junc_has_5p_acceptor(junctions, contig, strand, cur_p - 3):
+                    splice_blocked_5p = True
+                    break
+                cod = revcomp(genome.fetch(contig, cur_p - 3, cur_p)).upper()
+                if len(cod) < 3 or cod in STOP_CODONS:
+                    break
+                if cod == "ATG":
+                    blocks[-1][1] = cur_p
+                    found = True
+                    break
+                if _has_5p_splice_acceptor_motif(genome, contig, strand, cur_p):
+                    splice_blocked_5p = True
+                    break
     if found:
         return blocks
+    if splice_blocked_5p:
+        return None
     s = seq.upper()
     pos = None
-    for i in range(3, min(len(s) - 3, 180), 3):
+    max_trim = min(len(s) - 3, 18)  # <= 5 codons local 5' overhang trim only (never chop missing exons)
+    for i in range(3, max_trim, 3):
         if s[i : i + 3] == "ATG":
             pos = i
             break
@@ -400,6 +520,75 @@ def _repair_start(
     return [list(b) for b in project_tx_interval(tx_blocks, strand, pos, len(s))]
 
 
+def prepare_partial_cds(
+    genome: Genome,
+    contig: str,
+    strand: str,
+    cds: list[tuple[int, int]] | tuple[tuple[int, int], ...],
+    min_cds_bp: int = 150,
+    junctions=None,
+) -> tuple[list[tuple[int, int]], int, bool, bool] | None:
+    """Prepare a clean in-frame partial CDS ``(blocks, cds_phase, partial_5p, partial_3p)`` without fabricating intronic CDS."""
+    blocks = sorted(cds)
+    if not blocks or sum(b - a for a, b in blocks) < min_cds_bp:
+        return None
+    if len(blocks) >= 2 and not _cds_introns_canonical(genome, contig, strand, blocks):
+        return None
+    raw = genome.spliced(contig, strand, blocks).upper()
+    n = len(raw)
+    if n < min_cds_bp:
+        return None
+
+    # Try minimal 5' frame offset (0, 1, 2) + 3' remainder trim producing zero internal stops
+    best_choice: tuple[int, int, int] | None = None  # (usable_bp, off_5p, end_tx)
+    for off in (0, 1, 2):
+        end_i = n - ((n - off) % 3)
+        if end_i - off < min_cds_bp:
+            continue
+        sub = raw[off:end_i]
+        has_internal = any(sub[i : i + 3] in STOP_CODONS for i in range(0, len(sub) - 3, 3))
+        if has_internal:
+            continue
+        # If terminal codon is NOT a stop, check if a splice-safe local stop exists within <=45 bp
+        cand = (end_i - off, -off, off, end_i)
+        if best_choice is None or cand > (best_choice[0], -best_choice[1], best_choice[1], best_choice[2]):
+            best_choice = (end_i - off, off, end_i)
+        if off == 0:
+            break
+    if best_choice is None:
+        return None
+    _usable, off_5p, end_tx = best_choice
+    proj = project_tx_interval(blocks, strand, 0, end_tx) if end_tx < n else list(blocks)
+    if len(proj) < len(blocks):
+        return None
+
+    # Attempt splice-safe <=45 bp stop extension if 3' lacks stop codon, and <=45 bp start extension if off_5p==0
+    mut = [list(b) for b in proj]
+    L = genome.lengths.get(contig, 0)
+    hi_b = L if L > 0 else mut[-1][1] + MAX_LOCAL_ORF_EXT_BP
+    cur_phased = genome.spliced(contig, strand, [tuple(b) for b in mut])[off_5p:].upper()
+    if cur_phased[-3:] not in STOP_CODONS:
+        _extend_to_stop(genome, contig, strand, mut, MAX_LOCAL_ORF_EXT_BP, 0, hi_b, junctions=junctions)
+    if off_5p == 0:
+        cur_seq = genome.spliced(contig, strand, [tuple(b) for b in mut])
+        if cur_seq[:3].upper() != "ATG":
+            rep_s = _repair_start(
+                genome, contig, strand, mut, cur_seq, MAX_LOCAL_ORF_EXT_BP, 0, hi_b, junctions=junctions
+            )
+            if rep_s is not None:
+                mut = rep_s
+
+    out_blocks = [tuple(b) for b in mut]
+    spliced_ph = genome.spliced(contig, strand, out_blocks)[off_5p:].upper()
+    if len(spliced_ph) < min_cds_bp or len(spliced_ph) % 3 != 0:
+        return None
+    if any(spliced_ph[i : i + 3] in STOP_CODONS for i in range(0, len(spliced_ph) - 3, 3)):
+        return None
+    p5 = off_5p != 0 or spliced_ph[:3] != "ATG"
+    p3 = spliced_ph[-3:] not in STOP_CODONS
+    return out_blocks, off_5p, p5, p3
+
+
 def _repair_edge_partial_orf(
     genome: Genome,
     contig: str,
@@ -408,6 +597,7 @@ def _repair_edge_partial_orf(
     max_ext: int,
     lo_bound: int,
     hi_bound: int,
+    junctions=None,
 ) -> list[tuple[int, int]] | None:
     """Validate/repair a multi-exon partial coding chain truncated directly at contig boundary."""
     blocks = [list(b) for b in orig_blocks]
@@ -436,7 +626,9 @@ def _repair_edge_partial_orf(
                     return None
                 blocks[0][0] += rem
             seq = genome.spliced(contig, strand, [tuple(b) for b in blocks])
-        repaired = _repair_start(genome, contig, strand, blocks, seq, max_ext, lo_bound, hi_bound)
+        repaired = _repair_start(
+            genome, contig, strand, blocks, seq, max_ext, lo_bound, hi_bound, junctions=junctions
+        )
         if repaired is None:
             return None
         blocks = repaired
@@ -452,7 +644,9 @@ def _repair_edge_partial_orf(
                 blocks[-1][1] -= rem
             seq = genome.spliced(contig, strand, [tuple(b) for b in blocks])
         if seq[-3:].upper() not in STOP_CODONS:
-            if not _extend_to_stop(genome, contig, strand, blocks, max_ext, lo_bound, hi_bound):
+            if not _extend_to_stop(
+                genome, contig, strand, blocks, max_ext, lo_bound, hi_bound, junctions=junctions
+            ):
                 return None
     else:
         span = _both_trunc_open_span(seq.upper(), 150)
@@ -476,14 +670,16 @@ def repair_orf(
     contig: str,
     strand: str,
     cds: list[tuple[int, int]],
-    max_ext: int = 600,
+    max_ext: int = MAX_LOCAL_ORF_EXT_BP,
     bounds: tuple[int, int] | None = None,
     partial_edge: bool = False,
+    junctions=None,
 ) -> list[tuple[int, int]] | None:
-    """Extend a CDS chain to an in-frame ATG upstream and stop codon downstream (clamped to bounds when set)."""
+    """Extend a CDS chain within a local splice-safe window (<=45 bp) to an in-frame ATG and stop codon."""
     blocks = [list(b) for b in sorted(cds)]
     if not blocks:
         return None
+    eff_ext = max(0, min(int(max_ext), MAX_LOCAL_ORF_EXT_BP))
     L = genome.lengths.get(contig, 0)
     lo_bound = 0 if bounds is None else max(0, int(bounds[0]))
     hi_bound = L if bounds is None else (min(L, int(bounds[1])) if L > 0 else int(bounds[1]))
@@ -492,18 +688,55 @@ def repair_orf(
     orig_blocks = [list(b) for b in blocks]
     seq = genome.spliced(contig, strand, [tuple(b) for b in blocks])
     if len(seq) % 3:
-        return _repair_edge_partial_orf(genome, contig, strand, orig_blocks, max_ext, lo_bound, hi_bound) if partial_edge else None
+        return (
+            _repair_edge_partial_orf(
+                genome, contig, strand, orig_blocks, eff_ext, lo_bound, hi_bound, junctions=junctions
+            )
+            if partial_edge
+            else None
+        )
     if seq[-3:].upper() not in STOP_CODONS:
-        if not _extend_to_stop(genome, contig, strand, blocks, max_ext, lo_bound, hi_bound):
-            return _repair_edge_partial_orf(genome, contig, strand, orig_blocks, max_ext, lo_bound, hi_bound) if partial_edge else None
+        if not _extend_to_stop(
+            genome, contig, strand, blocks, eff_ext, lo_bound, hi_bound, junctions=junctions
+        ):
+            return (
+                _repair_edge_partial_orf(
+                    genome, contig, strand, orig_blocks, eff_ext, lo_bound, hi_bound, junctions=junctions
+                )
+                if partial_edge
+                else None
+            )
     seq = genome.spliced(contig, strand, [tuple(b) for b in blocks])
-    repaired_start = _repair_start(genome, contig, strand, blocks, seq, max_ext, lo_bound, hi_bound, partial_edge=partial_edge)
+    repaired_start = _repair_start(
+        genome,
+        contig,
+        strand,
+        blocks,
+        seq,
+        eff_ext,
+        lo_bound,
+        hi_bound,
+        partial_edge=partial_edge,
+        junctions=junctions,
+    )
     if repaired_start is None:
-        return _repair_edge_partial_orf(genome, contig, strand, orig_blocks, max_ext, lo_bound, hi_bound) if partial_edge else None
+        return (
+            _repair_edge_partial_orf(
+                genome, contig, strand, orig_blocks, eff_ext, lo_bound, hi_bound, junctions=junctions
+            )
+            if partial_edge
+            else None
+        )
     out = [tuple(b) for b in repaired_start]
     if bounds is not None and (not out or out[0][0] < lo_bound or out[-1][1] > hi_bound):
         return None
     st = orf_status(genome.spliced(contig, strand, out))
     if st["valid"]:
         return out
-    return _repair_edge_partial_orf(genome, contig, strand, orig_blocks, max_ext, lo_bound, hi_bound) if partial_edge else None
+    return (
+        _repair_edge_partial_orf(
+            genome, contig, strand, orig_blocks, eff_ext, lo_bound, hi_bound, junctions=junctions
+        )
+        if partial_edge
+        else None
+    )

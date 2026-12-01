@@ -59,6 +59,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rfam-dir", help="optional Rfam CM directory")
     p.add_argument("--zoom", action="store_true", dest="enable_zoom", default=True)
     p.add_argument("--no-zoom", action="store_false", dest="enable_zoom")
+    p.add_argument("--orphan-orf-scout", action="store_true", dest="orphan_orf_scout", default=False,
+                   help="enable C/OpenMP unannotated low-copy orphan ORF scanner")
+    p.add_argument("--no-orphan-orf-scout", action="store_false", dest="orphan_orf_scout")
     p.add_argument("--threads", type=int, default=_default_threads())
     p.add_argument("--state-dir", required=True)
     p.add_argument("--state-archive")
@@ -114,6 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             structural_ncrna=a.structural_ncrna,
             rfam_dir=a.rfam_dir,
             enable_zoom=a.enable_zoom,
+            orphan_orf_scout=a.orphan_orf_scout,
             long_stranded=a.long_stranded,
             threads=a.threads,
         )

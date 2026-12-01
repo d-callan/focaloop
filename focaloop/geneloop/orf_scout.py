@@ -107,6 +107,12 @@ def _verify_cached_artifact(path: Path) -> bool:
     return True
 
 
+def _compiler_available() -> bool:
+    cc, _ = _pick_c_compiler()
+    tok = cc.split()[0] if cc else ""
+    return bool(tok and (shutil.which(tok) or (Path(tok).is_file() and os.access(tok, os.X_OK))))
+
+
 def build_orf_scout(force: bool = False) -> Path:
     """Compile ``orf_scout.c`` into a portable owner-verified per-user cached shared library."""
     env_lib = os.environ.get("ORF_SCOUT_LIB")
@@ -117,6 +123,8 @@ def build_orf_scout(force: bool = False) -> Path:
     portable = _portable_isa_enabled()
     portable_name = f"liborf_scout_{sys.platform}_{arch}{_LIB_EXT}"
     build_dir_env = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR")
+    has_cc = _compiler_available()
+    src_mtime = ORF_SCOUT_SRC.stat().st_mtime
 
     if not force and not build_dir_env and portable:
         for pre_dir in (
@@ -128,7 +136,7 @@ def build_orf_scout(force: bool = False) -> Path:
             if pre_dir:
                 for cand_name in (portable_name, f"liborf_scout{_LIB_EXT}"):
                     cand = Path(pre_dir) / cand_name
-                    if cand.is_file():
+                    if cand.is_file() and (not has_cc or cand.stat().st_mtime >= src_mtime):
                         return cand
 
     isa_flags: list[str] = []

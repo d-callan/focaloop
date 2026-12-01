@@ -32,10 +32,18 @@ def junction_motif(genome: Genome, contig: str, a: int, b: int) -> tuple[str, st
 
 @dataclass
 class JunctionStore:
-    """Global junction table. ``ua`` = uniquely-mapped reads with min anchor >= 8 (the support unit)."""
+    """Global junction table. ``ua`` = uniquely-mapped fragments with min anchor >= 8 (the support unit).
+
+    Separates empirical read-fragment counts (``read_ua``) from Logan k-mer-abundance pseudo-counts
+    (``logan_ka_ua``) and unweighted Logan contig counts (``logan_unw_ua``) so Poisson ``absent_lambda``
+    depth estimates never treat raw ``ka`` pseudo-counts as independent read counts.
+    """
 
     run_ids: list[str] = field(default_factory=list)
     ua: dict[JKey, dict[str, int]] = field(default_factory=dict)
+    read_ua: dict[JKey, dict[str, int]] = field(default_factory=dict)
+    logan_ka_ua: dict[JKey, dict[str, int]] = field(default_factory=dict)
+    logan_unw_ua: dict[JKey, dict[str, int]] = field(default_factory=dict)
     total: dict[JKey, int] = field(default_factory=dict)
     max_anchor: dict[JKey, int] = field(default_factory=dict)
     motif: dict[JKey, tuple[str, str]] = field(default_factory=dict)
@@ -70,6 +78,8 @@ class JunctionStore:
                     if genome is not None:
                         self.motif[k] = junction_motif(genome, *k)
                 d[run_id] = d.get(run_id, 0) + nua
+                rd = self.read_ua.setdefault(k, {})
+                rd[run_id] = rd.get(run_id, 0) + nua
                 self.total[k] = self.total.get(k, 0) + nt
                 if ma > self.max_anchor.get(k, 0):
                     self.max_anchor[k] = ma
@@ -79,6 +89,16 @@ class JunctionStore:
     def support(self, k: JKey) -> int:
         d = self.ua.get(k)
         return sum(d.values()) if d else 0
+
+    def poisson_support(self, k: JKey) -> int:
+        """Count-unit support for Poisson depth tests (real spliced fragments + unweighted Logan contigs, never raw ka)."""
+        if k not in self.logan_ka_ua:
+            return self.support(k)
+        r_sup = sum(self.read_ua.get(k, {}).values())
+        u_sup = sum(self.logan_unw_ua.get(k, {}).values())
+        if u_sup == 0 and k in self.logan_ka_ua:
+            u_sup = sum(1 for v in self.logan_ka_ua[k].values() if v > 0)
+        return r_sup + u_sup
 
     def canonical(self, k: JKey) -> bool:
         m = self.motif.get(k)

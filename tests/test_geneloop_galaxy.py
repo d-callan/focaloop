@@ -247,11 +247,26 @@ def _assert_geneloop_outputs_valid(
     for p in (out_gff3, out_prot, out_gtf, out_sum, out_rep, state_arc):
         assert p.is_file() and p.stat().st_size > 0
     assert "##gff-version 3" in out_gff3.read_text()
-    assert "coding_genes" in out_sum.read_text()
+    sum_text = out_sum.read_text()
+    assert "coding_genes" in sum_text
+    assert "homology_source\thistory" in sum_text
+    assert "homology_proteins_count\t2" in sum_text
+    assert "tool_versions\t" in sum_text
+    assert ";" not in sum_text
+    assert res.get("homology_source") == "history"
+    assert res.get("homology_proteins_count") == 2
+    assert isinstance(res.get("tool_versions"), dict)
+    gtf_lines = [ln for ln in out_gtf.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+    assert gtf_lines
+    for gln in gtf_lines:
+        cols = gln.split("\t")
+        assert len(cols) == 9
+        assert cols[8].startswith('gene_id "')
+        assert '; transcript_id "' in cols[8]
     html_text = out_rep.read_text()
     assert "GeneLoop" in html_text
     assert "sieve" not in html_text.lower()
-    assert "sieve" not in out_sum.read_text().lower()
+    assert "sieve" not in sum_text.lower()
 
 
 def test_run_geneloop_galaxy_stub_outputs_and_no_sieve_wording(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -406,10 +421,29 @@ def test_run_geneloop_galaxy_real_tools_end_to_end(tmp_path: Path, monkeypatch: 
         short_reads_1=[TEST_DATA / "reads_1.fastq.gz"],
         short_reads_2=[TEST_DATA / "reads_2.fastq.gz"],
         short_read_ids=["test_pe"],
+        max_frac_spots=1.0,
         structural_ncrna="off",
         threads=2,
     )
     _assert_geneloop_outputs_valid(res, out_gff3, out_prot, out_gtf, out_sum, out_rep, state_arc)
+    # Verify structural accuracy against the two known multi-exon proteins in TEST_DATA
+    from focaloop.geneloop.gffio import read_models
+
+    pred_models = [m for m in read_models(out_gff3, fmt="gff3") if m.cds]
+    assert len(pred_models) == 2
+    assert all(len(m.cds) == 3 for m in pred_models)
+    prot_text = out_prot.read_text()
+    pred_seqs = [
+        "".join(block.splitlines()[1:])
+        for block in prot_text.split(">")
+        if block.strip()
+    ]
+    ref_seqs = [
+        "".join(block.splitlines()[1:])
+        for block in (TEST_DATA / "proteins.faa").read_text().split(">")
+        if block.strip()
+    ]
+    assert sorted(pred_seqs) == sorted(ref_seqs)
 
 
 def test_galaxy_xml_udt_test_data_and_strict_no_sieve() -> None:

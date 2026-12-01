@@ -523,6 +523,57 @@ _NCRNA_SO_FEATURE = {
 EXPLICIT_NONCODING_BIOTYPES = frozenset({"ncRNA", "misc_RNA", *_NCRNA_SO_FEATURE.keys()})
 
 
+def _gff3_escape(val: object) -> str:
+    return (
+        str(val)
+        .replace("\t", " ")
+        .replace("\n", " ")
+        .replace("\r", " ")
+        .replace(";", "%3B")
+        .replace("=", "%3D")
+        .strip()
+    )
+
+
+def _gtf_escape(val: object) -> str:
+    return (
+        str(val)
+        .replace("\\", "\\\\")
+        .replace('"', "")
+        .replace(";", ",")
+        .replace("\t", " ")
+        .replace("\n", " ")
+        .replace("\r", " ")
+        .strip()
+    )
+
+
+def _phases_for_segs(segs: list[Interval], strand: str, cds_phase: int = 0) -> list[int]:
+    order = segs if strand != "-" else list(reversed(segs))
+    ph: dict[Interval, int] = {}
+    cur_ph = int(cds_phase or 0) % 3
+    for seg in order:
+        ph[seg] = cur_ph
+        cur_ph = (cur_ph - (seg[1] - seg[0])) % 3
+    return [ph[s] for s in segs]
+
+
+def _project_tx_subspan(segs: list[Interval], strand: str, t0: int, t1: int) -> list[Interval]:
+    order = segs if strand != "-" else list(reversed(segs))
+    out: list[Interval] = []
+    pos = 0
+    for a, b in order:
+        ln = b - a
+        s0, s1 = max(t0, pos), min(t1, pos + ln)
+        if s0 < s1:
+            if strand != "-":
+                out.append((a + (s0 - pos), a + (s1 - pos)))
+            else:
+                out.append((b - (s1 - pos), b - (s0 - pos)))
+        pos += ln
+    return sorted(out)
+
+
 def write_gff3(models: Iterable[Transcript], path: str | Path, source: str = "GeneLoop") -> int:
     """Write multi-biotype GFF3 (protein_coding, lncRNA, structural ncRNAs, pseudogene).
 
@@ -556,57 +607,111 @@ def write_gff3(models: Iterable[Transcript], path: str | Path, source: str = "Ge
             strand = txs[0].strand
             gs = min(t.start for t in txs)
             ge = max(t.end for t in txs)
+            esc_gid = _gff3_escape(gid)
+            esc_biot = _gff3_escape(biot)
             if is_pseudo:
-                fh.write(f"{ctg}\t{source}\tpseudogene\t{gs + 1}\t{ge}\t.\t{strand}\t.\tID={gid};gene_biotype={biot};pseudo=true\n")
+                fh.write(f"{ctg}\t{source}\tpseudogene\t{gs + 1}\t{ge}\t.\t{strand}\t.\tID={esc_gid};gene_biotype={esc_biot};pseudo=true\n")
             else:
-                fh.write(f"{ctg}\t{source}\tgene\t{gs + 1}\t{ge}\t.\t{strand}\t.\tID={gid};gene_biotype={biot}\n")
+                fh.write(f"{ctg}\t{source}\tgene\t{gs + 1}\t{ge}\t.\t{strand}\t.\tID={esc_gid};gene_biotype={esc_biot}\n")
             for t in txs:
                 skip_keys = {"ID", "Parent", "gene_biotype", "pseudo"} if is_pseudo else {"ID", "Parent", "gene_biotype"}
-                extra = "".join(f";{k}={v}" for k, v in t.attrs.items() if not k.startswith("_") and k not in skip_keys)
+                extra = "".join(
+                    f";{_gff3_escape(k)}={_gff3_escape(v)}"
+                    for k, v in t.attrs.items()
+                    if not k.startswith("_") and k not in skip_keys
+                )
+                esc_tid = _gff3_escape(t.tid)
                 if t.cds:
                     ttype = "mRNA"
-                    t_attrs = f"ID={t.tid};Parent={gid}{extra}"
+                    t_attrs = f"ID={esc_tid};Parent={esc_gid}{extra}"
                 elif is_pseudo:
                     ttype = "pseudogenic_transcript"
-                    t_attrs = f"ID={t.tid};Parent={gid};pseudo=true{extra}"
+                    t_attrs = f"ID={esc_tid};Parent={esc_gid};pseudo=true{extra}"
                 else:
                     ttype = _NCRNA_SO_FEATURE.get(biot, "transcript")
-                    t_attrs = f"ID={t.tid};Parent={gid}{extra}"
+                    t_attrs = f"ID={esc_tid};Parent={esc_gid}{extra}"
                 fh.write(f"{ctg}\t{t.source or source}\t{ttype}\t{t.start + 1}\t{t.end}\t.\t{strand}\t.\t{t_attrs}\n")
                 for i, (a, b) in enumerate(sorted(t.exons)):
-                    fh.write(f"{ctg}\t{t.source or source}\texon\t{a + 1}\t{b}\t.\t{strand}\t.\tID={t.tid}.exon{i + 1};Parent={t.tid}\n")
+                    fh.write(f"{ctg}\t{t.source or source}\texon\t{a + 1}\t{b}\t.\t{strand}\t.\tID={esc_tid}.exon{i + 1};Parent={esc_tid}\n")
                 if t.cds:
                     for (a, b), ph in zip(sorted(t.cds), _phases(t)):
-                        fh.write(f"{ctg}\t{t.source or source}\tCDS\t{a + 1}\t{b}\t.\t{strand}\t{ph}\tID={t.tid}.cds;Parent={t.tid}\n")
+                        fh.write(f"{ctg}\t{t.source or source}\tCDS\t{a + 1}\t{b}\t.\t{strand}\t{ph}\tID={esc_tid}.cds;Parent={esc_tid}\n")
                 n += 1
     return n
 
 
 def write_gtf(models: Iterable[Transcript], path: str | Path, cds_only: bool = False, source: str = "GeneLoop") -> int:
-    """Write GTF with gene_biotype, transcript_biotype, and pseudo attributes."""
+    """Write strict GTF2.2 with mandatory quoted gene_id/transcript_id first and separate stop_codon features."""
     n = 0
     with open(path, "w") as fh:
         for t in sorted(models, key=lambda x: (x.contig, x.start)):
-            blocks = sorted(t.cds) if cds_only else sorted(t.exons)
-            if not blocks:
+            ex_blocks = sorted(t.cds) if cds_only else sorted(t.exons or t.cds)
+            if not ex_blocks:
                 continue
-            gid = t.gid or t.tid
-            a0, b0 = blocks[0][0], blocks[-1][1]
-            biot = effective_biotype(t)
-            g_biot = normalize_biotype(t.attrs.get("gene_biotype", "")) or biot
+            gid = _gtf_escape(t.gid or t.tid)
+            tid = _gtf_escape(t.tid)
+            a0, b0 = ex_blocks[0][0], ex_blocks[-1][1]
+            biot = _gtf_escape(effective_biotype(t))
+            g_biot = _gtf_escape(normalize_biotype(t.attrs.get("gene_biotype", "")) or biot)
             is_pseudo = is_pseudogene_model(t)
-            ga = (
-                f'gene_id "{gid}"; transcript_id "{t.tid}"; '
-                f'gene_biotype "{g_biot}"; transcript_biotype "{biot}";'
-            )
+            base_parts = [
+                f'gene_id "{gid}";',
+                f'transcript_id "{tid}";',
+                f'gene_biotype "{g_biot}";',
+                f'transcript_biotype "{biot}";',
+            ]
             if is_pseudo:
-                ga += ' pseudo "true";'
-            fh.write(f"{t.contig}\t{source}\ttranscript\t{a0 + 1}\t{b0}\t.\t{t.strand}\t.\t{ga}\n")
-            for a, b in blocks:
-                fh.write(f"{t.contig}\t{source}\texon\t{a + 1}\t{b}\t.\t{t.strand}\t.\t{ga}\n")
-            if not cds_only and t.cds:
-                for (a, b), ph in zip(sorted(t.cds), _phases(t)):
-                    fh.write(f"{t.contig}\t{source}\tCDS\t{a + 1}\t{b}\t.\t{t.strand}\t{ph}\t{ga}\n")
+                base_parts.append('pseudo "true";')
+            if t.attrs.get("5'_partial") == "true" or t.attrs.get("five_prime_partial") == "true":
+                base_parts.append('five_prime_partial "true";')
+            if t.attrs.get("3'_partial") == "true" or t.attrs.get("three_prime_partial") == "true":
+                base_parts.append('three_prime_partial "true";')
+            ga = " ".join(base_parts)
+            eff_src = _gtf_escape(t.source or source) or source
+            eff_strand = t.strand if t.strand in ("+", "-") else "."
+            fh.write(f"{t.contig}\t{eff_src}\ttranscript\t{a0 + 1}\t{b0}\t.\t{eff_strand}\t.\t{ga}\n")
+            if not cds_only:
+                tx_order_ex = ex_blocks if eff_strand != "-" else list(reversed(ex_blocks))
+                ex_num_map = {seg: idx for idx, seg in enumerate(tx_order_ex, 1)}
+                for seg in ex_blocks:
+                    a, b = seg
+                    fh.write(
+                        f'{t.contig}\t{eff_src}\texon\t{a + 1}\t{b}\t.\t{eff_strand}\t.\t'
+                        f'{ga} exon_number "{ex_num_map[seg]}";\n'
+                    )
+            if t.cds:
+                cds_sorted = sorted(t.cds)
+                ph0 = int(getattr(t, "cds_phase", 0) or 0) % 3
+                tot_cds_bp = sum(b - a for a, b in cds_sorted)
+                p5_flag = (
+                    ph0 != 0
+                    or t.attrs.get("5'_partial") == "true"
+                    or t.attrs.get("five_prime_partial") == "true"
+                    or t.attrs.get("partial_edge") == "1"
+                )
+                p3_flag = (
+                    t.attrs.get("3'_partial") == "true"
+                    or t.attrs.get("three_prime_partial") == "true"
+                    or t.attrs.get("partial_edge") == "1"
+                )
+                has_terminal_stop = (not p3_flag) and tot_cds_bp >= 6 and ((tot_cds_bp - ph0) % 3 == 0)
+                if has_terminal_stop:
+                    gtf_cds_segs = _project_tx_subspan(cds_sorted, eff_strand, 0, tot_cds_bp - 3)
+                    stop_segs = _project_tx_subspan(cds_sorted, eff_strand, tot_cds_bp - 3, tot_cds_bp)
+                else:
+                    gtf_cds_segs = cds_sorted
+                    stop_segs = []
+                start_segs = (
+                    _project_tx_subspan(cds_sorted, eff_strand, 0, 3)
+                    if (not p5_flag and tot_cds_bp >= 6 and ((tot_cds_bp - ph0) % 3 == 0))
+                    else []
+                )
+                for (a, b), ph in zip(start_segs, _phases_for_segs(start_segs, eff_strand, 0)):
+                    fh.write(f"{t.contig}\t{eff_src}\tstart_codon\t{a + 1}\t{b}\t.\t{eff_strand}\t{ph}\t{ga}\n")
+                for (a, b), ph in zip(gtf_cds_segs, _phases_for_segs(gtf_cds_segs, eff_strand, ph0)):
+                    fh.write(f"{t.contig}\t{eff_src}\tCDS\t{a + 1}\t{b}\t.\t{eff_strand}\t{ph}\t{ga}\n")
+                for (a, b), ph in zip(stop_segs, _phases_for_segs(stop_segs, eff_strand, 0)):
+                    fh.write(f"{t.contig}\t{eff_src}\tstop_codon\t{a + 1}\t{b}\t.\t{eff_strand}\t{ph}\t{ga}\n")
             n += 1
     return n
 

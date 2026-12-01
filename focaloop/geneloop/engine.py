@@ -61,10 +61,12 @@ from .stream import (
     align_slice_short_se,
     describe_run,
     detect_cross_species_rna,
+    detect_short_read_strandedness,
     ingest_bam_to_evidence,
     ingest_per_run_junc_tsv,
     load_unw_junc_stats,
     minimap2_index_size_args,
+    minimap2_long_splice_preset,
     probe_logan_runs,
     validate_bam_header_against_genome,
 )
@@ -384,6 +386,19 @@ class GateRun:
             return True
         stranded_runs = {str(r) for r in (self.gate.get("sra_long_stranded_runs") or ())}
         return str(run_id) in stranded_runs
+
+    def _long_run_platform(self, run_id: str) -> str:
+        loc = self._local_streams.get(run_id)
+        if loc and loc.get("platform"):
+            return str(loc["platform"])
+        plat_map = self.gate.get("sra_long_platforms") or {}
+        if str(run_id) in plat_map and plat_map[str(run_id)]:
+            return str(plat_map[str(run_id)])
+        if self._is_long_run_stranded(run_id):
+            return "ont"
+        if minimap2_long_splice_preset(str(run_id)) == "splice":
+            return "ont"
+        return "pacbio"
 
     def prepare(self) -> dict:
         self.meta = seedmod.prepare_genome(self.gate_id, self.dir, self.log, gate=self.gate)
@@ -832,6 +847,9 @@ class GateRun:
         has_remote_scout = any(r not in self._local_streams for r in short_runs)
         for i_r, rid in enumerate(short_runs):
             target_spots = base_per_run + (1 if i_r < rem else 0)
+            tot_r = int(info[rid].get("total_spots", 0))
+            if tot_r > 0:
+                target_spots = min(target_spots, int(self.lp.max_frac_spots * tot_r + 1e-9))
             if target_spots <= 0:
                 continue
             is_local_r = rid in self._local_streams
@@ -890,6 +908,19 @@ class GateRun:
             cpu_user=sum(sum(w["cpu"].values()) for w in waves),
             wire_bytes=wire_bytes, extra={"spots": spots_total, "waves": len(waves), "runs": short_runs},
         ))
+        strandness_by_run: dict[str, str] = {}
+        strandness_stats: dict[str, dict] = {}
+        bams_by_run: dict[str, list[str]] = {}
+        for w in waves:
+            if w.get("bam"):
+                bams_by_run.setdefault(str(w["run_id"]), []).append(str(w["bam"]))
+        for rid_s, r_bams in bams_by_run.items():
+            st_obj = self._scout_streams.get(rid_s) or (self._local_streams.get(rid_s) or {}).get("stream")
+            is_paired = getattr(st_obj, "segs", 2) != 1
+            det_s, det_m = detect_short_read_strandedness(r_bams, self.genome, paired=is_paired)
+            strandness_stats[rid_s] = det_m
+            if det_s:
+                strandness_by_run[rid_s] = det_s
         data = {
             "waves": waves,
             "spots_total": spots_total,
@@ -900,6 +931,8 @@ class GateRun:
             "bait_fa": str(bait_fa),
             "cap_state": str(cap_state) if cap_state.exists() else "",
             "scout_short_runs": list(short_runs),
+            "strandness_by_run": strandness_by_run,
+            "strandness_stats": strandness_stats,
             "logan_mode": self.lp.logan_mode,
             "logan_runs_excluded": len(logan_runs) if self.lp.logan_mode in ("auto", "logan_only") else 0,
         }
@@ -1648,10 +1681,22 @@ class GateRun:
                 for i_l, loc in enumerate(loci, 1):
                     loc.locus_id = f"L{i_l:06d}"
                 summ = seedmod.partition_summary(loci)
+                orf_fast_stats = {"n_orfs": 0}
+                if bool(self.lp.orphan_orf_scout):
+                    excl_fast: dict[str, list[tuple[int, int]]] = {}
+                    for loc in loci:
+                        excl_fast.setdefault(loc.contig, []).append((loc.start, loc.end))
+                    orfs_fast = orfscout_mod.scan_orphan_orfs(
+                        self.genome, excluded_by_contig=excl_fast, threads=self.lp.threads
+                    )
+                    orf_fast_stats = {"n_orfs": len(orfs_fast)}
+                    (sd / "orf_scout.done.json").write_text(json.dumps(orf_fast_stats, indent=1))
                 summ.update(
                     n_tiberius=0, n_hit_chains=len(hits),
                     tiberius_run="evidence_only", seed_mode="fast_evidence",
                     cpu_only_tiberius=False, safe_locked_loci=len(safe_loci),
+                    orf_scout_enabled=bool(self.lp.orphan_orf_scout),
+                    orf_scout=orf_fast_stats,
                 )
                 with open(part_p, "wb") as fh:
                     pickle.dump({"tiberius": [], "hits": hits, "loci": loci, "summary": summ}, fh)
@@ -1912,6 +1957,7 @@ class GateRun:
                     nic=None if r in self._local_streams else self.nic,
                     stranded=self._is_long_run_stranded(r),
                     genome_bp=sum(self.genome.lengths.values()),
+                    long_platform=self._long_run_platform(r),
                 )
                 d = asdict(res)
                 d["long_read"] = lr
@@ -2211,9 +2257,11 @@ class GateRun:
                         )
                     )
                     # v3(b): Keep ALL ka junctions intact (never drop single-contig unw_ua==1 bridges)
-                    logan_added = ingest_per_run_junc_tsv(js, Path(logan_meta["junc_ka_path"]), g)
-                    bins.ingest_tsv(Path(logan_meta["bins_ka_path"]))
                     unw_runs, unw_ua = load_unw_junc_stats(Path(logan_meta["junc_unw_path"]))
+                    logan_added = ingest_per_run_junc_tsv(
+                        js, Path(logan_meta["junc_ka_path"]), g, unw_path=Path(logan_meta["junc_unw_path"])
+                    )
+                    bins.ingest_tsv(Path(logan_meta["bins_ka_path"]))
                     touched_logan: set[str] = set()
                     for k_j, nua_j, nt_j in logan_added:
                         reg = region_of.get(k_j)
@@ -2273,15 +2321,26 @@ class GateRun:
                 w for w in scout_data.get("waves", [])
                 if (w.get("run_id") in fb_short_set if lp.logan_mode in ("auto", "logan_only") else True)
             ]
+            short_strand_by_run: dict[str, str] = {
+                str(k): str(v)
+                for k, v in (scout_data.get("strandness_by_run") or {}).items()
+                if v
+            }
+            short_strand_stats: dict[str, dict] = dict(scout_data.get("strandness_stats") or {})
+            short_strand_checked: set[str] = {
+                str(k)
+                for k, m in short_strand_stats.items()
+                if isinstance(m, dict) and int(m.get("total", 0)) >= 20
+            }
             streams: dict[str, RunStream] = {}
             stream_failures: list[tuple[str, str]] = []
             short_budget_hit = False
             if sra_stream_runs:
-                # Seed judge with unsettled/locked junctions already observed in Logan so GT-UCB focuses on uncovered introns
+                # Seed judge with unsettled/locked junctions already observed in Logan using unweighted contig counts
                 if logan_runs and js.ua:
                     logan_wj = []
                     for k_j in js.ua:
-                        sup_j = js.support(k_j)
+                        sup_j = int(unw_ua.get(k_j, 0)) or (1 if js.support(k_j) > 0 else 0)
                         if sup_j <= 0:
                             continue
                         motif_j, strand_j = js.motif.get(k_j, ("", "."))
@@ -2312,7 +2371,12 @@ class GateRun:
                             st_r.records_consumed = scout_consumed[r]
                         streams[r] = st_r
                 total_short_spots = sum(info[r]["total_spots"] for r, lr in sra_stream_runs if not lr)
-                budget = int(lp.max_frac_spots * total_short_spots)
+                budget = int(lp.max_frac_spots * total_short_spots + 1e-9)
+                per_lib_budget = {
+                    r: int(lp.max_frac_spots * info[r]["total_spots"] + 1e-9)
+                    for r, lr in sra_stream_runs
+                    if not lr
+                }
                 cap_state = cd / "cap_state.u16"
                 cap_state_long = cd / "cap_state_long.u16"
                 if scout_data.get("cap_state") and Path(scout_data["cap_state"]).exists() and not cap_state.exists():
@@ -2441,15 +2505,37 @@ class GateRun:
                         )
                         break
                     lr = info[rid]["long_read"]
-                    if not lr and spots_used >= budget:
-                        short_budget_hit = True
-                        for r_s, lr_s in sra_stream_runs:
-                            if not lr_s and r_s in judge.libraries and not judge.libraries[r_s].halted:
-                                judge.libraries[r_s].halted = True
-                                judge.libraries[r_s].halt_reason = f"MAX_BUDGET_{lp.max_frac_spots}"
-                        continue
+                    if not lr:
+                        lib_used = int(getattr(streams[rid], "spots_consumed", 0))
+                        lib_cap = per_lib_budget[rid]
+                        if lib_used >= lib_cap:
+                            judge.libraries[rid].halted = True
+                            judge.libraries[rid].halt_reason = f"MAX_BUDGET_{lp.max_frac_spots}"
+                            short_budget_hit = True
+                            continue
+                        if spots_used >= budget:
+                            short_budget_hit = True
+                            for r_s, lr_s in sra_stream_runs:
+                                if not lr_s and r_s in judge.libraries and not judge.libraries[r_s].halted:
+                                    judge.libraries[r_s].halted = True
+                                    judge.libraries[r_s].halt_reason = f"MAX_BUDGET_{lp.max_frac_spots}"
+                            continue
+                        eff_short_spots = min(
+                            lp.wave_spots,
+                            max(0, lib_cap - lib_used),
+                            max(0, budget - spots_used),
+                        )
+                        if eff_short_spots <= 0:
+                            judge.libraries[rid].halted = True
+                            judge.libraries[rid].halt_reason = f"MAX_BUDGET_{lp.max_frac_spots}"
+                            short_budget_hit = True
+                            continue
+                    else:
+                        eff_short_spots = lp.wave_spots
                     tag = f"w{wave:03d}_{rid}"
                     use_nic_w = None if rid in self._local_streams else self.nic
+                    cur_short_st = short_strand_by_run.get(rid, "") if not lr else ""
+                    st_kw = {"rna_strandness": cur_short_st} if cur_short_st else {}
                     try:
                         if lr:
                             res = align_slice_long(
@@ -2458,17 +2544,18 @@ class GateRun:
                                 threads=lp.hisat_threads, nic=use_nic_w,
                                 stranded=self._is_long_run_stranded(rid),
                                 genome_bp=genome_bp_total,
+                                long_platform=self._long_run_platform(rid),
                             )
                         elif getattr(streams[rid], "segs", 2) == 1:
                             res = align_slice_short_se(
-                                streams[rid], lp.wave_spots, idx, waves_dir, tag, cap_state, lp.caps,
-                                threads=lp.hisat_threads, nic=use_nic_w,
+                                streams[rid], eff_short_spots, idx, waves_dir, tag, cap_state, lp.caps,
+                                threads=lp.hisat_threads, nic=use_nic_w, **st_kw,
                             )
                         else:
                             res = align_slice_short(
-                                streams[rid], lp.wave_spots, idx, waves_dir, tag, active, cap_state, lp.caps,
+                                streams[rid], eff_short_spots, idx, waves_dir, tag, active, cap_state, lp.caps,
                                 threads=lp.hisat_threads, nic=use_nic_w,
-                                min_hits=lp.sieve_min_hits, max_miss=lp.sieve_max_miss,
+                                min_hits=lp.sieve_min_hits, max_miss=lp.sieve_max_miss, **st_kw,
                             )
                     except Exception as exc_w:
                         if getattr(streams[rid], "stream_failed", False):
@@ -2487,6 +2574,15 @@ class GateRun:
                         else:
                             judge.libraries[rid].halt_reason = "EXHAUSTED"
                         continue
+                    if not lr and rid not in short_strand_checked and res.bam and Path(res.bam).is_file() and Path(res.bam).stat().st_size > 0:
+                        det_s, det_m = detect_short_read_strandedness(
+                            [res.bam], g, paired=(getattr(streams[rid], "segs", 2) != 1)
+                        )
+                        short_strand_stats[rid] = det_m
+                        if int(det_m.get("total", 0)) >= 20:
+                            short_strand_checked.add(rid)
+                            if det_s:
+                                short_strand_by_run[rid] = det_s
                     _record_wave(
                         rid, lr, res.spots, res.wire_bytes, res.wall, res.cpu, res.sieve, res.junc,
                         res.bam, res.junc_tsv, res.bins_tsv, is_scout=False,
@@ -2513,6 +2609,11 @@ class GateRun:
                         genome_lengths=g.lengths,
                     )
                     wave_bams["long" if is_lr_b else "short"].append(bres.bam)
+                    if not is_lr_b and bres.bam and Path(bres.bam).is_file() and Path(bres.bam).stat().st_size > 0:
+                        det_bs, det_bm = detect_short_read_strandedness([bres.bam], g, paired=True)
+                        short_strand_stats[binfo["run_id"]] = det_bm
+                        if det_bs:
+                            short_strand_by_run[binfo["run_id"]] = det_bs
                     wj = js.ingest_tsv(binfo["run_id"], bres.junc_tsv, g)
                     bins.ingest_tsv(bres.bins_tsv)
                     for k, _nua, _nt in wj:
@@ -2556,12 +2657,23 @@ class GateRun:
 
             gtf = cd / "stringtie.gtf"
             v3_tx_split_stats: dict | None = None
+            has_unstranded_short = any(
+                int(m.get("total", 0)) >= 20 and not m.get("strandness")
+                for m in short_strand_stats.values()
+                if isinstance(m, dict)
+            )
+            det_dirs = {
+                "--rf" if v in ("RF", "R") else "--fr"
+                for v in short_strand_by_run.values()
+                if v in ("RF", "R", "FR", "F")
+            }
+            st_strand_args = [next(iter(det_dirs))] if (len(det_dirs) == 1 and not has_unstranded_short) else []
             if not logan_runs:
                 if wave_bams["short"]:
                     post_cpu += _cat_sort(wave_bams["short"], merged, lp.threads)
                 mon.sample()
                 if merged.exists():
-                    _, _, u, s_ = run_cmd(["stringtie", "-p", str(lp.threads), "-o", str(gtf), str(merged)])
+                    _, _, u, s_ = run_cmd(["stringtie", *st_strand_args, "-p", str(lp.threads), "-o", str(gtf), str(merged)])
                     post_cpu += u + s_
                     rna_tx_short = read_models(gtf, fmt="gtf")
                 else:
@@ -2598,7 +2710,7 @@ class GateRun:
                 logan_raw_gtf = cd / "stringtie_logan_raw.gtf"
                 fb_raw_gtf = cd / "stringtie_fb_raw.gtf"
                 _, _, u1, s1 = run_cmd(["stringtie", "-l", "STLOG", "-p", str(lp.threads), "-o", str(logan_raw_gtf), str(logan_bam_target)])
-                _, _, u2, s2 = run_cmd(["stringtie", "-l", "STFB", "-p", str(lp.threads), "-o", str(fb_raw_gtf), str(fb_short_bam)])
+                _, _, u2, s2 = run_cmd(["stringtie", *st_strand_args, "-l", "STFB", "-p", str(lp.threads), "-o", str(fb_raw_gtf), str(fb_short_bam)])
                 post_cpu += u1 + s1 + u2 + s2
                 tx_logan = read_models(logan_raw_gtf, fmt="gtf")
                 tx_fb = read_models(fb_raw_gtf, fmt="gtf")
@@ -2698,6 +2810,8 @@ class GateRun:
             "saturated_loci": len(saturated),
             "locked_loci": len(locked),
             "judge_final": judge.history[-1] if judge.history else {},
+            "short_strandedness": short_strand_stats,
+            "stringtie_strand_flag": st_strand_args[0] if st_strand_args else "",
             "library_state": {
                 r: {
                     "waves": l.waves_completed,
@@ -3805,7 +3919,7 @@ class GateRun:
             fallback_js = JunctionStore()
             bins = BinStore(g.lengths)
             if used_logan:
-                ingest_per_run_junc_tsv(js, logan_ka_junc_p, g)
+                ingest_per_run_junc_tsv(js, logan_ka_junc_p, g, unw_path=logan_unw_junc_p)
                 bins.ingest_tsv(logan_ka_bins_p)
             for sw in scout_waves:
                 js.ingest_tsv(sw["run_id"], sw["junc_tsv"], g)

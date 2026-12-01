@@ -1,12 +1,12 @@
-"""GeneLoop (FocalAnnot): Clean-sheet 5-stage eukaryotic structural annotation Focaloop.
+"""GeneLoop (FocalAnnot): 5-stage eukaryotic structural annotation Focaloop.
 
 Combines:
-1. O(|G|) global priors once (Tiberius 2.0 CNN+BiLSTM+HMM + miniprot clade proteins + compleasm anchors)
-   to protect zero-RNA single-exon & silent loci (olfactory receptors, canonical histones, developmental TFs).
-2. Loop 1 — TranscriptEvidenceLoop: multi-run INSDC SRA or History FASTQ streaming + unique-multiplicity
-   open-syncmer depletion filter + Good-Turing unseen-intron Judge + Two-Way EM retrocopy conditioning.
-3. Loop 2 — LocusZoom: 3-frame codon/frameshift DP + 3-27 nt micro-exon scanner + structural ncRNA rescue
-   restricted to <1.5% discordant genomic bases.
+1. Seed priors (Tiberius CNN+BiLSTM+HMM in full-genome or window-zoomed mode + miniprot clade proteins,
+   plus optional native C orphan-ORF scanning) to seed conserved and intronless coding loci.
+2. Loop 1 — TranscriptEvidenceLoop: multi-run INSDC SRA, Logan contig, or History FASTQ/BAM streaming with
+   unique-multiplicity open-syncmer depletion filtering and Good-Turing UCB library scheduling.
+3. Loop 2 — LocusZoom: 3-27 nt splice-gap micro-exon rescue, rule-based single-exon vs retrocopy
+   classification, and structural ncRNA / spliced lncRNA synthesis.
 """
 
 from .sieve_syncmer import OpenSyncmerDepletionFilter, OpenSyncmerDepletionSieve, LocusSaturationState, build_glcore

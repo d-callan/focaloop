@@ -56,12 +56,120 @@ DEFAULT_BARRNAP_EUK_LENG: dict[str, int] = {
 }
 
 TAXON_GROUP_ALLOWED_TAXNAMES: dict[str, frozenset[str]] = {
-    "insecta": frozenset({"", "Eukaryota", "Metazoa", "Drosophila", "Drosophila melanogaster"}),
-    "viridiplantae": frozenset({"", "Eukaryota", "Viridiplantae", "Brassica rapa"}),
-    "metazoa": frozenset({"", "Eukaryota", "Metazoa"}),
+    "fungi": frozenset({
+        "",
+        "Eukaryota",
+        "Opisthokonta",
+        "Fungi",
+        "Dikarya",
+        "Ascomycota",
+        "Basidiomycota",
+        "Saccharomycotina",
+        "Pezizomycotina",
+        "Taphrinomycotina",
+        "Microsporidia",
+    }),
+    "stramenopiles": frozenset({
+        "",
+        "Eukaryota",
+        "Sar",
+        "Stramenopiles",
+        "Ochrophyta",
+        "Bacillariophyta",
+        "Oomycota",
+    }),
+    "insecta": frozenset({
+        "",
+        "Eukaryota",
+        "Opisthokonta",
+        "Metazoa",
+        "Bilateria",
+        "Protostomia",
+        "Ecdysozoa",
+        "Panarthropoda",
+        "Arthropoda",
+        "Mandibulata",
+        "Pancrustacea",
+        "Hexapoda",
+        "Insecta",
+        "Dicondylia",
+        "Pterygota",
+        "Neoptera",
+        "Endopterygota",
+        "Diptera",
+        "Lepidoptera",
+        "Coleoptera",
+        "Hymenoptera",
+        "Hemiptera",
+    }),
+    "viridiplantae": frozenset({
+        "",
+        "Eukaryota",
+        "Viridiplantae",
+        "Streptophyta",
+        "Chlorophyta",
+        "Embryophyta",
+        "Tracheophyta",
+        "Spermatophyta",
+        "Magnoliopsida",
+        "Mesangiospermae",
+        "Liliopsida",
+        "Pentapetalae",
+        "Rosids",
+        "Asterids",
+    }),
+    "metazoa": frozenset({
+        "",
+        "Eukaryota",
+        "Opisthokonta",
+        "Metazoa",
+        "Bilateria",
+        "Deuterostomia",
+        "Chordata",
+        "Vertebrata",
+        "Gnathostomata",
+        "Tetrapoda",
+        "Amniota",
+        "Mammalia",
+        "Sauropsida",
+        "Actinopterygii",
+    }),
 }
 
-_INSECT_TOKENS = ("insecta", "diptera", "arthropoda", "endopterygota", "hymenoptera", "lepidoptera", "coleoptera")
+_FUNGI_TOKENS = (
+    "fungi",
+    "ascomycota",
+    "basidiomycota",
+    "saccharomyc",
+    "schizosaccharomyc",
+    "eurotiomyc",
+    "sordariomyc",
+    "agaricomyc",
+    "mucoromyc",
+    "microsporidia",
+    "chytridiomyc",
+)
+_STRAMENOPILE_TOKENS = (
+    "stramenopil",
+    "diatom",
+    "bacillariophyt",
+    "oomycota",
+    "ochrophyt",
+    "phaeophyceae",
+)
+_INSECT_TOKENS = (
+    "insecta",
+    "diptera",
+    "arthropoda",
+    "endopterygota",
+    "hymenoptera",
+    "lepidoptera",
+    "coleoptera",
+    "hemiptera",
+    "hexapoda",
+    "orthoptera",
+    "odonata",
+)
 _PLANT_TOKENS = (
     "embryophyta",
     "viridiplantae",
@@ -73,6 +181,12 @@ _PLANT_TOKENS = (
     "poales",
     "solanales",
     "fabales",
+    "streptophyta",
+    "magnoliopsida",
+    "rosid",
+    "asterid",
+    "bryophyta",
+    "tracheophyta",
 )
 
 _ASSET_SHA_CACHE: dict[tuple[str, int, int, int], str] = {}
@@ -331,19 +445,46 @@ def check_ncrna_assets(rfam_dir: Path | None = None, mode: str = "auto") -> dict
 
 
 def resolve_rfam_taxon_group(gate_or_lineage: dict | str | None) -> str:
-    """Map gate lineage/config to ``'insecta'``, ``'viridiplantae'``, or ``'metazoa'``."""
+    """Map gate lineage/config to ``'fungi'``, ``'stramenopiles'``, ``'insecta'``, ``'viridiplantae'``, or ``'metazoa'``."""
     if isinstance(gate_or_lineage, dict):
         raw = " ".join(
             str(gate_or_lineage.get(k) or "")
-            for k in ("busco_lineage", "compleasm_lineage", "tiberius_model_cfg")
+            for k in ("busco_lineage", "compleasm_lineage", "tiberius_model_cfg", "clade", "lineage")
         ).lower()
     else:
         raw = str(gate_or_lineage or "").lower()
+    if any(tok in raw for tok in _FUNGI_TOKENS):
+        return "fungi"
+    if any(tok in raw for tok in _STRAMENOPILE_TOKENS):
+        return "stramenopiles"
     if any(tok in raw for tok in _INSECT_TOKENS):
         return "insecta"
     if any(tok in raw for tok in _PLANT_TOKENS):
         return "viridiplantae"
     return "metazoa"
+
+
+def _target_dynamic_taxnames(gate_or_lineage: dict | str | None) -> set[str]:
+    """Derive target species, genus, and explicit lineage taxon names when present in ``gate_or_lineage``."""
+    dyn: set[str] = set()
+    if isinstance(gate_or_lineage, dict):
+        sp_raw = str(gate_or_lineage.get("species") or "").split(" (")[0].replace("_", " ").strip()
+        if sp_raw:
+            parts = sp_raw.split()
+            dyn.add(parts[0])
+            if len(parts) >= 2:
+                dyn.add(f"{parts[0]} {parts[1]}")
+        for lk in ("lineage", "ncbi_lineage", "taxon_names"):
+            lv = gate_or_lineage.get(lk)
+            if isinstance(lv, (list, tuple, set, frozenset)):
+                for item in lv:
+                    if str(item).strip():
+                        dyn.add(str(item).strip())
+            elif isinstance(lv, str) and lv.strip():
+                for item in re.split(r"[;|,]+", lv):
+                    if item.strip():
+                        dyn.add(item.strip())
+    return dyn
 
 
 def load_rfam_amendments(
@@ -356,7 +497,7 @@ def load_rfam_amendments(
         if isinstance(gate_or_lineage, str) and gate_or_lineage in TAXON_GROUP_ALLOWED_TAXNAMES
         else resolve_rfam_taxon_group(gate_or_lineage)
     )
-    allowed_tax = TAXON_GROUP_ALLOWED_TAXNAMES[taxon_group]
+    allowed_tax = set(TAXON_GROUP_ALLOWED_TAXNAMES[taxon_group]) | _target_dynamic_taxnames(gate_or_lineage)
     tree = ET.parse(xml_path)
     out: dict[str, RfamEntry] = {}
     for entry in tree.getroot().findall(".//Entry"):

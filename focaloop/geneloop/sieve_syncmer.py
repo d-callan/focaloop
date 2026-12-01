@@ -227,6 +227,14 @@ def _verify_cached_exec(path: Path) -> bool:
     return os.access(path, os.X_OK)
 
 
+def _compiler_available() -> bool:
+    env_cc = os.environ.get("CC", "").strip()
+    if env_cc:
+        tok = env_cc.split()[0]
+        return bool(shutil.which(tok) or (Path(tok).is_file() and os.access(tok, os.X_OK)))
+    return bool(shutil.which("gcc") or shutil.which("clang") or shutil.which("cc"))
+
+
 def build_glcore(force: bool = False) -> Path:
     """Compile glcore into an owner-verified per-user cached binary (portable ISA unless FOCALOOP_PORTABLE_ISA=0)."""
     env_bin = os.environ.get("GLCORE_BIN")
@@ -235,13 +243,16 @@ def build_glcore(force: bool = False) -> Path:
 
     portable = _portable_isa_enabled()
     build_dir_env = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR")
+    has_cc = _compiler_available()
+    src_mtime = GLCORE_SRC.stat().st_mtime
 
     if not force and not build_dir_env and portable:
         for pre_dir in _glcore_pre_dirs():
             if pre_dir:
                 cand = Path(pre_dir) / "glcore"
                 if cand.is_file() and os.access(cand, os.X_OK):
-                    return cand
+                    if not has_cc or cand.stat().st_mtime >= src_mtime:
+                        return cand
 
     arch = platform.machine().lower()
     isa_flags: list[str] = []

@@ -1,11 +1,14 @@
-"""LocusZoom targeted resolvers (<1.5% discordant genomic bases):
+"""LocusZoom targeted structural resolvers:
 
-1. Neural / regulated micro-exon (3-27 nt) junction-gap scanner:
-   Rescues <15 nt exons systematically skipped by seed-and-extend aligners (STAR, minimap2, miniprot)
-   when an aligned transcript/protein displays a 3-27 nt unaligned query gap across an intron.
-2. Bayesian 3-feature single-exon gene vs retrotransposed processed-pseudogene classifier:
-   Separates functional intronless genes (olfactory receptors, SOX/GPCRs, polyA-less canonical histones)
-   from intronless retrocopies of multi-exon parent genes without egapx's blunt single-exon purge.
+1. Neural and regulated micro-exon (3-27 nt) junction-gap scanner:
+   Rescues <15 nt exons skipped by seed-and-extend aligners (STAR, minimap2, miniprot)
+   when an aligned transcript or protein displays a 3-27 nt unaligned query gap across an intron
+   with biologically plausible (>=20 bp) flanking introns.
+2. Rule-based single-exon and micro-exon classifier:
+   Separates intact functional intronless genes (olfactory receptors, SOX/GPCRs, type I interferons,
+   compact fungal/protist ORFs, polyA-less canonical histones) from intronless retrocopies of
+   multi-exon parent genes by requiring positive processed-pseudogene evidence before discarding
+   homology- or RNA-supported single-exon ORFs.
 """
 
 from __future__ import annotations
@@ -60,27 +63,30 @@ def scan_junction_gap_micro_exon(
     intron_seq: str,
     unaligned_query_nt: str,
     allow_mismatches: int = 1,
+    min_flank_intron: int = 20,
 ) -> MicroExonHit | None:
     """Scan a single intron (5'->3' coding orientation) for a 3-27 nt micro-exon matching unaligned_query_nt.
 
-    Requires canonical upstream '...AG' acceptor and downstream 'GT...' (or 'GC...') donor.
+    Requires canonical upstream '...AG' acceptor, downstream 'GT...' (or 'GC...') donor, and at least
+    ``min_flank_intron`` bp (default 20 bp) for both flanking spliceosomal introns.
     Phase-aware in-frame stop validation is performed on the full spliced CDS in ``insert_microexons``.
     """
     q = unaligned_query_nt.upper()
     m = len(q)
     if m < 3 or m > 27:
         return None
+    eff_flank = max(4, int(min_flank_intron))
     u = intron_seq.upper()
     n = len(u)
-    if n < m + 20:
+    if n < m + 2 * eff_flank:
         return None
 
     best: MicroExonHit | None = None
-    # Leave >=12 bp 5' donor margin and >=4 bp 3' acceptor margin inside the intron
-    max_pos = n - m - 4
+    # Enforce >= eff_flank bp (20 bp) flanking introns on both 5' and 3' sides
+    max_pos_incl = n - m - eff_flank
     if allow_mismatches == 0:
-        pos = u.find(q, 12)
-        while 0 <= pos < max_pos:
+        pos = u.find(q, eff_flank)
+        while eff_flank <= pos <= max_pos_incl:
             acceptor = u[pos - 2 : pos]
             donor = u[pos + m : pos + m + 2]
             if acceptor == "AG" and donor in ("GT", "GC"):
@@ -100,7 +106,7 @@ def scan_junction_gap_micro_exon(
             pos = u.find(q, pos + 1)
         return best
 
-    for pos in range(12, max_pos):
+    for pos in range(eff_flank, max_pos_incl + 1):
         acceptor = u[pos - 2 : pos]
         donor = u[pos + m : pos + m + 2]
         if acceptor != "AG" or donor not in ("GT", "GC"):
@@ -134,49 +140,82 @@ class SingleExonCandidate:
     parent_multi_exon_intron_count: int
     unique_kmer_rna_tpm: float
     has_3prime_genomic_polya_tract: bool
-    tiberius_coding_prob: float
+    tiberius_coding_prob: float | None
     miniprot_identity: float
     has_histone_stem_loop: bool = False
+    miniprot_coverage: float | None = None
+    tiberius_evaluated: bool = True
 
 
 def classify_single_exon_candidate(cand: SingleExonCandidate) -> str:
-    """Classify an intronless ORF as 'functional_single_exon_gene', 'processed_pseudogene', or 'discard_noise'.
+    """Rule-based single-exon classifier returning 'functional_single_exon_gene', 'processed_pseudogene', or 'discard_noise'.
 
-    Explicitly protects:
-    - Replication-dependent canonical histones (0 TPM in polyA RNA-seq, stem-loop +, parent_introns == 0)
-    - Transcriptionally silent intact Olfactory / GPCR receptors (0 TPM, high Tiberius + miniprot, parent_introns == 0)
-    While rejecting intronless retrocopies derived from multi-exon parent genes.
+    Distinguishes ``tiberius_evaluated=False`` (``tiberius_coding_prob=None``) from negative Tiberius
+    evidence and requires positive processed-pseudogene / retrocopy evidence before discarding an intact
+    single-exon ORF (>=150 nt / 50 aa) supported by full-length protein homology (cov >= 0.80, ident >= 0.40)
+    or strong RNA expression.
     """
     if cand.has_internal_stop_or_frameshift:
-        if cand.parent_multi_exon_intron_count >= 2 or cand.miniprot_identity >= 0.4:
+        if cand.parent_multi_exon_intron_count >= 1 or cand.miniprot_identity >= 0.40:
             return "processed_pseudogene"
         return "discard_noise"
 
-    # Replication-dependent histones first: they DO have multi-exon paralogs (H3.3, H2A.Z/H2Av variants),
-    # but their 3' stem-loop is absent from polyadenylated variant-derived retrocopies.
+    if cand.orf_length_nt < 150:
+        return "discard_noise"
+
+    # Replication-dependent histones: they have multi-exon variants (H3.3, H2A.Z),
+    # while their 3' stem-loop is absent from polyadenylated retrocopies.
     if cand.has_histone_stem_loop and cand.orf_length_nt >= 300:
         return "functional_single_exon_gene"
 
-    # Retrotransposed copy of a multi-exon gene in the same genome
-    if cand.parent_multi_exon_intron_count >= 2:
+    tib_eval = bool(cand.tiberius_evaluated and cand.tiberius_coding_prob is not None)
+    tib_p = float(cand.tiberius_coding_prob) if tib_eval else None
+    eff_cov = (
+        1.0
+        if (cand.miniprot_coverage is None and cand.miniprot_identity > 0.0)
+        else float(cand.miniprot_coverage or 0.0)
+    )
+
+    # Positive processed-pseudogene / retrocopy evidence: spliced multi-exon parent paralog in same assembly
+    if cand.parent_multi_exon_intron_count >= 1:
         if cand.has_3prime_genomic_polya_tract or cand.unique_kmer_rna_tpm < 1.0:
             return "processed_pseudogene"
-        # Rare expressed functional retrogenes require strong unique RNA + coding prior + no genomic polyA artifact
-        if cand.unique_kmer_rna_tpm >= 5.0 and cand.tiberius_coding_prob >= 0.8:
+        # Rare expressed functional retrogenes require strong unique RNA + coding support + no genomic polyA tract
+        if tib_eval and tib_p is not None and cand.unique_kmer_rna_tpm >= 5.0 and tib_p >= 0.80:
+            return "functional_single_exon_gene"
+        if not tib_eval and cand.unique_kmer_rna_tpm >= 10.0 and eff_cov >= 0.90 and cand.miniprot_identity >= 0.70:
             return "functional_single_exon_gene"
         return "processed_pseudogene"
 
-    # True intronless gene families (ORs, SOX, Type I IFNs)
-    if cand.orf_length_nt >= 600 and (cand.tiberius_coding_prob >= 0.75 or cand.miniprot_identity >= 0.55):
+    # Intact ORF with no multi-exon parent retrocopy evidence:
+    # 1. Full-length protein homology (cov >= 0.80, ident >= 0.40) protects intact ORFs >= 150 nt (50 aa),
+    #    including short single-exon genes (type I IFNs, compact fungal genes, secreted peptides) with or without Tiberius.
+    if eff_cov >= 0.80 and cand.miniprot_identity >= 0.40:
         return "functional_single_exon_gene"
-    if cand.orf_length_nt >= 300 and cand.tiberius_coding_prob >= 0.85 and cand.miniprot_identity >= 0.50:
+
+    # 2. Long single-exon families with strong partial/moderate-coverage homology
+    if cand.orf_length_nt >= 600 and cand.miniprot_identity >= 0.55 and eff_cov >= 0.65:
         return "functional_single_exon_gene"
-    if cand.orf_length_nt >= 450 and cand.unique_kmer_rna_tpm >= 3.0 and cand.tiberius_coding_prob >= 0.60:
-        return "functional_single_exon_gene"
-    # Short expressed intronless genes (antimicrobial / secreted peptides, small ribosomal-like ORFs):
-    # strong unique-RNA expression plus an ab initio coding call rescues ORFs below the length floors.
-    if cand.orf_length_nt >= 150 and cand.unique_kmer_rna_tpm >= 5.0 and cand.tiberius_coding_prob >= 0.75:
-        return "functional_single_exon_gene"
+
+    # 3. Strong RNA expression without retrocopy hallmarks (including when Tiberius was not evaluated)
+    if not cand.has_3prime_genomic_polya_tract:
+        if not tib_eval and cand.orf_length_nt >= 300 and cand.unique_kmer_rna_tpm >= 5.0:
+            return "functional_single_exon_gene"
+        if not tib_eval and cand.orf_length_nt >= 150 and cand.unique_kmer_rna_tpm >= 10.0 and cand.miniprot_identity >= 0.35:
+            return "functional_single_exon_gene"
+        if cand.orf_length_nt >= 300 and cand.unique_kmer_rna_tpm >= 10.0:
+            return "functional_single_exon_gene"
+
+    # 4. Tiberius-evaluated coding support
+    if tib_eval and tib_p is not None:
+        if cand.orf_length_nt >= 600 and tib_p >= 0.75:
+            return "functional_single_exon_gene"
+        if cand.orf_length_nt >= 300 and tib_p >= 0.85 and (cand.miniprot_identity >= 0.35 or cand.orf_length_nt >= 450):
+            return "functional_single_exon_gene"
+        if cand.orf_length_nt >= 450 and cand.unique_kmer_rna_tpm >= 3.0 and tib_p >= 0.60:
+            return "functional_single_exon_gene"
+        if cand.orf_length_nt >= 150 and cand.unique_kmer_rna_tpm >= 5.0 and tib_p >= 0.75:
+            return "functional_single_exon_gene"
 
     return "discard_noise"
 
@@ -196,11 +235,17 @@ def _mismatches(a: str, b: str) -> int:
     return sum(1 for x, y in zip(a, b) if x != y) + abs(len(a) - len(b))
 
 
-def microexons_from_junction_pairs(juncs: dict, min_support: int = 2, max_len: int = 27) -> dict:
+def microexons_from_junction_pairs(
+    juncs: dict,
+    min_support: int = 2,
+    max_len: int = 27,
+    min_flank_intron: int = 20,
+) -> dict:
     """Micro-exons already split by the aligner: supported (a,x) + (y,b) with 3 <= y-x <= max_len inside supported (a,b).
 
     ``juncs``: contig -> sorted [(a, b, support, strand)].  Returns {(contig, a, b): [(x, y, support)]}.
     """
+    eff_flank = max(4, int(min_flank_intron))
     out: dict = {}
     for ctg, v in juncs.items():
         by_a: dict[int, list] = {}
@@ -213,11 +258,11 @@ def microexons_from_junction_pairs(juncs: dict, min_support: int = 2, max_len: i
             if s < min_support:
                 continue
             for x, s1, st1 in by_a.get(a, []):
-                if x >= b:
+                if x - a < eff_flank or x >= b:
                     continue
-                # junctions (y, b) closing a 3..max_len nt exon (x, y) inside (a, b)
+                # junctions (y, b) closing a 3..max_len nt exon (x, y) inside (a, b) with >= eff_flank bp flanking introns
                 for y, s2, st2 in by_b.get(b, []):
-                    if x < y and 3 <= y - x <= max_len and st1 == st2 == st:
+                    if x < y and b - y >= eff_flank and 3 <= y - x <= max_len and st1 == st2 == st:
                         out.setdefault((ctg, a, b), []).append((x, y, min(s1, s2)))
     return out
 

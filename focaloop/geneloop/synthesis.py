@@ -17,6 +17,7 @@ import logging
 import math
 import os
 import re
+import tempfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +34,7 @@ from .sequtil import (
     longest_orf,
     max_open_orf_aa,
     orf_status,
+    prepare_partial_cds,
     project_tx_interval,
     repair_orf,
     revcomp,
@@ -652,13 +654,38 @@ def generate_candidates(
 
     def flush(cl: list[ProteinHit]):
         for h in sorted(cl, key=lambda h: -(h.quality * (1 + 0.05 * min(h.n_proteins, 20))))[: p.max_hit_candidates_per_cluster]:
-            cds = repair_orf(genome, h.contig, h.strand, list(h.cds), partial_edge=True)
-            if cds is None:
-                continue
-            c = Cand(h.contig, h.strand, tuple(cds), {"miniprot"}, hit=h)
-            if not orf_status(genome.spliced(h.contig, h.strand, cds))["valid"]:
-                c.feats["partial_edge"] = True
-            _add(cands, c)
+            u5 = int(getattr(h, "unaligned_5p_aa", 0) or 0)
+            u3 = int(getattr(h, "unaligned_3p_aa", 0) or 0)
+            cds = None
+            if u5 <= 15 and u3 <= 15:
+                cds = repair_orf(
+                    genome, h.contig, h.strand, list(h.cds), partial_edge=True, junctions=junctions
+                )
+            if cds is not None:
+                c = Cand(h.contig, h.strand, tuple(cds), {"miniprot"}, hit=h)
+                st_rep = orf_status(genome.spliced(h.contig, h.strand, cds))
+                if not st_rep["valid"]:
+                    c.feats["partial_edge"] = True
+                    if not st_rep["has_start"]:
+                        c.feats["5'_partial"] = True
+                    if not st_rep["has_stop"]:
+                        c.feats["3'_partial"] = True
+                _add(cands, c)
+            else:
+                prep = prepare_partial_cds(
+                    genome, h.contig, h.strand, list(h.cds), min_cds_bp=150, junctions=junctions
+                )
+                if prep is None:
+                    continue
+                p_cds, p_ph, p5, p3 = prep
+                c = Cand(h.contig, h.strand, tuple(p_cds), {"miniprot"}, hit=h, cds_phase=p_ph)
+                if p5 or u5 > 15:
+                    c.feats["5'_partial"] = True
+                if p3 or u3 > 15:
+                    c.feats["3'_partial"] = True
+                if is_scaffold_edge_partial_cds(genome, h.contig, h.strand, p_cds, cds_phase=p_ph):
+                    c.feats["partial_edge"] = True
+                _add(cands, c)
 
     for _cs in sorted(hs_by_cs):
         for comp in _exonic_connected_components(hs_by_cs[_cs], lambda h: h.cds):
@@ -954,8 +981,15 @@ def _cand_deep_rna(c: Cand, ev: EvidenceView) -> bool:
             )
             for a, b in c.introns
         ]
-        supported = sorted(x for x in sup if x >= p.min_support)
-        lam = supported[len(supported) // 2] if supported else 0.0
+        psup = [
+            max(
+                ev.junc.poisson_support((c.contig, a, b)),
+                ev.junc.poisson_support((c.contig, *c.micro_parent[(a, b)])) if (a, b) in c.micro_parent else 0,
+            )
+            for a, b in c.introns
+        ]
+        supported_p = sorted(psup[i] for i, x in enumerate(sup) if x >= p.min_support)
+        lam = supported_p[len(supported_p) // 2] if supported_p else 0.0
         return lam >= p.absent_lambda
     return ev.bins is not None and ev.bins.reads_in(c.contig, c.start, c.end) >= 20
 
@@ -1118,11 +1152,17 @@ def featurize(c: Cand, ev: EvidenceView, genome: Genome) -> dict:
             par = mp.get((a, b))
             return max(v, ev.junc.support((c.contig, *par))) if par else v
 
+        def jpsup(a, b):
+            v = ev.junc.poisson_support((c.contig, a, b))
+            par = mp.get((a, b))
+            return max(v, ev.junc.poisson_support((c.contig, *par))) if par else v
+
         sup = [jsup(a, b) for a, b in intr]
+        psup = [jpsup(a, b) for a, b in intr]
         n_sup = sum(1 for s in sup if s >= p.min_support)
-        supported = sorted(x for x in sup if x >= p.min_support)
-        # local depth: median support of this model's supported introns (or of local junctions if none)
-        lam = supported[len(supported) // 2] if supported else 0.0
+        supported_p = sorted(psup[i] for i, x in enumerate(sup) if x >= p.min_support)
+        # local Poisson depth: median count-unit support of supported introns (never raw Logan ka pseudo-counts)
+        lam = supported_p[len(supported_p) // 2] if supported_p else 0.0
         local = ev.juncs_in(c.contig, c.start, c.end)
         spliced_local = sum(x[2] for x in local)
         expressed = spliced_local >= p.expressed_min_spliced or (ev.bins is not None and ev.bins.reads_in(c.contig, c.start, c.end) >= 20)
@@ -1425,7 +1465,7 @@ def insert_microexons(c: Cand, genome: Genome, micro: dict) -> Cand:
         for ms, me, sup in rs:
             agg[(ms, me)] = agg.get((ms, me), 0) + sup
         (ms, me), sup = max(agg.items(), key=lambda kv: kv[1])
-        if (me - ms) % 3 != 0 or not (a < ms < me < b):
+        if (me - ms) % 3 != 0 or not (a + 20 <= ms < me <= b - 20):
             continue
         new = sorted(cds + [(ms, me)])
         ph = int(getattr(c, "cds_phase", 0) or 0) % 3
@@ -1504,8 +1544,9 @@ def parent_intron_counts(
             return {}, diamond_cpu_s, True
         rc2, _, u2, s2 = run_cmd(
             ["diamond", "blastp", "-q", str(q), "-d", str(work / "allm"), "-o", str(out), "--quiet",
+             "--sensitive", "--masking", "0",
              "--outfmt", "6", "qseqid", "sseqid", "pident", "qcovhsp", "-k", "25", "--id", "50",
-             "--query-cover", "70", "-p", n_threads],
+             "--query-cover", "60", "-p", n_threads],
             check=False, env=env,
         )
         diamond_cpu_s += u2 + s2
@@ -1517,9 +1558,9 @@ def parent_intron_counts(
     except FileNotFoundError as exc:
         if strict:
             raise RuntimeError(
-                "diamond binary not found on PATH during retrocopy family scan; install diamond or disable zoom"
+                "diamond binary not found on PATH during retrocopy family scan — install diamond or disable zoom"
             ) from exc
-        _LOG.warning("diamond binary not found; skipping retrocopy family scan")
+        _LOG.warning("diamond binary not found — skipping retrocopy family scan")
         return {}, diamond_cpu_s, True
     fam: dict[int, dict] = {}
     for line in out.read_text().splitlines():
@@ -1538,6 +1579,22 @@ def parent_intron_counts(
             f["max_introns"] = max(f["max_introns"], ni)
         else:
             f["single"] += 1
+    # Also corroborate shared miniprot query targets between intronless candidates and non-overlapping multi-exon models
+    for qi, sc in enumerate(single):
+        sc_tgts = set(sc.hit.targets or ([sc.hit.target] if sc.hit.target else [])) if sc.hit is not None else set()
+        if not sc_tgts:
+            continue
+        for m_off, mc in enumerate(multi):
+            mi = len(single) + m_off
+            if sc.contig == mc.contig and _cds_overlap_bp(sc.cds, mc.cds) > 0:
+                continue
+            mc_tgts = set(mc.hit.targets or ([mc.hit.target] if mc.hit.target else [])) if mc.hit is not None else set()
+            if sc_tgts & mc_tgts:
+                f = fam.setdefault(qi, {"multi": 0, "single": 0, "max_introns": 0, "seen": set()})
+                if mi not in f["seen"]:
+                    f["seen"].add(mi)
+                    f["multi"] += 1
+                    f["max_introns"] = max(f["max_introns"], len(mc.introns))
     return {qi: (f["max_introns"] if f["multi"] > f["single"] else 0) for qi, f in fam.items()}, diamond_cpu_s, False
 
 
@@ -1561,6 +1618,26 @@ def _has_downstream_histone_stem_loop(genome: Genome, contig: str, strand: str, 
     return has_histone_stem_loop(ds) or _approx_find(ds, _STEM_LOOP, 2)
 
 
+def _best_single_exon_hom_coverage(c: Cand, ev: EvidenceView) -> float:
+    """Best query-protein coverage explained by single-exon candidate ``c``."""
+    best_cov = 0.0
+    c_len = max(1, c.cds_len)
+    cands_h = list(ev.hit_index.overlapping(c.contig, c.start, c.end))
+    if c.hit is not None and c.hit not in cands_h:
+        cands_h.append(c.hit)
+    for h in cands_h:
+        if h.strand != c.strand:
+            continue
+        ov = _cds_overlap_bp(c.cds, h.cds)
+        if ov < 0.5 * c_len:
+            continue
+        h_len = max(1, sum(y - x for x, y in h.cds))
+        eff_cov = float(h.coverage) * min(1.0, ov / float(h_len))
+        if eff_cov > best_cov:
+            best_cov = eff_cov
+    return best_cov
+
+
 def retrocopy_filter(
     selected: list[Cand],
     genome: Genome,
@@ -1571,6 +1648,7 @@ def retrocopy_filter(
     *,
     threads: int | None = None,
     strict: bool | None = None,
+    scanned_tib_windows: list[tuple[str, int, int]] | None = None,
 ) -> tuple[list[Cand], list[dict], list[Cand], float, bool]:
     single = [c for c in selected if len(c.cds) == 1]
     multi = [c for c in selected if len(c.cds) > 1]
@@ -1583,6 +1661,12 @@ def retrocopy_filter(
     parents, diamond_cpu_s, scan_failed = parent_intron_counts(
         single, multi, genome, work, threads=eff_threads, strict=eff_strict
     )
+    merged_scanned = _merge_scanned_windows(scanned_tib_windows) if scanned_tib_windows is not None else None
+    scanned_iv_idx = (
+        LocusIndex([(ctg, a, b, (a, b)) for ctg, a, b in merged_scanned])
+        if merged_scanned
+        else None
+    )
     drop = set()
     calls = []
     d1_emit: list[Cand] = []
@@ -1591,27 +1675,50 @@ def retrocopy_filter(
         tpm = ev.bins.rpkm(c.contig, c.start, c.end) if ev.bins is not None else 0.0
         ph_c = int(getattr(c, "cds_phase", 0) or 0) % 3
         st = orf_status(genome.spliced(c.contig, c.strand, list(c.cds))[ph_c:])
-        tib_p = 0.9 if c.feats.get("tib_exact") else (0.6 if c.feats.get("tib_introns") else 0.3)
+        real_disruption = (st["internal_stops"] >= 1) or (not st["frame_ok"])
+        is_allowed_partial = bool(
+            c.feats.get("5'_partial") or c.feats.get("3'_partial") or c.feats.get("partial_edge")
+        )
+        disrupted = real_disruption or ((not st["valid"]) and not is_allowed_partial)
+        if scanned_tib_windows is not None:
+            tib_eval = _scanned_span_frac(scanned_iv_idx, c.contig, c.start, c.end) >= 0.80
+        else:
+            tib_eval = bool(ev.all_tiberius_cds) or bool(c.feats.get("tib_exact")) or bool(c.feats.get("tib_introns"))
+        if not tib_eval:
+            tib_p: float | None = None
+        elif c.feats.get("tib_exact"):
+            tib_p = 0.9
+        elif any(
+            t.strand == c.strand and _cds_overlap_bp(c.cds, t.cds) >= 0.5 * max(1, c.cds_len)
+            for t in ev.tib_index.overlapping(c.contig, c.start, c.end)
+        ):
+            tib_p = 0.75
+        elif c.feats.get("tib_introns"):
+            tib_p = 0.6
+        else:
+            tib_p = 0.3
+        hom_cov = _best_single_exon_hom_coverage(c, ev)
         stem_loop = has_histone_stem_loop(ds[:150]) or _approx_find(ds[:150], _STEM_LOOP, 2)
         sec = SingleExonCandidate(
             candidate_id=f"{c.contig}:{c.start}-{c.end}{c.strand}",
             orf_length_nt=c.cds_len,
-            has_internal_stop_or_frameshift=not st["valid"],
+            has_internal_stop_or_frameshift=disrupted,
             parent_multi_exon_intron_count=parents.get(i, 0),
             unique_kmer_rna_tpm=tpm,
             has_3prime_genomic_polya_tract=has_polya(ds[:200]),
             tiberius_coding_prob=tib_p,
             miniprot_identity=c.feats.get("hom_identity", 0.0),
             has_histone_stem_loop=stem_loop,
+            miniprot_coverage=hom_cov,
+            tiberius_evaluated=tib_eval,
         )
         call = classify_single_exon_candidate(sec)
-        real_disruption = (st["internal_stops"] >= 1) or (not st["frame_ok"])
         emit_pseudo = (
             ev.p.emit_pseudogenes
             and call == "processed_pseudogene"
             and real_disruption
             and not sec.has_histone_stem_loop
-            and (sec.parent_multi_exon_intron_count >= 2 or sec.miniprot_identity >= 0.50)
+            and (sec.parent_multi_exon_intron_count >= 1 or sec.miniprot_identity >= 0.50)
             and not _overlaps_bait(c.contig, c.start, c.end, bmap, org)
         )
         calls.append({**sec.__dict__, "call": call, "real_disruption": real_disruption, "emitted_pseudogene": emit_pseudo})
@@ -2234,16 +2341,32 @@ def synthesize(
     retro_scan_failed = False
     eff_threads = int(threads if threads is not None else p.threads)
     if zoom:
-        selected, retro_calls, d1_cands, diamond_cpu_s, retro_scan_failed = retrocopy_filter(
-            selected,
-            genome,
-            ev,
-            (work or Path(".")) / "retro",
-            bait_intervals=bmap,
-            organelle_contigs=org,
-            threads=eff_threads,
-            strict=p.strict_retrocopy_scan,
-        )
+        eff_retro_wins = eff_scanned_wins if eff_scanned_wins is not None else ([] if not tiberius else None)
+        if work is not None:
+            selected, retro_calls, d1_cands, diamond_cpu_s, retro_scan_failed = retrocopy_filter(
+                selected,
+                genome,
+                ev,
+                work / "retro",
+                bait_intervals=bmap,
+                organelle_contigs=org,
+                threads=eff_threads,
+                strict=p.strict_retrocopy_scan,
+                scanned_tib_windows=eff_retro_wins,
+            )
+        else:
+            with tempfile.TemporaryDirectory(prefix="geneloop_retro_") as tmp_retro:
+                selected, retro_calls, d1_cands, diamond_cpu_s, retro_scan_failed = retrocopy_filter(
+                    selected,
+                    genome,
+                    ev,
+                    Path(tmp_retro) / "retro",
+                    bait_intervals=bmap,
+                    organelle_contigs=org,
+                    threads=eff_threads,
+                    strict=p.strict_retrocopy_scan,
+                    scanned_tib_windows=eff_retro_wins,
+                )
 
     # Locus status lookup (for attributes only, requiring CDS overlap when locked_model exists)
     lidx = LocusIndex([(l.contig, l.start, l.end, l) for l in loci]) if loci else None
@@ -2337,6 +2460,10 @@ def synthesize(
                 n_backfill_tx += 1
             if owner_c.feats.get("partial_edge", False):
                 t.attrs["partial_edge"] = "1"
+            if owner_c.feats.get("5'_partial", False):
+                t.attrs["5'_partial"] = "true"
+            if owner_c.feats.get("3'_partial", False):
+                t.attrs["3'_partial"] = "true"
             coding_models.append(t)
     selected = kept_selected
 
