@@ -30,13 +30,34 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import shutil
 import subprocess
-from typing import Iterable, Mapping
+from typing import Any, Iterable, Mapping
 
+import numpy as np
+
+from ..streamer import read_fasta
 from .native import ensure_asm_native_bins
+from .state_ops import parse_agp_rows, trim_agp_scaffold_intervals, write_agp_rows
 
 _REV_COMP_TABLE = str.maketrans("ACGTacgtNn", "TGCAtgcaNn")
+
+# Conserved universal organellar 16S/12S/COX1/rbcL/psbA core oligomers for non-circularized organelle fragments
+_UNIVERSAL_MITO_MOTIFS: tuple[str, ...] = (
+    "CAAGTCGTAACATGGTA",
+    "GTGCCAGCCGCCGCGGT",
+    "GCTCGWTAGGGCTAAAC",
+    "TAAACTTCTGGGTGTCCAAAGAATCA",
+    "GGTCAACAAATCATAAAGATATTGG",
+)
+_UNIVERSAL_PLASTID_MOTIFS: tuple[str, ...] = (
+    "AAAGTGAACGAGAGTTTC",
+    "GCTACTGCAGCAATGGA",
+    "ATGTCACCACAAACAGAGACTAAAGC",
+    "TTGGATTCAAAGCTGGTGTTAAAG",
+)
 
 _BASE_ADAPTER_MOTIFS: tuple[tuple[str, str], ...] = (
     ("Illumina_TruSeq_P5", "AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT"),
@@ -53,12 +74,16 @@ TECHNICAL_ADAPTER_MOTIFS: tuple[tuple[str, str], ...] = tuple(
 )
 
 
-def scan_and_clean_technical_adapters(seq: str, *, end_margin_bp: int = 200) -> tuple[str, list[dict[str, str | int]]]:
-    """Scan a sequence for universal technical adapters, trimming terminal hits and hard-masking internal hits."""
-    if len(seq) < 34:
-        return seq, []
-    upper = seq.upper()
+def _scan_and_clean_with_bounds(
+    seq: str,
+    *,
+    end_margin_bp: int = 200,
+) -> tuple[str, list[dict[str, str | int]], int, int]:
+    """Scan a sequence for universal technical adapters, returning ``(cleaned, events, keep_beg0, keep_end0)``."""
     orig_len = len(seq)
+    if orig_len < 34:
+        return seq, [], 0, orig_len
+    upper = seq.upper()
     spans: list[tuple[int, int, str]] = []
     for mname, motif in TECHNICAL_ADAPTER_MOTIFS:
         mlen = len(motif)
@@ -70,7 +95,7 @@ def scan_and_clean_technical_adapters(seq: str, *, end_margin_bp: int = 200) -> 
             spans.append((idx, idx + mlen, mname))
             start = idx + mlen
     if not spans:
-        return seq, []
+        return seq, [], 0, orig_len
 
     spans.sort(key=lambda x: (x[0], -(x[1] - x[0])))
     merged: list[tuple[int, int, str]] = []
@@ -110,8 +135,180 @@ def scan_and_clean_technical_adapters(seq: str, *, end_margin_bp: int = 200) -> 
                 "motif": mname,
             }
         )
-    cleaned = "".join(chars[trim_left:max(trim_left, trim_right)])
+
+    # If terminal trimming occurred, strip any newly exposed terminal Ns so FASTA and AGP stay 1-to-1
+    if trim_left > 0:
+        while trim_left < trim_right and chars[trim_left] in ("N", "n"):
+            trim_left += 1
+    if trim_right < orig_len:
+        while trim_right > trim_left and chars[trim_right - 1] in ("N", "n"):
+            trim_right -= 1
+
+    eff_end = max(trim_left, trim_right)
+    cleaned = "".join(chars[trim_left:eff_end])
+    return cleaned, events, trim_left, eff_end
+
+
+def scan_and_clean_technical_adapters(seq: str, *, end_margin_bp: int = 200) -> tuple[str, list[dict[str, str | int]]]:
+    """Scan a sequence for universal technical adapters, trimming terminal hits and hard-masking internal hits."""
+    cleaned, events, _, _ = _scan_and_clean_with_bounds(seq, end_margin_bp=end_margin_bp)
     return cleaned, events
+
+
+_CANON4_MAP: tuple[np.ndarray, int] | None = None
+
+
+def _get_canon4_lut() -> tuple[np.ndarray, int]:
+    global _CANON4_MAP
+    if _CANON4_MAP is not None:
+        return _CANON4_MAP
+    lut = np.zeros(256, dtype=np.int32)
+    seen: dict[int, int] = {}
+    for code in range(256):
+        b0 = (code >> 6) & 3
+        b1 = (code >> 4) & 3
+        b2 = (code >> 2) & 3
+        b3 = code & 3
+        rc = ((3 - b3) << 6) | ((3 - b2) << 4) | ((3 - b1) << 2) | (3 - b0)
+        can = code if code < rc else rc
+        if can not in seen:
+            seen[can] = len(seen)
+        lut[code] = seen[can]
+    _CANON4_MAP = (lut, len(seen))  # 136 canonical tetranucleotides
+    return _CANON4_MAP
+
+
+def _tetranucleotide_profile(seq: str) -> np.ndarray | None:
+    if len(seq) < 64:
+        return None
+    raw = np.frombuffer(seq.encode("ascii", errors="ignore"), dtype=np.uint8)
+    nt = np.full(raw.shape[0], 4, dtype=np.uint8)
+    nt[(raw == ord("A")) | (raw == ord("a"))] = 0
+    nt[(raw == ord("C")) | (raw == ord("c"))] = 1
+    nt[(raw == ord("G")) | (raw == ord("g"))] = 2
+    nt[(raw == ord("T")) | (raw == ord("t"))] = 3
+    if nt.size < 4:
+        return None
+    valid = (nt[:-3] < 4) & (nt[1:-2] < 4) & (nt[2:-1] < 4) & (nt[3:] < 4)
+    if int(np.count_nonzero(valid)) < 32:
+        return None
+    codes = (
+        (nt[:-3][valid].astype(np.int32) << 6)
+        | (nt[1:-2][valid].astype(np.int32) << 4)
+        | (nt[2:-1][valid].astype(np.int32) << 2)
+        | nt[3:][valid].astype(np.int32)
+    )
+    lut, n_bins = _get_canon4_lut()
+    counts = np.bincount(lut[codes], minlength=n_bins).astype(np.float64)
+    tot = float(counts.sum())
+    return counts / tot if tot > 0 else None
+
+
+def _count_organelle_motifs(seq: str) -> tuple[int, int]:
+    if len(seq) < 500 or len(seq) > 300_000:
+        return 0, 0
+    u = seq.upper()
+    rc = u.translate(_REV_COMP_TABLE)[::-1]
+    m_hits = sum(1 for m in _UNIVERSAL_MITO_MOTIFS if (m in u or m in rc))
+    p_hits = sum(1 for m in _UNIVERSAL_PLASTID_MOTIFS if (m in u or m in rc))
+    return m_hits, p_hits
+
+
+def run_kraken2_microbial_screen(
+    fasta_path: str | Path,
+    *,
+    threads: int = 4,
+    work_dir: str | Path | None = None,
+    db_path: str | Path | None = None,
+) -> tuple[set[str], str]:
+    """Run optional Kraken2 taxonomic cobiont screen when ``kraken2`` and a database are available."""
+    kraken2_bin = shutil.which("kraken2")
+    if not kraken2_bin:
+        return set(), "SKIP_NO_KRAKEN2_BIN"
+
+    cand_dbs: list[Path] = []
+    if db_path:
+        cand_dbs.append(Path(db_path))
+    for env_k in ("FOCALOOP_KRAKEN2_DB", "KRAKEN2_DB_PATH"):
+        ev = os.environ.get(env_k, "").strip()
+        if ev:
+            cand_dbs.append(Path(ev))
+    cand_dbs.extend([
+        Path("/opt/focaloop/kraken2_db"),
+        Path("/cvmfs/data.galaxyproject.org/byhand/kraken2_standard"),
+    ])
+    resolved_db = next((d for d in cand_dbs if d.is_dir() and (d / "hash.k2d").is_file()), None)
+    if resolved_db is None:
+        return set(), "SKIP_NO_KRAKEN2_DB"
+
+    import tempfile as _tempfile
+
+    tmp_ctx = _tempfile.TemporaryDirectory(prefix="focaloop_k2_") if work_dir is None else None
+    try:
+        wdir = Path(tmp_ctx.name) if tmp_ctx is not None else Path(work_dir)  # type: ignore[arg-type]
+        wdir.mkdir(parents=True, exist_ok=True)
+        out_p = wdir / "kraken2.out"
+        rep_p = wdir / "kraken2.report"
+        res = subprocess.run(
+            [
+                kraken2_bin,
+                "--db",
+                str(resolved_db),
+                "--threads",
+                str(max(1, int(threads))),
+                "--confidence",
+                "0.10",
+                "--report",
+                str(rep_p),
+                "--output",
+                str(out_p),
+                str(fasta_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0 or not out_p.is_file() or not rep_p.is_file():
+            return set(), f"KRAKEN2_FAILED_RC_{res.returncode}"
+
+        # Walk indented Kraken2 report hierarchy to collect all taxids under Bacteria(2), Archaea(2157), Viruses(10239)
+        microbial_roots = {2, 2157, 10239}
+        microbial_taxids: set[int] = set(microbial_roots)
+        stack: list[tuple[int, int]] = []
+        for ln in rep_p.read_text(encoding="utf-8", errors="replace").splitlines():
+            cols = ln.split("\t")
+            if len(cols) < 6:
+                continue
+            try:
+                taxid = int(cols[4].strip())
+            except ValueError:
+                continue
+            raw_name = cols[5]
+            indent = len(raw_name) - len(raw_name.lstrip(" "))
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            in_microbial = (taxid in microbial_roots) or any(t in microbial_roots for _, t in stack)
+            if in_microbial:
+                microbial_taxids.add(taxid)
+            stack.append((indent, taxid))
+
+        flagged: set[str] = set()
+        for ln in out_p.read_text(encoding="utf-8", errors="replace").splitlines():
+            cols = ln.split("\t")
+            if len(cols) >= 3 and cols[0] == "C":
+                cid = cols[1].strip()
+                t_raw = cols[2].strip()
+                if "(taxid " in t_raw:
+                    t_raw = t_raw.split("(taxid ", 1)[1].rstrip(")")
+                try:
+                    tid = int(t_raw)
+                except ValueError:
+                    continue
+                if tid in microbial_taxids:
+                    flagged.add(cid)
+        return flagged, f"OK({resolved_db.name})"
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
 
 
 @dataclass(frozen=True)
@@ -142,25 +339,79 @@ def evaluate_hd01_gate(
     compleasm_map: Mapping[str, int] | None = None,
     kraken2_microbial_set: set[str] | None = None,
     compositional_outlier_set: set[str] | None = None,
+    tnf_cobiont_set: set[str] | None = None,
+    depth_map: Mapping[str, float] | None = None,
+    expected_trans_macro_per_kb: float | None = None,
     min_trans_macro_per_kb: float = 0.05,
+    min_trans_obs_exp_ratio: float = 0.20,
     min_prok_syncmer_frac: float = 0.05,
     min_organelle_syncmer_frac: float = 0.15,
 ) -> list[ScaffoldDeconDecision]:
-    """Apply the locked 4-signal `HD-01` decontamination & organelle routing gate."""
+    """Apply the 4-signal `HD-01` decontamination & organelle routing gate with depth-normalized Hi-C rescue."""
     trans_map = trans_macro_per_kb_map or {}
     intron_map = spliced_intron_map or {}
     busco_map = compleasm_map or {}
     krak_set = kraken2_microbial_set or set()
     outlier_set = compositional_outlier_set or set()
+    tnf_cob_set = tnf_cobiont_set or set()
+    cov_map = depth_map or {}
 
     rows = list(sensor_rows)
-    # Compute length-weighted baseline nuclear GC for outlier flagging when Tiara is absent
-    tot_w = sum(int(r["length_bp"]) for r in rows if int(r["length_bp"]) >= 1_000_000) or sum(int(r["length_bp"]) for r in rows)
+    if not rows:
+        return []
+
+    # Host nuclear baseline contigs: macrochromosomes (>=5 Mb), BUSCO/telomere/intron-anchored, or dominant >=1 Mb contigs
+    anchored_host = [
+        r for r in rows
+        if int(r["length_bp"]) >= 5_000_000
+        or int(busco_map.get(str(r["contig"]), 0)) >= 1
+        or int(r.get("telomere_ends", 0)) >= 1
+        or int(intron_map.get(str(r["contig"]), 0)) >= 1
+    ]
+    baseline_pool = anchored_host or [r for r in rows if int(r["length_bp"]) >= 1_000_000] or rows
+    tot_w = sum(int(r["length_bp"]) for r in baseline_pool)
     mean_gc = (
-        sum(float(r["gc_frac"]) * int(r["length_bp"]) for r in rows if int(r["length_bp"]) >= 1_000_000) / tot_w
-        if tot_w > 0 and any(int(r["length_bp"]) >= 1_000_000 for r in rows)
-        else (sum(float(r["gc_frac"]) * int(r["length_bp"]) for r in rows) / max(tot_w, 1))
+        sum(float(r["gc_frac"]) * int(r["length_bp"]) for r in baseline_pool) / float(max(tot_w, 1))
     )
+    has_strong_host_baseline = bool(anchored_host) or any(int(r["length_bp"]) >= 1_000_000 for r in rows)
+
+    # Compute genome-wide expected nuclear trans-to-macro contact density for library-depth normalization
+    if expected_trans_macro_per_kb is not None and float(expected_trans_macro_per_kb) > 0.0:
+        eff_expected_trans = float(expected_trans_macro_per_kb)
+    else:
+        trans_host_rows = [
+            r for r in rows
+            if float(trans_map.get(str(r["contig"]), 0.0)) > 0.0
+            and str(r["contig"]) not in krak_set
+            and (
+                int(r.get("sync_total", 0)) == 0
+                or (int(r.get("sync_prok", 0)) / float(max(1, int(r.get("sync_total", 1))))) < min_prok_syncmer_frac
+            )
+            and (
+                int(r["length_bp"]) >= 500_000
+                or int(busco_map.get(str(r["contig"]), 0)) >= 1
+                or int(r.get("telomere_ends", 0)) >= 1
+                or int(intron_map.get(str(r["contig"]), 0)) >= 1
+            )
+        ]
+        if trans_host_rows:
+            tw_sum = sum(int(r["length_bp"]) for r in trans_host_rows)
+            eff_expected_trans = (
+                sum(float(trans_map[str(r["contig"])]) * int(r["length_bp"]) for r in trans_host_rows)
+                / float(max(1, tw_sum))
+            )
+        else:
+            eff_expected_trans = 0.0
+
+    # Median nuclear read depth when depth/logan_ka is available
+    host_depths: list[float] = []
+    for r in baseline_pool:
+        cid_b = str(r["contig"])
+        d_val = float(cov_map.get(cid_b, r.get("logan_ka", -1.0)))
+        if d_val > 0.0:
+            host_depths.append(d_val)
+    host_depths.sort()
+    median_host_depth = host_depths[len(host_depths) // 2] if host_depths else 0.0
 
     decisions: list[ScaffoldDeconDecision] = []
     for r in rows:
@@ -169,6 +420,9 @@ def evaluate_hd01_gate(
         gc = float(r["gc_frac"])
         cpg = float(r.get("cpg_oe", 0.0))
         circ_ov = int(r.get("circular_overlap_bp", 0))
+        plastid_ir = int(r.get("plastid_ir_bp", 0))
+        mito_motifs = int(r.get("mito_motif_hits", 0))
+        plastid_motifs = int(r.get("plastid_motif_hits", 0))
         telo = int(r.get("telomere_ends", 0))
         sync_tot = max(1, int(r.get("sync_total", 0)))
         prok_f = int(r.get("sync_prok", 0)) / float(sync_tot) if int(r.get("sync_total", 0)) > 0 else 0.0
@@ -179,36 +433,91 @@ def evaluate_hd01_gate(
         introns = int(intron_map.get(cid, 0))
         buscos = int(busco_map.get(cid, 0))
         krak_hit = cid in krak_set
-        comp_out = (cid in outlier_set) or (abs(gc - mean_gc) >= 0.14 and length < 2_000_000)
+        tnf_l1 = float(r.get("tnf_l1", 0.0))
+        ctg_depth = float(cov_map.get(cid, r.get("logan_ka", -1.0)))
+        depth_ratio = (ctg_depth / median_host_depth) if (ctg_depth > 0.0 and median_host_depth > 0.0) else 1.0
+        depth_outlier = (ctg_depth > 0.0 and median_host_depth > 0.0) and (depth_ratio >= 2.5 or depth_ratio <= 0.35)
 
-        # 1. Organelle check (Mitochondrion / Plastid): require positive organellar syncmer support
-        #    OR a multi-kilobase AT-rich tandem circular mitogenome concatemer, with zero host/prok flags.
-        no_microbial_flag = (not krak_hit) and (prok_f < min_prok_syncmer_frac)
-        is_tandem_mito_concatemer = (
-            12_000 <= length <= 60_000
-            and circ_ov >= 4_000
-            and 11_000 <= (length - circ_ov) <= 24_000
-            and gc <= 0.36
+        eff_min_trans = (
+            max(0.005, min_trans_obs_exp_ratio * eff_expected_trans)
+            if eff_expected_trans > 0.0
+            else min_trans_macro_per_kb
         )
-        if length <= 600_000 and buscos == 0 and telo == 0 and no_microbial_flag and (
-            plas_f >= min_organelle_syncmer_frac or (circ_ov >= 80 and plas_f > mito_f and plas_f >= 0.02)
+        trans_rescued = trans_kb >= eff_min_trans and (
+            eff_expected_trans <= 0.20 or (trans_kb * max(1.0, length / 1000.0)) >= 2.0
+        )
+
+        # Novel cobiont composition score: strong tetranucleotide + GC + unmethylated-CpG / depth shift
+        is_tnf_gc_cobiont = (cid in tnf_cob_set) or (
+            has_strong_host_baseline
+            and length < 5_000_000
+            and abs(gc - mean_gc) >= 0.14
+            and cpg >= 0.85
+            and (tnf_l1 >= 0.20 or abs(gc - mean_gc) >= 0.16 or depth_outlier)
+            and circ_ov == 0
+        )
+
+        comp_out = (cid in outlier_set) or is_tnf_gc_cobiont or (abs(gc - mean_gc) >= 0.14 and length < 2_000_000)
+
+        # 1. Organelle routing (Mitochondrion / Plastid)
+        no_microbial_flag = (not krak_hit) and (prok_f < min_prok_syncmer_frac) and (cid not in tnf_cob_set)
+        monomer_len = max(0, length - max(0, circ_ov))
+        is_circular_animal_or_fungal_mito = (
+            circ_ov >= 50
+            and 11_000 <= monomer_len <= 25_500
+            and 0.18 <= gc <= 0.56
+            and not trans_rescued
+        )
+        is_tandem_mito_concatemer = (
+            12_000 <= length <= 65_000
+            and circ_ov >= 4_000
+            and 11_000 <= monomer_len <= 25_500
+            and 0.18 <= gc <= 0.56
+            and not trans_rescued
+        )
+        is_high_copy_motif_mito = (
+            11_000 <= length <= 25_500
+            and 0.18 <= gc <= 0.56
+            and (mito_motifs >= 2 or (mito_motifs >= 1 and depth_ratio >= 5.0))
+            and not trans_rescued
+        )
+        is_ir_or_circular_plastome = (
+            105_000 <= monomer_len <= 190_000
+            and 0.22 <= gc <= 0.48
+            and (
+                plastid_ir >= 8_000
+                or (circ_ov >= 50 and 0.26 <= gc <= 0.44)
+                or (plastid_motifs >= 2 and depth_ratio >= 5.0)
+            )
+            and not trans_rescued
+        )
+
+        if length <= 600_000 and buscos == 0 and telo == 0 and introns == 0 and no_microbial_flag and (
+            plas_f >= min_organelle_syncmer_frac
+            or (circ_ov >= 50 and plas_f > mito_f and plas_f >= 0.02)
+            or is_ir_or_circular_plastome
         ):
             verdict = "ORGANELLE_PLASTID"
-            reason = f"plastid_sync={plas_f:.3f},circ_ov={circ_ov}"
-        elif length <= 250_000 and buscos == 0 and telo == 0 and no_microbial_flag and (
+            reason = f"plastid_sync={plas_f:.3f},circ_ov={circ_ov},ir_bp={plastid_ir}"
+        elif length <= 250_000 and buscos == 0 and telo == 0 and introns == 0 and no_microbial_flag and (
             mito_f >= min_organelle_syncmer_frac
-            or (circ_ov >= 80 and mito_f >= 0.02)
+            or (circ_ov >= 50 and mito_f >= 0.02)
+            or is_circular_animal_or_fungal_mito
             or is_tandem_mito_concatemer
+            or is_high_copy_motif_mito
         ):
             verdict = "ORGANELLE_MITO"
-            reason = f"mito_sync={mito_f:.3f},circ_ov={circ_ov}"
+            reason = f"mito_sync={mito_f:.3f},circ_ov={circ_ov},gc={gc:.3f}"
         else:
             # 2. Host rescue signals
             rescue_reasons: list[str] = []
             if length >= 5_000_000:
                 rescue_reasons.append("macro_len>=5Mb")
-            if trans_kb >= min_trans_macro_per_kb:
-                rescue_reasons.append(f"trans_hic={trans_kb:.3f}/kb")
+            if trans_rescued:
+                if eff_expected_trans > 0.0:
+                    rescue_reasons.append(f"trans_hic={trans_kb:.3f}/kb(exp={eff_expected_trans:.3f}/kb)")
+                else:
+                    rescue_reasons.append(f"trans_hic={trans_kb:.3f}/kb")
             if introns >= 1:
                 rescue_reasons.append(f"spliced_introns={introns}")
             if buscos >= 1:
@@ -216,7 +525,7 @@ def evaluate_hd01_gate(
             if telo >= 1:
                 rescue_reasons.append(f"telomeres={telo}")
 
-            has_microbial_clade = krak_hit or (prok_f >= min_prok_syncmer_frac)
+            has_microbial_clade = krak_hit or (prok_f >= min_prok_syncmer_frac) or is_tnf_gc_cobiont
 
             if rescue_reasons:
                 if comp_out or has_microbial_clade:
@@ -232,6 +541,8 @@ def evaluate_hd01_gate(
                     src.append("kraken2_microbial")
                 if prok_f >= min_prok_syncmer_frac:
                     src.append(f"prok_sync={prok_f:.3f}")
+                if is_tnf_gc_cobiont and not krak_hit and prok_f < min_prok_syncmer_frac:
+                    src.append(f"tnf_gc_outlier(gc={gc:.3f},cpg={cpg:.2f},tnf_l1={tnf_l1:.3f})")
                 reason = "0_host_rescue+" + "+".join(src)
             elif comp_out:
                 verdict = "WARN_UNVERIFIED_OUTLIER"
@@ -263,6 +574,63 @@ def evaluate_hd01_gate(
     return decisions
 
 
+def _enrich_sensor_rows_with_tnf_and_motifs(
+    in_fasta: str | Path,
+    raw_rows: list[dict[str, Any]],
+    *,
+    compleasm_map: Mapping[str, int] | None = None,
+    spliced_intron_map: Mapping[str, int] | None = None,
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Compute canonical tetranucleotide L1 distances from host nuclear baseline and universal organelle motif hits."""
+    busco_map = compleasm_map or {}
+    intron_map = spliced_intron_map or {}
+    row_by_id = {str(r["contig"]): dict(r) for r in raw_rows}
+    tnf_by_id: dict[str, np.ndarray] = {}
+
+    for cid, seq, _ in read_fasta(in_fasta):
+        rec = row_by_id.get(cid)
+        if rec is None:
+            continue
+        m_hits, p_hits = _count_organelle_motifs(seq)
+        rec["mito_motif_hits"] = m_hits
+        rec["plastid_motif_hits"] = p_hits
+        prof = _tetranucleotide_profile(seq)
+        if prof is not None:
+            tnf_by_id[cid] = prof
+
+    # Build length-weighted host nuclear baseline TNF from anchored or >=1 Mb nuclear scaffolds
+    anchor_ids = [
+        cid for cid, r in row_by_id.items()
+        if cid in tnf_by_id
+        and (
+            int(r["length_bp"]) >= 5_000_000
+            or int(busco_map.get(cid, 0)) >= 1
+            or int(r.get("telomere_ends", 0)) >= 1
+            or int(intron_map.get(cid, 0)) >= 1
+            or int(r["length_bp"]) >= 1_000_000
+        )
+    ]
+    tnf_cobionts: set[str] = set()
+    if anchor_ids:
+        weights = np.array([float(row_by_id[c]["length_bp"]) for c in anchor_ids], dtype=np.float64)
+        mat = np.vstack([tnf_by_id[c] for c in anchor_ids])
+        baseline_tnf = np.average(mat, axis=0, weights=weights)
+        host_gc = sum(float(row_by_id[c]["gc_frac"]) * float(row_by_id[c]["length_bp"]) for c in anchor_ids) / float(weights.sum())
+        for cid, prof in tnf_by_id.items():
+            r = row_by_id[cid]
+            l1 = float(np.abs(prof - baseline_tnf).sum())
+            r["tnf_l1"] = round(l1, 5)
+            gc = float(r["gc_frac"])
+            cpg = float(r.get("cpg_oe", 0.0))
+            length = int(r["length_bp"])
+            circ_ov = int(r.get("circular_overlap_bp", 0))
+            if length < 5_000_000 and circ_ov == 0 and l1 >= 0.22 and abs(gc - host_gc) >= 0.14 and cpg >= 0.85:
+                tnf_cobionts.add(cid)
+
+    enriched = [row_by_id[str(r["contig"])] for r in raw_rows if str(r["contig"]) in row_by_id]
+    return enriched, tnf_cobionts
+
+
 def run_sensor_and_partition_fasta(
     in_fasta: str | Path,
     out_nuclear_fa: str | Path,
@@ -276,11 +644,15 @@ def run_sensor_and_partition_fasta(
     compleasm_map: Mapping[str, int] | None = None,
     kraken2_microbial_set: set[str] | None = None,
     compositional_outlier_set: set[str] | None = None,
+    depth_map: Mapping[str, float] | None = None,
+    expected_trans_macro_per_kb: float | None = None,
     min_trans_macro_per_kb: float = 0.05,
     min_prok_syncmer_frac: float = 0.05,
     out_adaptor_tsv: str | Path | None = None,
+    in_agp: str | Path | None = None,
+    out_agp: str | Path | None = None,
 ) -> list[ScaffoldDeconDecision]:
-    """Run C99 `asm_decon_core` sensor, apply `HD-01` AND-gate, and write partitioned FASTAs + `decon_audit.tsv`."""
+    """Run C99 `asm_decon_core` sensor, apply `HD-01` AND-gate, and write partitioned FASTAs + `decon_audit.tsv` + synced AGP."""
     bins = ensure_asm_native_bins()
     decon_exe = bins["asm_decon_core"]
     sensor_tsv = Path(out_audit_tsv).with_suffix(".raw_sensor.tsv")
@@ -290,8 +662,15 @@ def run_sensor_and_partition_fasta(
     cmd.append(str(in_fasta))
     subprocess.run(cmd, check=True)
 
-    sensor_rows = list(csv.DictReader(sensor_tsv.read_text().splitlines(), delimiter="\t"))
+    raw_sensor_rows: list[dict[str, Any]] = list(csv.DictReader(sensor_tsv.read_text().splitlines(), delimiter="\t"))
     sensor_tsv.unlink(missing_ok=True)
+
+    sensor_rows, tnf_cobionts = _enrich_sensor_rows_with_tnf_and_motifs(
+        in_fasta,
+        raw_sensor_rows,
+        compleasm_map=compleasm_map,
+        spliced_intron_map=spliced_intron_map,
+    )
 
     decisions = evaluate_hd01_gate(
         sensor_rows,
@@ -300,6 +679,9 @@ def run_sensor_and_partition_fasta(
         compleasm_map=compleasm_map,
         kraken2_microbial_set=kraken2_microbial_set,
         compositional_outlier_set=compositional_outlier_set,
+        tnf_cobiont_set=tnf_cobionts,
+        depth_map=depth_map,
+        expected_trans_macro_per_kb=expected_trans_macro_per_kb,
         min_trans_macro_per_kb=min_trans_macro_per_kb,
         min_prok_syncmer_frac=min_prok_syncmer_frac,
     )
@@ -326,6 +708,9 @@ def run_sensor_and_partition_fasta(
 
     # Stream-partition FASTA (trimming redundant terminal overlap on circular organelles and technical adapters)
     adaptor_rows: list[tuple[str, int, str, str, str, str]] = []
+    retained_nuclear_ids: set[str] = set()
+    trimmed_spans_0based: dict[str, tuple[int, int]] = {}
+
     with (
         open(in_fasta, "r") as fi,
         open(out_nuclear_fa, "w") as fnuc,
@@ -344,13 +729,13 @@ def run_sensor_and_partition_fasta(
             v = d.verdict if d else "HOST_NUCLEAR"
             if v in ("ORGANELLE_MITO", "ORGANELLE_PLASTID"):
                 ov = d.circular_overlap_bp if d else 0
-                if 80 <= ov <= len(seq) - 2000:
+                if 50 <= ov <= len(seq) - 2000:
                     seq = seq[:-ov]
                 forg.write(f">{cur_id} {v} circularized_bp={len(seq)}\n{seq}\n")
             elif v == "CONFIRMED_COBIONT":
                 fcob.write(f"{cur_hdr}\n{seq}\n")
             else:
-                clean_seq, adap_events = scan_and_clean_technical_adapters(seq)
+                clean_seq, adap_events, keep_beg0, keep_end0 = _scan_and_clean_with_bounds(seq)
                 for ev in adap_events:
                     adaptor_rows.append(
                         (
@@ -364,6 +749,9 @@ def run_sensor_and_partition_fasta(
                     )
                 if clean_seq:
                     fnuc.write(f"{cur_hdr}\n{clean_seq}\n")
+                    retained_nuclear_ids.add(cur_id)
+                    if keep_beg0 > 0 or keep_end0 < len(seq):
+                        trimmed_spans_0based[cur_id] = (keep_beg0, keep_end0)
 
         for ln in fi:
             if ln.startswith(">"):
@@ -383,5 +771,10 @@ def run_sensor_and_partition_fasta(
             w.writerow(["accession", "length", "action", "mask_action", "range", "adapter"])
             for row in adaptor_rows:
                 w.writerow(row)
+
+    if out_agp is not None and in_agp is not None and Path(in_agp).is_file():
+        kept_rows = [r for r in parse_agp_rows(in_agp) if str(r["object"]) in retained_nuclear_ids]
+        synced_rows = trim_agp_scaffold_intervals(kept_rows, trimmed_spans_0based)
+        write_agp_rows(synced_rows, out_agp)
 
     return decisions

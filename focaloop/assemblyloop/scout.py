@@ -23,6 +23,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 import gzip
 import json
+import math
 from pathlib import Path
 import re
 import shlex
@@ -39,13 +40,13 @@ HIC_ENZYME_PRESETS: dict[str, dict[str, str]] = {
     "arima_v2": {
         "yahs_enzymes": "GATC,GANTC,CTNAG,TTAA",
         "junctions": (
-            "GATCGATC,GANTCGANTC,GATCGANTC,GANTCGATC,GATCANTC,GANTGATC,"
-            "CTNAGCTNAG,GATCCTNAG,CTNAGGATC,GATCTNAG,CTNAGATC,TTAATTAA"
+            "GATCGATC,GANTANTC,GATCANTC,GANTGATC,"
+            "CTNATNAG,GATCTNAG,CTNAGATC,GANTTNAG,CTNAANTC,TTATAA"
         ),
     },
     "arima_v1": {
         "yahs_enzymes": "GATC,GANTC",
-        "junctions": "GATCGATC,GANTCGANTC,GATCGANTC,GANTCGATC,GATCANTC,GANTGATC",
+        "junctions": "GATCGATC,GANTANTC,GATCANTC,GANTGATC",
     },
     "dpnii_mboi": {
         "yahs_enzymes": "GATC",
@@ -127,7 +128,7 @@ def build_magic_stream_shell_cmd(files: Sequence[str | Path], *, threads: int = 
 
 
 def detect_hic_enzyme_preset(seqs: Sequence[str]) -> tuple[str, str, str]:
-    """Infer Hi-C restriction chemistry from filled-in ligation junctions (`>=3x` random rate)."""
+    """Infer Hi-C restriction chemistry from filled-in blunt-end ligation junctions."""
     if not seqs:
         p = HIC_ENZYME_PRESETS["arima_v2"]
         return "arima_v2", p["yahs_enzymes"], p["junctions"]
@@ -135,57 +136,65 @@ def detect_hic_enzyme_preset(seqs: Sequence[str]) -> tuple[str, str, str]:
     n = len(seqs)
     total_len = 0
     gatc_j = 0
-    gantc10_j = 0
-    gantckl_j = 0
-    ctnag10_j = 0
-    ctnagkl_j = 0
+    gantc_j = 0
+    ctnag_j = 0
+    mse_j = 0
     hind_j = 0
 
-    # Disjoint motif classes (zero cross-match with homotypic GATCGATC!)
-    gantc10_re = re.compile(r"GA[ACGT]TCGA[ACGT]TC|GATCGA[ACGT]TC|GA[ACGT]TCGATC")
-    gantckl_re = re.compile(r"GATCA[ACGT]TC|GA[ACGT]TGATC")
-    ctnag10_re = re.compile(r"CT[ACGT]AGCT[ACGT]AG|GATCCT[ACGT]AG|CT[ACGT]AGGATC")
-    ctnagkl_re = re.compile(r"GATCT[ACGT]AG|CT[ACGT]AGATC")
+    # True Klenow fill-in blunt-end ligation junctions (mutually disjoint from GATCGATC):
+    #   HinfI (G^ANT_C): GANT + ANTC = GANTANTC (16 8-mers) and GATC+ANTC / GANT+GATC (8 8-mers) -> 24 8-mers
+    #   DdeI  (C^TNA_G): CTNA + TNAG = CTNATNAG (16 8-mers) and GATC+TNAG / CTNA+GATC (8 8-mers) -> 24 8-mers
+    #   MseI  (T^TA_A):  TTA  + TAA  = TTATAA   (1 6-mer)
+    gantc_re = re.compile(r"GA[ACGT]TA[ACGT]TC|GATCA[ACGT]TC|GA[ACGT]TGATC")
+    ctnag_re = re.compile(r"CT[ACGT]AT[ACGT]AG|GATCT[ACGT]AG|CT[ACGT]AGATC")
 
     for s in seqs:
         u = s.upper()
         total_len += len(u)
         if "GATCGATC" in u:
             gatc_j += 1
-        if gantc10_re.search(u):
-            gantc10_j += 1
-        if gantckl_re.search(u):
-            gantckl_j += 1
-        if ctnag10_re.search(u):
-            ctnag10_j += 1
-        if ctnagkl_re.search(u):
-            ctnagkl_j += 1
+        if gantc_re.search(u):
+            gantc_j += 1
+        if ctnag_re.search(u):
+            ctnag_j += 1
+        if "TTATAA" in u:
+            mse_j += 1
         if "AAGCTAGCTT" in u:
             hind_j += 1
 
     mean_len = max(30.0, total_len / float(max(n, 1)))
-    w = max(1.0, mean_len - 8.0)
+    w8 = max(1.0, mean_len - 7.0)
+    w6 = max(1.0, mean_len - 5.0)
+    w10 = max(1.0, mean_len - 9.0)
+
+    mu_gatc = 1.0 - (1.0 - 1.0 / 65_536.0) ** w8
+    mu_24 = 1.0 - (1.0 - 24.0 / 65_536.0) ** w8
+    mu_mse = 1.0 - (1.0 - 1.0 / 4_096.0) ** w6
+    mu_hind = 1.0 - (1.0 - 1.0 / 1_048_576.0) ** w10
 
     r_gatc = gatc_j / float(n)
-    r_gantc10 = gantc10_j / float(n)
-    r_gantckl = gantckl_j / float(n)
-    r_ctnag10 = ctnag10_j / float(n)
-    r_ctnagkl = ctnagkl_j / float(n)
+    r_gantc = gantc_j / float(n)
+    r_ctnag = ctnag_j / float(n)
+    r_mse = mse_j / float(n)
     r_hind = hind_j / float(n)
 
-    # Calibrated >= 3x theoretical random background per read of length `mean_len`
-    hind_pos = r_hind >= max(0.005, 5.0 * w / 1_048_576.0)
-    gatc_pos = r_gatc >= max(0.008, 3.5 * w / 65_536.0)
-    gantc_pos = (r_gantc10 >= max(0.020, 3.2 * 3.0 * w / 65_536.0)) or (
-        r_gantckl >= max(0.052, 3.0 * 2.0 * w / 16_384.0)
-    )
-    ctnag_pos = (r_ctnag10 >= max(0.020, 3.2 * 3.0 * w / 65_536.0)) or (
-        r_ctnagkl >= max(0.052, 3.0 * 2.0 * w / 16_384.0)
-    )
+    z_min = 4.0 if n >= 1000 else (3.0 if n >= 250 else 1.8)
+
+    def _enriched(rate: float, mu: float, min_excess: float = 0.018, mult: float = 1.40) -> bool:
+        se = math.sqrt(max(1e-9, mu * (1.0 - mu) / float(max(n, 1))))
+        return (rate >= mu * mult) and ((rate - mu) >= min_excess) and ((rate - mu) >= z_min * se)
+
+    hind_pos = r_hind >= max(0.005, 5.0 * mu_hind)
+    gatc_pos = r_gatc >= max(0.008, 3.5 * mu_gatc)
+    gantc_pos = _enriched(r_gantc, mu_24, min_excess=0.018)
+    ctnag_pos = _enriched(r_ctnag, mu_24, min_excess=0.018)
+    mse_pos = _enriched(r_mse, mu_mse, min_excess=0.018)
 
     if hind_pos and r_hind > r_gatc * 2.0:
         preset = "hindiii"
-    elif ctnag_pos and (gatc_pos or gantc_pos):
+    elif ctnag_pos and (gatc_pos or gantc_pos or mse_pos):
+        preset = "arima_v2"
+    elif mse_pos and gantc_pos and gatc_pos:
         preset = "arima_v2"
     elif gantc_pos and gatc_pos:
         preset = "arima_v1"
@@ -577,3 +586,180 @@ def build_yak_from_reads(
             out_p.unlink(missing_ok=True)
             raise RuntimeError(f"yak count failed building {out_p} (rc={res.returncode}): {res.stderr[-500:]}")
     return out_p
+
+
+def compute_kmer_qv_and_completeness(
+    primary_fasta: str | Path,
+    read_files: Sequence[str | Path] | None = None,
+    *,
+    hap2_fasta: str | Path | None = None,
+    yak_db: str | Path | None = None,
+    threads: int = 8,
+    k: int = 21,
+) -> dict[str, Any] | None:
+    """Compute read-based k-mer consensus QV and completeness via ``yak qv`` or Merqury solid-k-mer FracMinHash."""
+    import numpy as np
+    from ..streamer import read_fasta
+    from .contig import iter_fastx_records
+
+    prim_p = Path(primary_fasta)
+    if not prim_p.is_file() or prim_p.stat().st_size == 0:
+        return None
+
+    yak_bin = shutil.which("yak")
+    eff_reads = [Path(f) for f in (read_files or []) if not is_stream_only_input(f) and Path(f).is_file() and Path(f).stat().st_size > 0]
+
+    # 1. Native `yak qv` path when `yak` executable + DB (or reads to build DB) are available
+    if yak_bin and ((yak_db and Path(yak_db).is_file()) or eff_reads):
+        try:
+            with tempfile.TemporaryDirectory(prefix="focaloop_yakqv_") as td:
+                db_p = Path(yak_db) if (yak_db and Path(yak_db).is_file()) else build_yak_from_reads(
+                    eff_reads, Path(td) / "reads.yak", threads=threads, k=31
+                )
+                res = subprocess.run(
+                    [yak_bin, "qv", "-t", str(max(1, threads)), "-p", str(db_p), str(prim_p)],
+                    capture_output=True,
+                    text=True,
+                )
+                if res.returncode == 0:
+                    raw_qv: float | None = None
+                    adj_qv: float | None = None
+                    for ln in res.stdout.splitlines():
+                        cols = ln.split("\t")
+                        if len(cols) >= 3 and cols[0] == "QV":
+                            try:
+                                raw_qv = float(cols[1])
+                                adj_qv = float(cols[2])
+                            except ValueError:
+                                pass
+                    if adj_qv is not None or raw_qv is not None:
+                        qv_val = adj_qv if (adj_qv is not None and math.isfinite(adj_qv) and adj_qv > 0) else (raw_qv or 0.0)
+                        if not math.isfinite(qv_val):
+                            qv_val = 60.0
+                        # Compute solid k-mer completeness via lightweight FracMinHash when reads are available
+                        comp_pct = None
+                        if eff_reads:
+                            sub = _fracminhash_merqury_qc(prim_p, eff_reads, hap2_fasta=hap2_fasta, k=k)
+                            if sub:
+                                comp_pct = sub.get("kmer_completeness_pct")
+                        return {
+                            "method": "yak_qv",
+                            "k": 31,
+                            "kmer_qv": round(min(70.0, max(0.0, qv_val)), 2),
+                            "kmer_completeness_pct": comp_pct,
+                        }
+        except Exception:
+            pass
+
+    # 2. Exact Merqury-formula FracMinHash solid-k-mer QV + completeness directly from reads
+    if not eff_reads:
+        return None
+    return _fracminhash_merqury_qc(prim_p, eff_reads, hap2_fasta=hap2_fasta, k=k)
+
+
+def _fracminhash_merqury_qc(
+    primary_fasta: Path,
+    read_files: Sequence[Path],
+    *,
+    hap2_fasta: str | Path | None = None,
+    k: int = 21,
+) -> dict[str, Any] | None:
+    import numpy as np
+    from ..streamer import read_fasta
+    from .contig import iter_fastx_records
+
+    prim_seqs = [seq for _, seq, _ in read_fasta(primary_fasta) if len(seq) >= k]
+    if not prim_seqs:
+        return None
+    asm_bp = sum(len(s) for s in prim_seqs)
+    if asm_bp < 5_000_000:
+        scale = 1
+    elif asm_bp < 150_000_000:
+        scale = 64
+    else:
+        scale = 512
+    mask = np.uint64(scale - 1)
+
+    def _sample_kmers(seqs: list[str]) -> np.ndarray:
+        if not seqs:
+            return np.empty(0, dtype=np.uint64)
+        codes, ok = encode_canonical_kmers(seqs, k=k)
+        valid = codes[ok].astype(np.uint64, copy=False)
+        if scale <= 1 or valid.size == 0:
+            return valid
+        with np.errstate(over="ignore"):
+            h = valid + np.uint64(0x9E3779B97F4A7C15)
+            h = (h ^ (h >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+            h = (h ^ (h >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+            h = h ^ (h >> np.uint64(31))
+        return valid[(h & mask) == np.uint64(0)]
+
+    read_counts: Counter[int] = Counter()
+    batch: list[str] = []
+    for rf in read_files:
+        for _, rseq in iter_fastx_records(rf):
+            if len(rseq) >= k:
+                batch.append(rseq)
+            if len(batch) >= 512:
+                sub = _sample_kmers(batch)
+                if sub.size:
+                    uniq, cnts = np.unique(sub, return_counts=True)
+                    for u_val, c_val in zip(uniq.tolist(), cnts.tolist()):
+                        read_counts[int(u_val)] += int(c_val)
+                batch.clear()
+    if batch:
+        sub = _sample_kmers(batch)
+        if sub.size:
+            uniq, cnts = np.unique(sub, return_counts=True)
+            for u_val, c_val in zip(uniq.tolist(), cnts.tolist()):
+                read_counts[int(u_val)] += int(c_val)
+        batch.clear()
+
+    if not read_counts:
+        return None
+
+    all_read_kmers = np.array(sorted(read_counts.keys()), dtype=np.uint64)
+    solid_list = [km for km, cnt in read_counts.items() if cnt >= 2]
+    solid_min_mult = 2
+    if len(solid_list) < max(10, int(0.05 * len(read_counts))):
+        solid_list = list(read_counts.keys())
+        solid_min_mult = 1
+    solid_read_kmers = np.array(sorted(solid_list), dtype=np.uint64)
+
+    asm_occ = _sample_kmers(prim_seqs)
+    if asm_occ.size == 0:
+        return None
+    in_reads = np.isin(asm_occ, all_read_kmers)
+    k_total = int(asm_occ.size)
+    k_err = int(k_total - int(np.count_nonzero(in_reads)))
+    if k_err <= 0:
+        qv = 60.0
+    else:
+        p_corr = max(0.0, 1.0 - (k_err / float(k_total))) ** (1.0 / float(k))
+        err_rate = max(1e-6, 1.0 - p_corr)
+        qv = round(-10.0 * math.log10(err_rate), 2)
+
+    prim_uniq = np.unique(asm_occ)
+    comp_hits = int(np.count_nonzero(np.isin(solid_read_kmers, prim_uniq)))
+    comp_pct = round(100.0 * comp_hits / float(max(1, solid_read_kmers.size)), 2)
+
+    dual_comp_pct: float | None = None
+    if hap2_fasta and Path(hap2_fasta).is_file() and Path(hap2_fasta).stat().st_size > 0:
+        hap2_seqs = [seq for _, seq, _ in read_fasta(hap2_fasta) if len(seq) >= k]
+        if hap2_seqs:
+            h2_occ = _sample_kmers(hap2_seqs)
+            dual_uniq = np.union1d(prim_uniq, np.unique(h2_occ))
+            dual_hits = int(np.count_nonzero(np.isin(solid_read_kmers, dual_uniq)))
+            dual_comp_pct = round(100.0 * dual_hits / float(max(1, solid_read_kmers.size)), 2)
+
+    return {
+        "method": f"merqury_kmer{k}",
+        "k": int(k),
+        "sketch_scale": int(scale),
+        "solid_min_multiplicity": int(solid_min_mult),
+        "kmer_qv": qv,
+        "kmer_completeness_pct": comp_pct,
+        "kmer_dual_completeness_pct": dual_comp_pct,
+        "kmer_error_count": k_err,
+        "kmer_total_sampled": k_total,
+    }

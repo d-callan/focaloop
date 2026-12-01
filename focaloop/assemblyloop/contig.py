@@ -250,13 +250,37 @@ def fasta_contiguity_stats(fasta_path: str | Path, genome_size_bp: int = 0) -> d
     }
 
 
-def should_skip_purge_dups(compleasm_dup_pct: float | None, *, max_dup_pct: float = 0.30) -> tuple[bool, str]:
-    """Bypass external haplotig purging when single-copy duplication is <= `max_dup_pct`."""
+def should_skip_purge_dups(
+    compleasm_dup_pct: float | None,
+    *,
+    compleasm_dup_count: int | None = None,
+    compleasm_total_loci: int | None = None,
+    compleasm_status: str | None = None,
+    max_dup_pct: float = 1.50,
+    min_dup_loci: int = 3,
+) -> tuple[bool, str]:
+    """Bypass external haplotig purging unless single-copy duplication is ``>= max_dup_pct`` AND ``>= min_dup_loci``."""
     if compleasm_dup_pct is None:
+        if compleasm_status and compleasm_status.startswith("COMPLEASM_FAILED"):
+            return True, f"SKIP_PURGE_DUPS_{compleasm_status}"
+        if compleasm_status == "SKIP_COMPLEASM_DISABLED":
+            return True, "SKIP_PURGE_DUPS_COMPLEASM_DISABLED"
+        if compleasm_status == "SKIP_NO_COMPLEASM_BIN":
+            return True, "SKIP_PURGE_DUPS_NO_COMPLEASM_BIN"
         return True, "SKIP_PURGE_DUPS_NO_COMPLEASM_DB"
-    if compleasm_dup_pct <= max_dup_pct:
-        return True, f"SKIP_PURGE_DUPS(D={compleasm_dup_pct:.2f}%<={max_dup_pct:.2f}%)"
-    return False, f"TRIGGER_PURGE_DUPS(D={compleasm_dup_pct:.2f}%>{max_dup_pct:.2f}%)"
+
+    dup_n: int | None = None
+    if compleasm_dup_count is not None:
+        dup_n = int(compleasm_dup_count)
+    elif compleasm_total_loci is not None and int(compleasm_total_loci) > 0:
+        dup_n = int(round((float(compleasm_dup_pct) / 100.0) * int(compleasm_total_loci)))
+
+    if float(compleasm_dup_pct) < float(max_dup_pct):
+        return True, f"SKIP_PURGE_DUPS(D={compleasm_dup_pct:.2f}%<{max_dup_pct:.2f}%)"
+    if dup_n is not None and dup_n < int(min_dup_loci):
+        return True, f"SKIP_PURGE_DUPS(D={compleasm_dup_pct:.2f}%,dup_loci={dup_n}<{min_dup_loci})"
+    suffix = f",dup_loci={dup_n})" if dup_n is not None else ")"
+    return False, f"TRIGGER_PURGE_DUPS(D={compleasm_dup_pct:.2f}%>={max_dup_pct:.2f}%{suffix}"
 
 
 def purge_redundant_haplotigs(
@@ -289,7 +313,7 @@ def purge_redundant_haplotigs(
             paf_p = Path(td) / "self.paf"
             with open(paf_p, "w") as fpaf:
                 subprocess.run(
-                    [minimap2, "-x", "asm5", "-D", "--dual=yes", "-t", str(max(1, threads)), str(in_fasta), str(in_fasta)],
+                    [minimap2, "-x", "asm5", "-c", "-D", "--dual=yes", "-t", str(max(1, threads)), str(in_fasta), str(in_fasta)],
                     stdout=fpaf,
                     stderr=subprocess.DEVNULL,
                     check=True,
@@ -349,7 +373,12 @@ def purge_redundant_haplotigs(
             else:
                 fk.write(f">{cid}\n{seq}\n")
                 kept_n += 1
-    return {"kept_contigs": kept_n, "purged_contigs": len(purged), "purged_bp": purged_bp}
+    return {
+        "kept_contigs": kept_n,
+        "purged_contigs": len(purged),
+        "purged_bp": purged_bp,
+        "purged_fasta": str(purged_fa),
+    }
 
 
 def _fallback_unitig_assembler(
@@ -675,6 +704,20 @@ def run_contig_assembly(
         lowq2 = Path(str(gfa2).replace(".gfa", ".lowQ.bed"))
         if lowq2.is_file():
             out_map["hap2_lowq_bed"] = lowq2
+    else:
+        cand_alt = [
+            out_p / f"{prefix}.bp.a_ctg.gfa",
+            out_p / f"{prefix}.a_ctg.gfa",
+        ]
+        gfa_alt = next((p for p in cand_alt if p.is_file() and p.stat().st_size > 0 and p != gfa1), None)
+        if gfa_alt is not None:
+            fa_alt = out_p / f"{prefix}.alt.a_ctg.fa"
+            try:
+                gfa_to_fasta(gfa_alt, fa_alt)
+                out_map["alt_fa"] = fa_alt
+                out_map["alt_gfa"] = gfa_alt
+            except RuntimeError:
+                fa_alt.unlink(missing_ok=True)
 
     for bin_f in out_p.glob(f"{prefix}*.bin"):
         bin_f.unlink(missing_ok=True)

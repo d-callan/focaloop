@@ -243,7 +243,7 @@ static int detect_circular_overlap(const char *seq, size_t slen) {
                 if (!hit) break;
                 size_t period = (size_t)(hit - seq);
                 size_t tail_len = slen - period;
-                if (period >= 6000 && tail_len >= 4000) {
+                if (period >= 6000 && (tail_len >= 4000 || (period >= 11000 && period <= 26000 && tail_len >= 50))) {
                     size_t mism = 0;
                     size_t allowed = tail_len / 50; /* >= 98% identity across full concat tail */
                     for (size_t i = 0; i < tail_len; i++) {
@@ -258,15 +258,15 @@ static int detect_circular_overlap(const char *seq, size_t slen) {
         }
     }
 
-    /* (B) Standard terminal direct repeat overlap (scan largest -> smallest) */
+    /* (B) Standard terminal direct repeat overlap (scan largest -> smallest, >= 50 bp) */
     size_t max_ov = slen / 4;
     if (max_ov > 15000) max_ov = 15000;
-    if (max_ov < 80) return 0;
+    if (max_ov < 50) return 0;
     const char *tail32 = seq + slen - 32;
     for (size_t k = 0; k < 32; k++) {
         if (BASE_LUT[(uint8_t)tail32[k]] == 255) return 0;
     }
-    for (size_t ov = max_ov; ov >= 80; ov--) {
+    for (size_t ov = max_ov; ov >= 50; ov--) {
         if (memcmp(seq + ov - 32, tail32, 32) == 0) {
             size_t mism = 0;
             size_t allowed = ov / 50;
@@ -309,6 +309,66 @@ static int count_telomere_ends(const char *seq, size_t slen, const char *fwd_mot
     }
     if (right_hits >= 8) ends++;
     return ends;
+}
+
+static char comp_base_upper(char ch) {
+    switch (ch) {
+        case 'A': return 'T';
+        case 'T': return 'A';
+        case 'C': return 'G';
+        case 'G': return 'C';
+        default: return 'N';
+    }
+}
+
+/* Detect canonical plastome large inverted repeat (IRa/IRb >= 8 kb) in 95..240 kb contigs */
+static int detect_plastid_ir_bp(const char *seq, size_t slen) {
+    if (slen < 95000 || slen > 240000) return 0;
+    char rc32[32];
+    int best_ir = 0;
+    for (size_t p1 = 0; p1 + 18000 <= slen; p1 += 1000) {
+        int ok = 1;
+        for (size_t k = 0; k < 32; k++) {
+            if (BASE_LUT[(uint8_t)seq[p1 + k]] == 255) { ok = 0; break; }
+            rc32[31 - k] = comp_base_upper(seq[p1 + k]);
+        }
+        if (!ok) continue;
+        size_t search_start = p1 + 10000;
+        if (search_start >= slen) break;
+        const char *hit = bounded_mem_find(seq + search_start, slen - search_start, rc32, 32);
+        if (!hit) continue;
+        size_t p2 = (size_t)(hit - seq);
+
+        /* Extend outward in reverse-complement direction while identity stays high */
+        size_t l1 = p1;
+        size_t r2 = p2 + 32;
+        size_t mism_l = 0;
+        while (l1 > 0 && r2 < slen) {
+            char c1 = seq[l1 - 1];
+            char c2 = comp_base_upper(seq[r2]);
+            if (c1 == 'N' || c2 == 'N' || c1 != c2) {
+                if (++mism_l > 8 && mism_l * 30 > (p1 - l1 + 1)) break;
+            }
+            l1--;
+            r2++;
+        }
+        size_t r1 = p1 + 32;
+        size_t l2 = p2;
+        size_t mism_r = 0;
+        while (r1 < l2) {
+            char c1 = seq[r1];
+            char c2 = comp_base_upper(seq[l2 - 1]);
+            if (c1 == 'N' || c2 == 'N' || c1 != c2) {
+                if (++mism_r > 8 && mism_r * 30 > (r1 - (p1 + 32) + 1)) break;
+            }
+            r1++;
+            l2--;
+        }
+        int span = (int)(r1 - l1);
+        if (span > best_ir) best_ir = span;
+        if (best_ir >= 12000) return best_ir;
+    }
+    return best_ir >= 8000 ? best_ir : 0;
 }
 
 static void analyze_record(const char *name, const char *hdr_rest, const char *seq, size_t slen,
@@ -376,10 +436,11 @@ static void analyze_record(const char *name, const char *hdr_rest, const char *s
     double cpg_oe = (p_c * p_g > 1e-6 && valid_bp > 1) ? (((double)cpg / (double)(valid_bp - 1)) / (p_c * p_g)) : 0.0;
     int circ_ov = slen > 0 ? detect_circular_overlap(seq, slen) : 0;
     int telo_ends = slen > 0 ? count_telomere_ends(seq, slen, "TTAGGG", "CCCTAA") : 0;
+    int plastid_ir = slen > 0 ? detect_plastid_ir_bp(seq, slen) : 0;
 
-    if (fprintf(fo, "%s\t%zu\t%" PRIu64 "\t%.5f\t%.5f\t%d\t%d\t%.3f\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\n",
+    if (fprintf(fo, "%s\t%zu\t%" PRIu64 "\t%.5f\t%.5f\t%d\t%d\t%.3f\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%d\n",
                 name, slen, n_bases, gc, cpg_oe, circ_ov, telo_ends, logan_ka,
-                sync_total, sync_prok, sync_mito, sync_plastid) < 0) {
+                sync_total, sync_prok, sync_mito, sync_plastid, plastid_ir) < 0) {
         fprintf(stderr, "asm_decon_core: write error emitting row for %s\n", name);
         exit(2);
     }
@@ -420,7 +481,7 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    if (fprintf(fo, "contig\tlength_bp\tn_bases\tgc_frac\tcpg_oe\tcircular_overlap_bp\ttelomere_ends\tlogan_ka\tsync_total\tsync_prok\tsync_mito\tsync_plastid\n") < 0) {
+    if (fprintf(fo, "contig\tlength_bp\tn_bases\tgc_frac\tcpg_oe\tcircular_overlap_bp\ttelomere_ends\tlogan_ka\tsync_total\tsync_prok\tsync_mito\tsync_plastid\tplastid_ir_bp\n") < 0) {
         return 2;
     }
 

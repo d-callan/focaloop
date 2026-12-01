@@ -46,6 +46,7 @@ CHROM_ALIGN_COLUMNS = (
     "inversions_ge10kb",
     "inverted_bp",
     "reliability_tier",
+    "minimap2_preset",
 )
 
 
@@ -767,6 +768,7 @@ def run_chrom_to_chrom_alignability(
 
         raw_blocks: list[dict[str, Any]] | None = None
         aligner_used = aligner_norm
+        minimap2_preset = "none"
         has_tiny_eval_chr = any(length < 10_000 for _, length in eval_ref_chroms)
         if aligner_norm in ("auto", "fastga"):
             fga_blocks = _run_fastga_paf(
@@ -798,15 +800,31 @@ def run_chrom_to_chrom_alignability(
                 _interval_union_bp([(int(b["tstart"]), int(b["tend"])) for b in blocks_asm5 if b["tname"] == rname])
                 for rname, _ in eval_ref_chroms
             )
-            if ref_eval_bp > 0 and (cov_asm5 / float(ref_eval_bp)) < 0.50:
-                blocks_asm20 = _run_minimap2_preset(asm_stage, ref_stage, "asm20", threads, asm_lens, ref_lens)
-                cov_asm20 = sum(
-                    _interval_union_bp([(int(b["tstart"]), int(b["tend"])) for b in blocks_asm20 if b["tname"] == rname])
+            best_preset = "asm5"
+            best_blocks = blocks_asm5
+            best_cov = cov_asm5
+            if ref_eval_bp > 0 and (cov_asm5 / float(ref_eval_bp)) < 0.70:
+                blocks_asm10 = _run_minimap2_preset(asm_stage, ref_stage, "asm10", threads, asm_lens, ref_lens)
+                cov_asm10 = sum(
+                    _interval_union_bp([(int(b["tstart"]), int(b["tend"])) for b in blocks_asm10 if b["tname"] == rname])
                     for rname, _ in eval_ref_chroms
                 )
-                raw_blocks = blocks_asm20 if cov_asm20 > cov_asm5 else blocks_asm5
-            else:
-                raw_blocks = blocks_asm5
+                if cov_asm10 > best_cov:
+                    best_preset = "asm10"
+                    best_blocks = blocks_asm10
+                    best_cov = cov_asm10
+                if (best_cov / float(ref_eval_bp)) < 0.50:
+                    blocks_asm20 = _run_minimap2_preset(asm_stage, ref_stage, "asm20", threads, asm_lens, ref_lens)
+                    cov_asm20 = sum(
+                        _interval_union_bp([(int(b["tstart"]), int(b["tend"])) for b in blocks_asm20 if b["tname"] == rname])
+                        for rname, _ in eval_ref_chroms
+                    )
+                    if cov_asm20 > best_cov:
+                        best_preset = "asm20"
+                        best_blocks = blocks_asm20
+                        best_cov = cov_asm20
+            raw_blocks = best_blocks
+            minimap2_preset = best_preset
 
     chain_all = _select_primary_query_chain(raw_blocks)
     chain_eval = [b for b in chain_all if str(b["tname"]) in eval_ref_set]
@@ -956,6 +974,7 @@ def run_chrom_to_chrom_alignability(
                 "inversions_ge10kb": inversions_ge10kb,
                 "inverted_bp": inverted_bp,
                 "reliability_tier": tier,
+                "minimap2_preset": minimap2_preset,
             }
         )
 
@@ -991,6 +1010,7 @@ def run_chrom_to_chrom_alignability(
         "ref_label": ref_label,
         "aligner_requested": aligner_norm,
         "aligner_used": aligner_used,
+        "minimap2_preset": minimap2_preset,
         "min_ref_chr_bp": eff_min_chr_bp,
         "n_ref_chroms": len(eval_ref_chroms),
         "n_asm_scaffolds": len(asm_records),
@@ -1006,8 +1026,14 @@ def run_chrom_to_chrom_alignability(
         "lga50": lga50,
         "gap_compressed_identity_pct": global_gc_id,
         "blast_identity_pct": global_blast_id,
+        "ref_alignment_identity_qv": global_qv,
         "empirical_alignment_qv": global_qv,
+        "ref_alignment_identity_qv_note": (
+            "Ref Alignment Identity (QV-scale) = -10*log10(1 - gap_compressed_identity) reflects both "
+            "sequence divergence from the reference genome and assembly error"
+        ),
         "scaffold_chr_purity_pct": scaffold_chr_purity_pct,
+        "interchrom_chimera_or_fusion_count": interchrom_chimera_count,
         "interchrom_chimera_count": interchrom_chimera_count,
         "tier_counts": tier_counts,
         "chromosomes": per_chrom_rows,
