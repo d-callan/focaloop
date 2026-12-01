@@ -42,7 +42,8 @@ static const char *RRNA_ANCHORS_19[] = {
 
 static int match_iupac_prefix(const char *seq, size_t seq_len, const char *primer, int max_mm) {
     size_t plen = strlen(primer);
-    for (size_t offset = 0; offset <= 4; ++offset) {
+    size_t max_off = (seq_len >= 600) ? 24 : 4;
+    for (size_t offset = 0; offset <= max_off; ++offset) {
         if (seq_len < offset + plen) break;
         int mm = 0;
         for (size_t i = 0; i < plen; ++i) {
@@ -171,9 +172,20 @@ int meta_sense_fastq(
 
     uint64_t sync_buf[512];
     uint64_t host_buf[256];
+    int sense_err = 0;
 
-    while (reads_n < max_reads && meta_fastx_next(&r1)) {
+    while (reads_n < max_reads) {
+        int ok_r1 = meta_fastx_next(&r1);
         int ok_r2 = has_r2 ? meta_fastx_next(&r2) : 0;
+        if (has_r2 && ok_r1 != ok_r2) {
+            sense_err = 1;
+            break;
+        }
+        if (!ok_r1) break;
+        if (has_r2 && !meta_qnames_match(r1.name, r2.name)) {
+            sense_err = 1;
+            break;
+        }
         if (r1.is_fasta) saw_fasta = 1;
 
         size_t slen = r1.seq_len;
@@ -260,7 +272,7 @@ int meta_sense_fastq(
         }
 
         /* Full-length reverse-complement R2 overlap probe (handles 2x301 MiSeq without 300 bp truncation) */
-        if (ok_r2 && slen >= 60 && r2.seq_len >= 60) {
+        if (has_r2 && ok_r2 && slen >= 60 && r2.seq_len >= 60) {
             pe_checked++;
             size_t l2 = r2.seq_len;
             if (l2 + 2 > rc_cap) {
@@ -298,10 +310,11 @@ int meta_sense_fastq(
     }
 
     free(rc_r2);
+    int r_io_err = r1.io_err || (has_r2 ? r2.io_err : 0);
     meta_fastx_close(&r1);
     if (has_r2) meta_fastx_close(&r2);
 
-    if (reads_n == 0) {
+    if (sense_err || r_io_err || reads_n == 0) {
         free(hll);
         free(lengths);
         return -1;
@@ -381,16 +394,18 @@ int meta_sense_fastq(
     int32_t chem = META_CHEM_ILLUMINA;
     if (saw_fasta) {
         chem = META_CHEM_FASTA;
-    } else if (median_len > 1000.0) {
-        if (mean_q >= 20.0 && iqr_len < 0.35 * median_len) chem = META_CHEM_HIFI;
-        else if (mean_q >= 15.0) chem = META_CHEM_ONT_HQ;
+    } else if (median_len >= 600.0) {
+        if (mean_q >= 22.0 && iqr_len < 0.35 * median_len) chem = META_CHEM_HIFI;
+        else if (mean_q >= 14.0) chem = META_CHEM_ONT_HQ;
         else chem = META_CHEM_ONT_LEGACY;
     }
 
     int32_t modality = META_MODALITY_SHOTGUN;
     if (saw_fasta && median_len >= 1500.0) {
         modality = META_MODALITY_MAG;
-    } else if (prm_frac >= 0.35 || (rrna_frac >= 0.45 && sync_ratio < 0.35) || (ent_5p > 0.0 && ent_5p < 1.40 && sync_ratio < 0.40)) {
+    } else if (prm_frac >= 0.35 || (rrna_frac >= 0.45 && sync_ratio < 0.35) ||
+               (median_len >= 600.0 && rrna_frac >= 0.25 && iqr_len < 0.35 * median_len) ||
+               (ent_5p > 0.0 && ent_5p < 1.40 && sync_ratio < 0.40)) {
         modality = META_MODALITY_AMPLICON;
     }
 
@@ -621,8 +636,19 @@ int meta_demux_emp(
 
     uint64_t tot = 0;
     int io_err = 0;
-    while (meta_fastx_next(&rb) && meta_fastx_next(&rr1)) {
-        if (has_r2 && !meta_fastx_next(&rr2)) break;
+    while (1) {
+        int ok_b = meta_fastx_next(&rb);
+        int ok_r1 = meta_fastx_next(&rr1);
+        int ok_r2 = has_r2 ? meta_fastx_next(&rr2) : ok_r1;
+        if (ok_b != ok_r1 || (has_r2 && ok_r1 != ok_r2)) {
+            io_err = 1;
+            break;
+        }
+        if (!ok_r1) break;
+        if (has_r2 && !meta_qnames_match(rr1.name, rr2.name)) {
+            io_err = 1;
+            break;
+        }
         tot++;
         int idx = match_barcode(rb.seq, rb.seq_len, active_bc, bc_lens, n_samples, max_mismatches);
         if (idx >= 0) {

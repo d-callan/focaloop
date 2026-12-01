@@ -1,23 +1,24 @@
 """MetaLoop Amplicon Engine (Stages A1-A6):
 
   - A1: Multiplexed EMP / inline barcode demultiplexing (C99 meta_demux_emp)
-  - A2: Primer/EE filtering, dovetail-aware PE overlap merging, 3' read-through clipping
-  - A3: Exact C99 division-partitioning ASV denoising + unequal-length consensus Uchime3 bimera removal
-        + out-of-sample holdout read quantification onto discovered ASVs
-  - A4: OpenMP 8-mer Naive Bayes taxonomic classification (SILVA SSU/LSU, UNITE ITS, ITSoneDB)
-  - A5: MAFFT + FastTree midpoint-rooted phylogeny (with k-mer UPGMA midpoint-rooted fallback),
+  - A2: Primer/EE filtering, quality-aware dovetail PE overlap merging, 3' read-through clipping
+  - A3: DADA2-style C99 division-partitioning ASV denoising + ONT long-read centroid consensus polishing
+        + unequal-length Uchime-style bimera removal + out-of-sample holdout read quantification
+  - A4: OpenMP 8-mer weighted k-NN bootstrap taxonomic classification with hierarchical truncation
+  - A5: MAFFT + FastTree midpoint-rooted phylogeny (with flagged 6-mer UPGMA fallback),
         multivariate-hypergeometric rarefaction, Faith's PD, Shannon, Pielou, Bray-Curtis, Jaccard,
-        Weighted & Unweighted UniFrac, Aitchison, and Anderson PERMANOVA
-  - A6: decontam negative/positive control decontamination, zero-aware MMUPHin empirical-Bayes batch
-        adjustment, and two-part MaAsLin3 multivariable abundance (median-centered) + prevalence
-        (sequencing-depth-adjusted logistic) models
+        Weighted & Unweighted UniFrac, pseudocount-CLR Aitchison, and Anderson PERMANOVA
+  - A6: decontam-style negative/positive control decontamination, zero-aware MMUPHin-style empirical-Bayes
+        batch adjustment, and two-part MaAsLin3-like OLS abundance + logistic prevalence models
 """
 
 from __future__ import annotations
 
+import ast
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 from dataclasses import dataclass
+import difflib
 import gzip
 import hashlib
 import math
@@ -27,6 +28,7 @@ import shutil
 import subprocess
 from typing import Any
 import uuid
+import warnings
 import zipfile
 
 import numpy as np
@@ -181,6 +183,223 @@ def _consensus_chimera_filter(sample_asvs: dict[str, pd.DataFrame]) -> set[str]:
     return flagged
 
 
+_DNA_COMP = str.maketrans("ACGTacgtUuNn", "TGCAtgcaAaNn")
+
+
+def _revcomp_py(s: str) -> str:
+    return s.translate(_DNA_COMP)[::-1]
+
+
+def _canonical_kmers_set(seq: str, k: int = 13) -> set[str]:
+    su = seq.upper().replace("U", "T")
+    rc = _revcomp_py(su)
+    n = len(su)
+    if n < k:
+        return set()
+    out: set[str] = set()
+    for i in range(0, n - k + 1, 2):
+        f_k = su[i : i + k]
+        if "N" in f_k:
+            continue
+        r_k = rc[n - i - k : n - i]
+        out.add(f_k if f_k <= r_k else r_k)
+    return out
+
+
+def _polish_ont_cluster(reads_q: list[tuple[str, str]], max_align_reads: int = 64) -> str:
+    """Compute Phred-weighted column + indel consensus across noisy ONT long-read amplicons."""
+    if not reads_q:
+        return ""
+    if len(reads_q) == 1:
+        return reads_q[0][0]
+
+    lens = np.array([len(s) for s, _ in reads_q], dtype=float)
+    med_l = float(np.median(lens))
+    scored = []
+    for idx_r, (sq, ql) in enumerate(reads_q):
+        mq = sum(max(2, ord(c) - 33) for c in ql) / float(max(1, len(ql)))
+        len_pen = abs(len(sq) - med_l) / max(100.0, med_l)
+        scored.append((mq - 12.0 * len_pen, idx_r))
+    scored.sort(reverse=True)
+    backbone = reads_q[scored[0][1]][0]
+    L = len(backbone)
+
+    base_map = {"A": 0, "C": 1, "G": 2, "T": 3}
+    col_w = np.zeros((L, 5), dtype=float)  # A, C, G, T, del
+    ins_votes: dict[int, dict[str, float]] = {}
+
+    subset_indices = [idx_r for _, idx_r in scored[:max_align_reads]]
+    tot_read_w = 0.0
+    for idx_r in subset_indices:
+        sq, ql = reads_q[idx_r]
+        q_arr = [max(2, min(40, ord(c) - 33)) for c in ql]
+        mean_w = float(np.mean(q_arr)) if q_arr else 15.0
+        tot_read_w += mean_w
+        sm = difflib.SequenceMatcher(None, backbone, sq, autojunk=False)
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag == "equal":
+                for off in range(i2 - i1):
+                    bi = base_map.get(sq[j1 + off], -1)
+                    if bi >= 0:
+                        col_w[i1 + off, bi] += float(q_arr[j1 + off])
+            elif tag == "replace":
+                span_b = i2 - i1
+                span_q = j2 - j1
+                common_l = min(span_b, span_q)
+                for off in range(common_l):
+                    bi = base_map.get(sq[j1 + off], -1)
+                    if bi >= 0:
+                        col_w[i1 + off, bi] += float(q_arr[j1 + off])
+                for off in range(common_l, span_b):
+                    col_w[i1 + off, 4] += mean_w
+                if span_q > common_l:
+                    ins_s = sq[j1 + common_l : j2]
+                    ins_w = float(np.mean(q_arr[j1 + common_l : j2]))
+                    bucket = ins_votes.setdefault(i2, {})
+                    bucket[ins_s] = bucket.get(ins_s, 0.0) + ins_w
+            elif tag == "delete":
+                for pos in range(i1, i2):
+                    col_w[pos, 4] += mean_w
+            elif tag == "insert":
+                ins_s = sq[j1:j2]
+                ins_w = float(np.mean(q_arr[j1:j2])) if j2 > j1 else mean_w
+                bucket = ins_votes.setdefault(i1, {})
+                bucket[ins_s] = bucket.get(ins_s, 0.0) + ins_w
+
+    bases = "ACGT"
+    out_chars: list[str] = []
+    for pos in range(L):
+        if pos in ins_votes:
+            best_ins, best_iw = max(ins_votes[pos].items(), key=lambda kv: kv[1])
+            if best_iw > 0.50 * tot_read_w:
+                out_chars.append(best_ins)
+        acgt_sum = float(col_w[pos, :4].sum())
+        if acgt_sum >= col_w[pos, 4] and acgt_sum > 0.0:
+            out_chars.append(bases[int(np.argmax(col_w[pos, :4]))])
+    if L in ins_votes:
+        best_ins, best_iw = max(ins_votes[L].items(), key=lambda kv: kv[1])
+        if best_iw > 0.50 * tot_read_w:
+            out_chars.append(best_ins)
+    return "".join(out_chars)
+
+
+def _probe_filtered_chemistry(filt_fq: Path, max_probe: int = 250) -> tuple[float, float]:
+    """Return (median_len, mean_phred) on up to max_probe filtered FASTQ records."""
+    lens: list[int] = []
+    q_sum = 0
+    q_cnt = 0
+    with open_text_any(filt_fq) as fh:
+        for l_idx, ln in enumerate(fh):
+            mod = l_idx & 3
+            if mod == 1:
+                s = ln.strip()
+                lens.append(len(s))
+            elif mod == 3:
+                q = ln.strip()
+                q_sum += sum(max(0, ord(c) - 33) for c in q)
+                q_cnt += len(q)
+                if len(lens) >= max_probe:
+                    break
+    if not lens:
+        return 0.0, 40.0
+    return float(np.median(lens)), (q_sum / float(max(1, q_cnt)))
+
+
+def _denoise_ont_long_read_fastq(filt_fq: Path, min_abundance: int = 2) -> tuple[pd.DataFrame, int, int]:
+    """Cluster and consensus-polish ONT long-read amplicons (median_len >= 600 bp, mean_phred < 22)."""
+    reads_q: list[tuple[str, str]] = []
+    with open_text_any(filt_fq) as fh:
+        cur_s = ""
+        for l_idx, ln in enumerate(fh):
+            mod = l_idx & 3
+            if mod == 1:
+                cur_s = ln.strip().upper().replace("U", "T")
+            elif mod == 3:
+                cur_q = ln.strip()
+                if cur_s and len(cur_q) == len(cur_s):
+                    reads_q.append((cur_s, cur_q))
+
+    n_tot = len(reads_q)
+    if n_tot == 0:
+        return pd.DataFrame(columns=["sequence", "abundance", "is_chimera"]), 0, 0
+
+    ksets = [_canonical_kmers_set(s, k=13) for s, _ in reads_q]
+    n_probe = min(n_tot, 400)
+    step = max(1, n_tot // n_probe)
+    probe_idx = list(range(0, n_tot, step))[:n_probe]
+
+    # Estimate neighborhood density so true biological templates seed centroids before outlier reads
+    densities = np.zeros(len(probe_idx), dtype=int)
+    for a_i, r_a in enumerate(probe_idx):
+        ka = ksets[r_a]
+        if not ka:
+            continue
+        for b_i in range(a_i + 1, len(probe_idx)):
+            kb = ksets[probe_idx[b_i]]
+            if not kb:
+                continue
+            ov = len(ka & kb) / float(max(1, min(len(ka), len(kb))))
+            if ov >= 0.30:
+                densities[a_i] += 1
+                densities[b_i] += 1
+
+    seed_order = [probe_idx[i] for i in np.argsort(-densities)]
+    centroid_ksets: list[set[str]] = []
+    for r_i in seed_order:
+        kr = ksets[r_i]
+        if not kr:
+            continue
+        if any(len(kr & ck) / float(max(1, min(len(kr), len(ck)))) >= 0.30 for ck in centroid_ksets):
+            continue
+        centroid_ksets.append(kr)
+        if len(centroid_ksets) >= 128:
+            break
+    if not centroid_ksets:
+        centroid_ksets.append(ksets[0])
+
+    clusters: list[list[tuple[str, str]]] = [[] for _ in centroid_ksets]
+    for (sq, ql), kr in zip(reads_q, ksets):
+        if not kr:
+            continue
+        best_c = -1
+        best_sim = 0.22
+        for c_i, ck in enumerate(centroid_ksets):
+            sim = len(kr & ck) / float(max(1, min(len(kr), len(ck))))
+            if sim > best_sim:
+                best_sim = sim
+                best_c = c_i
+        if best_c >= 0:
+            clusters[best_c].append((sq, ql))
+
+    polished: list[tuple[str, int]] = []
+    for cl in clusters:
+        if len(cl) < min_abundance:
+            continue
+        cons = _polish_ont_cluster(cl)
+        if cons:
+            polished.append((cons, len(cl)))
+    polished.sort(key=lambda kv: (-kv[1], kv[0]))
+
+    # Merge any polished centroids within >= 98.5% sequence identity
+    merged: list[list[Any]] = []
+    for sq, cnt in polished:
+        matched_m = None
+        for m_entry in merged:
+            ref_s = m_entry[0]
+            if abs(len(sq) - len(ref_s)) <= 0.04 * max(len(sq), len(ref_s)):
+                if difflib.SequenceMatcher(None, ref_s, sq, autojunk=False).ratio() >= 0.985:
+                    matched_m = m_entry
+                    break
+        if matched_m is not None:
+            matched_m[1] += cnt
+        else:
+            merged.append([sq, cnt])
+
+    rows = [{"sequence": m[0], "abundance": int(m[1]), "is_chimera": 0} for m in merged]
+    tot_assigned = sum(r["abundance"] for r in rows)
+    return pd.DataFrame(rows, columns=["sequence", "abundance", "is_chimera"]), tot_assigned, tot_assigned
+
+
 def denoise_amplicon_cohort(
     samples: list[SampleReadInput],
     work_dir: Path,
@@ -194,6 +413,8 @@ def denoise_amplicon_cohort(
     max_ee_r: float = 2.0,
     trunc_q: int = 2,
     min_overlap: int = 12,
+    max_mismatch_frac: float = 0.08,
+    chemistry: str = "auto",
     fwd_primer: str = "",
     rev_primer: str = "",
     omega_a: float = 1e-40,
@@ -201,11 +422,12 @@ def denoise_amplicon_cohort(
     use_md5_ids: bool = False,
     threads: int = 4,
 ) -> tuple[FeatureTableBundle, pd.DataFrame]:
-    """Run C99 filtering, dovetail-aware PE consensus merging, division-partitioning ASV inference, and consensus chimera removal."""
+    """Run C99 filtering, quality-aware PE merging, DADA2-style ASV inference (or ONT consensus clustering), and chimera removal."""
     lib, _ = load_meta_core()
     work_dir.mkdir(parents=True, exist_ok=True)
+    force_ont = str(chemistry or "").strip().lower() in ("ont", "ont_hq", "ont_legacy")
 
-    def _process_one(idx_and_sample: tuple[int, SampleReadInput]) -> tuple[str, pd.DataFrame, dict[str, int]]:
+    def _process_one(idx_and_sample: tuple[int, SampleReadInput]) -> tuple[str, pd.DataFrame, dict[str, int], bool]:
         idx, s = idx_and_sample
         sdir = work_dir / f"asv_{idx}_{sanitize_identifier(s.sample_id)}"
         sdir.mkdir(parents=True, exist_ok=True)
@@ -215,10 +437,12 @@ def denoise_amplicon_cohort(
         if not s.r1.is_file() or s.r1.stat().st_size == 0:
             empty_df = pd.DataFrame(columns=["sequence", "abundance", "is_chimera"])
             return s.sample_id, empty_df, {
-                "sample_id": s.sample_id, "input": 0, "filtered": 0,
+                "sample_id": s.sample_id, "input": 0, "filtered": 0, "denoised": 0,
                 "denoisedF": 0, "denoisedR": 0, "merged": 0, "nonchim": 0,
-            }
+            }, False
 
+        eff_trunc_q = 0 if force_ont else int(trunc_q)
+        eff_ee_f = -0.12 if force_ont else float(max_ee_f)
         fcfg = MetaFilterConfigC(
             trim_left_f=int(trim_left_f),
             trim_left_r=int(trim_left_r),
@@ -226,16 +450,17 @@ def denoise_amplicon_cohort(
             trunc_len_r=int(trunc_len_r),
             min_len=int(min_len),
             max_n=0,
-            max_ee_f=float(max_ee_f),
+            max_ee_f=eff_ee_f,
             max_ee_r=float(max_ee_r),
-            trunc_q=int(trunc_q),
+            trunc_q=eff_trunc_q,
             min_overlap=int(min_overlap),
-            max_mismatch_frac=0.0,
+            max_mismatch_frac=float(max_mismatch_frac),
             fwd_primer=fwd_primer.encode("ascii") if fwd_primer else None,
             rev_primer=rev_primer.encode("ascii") if rev_primer else None,
         )
         fst = MetaFilterStatsC()
-        if s.r2 is not None and s.r2.is_file():
+        is_pe = s.r2 is not None and s.r2.is_file()
+        if is_pe:
             rc = lib.meta_filter_and_merge_pe(
                 str(s.r1).encode("utf-8"),
                 str(s.r2).encode("utf-8"),
@@ -250,45 +475,70 @@ def denoise_amplicon_cohort(
                 ctypes.byref(fcfg),
                 ctypes.byref(fst),
             )
+            # If trunc_q=2 truncated Q10-Q21 ONT long reads before filter_single_read saw full length, retry with trunc_q=0!
+            if rc == 0 and not force_ont and int(fst.input_reads) >= 20 and int(fst.filtered_reads) < int(fst.input_reads) // 5:
+                med_raw, mq_raw = _probe_filtered_chemistry(s.r1, max_probe=100)
+                if med_raw >= 600.0 and mq_raw < 22.0:
+                    fcfg.trunc_q = 0
+                    fcfg.max_ee_f = -0.12
+                    rc = lib.meta_filter_se(
+                        str(s.r1).encode("utf-8"),
+                        str(filt_fq).encode("utf-8"),
+                        ctypes.byref(fcfg),
+                        ctypes.byref(fst),
+                    )
         if rc != 0:
-            raise RuntimeError(f"Amplicon read filtering failed on sample {s.sample_id}")
+            raise RuntimeError(f"Amplicon read filtering or paired-end check failed on sample {s.sample_id}")
 
-        eff_min_abund = 1 if int(fst.filtered_reads) < 100 else int(min_abundance)
-        dcfg = MetaDenoiseConfigC(
-            omega_a=float(omega_a),
-            min_abundance=eff_min_abund,
-            max_candidates=8192,
-            band_size=16,
-            run_chimera=1,
-            min_fold_parent=1.5,
-            threads=1,
-        )
-        den_r = ctypes.c_uint64()
-        nc_r = ctypes.c_uint64()
-        n_asvs = ctypes.c_uint32()
-        rc_d = lib.meta_denoise_fastq(
-            str(filt_fq).encode("utf-8"),
-            ctypes.byref(dcfg),
-            str(asv_tsv).encode("utf-8"),
-            ctypes.byref(den_r),
-            ctypes.byref(nc_r),
-            ctypes.byref(n_asvs),
-        )
-        if rc_d != 0:
-            raise RuntimeError(f"ASV denoising failed on sample {s.sample_id}")
-        filt_fq.unlink(missing_ok=True)
+        eff_min_abund = 1 if int(fst.merged_reads) < 100 else int(min_abundance)
+        is_ont_sample = force_ont
+        if not is_pe and not is_ont_sample and filt_fq.is_file() and int(fst.merged_reads) > 0:
+            med_l, mq_l = _probe_filtered_chemistry(filt_fq, max_probe=200)
+            if med_l >= 600.0 and mq_l < 22.0:
+                is_ont_sample = True
 
-        df = pd.read_csv(asv_tsv, sep="\t") if asv_tsv.is_file() else pd.DataFrame(columns=["sequence", "abundance", "is_chimera"])
+        if is_ont_sample:
+            df, den_val, nc_val = _denoise_ont_long_read_fastq(filt_fq, min_abundance=max(2, eff_min_abund))
+            filt_fq.unlink(missing_ok=True)
+        else:
+            dcfg = MetaDenoiseConfigC(
+                omega_a=float(omega_a),
+                min_abundance=eff_min_abund,
+                max_candidates=8192,
+                band_size=16,
+                run_chimera=1,
+                min_fold_parent=1.5,
+                threads=1,
+            )
+            den_r = ctypes.c_uint64()
+            nc_r = ctypes.c_uint64()
+            n_asvs = ctypes.c_uint32()
+            rc_d = lib.meta_denoise_fastq(
+                str(filt_fq).encode("utf-8"),
+                ctypes.byref(dcfg),
+                str(asv_tsv).encode("utf-8"),
+                ctypes.byref(den_r),
+                ctypes.byref(nc_r),
+                ctypes.byref(n_asvs),
+            )
+            if rc_d != 0:
+                raise RuntimeError(f"ASV denoising failed on sample {s.sample_id}")
+            filt_fq.unlink(missing_ok=True)
+            df = pd.read_csv(asv_tsv, sep="\t") if asv_tsv.is_file() else pd.DataFrame(columns=["sequence", "abundance", "is_chimera"])
+            den_val = int(den_r.value)
+            nc_val = int(nc_r.value)
+
         st_row = {
             "sample_id": s.sample_id,
             "input": int(fst.input_reads),
             "filtered": int(fst.filtered_reads),
-            "denoisedF": int(den_r.value if s.r2 is None else fst.filtered_reads),
-            "denoisedR": int(den_r.value if s.r2 is None else fst.filtered_reads),
             "merged": int(fst.merged_reads),
-            "nonchim": int(nc_r.value),
+            "denoised": int(den_val),
+            "denoisedF": int(den_val),
+            "denoisedR": int(den_val),
+            "nonchim": int(nc_val),
         }
-        return s.sample_id, df, st_row
+        return s.sample_id, df, st_row, is_ont_sample
 
     # Bound concurrent dereplication workers by available cgroup RAM (512 MiB per worker)
     mem_cap_workers = max(1, detect_memory_budget_bytes() // (512 * 1024 * 1024))
@@ -296,10 +546,40 @@ def denoise_amplicon_cohort(
 
     sample_asvs: dict[str, pd.DataFrame] = {}
     stat_rows: list[dict[str, int]] = []
+    any_ont = False
     with ThreadPoolExecutor(max_workers=max_w) as ex:
-        for sid, df, st_row in ex.map(_process_one, enumerate(samples)):
+        for sid, df, st_row, was_ont in ex.map(_process_one, enumerate(samples)):
             sample_asvs[sid] = df
             stat_rows.append(st_row)
+            if was_ont:
+                any_ont = True
+
+    if any_ont and len(samples) > 1:
+        # Harmonize ONT polished consensus sequences across samples at >= 98.5% identity
+        raw_tot: dict[str, int] = {}
+        for df in sample_asvs.values():
+            for row in df.itertuples(index=False):
+                sq = str(row.sequence)
+                raw_tot[sq] = raw_tot.get(sq, 0) + int(row.abundance)
+        reps: list[str] = []
+        seq_remap: dict[str, str] = {}
+        for sq, _ in sorted(raw_tot.items(), key=lambda kv: (-kv[1], kv[0])):
+            hit_rep = None
+            for rp in reps:
+                if abs(len(sq) - len(rp)) <= 0.04 * max(len(sq), len(rp)):
+                    if difflib.SequenceMatcher(None, rp, sq, autojunk=False).ratio() >= 0.985:
+                        hit_rep = rp
+                        break
+            if hit_rep is not None:
+                seq_remap[sq] = hit_rep
+            else:
+                reps.append(sq)
+                seq_remap[sq] = sq
+        for sid, df in list(sample_asvs.items()):
+            if not df.empty:
+                df2 = df.copy()
+                df2["sequence"] = df2["sequence"].map(lambda x: seq_remap.get(str(x), str(x)))
+                sample_asvs[sid] = df2.groupby("sequence", as_index=False).agg({"abundance": "sum", "is_chimera": "min"})
 
     chimeras = _consensus_chimera_filter(sample_asvs)
 
@@ -353,10 +633,11 @@ def quantify_holdout_reads_on_asvs(
     max_ee_r: float = 2.0,
     trunc_q: int = 2,
     min_overlap: int = 12,
+    max_mismatch_frac: float = 0.08,
     fwd_primer: str = "",
     rev_primer: str = "",
 ) -> pd.DataFrame:
-    """Quantify pre-partitioned 10% holdout reads strictly against the 90%-discovered ASV catalog (exact + 1-mismatch nearest center)."""
+    """Quantify pre-partitioned holdout reads strictly against the discovered ASV catalog."""
     lib, _ = load_meta_core()
     work_dir.mkdir(parents=True, exist_ok=True)
     fids = list(asv_sequences.keys())
@@ -365,14 +646,24 @@ def quantify_holdout_reads_on_asvs(
     if not fids or not hold_samples:
         return pd.DataFrame(mat, index=fids, columns=sids)
 
+    asv_lens = [len(s) for s in asv_sequences.values()]
+    is_long_asv = bool(asv_lens and float(np.median(asv_lens)) >= 600.0)
+
     seq_to_row = {asv_sequences[fid]: i for i, fid in enumerate(fids)}
-    # Also index 21-mer seed -> candidate ASV rows for 1-2 substitution error rescue in holdout reads
+    seed_k = 17
     seed_index: dict[str, list[int]] = {}
+    long_ksets: list[set[int]] = []
     for i, fid in enumerate(fids):
         sq = asv_sequences[fid]
-        for off in (0, max(0, len(sq) // 2 - 10), max(0, len(sq) - 21)):
-            if off + 21 <= len(sq):
-                seed_index.setdefault(sq[off : off + 21], []).append(i)
+        if len(sq) >= seed_k:
+            span = max(0, len(sq) - seed_k)
+            for off in {0, span // 4, span // 2, (3 * span) // 4, span}:
+                seed_index.setdefault(sq[off : off + seed_k], []).append(i)
+        if is_long_asv:
+            long_ksets.append(_canonical_kmers_set(sq, 15))
+
+    eff_ee_f = -0.12 if (is_long_asv and max_ee_f <= 5.0) else float(max_ee_f)
+    eff_ee_r = -0.12 if (is_long_asv and max_ee_r <= 5.0) else float(max_ee_r)
 
     fcfg = MetaFilterConfigC(
         trim_left_f=int(trim_left_f),
@@ -381,11 +672,11 @@ def quantify_holdout_reads_on_asvs(
         trunc_len_r=int(trunc_len_r),
         min_len=int(min_len),
         max_n=0,
-        max_ee_f=float(max_ee_f),
-        max_ee_r=float(max_ee_r),
-        trunc_q=int(trunc_q),
+        max_ee_f=eff_ee_f,
+        max_ee_r=eff_ee_r,
+        trunc_q=0 if is_long_asv else int(trunc_q),
         min_overlap=int(min_overlap),
-        max_mismatch_frac=0.0,
+        max_mismatch_frac=float(max_mismatch_frac),
         fwd_primer=fwd_primer.encode("ascii") if fwd_primer else None,
         rev_primer=rev_primer.encode("ascii") if rev_primer else None,
     )
@@ -396,10 +687,24 @@ def quantify_holdout_reads_on_asvs(
         filt_fq = work_dir / f"hold_{j}_{sanitize_identifier(s.sample_id)}.fastq.gz"
         fst = MetaFilterStatsC()
         if s.r2 is not None and s.r2.is_file():
-            rc = lib.meta_filter_and_merge_pe(str(s.r1).encode("utf-8"), str(s.r2).encode("utf-8"), str(filt_fq).encode("utf-8"), ctypes.byref(fcfg), ctypes.byref(fst))
+            rc = lib.meta_filter_and_merge_pe(
+                str(s.r1).encode("utf-8"),
+                str(s.r2).encode("utf-8"),
+                str(filt_fq).encode("utf-8"),
+                ctypes.byref(fcfg),
+                ctypes.byref(fst),
+            )
         else:
-            rc = lib.meta_filter_se(str(s.r1).encode("utf-8"), str(filt_fq).encode("utf-8"), ctypes.byref(fcfg), ctypes.byref(fst))
-        if rc != 0 or not filt_fq.is_file():
+            rc = lib.meta_filter_se(
+                str(s.r1).encode("utf-8"),
+                str(filt_fq).encode("utf-8"),
+                ctypes.byref(fcfg),
+                ctypes.byref(fst),
+            )
+        if rc != 0:
+            filt_fq.unlink(missing_ok=True)
+            raise RuntimeError(f"Holdout amplicon read filtering/merging failed for sample {s.sample_id!r} (rc={rc})")
+        if not filt_fq.is_file():
             continue
 
         with open_text_any(filt_fq) as fh:
@@ -410,12 +715,29 @@ def quantify_holdout_reads_on_asvs(
                     r_i = seq_to_row.get(sq)
                     if r_i is not None:
                         mat[r_i, j] += 1
-                    elif len(sq) >= 21:
+                    elif is_long_asv and len(sq) >= 400 and long_ksets:
+                        ks = _canonical_kmers_set(sq, 15)
+                        if ks:
+                            best_i = -1
+                            best_sim = 0.0
+                            denom_q = float(len(ks))
+                            for ci, ref_ks in enumerate(long_ksets):
+                                if not ref_ks:
+                                    continue
+                                sim = len(ks & ref_ks) / min(denom_q, float(len(ref_ks)))
+                                if sim > best_sim:
+                                    best_sim = sim
+                                    best_i = ci
+                            if best_i >= 0 and best_sim >= 0.45:
+                                mat[best_i, j] += 1
+                    elif len(sq) >= seed_k:
                         cands: set[int] = set()
-                        for off in (0, max(0, len(sq) // 2 - 10), max(0, len(sq) - 21)):
-                            cands.update(seed_index.get(sq[off : off + 21], ()))
+                        span = max(0, len(sq) - seed_k)
+                        for off in (0, span // 4, span // 2, (3 * span) // 4, span):
+                            cands.update(seed_index.get(sq[off : off + seed_k], ()))
+                        max_mm = max(3, int(len(sq) * 0.025))
                         best_i = -1
-                        best_mm = 3
+                        best_mm = max_mm + 1
                         for ci in cands:
                             ref_sq = asv_sequences[fids[ci]]
                             if len(ref_sq) == len(sq):
@@ -432,8 +754,63 @@ def quantify_holdout_reads_on_asvs(
 
 
 # ---------------------------------------------------------------------------
-# Stage A4: OpenMP 8-mer Naive Bayes Taxonomic Classification
+# Stage A4: OpenMP 8-mer Weighted Bootstrap Taxonomic Classification
 # ---------------------------------------------------------------------------
+
+def parse_fasta_tax_header(raw_hdr: str) -> list[str]:
+    """Parse SILVA, UNITE (`|`-delimited prefix before `k__`), Greengenes, or DADA2 FASTA headers into 7 ranks."""
+    h = raw_hdr.strip().lstrip(">").strip()
+    if not h:
+        return [""] * 7
+    if ";" in h:
+        first_semi = h.find(";")
+        prefix = h[:first_semi]
+        if "|" in prefix:
+            after_pipe = prefix.rsplit("|", 1)[-1].strip()
+            if " " in after_pipe or "\t" in after_pipe:
+                for idx_w, tok_w in enumerate(after_pipe.split()):
+                    if idx_w > 0 and (
+                        re.match(r"^[a-z]{1,3}__", tok_w, flags=re.I)
+                        or tok_w.lower() in ("bacteria", "archaea", "eukaryota", "fungi")
+                    ):
+                        after_pipe = " ".join(after_pipe.split()[idx_w:])
+                        break
+            if after_pipe:
+                h = after_pipe + h[first_semi:]
+                first_semi = h.find(";")
+                prefix = h[:first_semi]
+        elif " " in prefix or "\t" in prefix:
+            ws_parts = prefix.split()
+            for idx_w, tok_w in enumerate(ws_parts):
+                if idx_w > 0 and (
+                    re.match(r"^[a-z]{1,3}__", tok_w, flags=re.I)
+                    or tok_w.lower() in ("bacteria", "archaea", "eukaryota", "fungi", "viridiplantae", "metazoa")
+                ):
+                    h = " ".join(ws_parts[idx_w:]) + h[first_semi:]
+                    break
+
+        raw_toks = [t.strip() for t in h.split(";") if t.strip()]
+        cleaned_toks: list[str] = []
+        for idx_t, tok in enumerate(raw_toks):
+            if idx_t == 1 and tok in ("k__", "k__Bacteria", "k__Archaea") and raw_toks[0].startswith("sk__"):
+                continue
+            if re.fullmatch(r"[a-z]{1,3}__", tok, flags=re.I):
+                cleaned_toks.append("")
+            else:
+                cleaned_toks.append(tok)
+        return (cleaned_toks + [""] * 7)[:7]
+
+    if "|" in h:
+        tail = h.rsplit("|", 1)[-1].strip()
+        if re.match(r"^[a-z]{1,3}__.+", tail, flags=re.I):
+            return [tail, "", "", "", "", "", ""]
+
+    # DADA2 species-only header fallback ('>ID Genus species')
+    parts = h.split()
+    if len(parts) >= 3:
+        return ["Bacteria", "", "", "", "", parts[1], f"{parts[1]}_{parts[2]}"]
+    return [""] * 7
+
 
 def load_taxonomy_reference_table(ref: ResolvedReference) -> pd.DataFrame:
     """Load tabular or FASTA amplicon reference database into [taxon_id, Kingdom..Species, sequence]."""
@@ -448,24 +825,6 @@ def load_taxonomy_reference_table(ref: ResolvedReference) -> pd.DataFrame:
                 df[r] = ""
         return df
 
-    def _parse_fasta_tax_header(raw_hdr: str) -> list[str]:
-        h = raw_hdr.strip()
-        if ";" in h:
-            first_semi = h.find(";")
-            prefix = h[:first_semi]
-            if " " in prefix or "\t" in prefix:
-                # Strip leading sequence ID before lineage (e.g. '>AB001.1.1500 Bacteria;Firmicutes;...')
-                cand = prefix.split(None, 1)[1] + h[first_semi:]
-                if cand.split(";", 1)[0].strip().lower() in ("bacteria", "archaea", "eukaryota", "k__bacteria", "d__bacteria", "k__archaea", "d__archaea", "k__fungi", "k__eukaryota", "d__eukaryota"):
-                    h = cand
-            toks = [re.sub(r"^[a-z]+__", "", t.strip()) for t in h.split(";") if t.strip()]
-            return (toks + [""] * 7)[:7]
-        # DADA2 species-only header fallback ('>ID Genus species')
-        parts = h.split()
-        if len(parts) >= 3:
-            return ["Bacteria", "", "", "", "", parts[1], f"{parts[1]}_{parts[2]}"]
-        return [""] * 7
-
     rows: list[dict[str, str]] = []
     with open_text_any(p) as fh:
         hdr: str | None = None
@@ -476,7 +835,7 @@ def load_taxonomy_reference_table(ref: ResolvedReference) -> pd.DataFrame:
                 continue
             if s.startswith(">"):
                 if hdr is not None and chunks:
-                    toks = _parse_fasta_tax_header(hdr)
+                    toks = parse_fasta_tax_header(hdr)
                     row = {r: toks[i] for i, r in enumerate(RANKS_7)}
                     row["sequence"] = "".join(chunks)
                     rows.append(row)
@@ -485,7 +844,7 @@ def load_taxonomy_reference_table(ref: ResolvedReference) -> pd.DataFrame:
             else:
                 chunks.append(s.upper().replace("U", "T"))
         if hdr is not None and chunks:
-            toks = _parse_fasta_tax_header(hdr)
+            toks = parse_fasta_tax_header(hdr)
             row = {r: toks[i] for i, r in enumerate(RANKS_7)}
             row["sequence"] = "".join(chunks)
             rows.append(row)
@@ -500,7 +859,7 @@ def classify_sequences_8mer_nb(
     n_bootstraps: int = 100,
     threads: int = 4,
 ) -> pd.DataFrame:
-    """Classify ASV/OTU sequences via OpenMP C99 8-mer Naive Bayes classifier."""
+    """Classify ASV/OTU sequences via OpenMP C99 8-mer weighted k-NN bootstrap classifier with hierarchical truncation."""
     if not sequences or ref_df.empty:
         return pd.DataFrame(columns=RANKS_7 + ["Confidence"])
 
@@ -541,12 +900,19 @@ def classify_sequences_8mer_nb(
         ridx = int(best_ref[i])
         row_d: dict[str, Any] = {}
         deepest_conf = 0.0
+        truncated = False
         for k, rcol in enumerate(RANKS_7):
+            if truncated:
+                row_d[rcol] = ""
+                continue
             c_pct = int(rank_conf[i, k])
-            val = str(ref_df.iloc[ridx][rcol]) if c_pct >= min_boot else ""
-            row_d[rcol] = val
-            if val:
-                deepest_conf = c_pct / float(n_bootstraps)
+            raw_val = str(ref_df.iloc[ridx][rcol]).strip() if pd.notna(ref_df.iloc[ridx][rcol]) else ""
+            if c_pct >= min_boot and raw_val:
+                row_d[rcol] = raw_val
+                deepest_conf = c_pct / float(max(1, n_bootstraps))
+            else:
+                row_d[rcol] = ""
+                truncated = True
         row_d["Confidence"] = round(deepest_conf, 4)
         out_rows.append(row_d)
 
@@ -757,13 +1123,15 @@ def _upgma_kmer_newick(sequences: dict[str, str]) -> str:
     return f"{root_str};"
 
 
-def build_amplicon_phylogeny(sequences: dict[str, str], work_dir: Path, threads: int = 4) -> str:
-    """Build midpoint-rooted Newick tree from ASV sequences via MAFFT + FastTree (with 6-mer UPGMA fallback)."""
+def build_amplicon_phylogeny_with_method(sequences: dict[str, str], work_dir: Path, threads: int = 4) -> tuple[str, str]:
+    """Build midpoint-rooted Newick tree from ASV sequences via MAFFT + FastTree (with flagged 6-mer UPGMA fallback)."""
     if not sequences:
-        return ""
+        return "", "none"
     if len(sequences) == 1:
         only = re.sub(r"[:(),;\s]+", "_", str(next(iter(sequences.keys()))))
-        return f"({only}:0.01);"
+        return f"({only}:0.01);", "single_taxon"
+    if len(sequences) == 2:
+        return _upgma_kmer_newick(sequences), "pair_midpoint"
 
     work_dir.mkdir(parents=True, exist_ok=True)
     in_fa = work_dir / "rep_seqs.fasta"
@@ -789,11 +1157,22 @@ def build_amplicon_phylogeny(sequences: dict[str, str], work_dir: Path, threads:
             )
             nwk = res.stdout.strip()
             if nwk.endswith(";"):
-                return midpoint_root_newick(nwk)
+                return midpoint_root_newick(nwk), "mafft_fasttree"
         except Exception:
             pass
 
-    return _upgma_kmer_newick(sequences)
+    warnings.warn(
+        "MAFFT or FastTree unavailable or timed out — using approximate 6-mer Jaccard UPGMA tree fallback for phylogenetic diversity.",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+    return _upgma_kmer_newick(sequences), "kmer6_upgma_fallback"
+
+
+def build_amplicon_phylogeny(sequences: dict[str, str], work_dir: Path, threads: int = 4) -> str:
+    """Build midpoint-rooted Newick tree from ASV sequences via MAFFT + FastTree (with 6-mer UPGMA fallback)."""
+    nwk, _ = build_amplicon_phylogeny_with_method(sequences, work_dir, threads=threads)
+    return nwk
 
 
 def compute_diversity_suite(
@@ -893,7 +1272,7 @@ def compute_diversity_suite(
 
     bc_mat = spatial.distance.squareform(spatial.distance.pdist(P, metric="braycurtis")) if n_s > 1 else np.zeros((n_s, n_s))
     jac_mat = spatial.distance.squareform(spatial.distance.pdist((X > 0).astype(float), metric="jaccard")) if n_s > 1 else np.zeros((n_s, n_s))
-    clr_X = np.log(P + 1e-6)
+    clr_X = np.log(np.maximum(X, 0.0) + 0.5)
     clr_X -= clr_X.mean(axis=1, keepdims=True)
     ait_mat = spatial.distance.squareform(spatial.distance.pdist(clr_X, metric="euclidean")) if n_s > 1 else np.zeros((n_s, n_s))
     np.fill_diagonal(bc_mat, 0.0)
@@ -957,15 +1336,56 @@ def permanova_test(dist_df: pd.DataFrame, groups: pd.Series, n_perm: int = 499, 
 
 
 # ---------------------------------------------------------------------------
-# Stage A6: Decontam + Zero-Aware MMUPHin + Two-Part MaAsLin3
+# Stage A6: decontam-style + Zero-Aware MMUPHin-style + Two-Part MaAsLin3-like OLS
 # ---------------------------------------------------------------------------
 
 def _is_truthy_neg_control(val: Any) -> bool:
-    return str(val).strip().lower() in ("true", "t", "1", "yes", "control", "neg", "negative", "blank", "ntc")
+    s = re.sub(r"[\s\-]+", "_", str(val).strip().lower())
+    return s in (
+        "true",
+        "t",
+        "1",
+        "yes",
+        "y",
+        "control",
+        "neg",
+        "negative",
+        "neg_control",
+        "negative_control",
+        "neg_ctrl",
+        "blank",
+        "extraction_blank",
+        "pcr_blank",
+        "field_blank",
+        "reagent_blank",
+        "ntc",
+        "no_template",
+        "no_template_control",
+        "water",
+        "buffer",
+    ) or s.startswith(("neg_control", "negative_control", "extraction_blank", "pcr_blank", "ntc_"))
 
 
 def _is_truthy_pos_control(val: Any) -> bool:
-    return str(val).strip().lower() in ("true", "t", "1", "yes", "pos", "positive", "mock")
+    s = re.sub(r"[\s\-]+", "_", str(val).strip().lower())
+    return s in (
+        "true",
+        "t",
+        "1",
+        "yes",
+        "y",
+        "pos",
+        "positive",
+        "pos_control",
+        "positive_control",
+        "pos_ctrl",
+        "mock",
+        "mock_community",
+        "zymo",
+        "zymobiomics",
+        "spike_in",
+        "standard",
+    ) or s.startswith(("pos_control", "positive_control", "mock_"))
 
 
 def run_decontam_prevalence(
@@ -975,15 +1395,52 @@ def run_decontam_prevalence(
     pos_col: str | None = None,
     threshold: float = 0.1,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Davis et al. (2018) prevalence-based negative/positive control decontamination."""
+    """decontam-style (Davis et al., 2018) prevalence-based negative/positive control decontamination."""
     common = [s for s in counts_df.columns if s in metadata_df.index]
     if not common:
         return counts_df.copy(), pd.DataFrame()
     mat = counts_df[common].copy()
     meta = metadata_df.loc[common]
 
-    neg_mask = meta[neg_col].map(_is_truthy_neg_control).to_numpy() if (neg_col and neg_col in meta.columns) else np.zeros(len(common), dtype=bool)
-    pos_mask = meta[pos_col].map(_is_truthy_pos_control).to_numpy() if (pos_col and pos_col in meta.columns) else np.zeros(len(common), dtype=bool)
+    if neg_col:
+        if neg_col not in meta.columns:
+            warnings.warn(
+                f"Negative control column {neg_col!r} not found in metadata columns {list(meta.columns)}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            neg_mask = np.zeros(len(common), dtype=bool)
+        else:
+            neg_mask = meta[neg_col].map(_is_truthy_neg_control).to_numpy()
+            if int(neg_mask.sum()) == 0:
+                obs_v = sorted({str(v).strip() for v in meta[neg_col].tolist()})[:8]
+                warnings.warn(
+                    f"Negative control column {neg_col!r} matched 0 control samples in metadata (observed values: {obs_v})",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+    else:
+        neg_mask = np.zeros(len(common), dtype=bool)
+
+    if pos_col:
+        if pos_col not in meta.columns:
+            warnings.warn(
+                f"Positive control column {pos_col!r} not found in metadata columns {list(meta.columns)}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            pos_mask = np.zeros(len(common), dtype=bool)
+        else:
+            pos_mask = meta[pos_col].map(_is_truthy_pos_control).to_numpy()
+            if int(pos_mask.sum()) == 0:
+                obs_p = sorted({str(v).strip() for v in meta[pos_col].tolist()})[:8]
+                warnings.warn(
+                    f"Positive control column {pos_col!r} matched 0 positive-control samples in metadata (observed values: {obs_p})",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+    else:
+        pos_mask = np.zeros(len(common), dtype=bool)
     bio_mask = ~(neg_mask | pos_mask)
 
     decontam_rows: list[dict[str, Any]] = []
@@ -1117,6 +1574,74 @@ def agglomerate_by_rank(counts_df: pd.DataFrame, tax_df: pd.DataFrame | None, ra
     return grouped.groupby(grouped.index).sum()
 
 
+def extract_formula_variables(formula: str) -> list[str]:
+    """Extract metadata variable names referenced in a patsy/Wilkinson right-hand-side formula."""
+    import patsy
+
+    raw = (formula or "").strip()
+    if re.search(r"\([^)]*\|[^)]*\)", raw):
+        raise ValueError(
+            f"Random-effects formula terms are not supported in MaAsLin3-like fixed-effects OLS/logistic models: {formula!r}"
+        )
+    clean_f = raw.lstrip("~").strip()
+    if not clean_f:
+        return []
+    desc = patsy.ModelDesc.from_formula(f"~ {clean_f}")
+    seen: list[str] = []
+    for term in desc.rhs_termlist:
+        for fac in term.factors:
+            code = getattr(fac, "code", "")
+            if not code:
+                continue
+            try:
+                tree = ast.parse(code, mode="eval")
+            except SyntaxError as exc:
+                raise ValueError(f"Invalid model formula expression {code!r} in {formula!r}") from exc
+            call_funcs: set[int] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    call_funcs.add(id(node.func))
+                    if isinstance(node.func, ast.Name) and node.func.id == "Q" and node.args:
+                        arg0 = node.args[0]
+                        if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                            if arg0.value not in seen:
+                                seen.append(arg0.value)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Name) and id(node) not in call_funcs:
+                    if node.id not in ("True", "False", "None", "np", "math") and node.id not in seen:
+                        seen.append(node.id)
+    return seen
+
+
+def _parse_patsy_col_spec(cname: str) -> tuple[str, str, str]:
+    """Map a patsy design-matrix column name into `(metadata, value, name)`."""
+    def _single_part(part: str) -> tuple[str, str]:
+        p = part.strip()
+        m_q = re.match(r'^Q\(["\'](.+?)["\']\)(?:\[(?:T\.)?(.+)\])?$', p)
+        if m_q:
+            col_q = m_q.group(1).strip()
+            val_q = (m_q.group(2) or col_q).strip()
+            return col_q, val_q
+        m_c = re.match(r"^C\(\s*([^,)]+)[^)]*\)\[(?:T\.)?(.+)\]$", p)
+        if m_c:
+            col_c = m_c.group(1).strip().strip("\"'")
+            return col_c, m_c.group(2).strip()
+        m_b = re.match(r"^([^[]+)\[(?:T\.)?(.+)\]$", p)
+        if m_b:
+            return m_b.group(1).strip(), m_b.group(2).strip()
+        return p, p
+
+    if ":" not in cname:
+        mcol, mval = _single_part(cname)
+        mname = cname if mcol == mval else f"{mcol}{mval}"
+        return mcol, mval, mname
+
+    parts = [_single_part(tok) for tok in cname.split(":")]
+    mcol = ":".join(c for c, _ in parts)
+    mval = ":".join(v for _, v in parts)
+    return mcol, mval, cname
+
+
 def run_maaslin3_models(
     counts_df: pd.DataFrame,
     metadata_df: pd.DataFrame,
@@ -1127,12 +1652,18 @@ def run_maaslin3_models(
     transform: str = "LOG",
     max_qval: float = 0.25,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Fit two-part MaAsLin3 abundance (median-centered log-linear on non-zeros) + prevalence (read-depth-adjusted penalized logistic) models."""
+    """Fit two-part MaAsLin3-like OLS abundance (median-centered log-linear on non-zeros) + penalized logistic prevalence models."""
+    import patsy
     from statsmodels.stats.multitest import multipletests
 
     empty = pd.DataFrame(
         columns=["feature", "metadata", "value", "name", "coef", "stderr", "pval_individual", "qval_individual", "model", "N", "N_not_zero"]
     )
+    if re.search(r"\([^)]*\|[^)]*\)", formula or ""):
+        raise ValueError(
+            f"Random-effects formula terms are not supported in MaAsLin3-like fixed-effects OLS/logistic models: {formula!r}"
+        )
+
     common = [s for s in counts_df.columns if s in metadata_df.index]
     if len(common) < 3:
         return empty, empty.copy()
@@ -1145,27 +1676,33 @@ def run_maaslin3_models(
     def _valid_covar_series(s: pd.Series) -> pd.Series:
         return ~s.isna() & ~s.astype(str).str.strip().isin(_NA_TOKENS)
 
-    clean_f = formula.lstrip("~").strip()
+    clean_f = (formula or "").lstrip("~").strip()
     if clean_f:
-        raw_terms = [t.strip() for t in re.split(r"[+*]", clean_f) if t.strip()]
+        raw_terms = extract_formula_variables(clean_f)
         missing_t = [t for t in raw_terms if t not in sub_meta.columns]
         if missing_t:
             raise ValueError(f"Formula terms {missing_t} not found in sample metadata columns {list(sub_meta.columns)}")
-        terms = [t for t in raw_terms if sub_meta.loc[_valid_covar_series(sub_meta[t]), t].astype(str).str.strip().nunique() >= 2]
+        ref_cols = list(raw_terms)
+        patsy_rhs = clean_f
     else:
-        terms = []
+        ref_cols = []
         for c in sub_meta.columns:
             if c != "sample_id":
                 vc = sub_meta.loc[_valid_covar_series(sub_meta[c]), c].astype(str).str.strip()
                 if vc.nunique() >= 2:
-                    terms = [c]
+                    ref_cols = [c]
                     break
-    if not terms:
+        if not ref_cols:
+            return empty, empty.copy()
+        col0 = ref_cols[0]
+        patsy_rhs = col0 if col0.isidentifier() else f'Q("{col0}")'
+
+    if not ref_cols:
         return empty, empty.copy()
 
     # Exclude samples with missing/NA sentinel values in active formula covariates (preventing "NA"/"" dummy levels)
     keep_mask = pd.Series(True, index=sub_meta.index)
-    for t in terms:
+    for t in ref_cols:
         keep_mask &= _valid_covar_series(sub_meta[t])
     sub_meta = sub_meta.loc[keep_mask].copy()
     sub_counts = sub_counts[list(sub_meta.index)].copy()
@@ -1180,27 +1717,38 @@ def run_maaslin3_models(
             ref_map[parts[0]] = parts[1]
 
     N = len(common)
-    design_cols = [np.ones(N, dtype=float)]
-    col_specs: list[tuple[str, str, str]] = []
-    for term in terms:
-        ser = sub_meta[term]
+    design_df = pd.DataFrame(index=sub_meta.index)
+    for col in ref_cols:
+        ser = sub_meta[col]
         num = pd.to_numeric(ser, errors="coerce")
-        if num.notna().all() and ser.nunique() > 2 and term not in ref_map:
-            design_cols.append(num.to_numpy(dtype=float))
-            col_specs.append((term, term, term))
+        forced_cat = bool(re.search(rf"\bC\(\s*{re.escape(col)}\b", patsy_rhs))
+        if num.notna().all() and ser.nunique() > 2 and col not in ref_map and not forced_cat:
+            design_df[col] = num.to_numpy(dtype=float)
         else:
             vals = ser.astype(str).str.strip()
             levels = sorted(lv for lv in vals.unique() if lv not in _NA_TOKENS)
-            if len(levels) < 2:
-                continue
-            ref_lvl = ref_map.get(term, levels[0])
+            if not levels:
+                return empty, empty.copy()
+            ref_lvl = ref_map.get(col, levels[0])
             if ref_lvl not in levels:
                 ref_lvl = levels[0]
-            for lv in levels:
-                if lv == ref_lvl:
-                    continue
-                design_cols.append((vals == lv).astype(float).to_numpy())
-                col_specs.append((term, lv, f"{term}{lv}"))
+            ordered_cats = [ref_lvl] + [lv for lv in levels if lv != ref_lvl]
+            design_df[col] = pd.Categorical(vals, categories=ordered_cats, ordered=False)
+
+    dm = patsy.dmatrix(f"~ {patsy_rhs}", design_df, return_type="dataframe")
+    design_cols: list[np.ndarray] = [np.ones(N, dtype=float)]
+    col_specs: list[tuple[str, str, str]] = []
+    for cname in dm.columns:
+        if cname == "Intercept":
+            continue
+        vec = dm[cname].to_numpy(dtype=float)
+        if float(np.std(vec)) <= 1e-12:
+            continue
+        cand_mat = np.column_stack(design_cols + [vec])
+        if np.linalg.matrix_rank(cand_mat) <= len(design_cols):
+            continue
+        design_cols.append(vec)
+        col_specs.append(_parse_patsy_col_spec(str(cname)))
 
     if not col_specs:
         return empty, empty.copy()

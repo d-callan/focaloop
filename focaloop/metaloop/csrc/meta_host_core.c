@@ -358,6 +358,61 @@ static inline int bloom_and_bsearch(
     return 0;
 }
 
+static size_t extract_two_lowest_k31(
+    const char *seq,
+    size_t len,
+    uint64_t *out_k1,
+    uint64_t *out_h1,
+    uint64_t *out_k2,
+    uint64_t *out_h2
+) {
+    if (!seq || len < 31) return 0;
+    const uint64_t kmask = (1ULL << 62) - 1ULL;
+    const int kshift = 60;
+    uint64_t fk = 0, rk = 0;
+    int valid = 0;
+    uint64_t h1 = ~0ULL, h2 = ~0ULL;
+    uint64_t k1 = 0, k2 = 0;
+    size_t n_found = 0;
+
+    for (size_t i = 0; i < len; ++i) {
+        int b = meta_base2bit((unsigned char)seq[i]);
+        if (b < 0) {
+            valid = 0;
+            fk = rk = 0;
+            continue;
+        }
+        fk = ((fk << 2) | (uint64_t)b) & kmask;
+        rk = (rk >> 2) | ((uint64_t)(3 - b) << kshift);
+        if (++valid >= 31) {
+            uint64_t ck = (fk < rk) ? fk : rk;
+            uint64_t h = meta_splitmix64(ck);
+            if (n_found == 0) {
+                h1 = h;
+                k1 = ck;
+                n_found = 1;
+            } else if (ck == k1) {
+                continue;
+            } else if (h < h1) {
+                h2 = h1;
+                k2 = k1;
+                h1 = h;
+                k1 = ck;
+                n_found = 2;
+            } else if (n_found == 1 || (ck != k2 && h < h2)) {
+                h2 = h;
+                k2 = ck;
+                n_found = 2;
+            }
+        }
+    }
+    if (out_k1) *out_k1 = k1;
+    if (out_h1) *out_h1 = h1;
+    if (out_k2) *out_k2 = k2;
+    if (out_h2) *out_h2 = h2;
+    return n_found;
+}
+
 int meta_deplete_host_fastq(
     const char *r1_in,
     const char *r2_in,
@@ -444,8 +499,18 @@ int meta_deplete_host_fastq(
     uint64_t ret_q_bases = 0;
     int loop_err = 0;
 
-    while (meta_fastx_next(&r1)) {
-        if (has_r2 && !meta_fastx_next(&r2)) break;
+    while (1) {
+        int ok1 = meta_fastx_next(&r1);
+        int ok2 = has_r2 ? meta_fastx_next(&r2) : ok1;
+        if (has_r2 && ok1 != ok2) {
+            loop_err = 1;
+            break;
+        }
+        if (!ok1) break;
+        if (has_r2 && !meta_qnames_match(r1.name, r2.name)) {
+            loop_err = 1;
+            break;
+        }
         st.total_reads++;
         st.total_bases += r1.seq_len + (has_r2 ? r2.seq_len : 0);
 
@@ -493,7 +558,20 @@ int meta_deplete_host_fastq(
                 }
             }
 
-            if (n_uniq > 0) {
+            if (!has_r2 && (r1.seq_len < 115 || n_uniq == 1) && r1.seq_len >= 31) {
+                /* Short SE reads (75-108 bp) yield only 1 w=78 minimizer. Query the 2 lowest-hash
+                 * distinct 31-mers gated on hash density < 1/26 to keep bacterial FP < 0.5%. */
+                uint64_t k_low1 = 0, h_low1 = ~0ULL, k_low2 = 0, h_low2 = ~0ULL;
+                size_t n_low = extract_two_lowest_k31(r1.seq, r1.seq_len, &k_low1, &h_low1, &k_low2, &h_low2);
+                if (min_syncmer_hits == 1 && n_low >= 1) {
+                    if (meta_bloom_query_key(bloom_blocks, bloom_n_blocks, k_low1)) is_host = 1;
+                } else if (n_low >= 2 && h_low2 < (~0ULL / 26ULL)) {
+                    if (meta_bloom_query_key(bloom_blocks, bloom_n_blocks, k_low1) &&
+                        meta_bloom_query_key(bloom_blocks, bloom_n_blocks, k_low2)) {
+                        is_host = 1;
+                    }
+                }
+            } else if (n_uniq > 0) {
                 int req_hits = 2;
                 if (min_syncmer_hits == 1) {
                     req_hits = 1;
@@ -529,20 +607,25 @@ int meta_deplete_host_fastq(
                 sbuf_cap = ncap;
             }
             size_t ns1 = meta_extract_open_syncmers(r1.seq, r1.seq_len, 31, 15, sbuf, sbuf_cap);
-            for (size_t i = 0; i < ns1; ++i) {
+            size_t ns2 = 0;
+            if (has_r2 && ns1 < sbuf_cap) {
+                ns2 = meta_extract_open_syncmers(r2.seq, r2.seq_len, 31, 15, sbuf + ns1, sbuf_cap - ns1);
+            }
+            size_t ns_tot = ns1 + ns2;
+            int eff_req = (!has_r2 && r1.seq_len < 115 && ns_tot == 1) ? 1 : min_syncmer_hits;
+            for (size_t i = 0; i < ns_tot; ++i) {
                 if (bloom_and_bsearch(bloom, BLOOM_MASK, host_syncmers, n_host_syncmers, sbuf[i])) {
-                    if (++host_hits >= min_syncmer_hits) break;
+                    if (++host_hits >= eff_req) break;
                 }
             }
-            if (host_hits < min_syncmer_hits && has_r2) {
-                size_t ns2 = meta_extract_open_syncmers(r2.seq, r2.seq_len, 31, 15, sbuf, sbuf_cap);
-                for (size_t i = 0; i < ns2; ++i) {
-                    if (bloom_and_bsearch(bloom, BLOOM_MASK, host_syncmers, n_host_syncmers, sbuf[i])) {
-                        if (++host_hits >= min_syncmer_hits) break;
-                    }
+            if (ns_tot == 0 && !has_r2 && r1.seq_len >= 31 && r1.seq_len < 115) {
+                uint64_t k_low1 = 0, h_low1 = ~0ULL, k_low2 = 0, h_low2 = ~0ULL;
+                if (extract_two_lowest_k31(r1.seq, r1.seq_len, &k_low1, &h_low1, &k_low2, &h_low2) >= 1 &&
+                    bloom_and_bsearch(bloom, BLOOM_MASK, host_syncmers, n_host_syncmers, k_low1)) {
+                    host_hits = eff_req;
                 }
             }
-            if (host_hits >= min_syncmer_hits) is_host = 1;
+            if (eff_req > 0 && host_hits >= eff_req) is_host = 1;
         }
         if (is_host) {
             st.host_reads++;
@@ -647,8 +730,18 @@ int meta_split_fastq_holdout(
 
     uint64_t n_disc = 0, n_hold = 0, r_idx = 0;
     int err = 0;
-    while (meta_fastx_next(&r1)) {
-        if (has_r2 && !meta_fastx_next(&r2)) break;
+    while (1) {
+        int ok1 = meta_fastx_next(&r1);
+        int ok2 = has_r2 ? meta_fastx_next(&r2) : ok1;
+        if (has_r2 && ok1 != ok2) {
+            err = 1;
+            break;
+        }
+        if (!ok1) break;
+        if (has_r2 && !meta_qnames_match(r1.name, r2.name)) {
+            err = 1;
+            break;
+        }
         uint64_t hv = meta_splitmix64(((uint64_t)seed << 32) ^ r_idx);
         r_idx++;
         int is_hold = ((int32_t)(hv % 1000ULL) < holdout_per_mille) ? 1 : 0;

@@ -379,6 +379,29 @@ static inline size_t meta_extract_minimizers_k31(
 }
 
 /* Safe single-quote shell path formatter for popen gzip streams (zero zlib header dependency) */
+static inline size_t meta_qname_stem_len(const char *name) {
+    if (!name) return 0;
+    size_t n = strlen(name);
+    if (n >= 3 && (name[n - 3] == '_' || name[n - 3] == '.') &&
+        (name[n - 2] == 'R' || name[n - 2] == 'r') &&
+        (name[n - 1] == '1' || name[n - 1] == '2')) {
+        return n - 3;
+    }
+    if (n >= 2 && (name[n - 2] == '/' || name[n - 2] == '.' || name[n - 2] == '_') &&
+        (name[n - 1] == '1' || name[n - 1] == '2')) {
+        return n - 2;
+    }
+    return n;
+}
+
+static inline int meta_qnames_match(const char *n1, const char *n2) {
+    if (!n1 || !n2) return 0;
+    size_t l1 = meta_qname_stem_len(n1);
+    size_t l2 = meta_qname_stem_len(n2);
+    if (l1 == 0 || l1 != l2) return 0;
+    return (memcmp(n1, n2, l1) == 0) ? 1 : 0;
+}
+
 static inline int meta_shell_quote(const char *src, char *dst, size_t dst_cap) {
     size_t j = 0;
     if (!src || !dst || dst_cap < 4) return -1;

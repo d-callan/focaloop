@@ -5,10 +5,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import shutil
+import warnings
 
 from . import secure_user_cache_dir
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
+_WARNED_COMPACT_LABELS: set[str] = set()
+
+
+def _warn_compact_fallback(label: str, detail: str) -> None:
+    if label not in _WARNED_COMPACT_LABELS:
+        _WARNED_COMPACT_LABELS.add(label)
+        warnings.warn(
+            f"MetaLoop reference notice - using compact bundled catalog {label} ({detail}). "
+            "Mount CVMFS or supply an explicit database for full-breadth production classification.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
 CVMFS_LOC_DIRS = (
     Path("/cvmfs/data.galaxyproject.org/byhand/location"),
@@ -101,8 +115,10 @@ def resolve_amplicon_taxonomy_db(
     marker_type: str = "ssu",  # "ssu" | "lsu" | "its_unite" | "its_itsonedb"
 ) -> ResolvedReference:
     amp_suffixes = (".taxonomy", ".tsv.gz", ".tsv", ".fa.gz", ".fasta.gz", ".fna.gz", ".fa", ".fasta", ".fna")
-    if explicit_fasta and Path(explicit_fasta).exists():
+    if explicit_fasta and str(explicit_fasta).strip():
         p = Path(explicit_fasta)
+        if not p.exists():
+            raise FileNotFoundError(f"Requested amplicon taxonomy database does not exist: {p}")
         f = _pick_file_in_dir(p, amp_suffixes)
         if f is not None:
             return ResolvedReference("amplicon_taxonomy", "history", p.stem, f)
@@ -127,11 +143,19 @@ def resolve_amplicon_taxonomy_db(
         "its_unite": "unite_its_compact.tsv.gz",
         "its_itsonedb": "itsonedb_compact.tsv.gz",
     }
+    honest_label_map = {
+        "ssu": "compact_ncbi_refseq_16s",
+        "lsu": "compact_ncbi_refseq_lsu",
+        "its_unite": "compact_ncbi_refseq_its",
+        "its_itsonedb": "compact_ncbi_refseq_its1",
+    }
     fname = fname_map.get(marker_type, "silva_ssu_compact.tsv.gz")
+    lbl = f"bundled:{honest_label_map.get(marker_type, 'compact_ncbi_refseq_16s')}"
+    _warn_compact_fallback(lbl, "compact NCBI RefSeq rRNA/ITS subset")
     return ResolvedReference(
         role="amplicon_taxonomy",
         tier="bundled_compact",
-        label=f"bundled:{marker_type}",
+        label=lbl,
         path=DATA_DIR / fname,
     )
 
@@ -141,8 +165,10 @@ def resolve_amr_vf_db(
     loc_key: str = "",
     panel: str = "amr",  # "amr" | "vfdb" | "plasmid" | "functional"
 ) -> ResolvedReference:
-    if explicit_fasta and Path(explicit_fasta).exists():
+    if explicit_fasta and str(explicit_fasta).strip():
         p = Path(explicit_fasta)
+        if not p.exists():
+            raise FileNotFoundError(f"Requested {panel} reference database does not exist: {p}")
         f = _pick_file_in_dir(
             p,
             (".fasta.gz", ".fa.gz", ".fna.gz", ".fsa", ".fasta", ".fa", ".fna"),
@@ -174,10 +200,17 @@ def resolve_amr_vf_db(
         "plasmid": "plasmid_replicons_compact.fasta.gz",
         "functional": "functional_pathways_compact.fasta.gz",
     }
+    honest_panel_map = {
+        "amr": "compact_amr_aro",
+        "vfdb": "compact_vfdb_core",
+        "plasmid": "compact_plasmid_replicons",
+        "functional": "compact_housekeeping_markers_22cat",
+    }
+    lbl = f"bundled:{honest_panel_map.get(panel, panel)}"
     return ResolvedReference(
         role=panel,
         tier="bundled_compact",
-        label=f"bundled:{panel}",
+        label=lbl,
         path=DATA_DIR / fname_map.get(panel, "amr_argnorm_compact.fasta.gz"),
     )
 
@@ -253,16 +286,25 @@ def resolve_shotgun_sketch_db(
     explicit_db: str | Path | None = None,
     loc_key: str = "",
 ) -> ResolvedReference:
-    if explicit_db and Path(explicit_db).exists():
+    if explicit_db and str(explicit_db).strip():
         p = Path(explicit_db)
+        if not p.exists():
+            raise FileNotFoundError(f"Requested shotgun taxonomy database does not exist: {p}")
         if p.is_dir() and (p / "hash.k2d").is_file():
             return ResolvedReference("shotgun_taxonomy", "history", p.name, p)
         f = _pick_file_in_dir(p, (".syldb", ".sylsp", ".fasta.gz", ".fa.gz", ".fna.gz", ".fasta", ".fa", ".fna"))
         if f is not None:
             return ResolvedReference("shotgun_taxonomy", "history", p.stem, f)
+        raise ValueError(f"Requested shotgun taxonomy database has no recognized Kraken2, Sylph, or FASTA files: {p}")
 
+    has_sylph = shutil.which("sylph") is not None
+    has_kraken2 = shutil.which("kraken2") is not None
     for tbl in ("sylph_databases", "kraken2_databases", "metaphlan_databases"):
+        if tbl == "sylph_databases" and not has_sylph:
+            continue
         if tbl == "kraken2_databases":
+            if not has_kraken2:
+                continue
             k2_hit = _find_memory_safe_kraken2_entry(loc_key)
             if k2_hit is not None:
                 return k2_hit
@@ -270,15 +312,21 @@ def resolve_shotgun_sketch_db(
         hit = find_cvmfs_loc_entry(tbl, loc_key)
         if hit is not None:
             if hit.path.is_dir() and (hit.path / "hash.k2d").is_file():
+                if not has_kraken2:
+                    continue
                 return hit
             f = _pick_file_in_dir(hit.path, (".syldb", ".sylsp", ".fasta.gz", ".fa.gz", ".fna.gz", ".fasta", ".fa", ".fna"))
             if f is not None:
+                if f.suffix in (".syldb", ".sylsp") and not has_sylph:
+                    continue
                 return ResolvedReference(hit.role, hit.tier, hit.label, f)
 
+    lbl = "bundled:compact_refseq_markers_73sp"
+    _warn_compact_fallback(lbl, "73-species prokaryotic marker panel")
     return ResolvedReference(
         role="shotgun_taxonomy",
         tier="bundled_compact",
-        label="bundled:microbial_markers",
+        label=lbl,
         path=DATA_DIR / "shotgun_species_markers.fasta.gz",
     )
 

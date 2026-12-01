@@ -359,8 +359,9 @@ def merge_otu_table_collection(
     lineage_by_otu: dict[str, str] = {}
     for sid, p in zip(sids, paths):
         smap: dict[str, float] = {}
+        saw_data_line = False
         with open_text_any(p) as fh:
-            for ln in fh:
+            for line_no, ln in enumerate(fh, 1):
                 s = ln.strip()
                 if not s or s.startswith("#"):
                     continue
@@ -368,10 +369,20 @@ def merge_otu_table_collection(
                 if len(parts) < 2:
                     continue
                 oid = parts[0].strip()
-                try:
-                    val = float(parts[1])
-                except ValueError:
+                raw_cnt = parts[1].strip()
+                if not saw_data_line and (
+                    raw_cnt.lower() in ("count", "counts", "abundance", "reads", "value")
+                    or oid.lower() in ("otu", "otu_id", "feature", "feature_id", "taxon", "id")
+                ):
+                    saw_data_line = True
                     continue
+                saw_data_line = True
+                try:
+                    val = float(raw_cnt)
+                except ValueError as exc:
+                    raise ValueError(f"Non-numeric count {raw_cnt!r} at {p}:{line_no} for feature {oid!r}") from exc
+                if not np.isfinite(val) or val < 0.0:
+                    raise ValueError(f"Invalid negative or non-finite count {val!r} at {p}:{line_no} for feature {oid!r}")
                 smap[oid] = smap.get(oid, 0.0) + val
                 if len(parts) >= 3 and parts[2].strip() and oid not in lineage_by_otu:
                     lineage_by_otu[oid] = parts[2].strip()
@@ -468,7 +479,27 @@ def read_feature_table_any(
                     parsed_t.append(cleaned)
                 tax_df = pd.DataFrame(parsed_t, index=raw_df.index, columns=ranks)
 
-            counts_df = raw_df.apply(pd.to_numeric, errors="coerce").fillna(0.0)
+            if raw_df.shape[1] == 0:
+                raise ValueError(f"Tabular feature table {p} has zero sample columns")
+            counts_df = raw_df.apply(pd.to_numeric, errors="coerce")
+            if counts_df.isna().any().any():
+                bad_locs = np.argwhere(counts_df.isna().to_numpy())
+                r0, c0 = int(bad_locs[0][0]), int(bad_locs[0][1])
+                bad_val = raw_df.iloc[r0, c0]
+                raise ValueError(
+                    f"Tabular feature table {p} contains non-numeric value {bad_val!r} "
+                    f"at feature {raw_df.index[r0]!r}, column {raw_df.columns[c0]!r}"
+                )
+            arr_chk = counts_df.to_numpy(dtype=float)
+            if not np.all(np.isfinite(arr_chk)):
+                raise ValueError(f"Tabular feature table {p} contains non-finite (NaN or Inf) count values")
+            if np.any(arr_chk < 0.0):
+                bad_neg = np.argwhere(arr_chk < 0.0)[0]
+                r0, c0 = int(bad_neg[0]), int(bad_neg[1])
+                raise ValueError(
+                    f"Tabular feature table {p} contains negative count {arr_chk[r0, c0]} "
+                    f"at feature {counts_df.index[r0]!r}, sample {counts_df.columns[c0]!r}"
+                )
             # Detect R dada2::makeSequenceTable sample-by-sequence orientation (columns are DNA sequences >= 30 nt, rows are sample IDs)
             col_dna = sum(1 for c in counts_df.columns if re.fullmatch(r"[ACGTUacgtu]{30,}", str(c)))
             row_dna = sum(1 for r in counts_df.index if re.fullmatch(r"[ACGTUacgtu]{30,}", str(r)))
@@ -478,6 +509,11 @@ def read_feature_table_any(
             counts_df.columns = deduplicate_identifiers([str(c) for c in counts_df.columns])
             seqs = {str(idx_s): str(idx_s).upper().replace("U", "T") for idx_s in counts_df.index if re.fullmatch(r"[ACGTUacgtu]{30,}", str(idx_s))}
             bundle = FeatureTableBundle(counts_df=counts_df, taxonomy_df=tax_df, sequences=seqs, source_format="tabular")
+
+    if not bundle.counts_df.empty:
+        b_arr = bundle.counts_df.to_numpy(dtype=float)
+        if not np.all(np.isfinite(b_arr)) or np.any(b_arr < 0.0):
+            raise ValueError(f"Feature table {p} contains negative or non-finite abundance values")
 
     if rep_seqs_path and Path(rep_seqs_path).is_file():
         rk = sniff_file_kind(rep_seqs_path)
