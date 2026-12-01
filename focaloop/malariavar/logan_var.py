@@ -1,4 +1,4 @@
-"""VariationLoop 0.4.1 organism-agnostic Logan unitig variant calling engine."""
+"""VariationLoop organism-agnostic Logan unitig variant calling engine."""
 
 from __future__ import annotations
 
@@ -21,10 +21,11 @@ from typing import Any, Callable
 
 import pandas as pd
 
+from .. import __version__ as _FOCALOOP_VERSION
 from ..logan import logan_unitigs_url
 
 _COMPILE_LOCK = threading.Lock()
-_INDEX_LOCK = threading.Lock()
+_INDEX_LOCK = threading.RLock()
 
 
 def available_ram_bytes() -> int:
@@ -351,7 +352,7 @@ def _wsaf_qual(ac: float, rc: float, err: float = 0.005) -> float:
 
 
 def _genotype_and_gq(ad_non_alt: float, ad_alt: float, err: float = 0.005) -> tuple[str, int]:
-    """Compute diploid genotype (0/1 or 1/1) and Phred GQ from weighted non-alt/alt depths."""
+    """Compute diploid genotype (0/0, 0/1, or 1/1) and Phred GQ from weighted non-alt/alt depths."""
     l00 = ad_non_alt * math.log(1.0 - err) + ad_alt * math.log(err)
     l01 = (ad_non_alt + ad_alt) * math.log(0.5)
     l11 = ad_non_alt * math.log(err) + ad_alt * math.log(1.0 - err)
@@ -359,8 +360,6 @@ def _genotype_and_gq(ad_non_alt: float, ad_alt: float, err: float = 0.005) -> tu
     best_gt, best_ll = scores[0]
     second_ll = scores[1][1]
     gq = int(min(99, round(10.0 * max(0.0, best_ll - second_ll) / math.log(10.0))))
-    if best_gt == "0/0":
-        best_gt = "0/1"
     return best_gt, gq
 
 
@@ -451,12 +450,23 @@ def _write_vcf_gz(
     sample_name: str,
     ctg_lens: dict[str, int],
     records: list[dict[str, Any]],
+    *,
+    ref_header: str | None = None,
+    mapper_header: str | None = None,
+    cmd_header: str | None = None,
 ) -> None:
     vcf_gz.parent.mkdir(parents=True, exist_ok=True)
     plain_vcf = vcf_gz.with_suffix("") if vcf_gz.suffix == ".gz" else vcf_gz
     with open(plain_vcf, "w", encoding="utf-8") as fh:
         fh.write("##fileformat=VCFv4.2\n")
-        fh.write("##source=FocaloopVariationLoopLogan-0.4.1\n")
+        fh.write(f"##source=FocaloopVariationLoopLogan-{_FOCALOOP_VERSION}\n")
+        if ref_header:
+            fh.write(f"##reference={ref_header}\n")
+        if mapper_header:
+            fh.write(f"##mapper={mapper_header}\n")
+        if cmd_header:
+            fh.write(f"##commandline={cmd_header}\n")
+        fh.write('##FILTER=<ID=PASS,Description="All filters passed">\n')
         for cn, ln in ctg_lens.items():
             fh.write(f"##contig=<ID={cn},length={ln}>\n")
         fh.write('##INFO=<ID=DP,Number=1,Type=Integer,Description="Weighted k-mer abundance depth">\n')
@@ -516,6 +526,9 @@ def run_varloop_logan_unitigs(
     ploidy: str = "diploid",
     local_unitigs_path: Path | None = None,
     out_cov_tsv: Path | None = None,
+    callable_min_dp: int | None = None,
+    ref_label: str | None = None,
+    command_line: str | None = None,
     log: Callable[[str], None] = lambda msg: None,
 ) -> dict[str, Any]:
     """Stream one sample's Logan unitigs -> depth-adaptive k=15 host filter -> align -> ka-weighted pileup -> VCF."""
@@ -552,6 +565,13 @@ def run_varloop_logan_unitigs(
     relax_ka = "5.0" if bit_arg != "-" else "0"
     bed_arg = str(targets_bed) if (targets_bed is not None and targets_bed.is_file()) else "-"
     cov_arg = str(out_cov_tsv) if out_cov_tsv is not None else "-"
+    eff_ploidy_pre = "haploid" if str(ploidy or "diploid").strip().lower() == "haploid" else "diploid"
+    eff_min_wsaf_pre = max(0.05, min(0.99, float(min_wsaf)))
+    eff_cov_min_dp = (
+        int(callable_min_dp)
+        if callable_min_dp is not None
+        else (max(5, int(math.ceil(2.0 / max(eff_min_wsaf_pre, 0.05)))) if eff_ploidy_pre == "haploid" else 5)
+    )
 
     def _build_aln_cmd(a_name: str, a_bin: str, a_idx: Path) -> list[str]:
         if a_name in ("bwa-mem2", "bwa"):
@@ -632,7 +652,17 @@ def run_varloop_logan_unitigs(
                 stderr=f_aerr,
             )
             p_pile = subprocess.Popen(
-                [str(pile_bin), str(ref_fa), bed_arg, str(cand_tsv), str(int(min_mapq)), "0.12", "1", cov_arg],
+                [
+                    str(pile_bin),
+                    str(ref_fa),
+                    bed_arg,
+                    str(cand_tsv),
+                    str(int(min_mapq)),
+                    "0.12",
+                    "1",
+                    cov_arg,
+                    str(eff_cov_min_dp),
+                ],
                 stdin=p_aln.stdout,
                 stdout=subprocess.DEVNULL,
                 stderr=f_lerr,
@@ -804,27 +834,74 @@ def run_varloop_logan_unitigs(
                 )
 
         if eff_ploidy == "haploid":
+            grouped_h: dict[tuple[str, int], list[dict[str, Any]]] = {}
             for item in passing:
-                if item["kind"] == "SNV":
-                    n_snv += 1
+                grouped_h.setdefault((item["chrom"], item["pos"]), []).append(item)
+            for (chrom, pos), grp_h in grouped_h.items():
+                grp_h.sort(key=lambda x: (-x["wsaf"], -x["ad_alt_f"], x["alt"]))
+                u_ref = max(grp_h, key=lambda x: len(x["ref"]))["ref"]
+                if len(grp_h) > 1 and all(u_ref.startswith(x["ref"]) for x in grp_h):
+                    dedup_items: list[tuple[str, dict[str, Any]]] = []
+                    seen_u_alts: set[str] = set()
+                    for x in grp_h:
+                        ua = x["alt"] + u_ref[len(x["ref"]):]
+                        if ua != u_ref and ua not in seen_u_alts:
+                            seen_u_alts.add(ua)
+                            dedup_items.append((ua, x))
+                    if not dedup_items:
+                        continue
+                    alt_sum = sum(x["ad_alt_f"] for _, x in dedup_items)
+                    dp_comb = max(max(x["dp_f"] for _, x in dedup_items), alt_sum)
+                    ref_comb = max(0.0, dp_comb - alt_sum)
+                    is_snv = len(u_ref) == 1 and all(len(ua) == 1 for ua, _ in dedup_items)
+                    kind_m = "SNV" if is_snv else "INDEL"
+                    if kind_m == "SNV":
+                        n_snv += 1
+                    else:
+                        n_indel += 1
+                    best_q = max(x["qual"] for _, x in dedup_items)
+                    records.append(
+                        {
+                            "chrom": chrom,
+                            "pos": pos,
+                            "ref": u_ref,
+                            "alt": ",".join(ua for ua, _ in dedup_items),
+                            "kind": kind_m,
+                            "dp": max(1, int(round(dp_comb))),
+                            "ad_ref": max(0, int(round(ref_comb))),
+                            "ad_alt": tuple(max(1, int(round(x["ad_alt_f"]))) for _, x in dedup_items)
+                            if len(dedup_items) > 1
+                            else max(1, int(round(dedup_items[0][1]["ad_alt_f"]))),
+                            "wsaf": tuple(x["wsaf"] for _, x in dedup_items)
+                            if len(dedup_items) > 1
+                            else dedup_items[0][1]["wsaf"],
+                            "qual": best_q,
+                            "gt": "1",
+                            "gq": int(min(99, max(0, round(best_q)))),
+                        }
+                    )
                 else:
-                    n_indel += 1
-                records.append(
-                    {
-                        "chrom": item["chrom"],
-                        "pos": item["pos"],
-                        "ref": item["ref"],
-                        "alt": item["alt"],
-                        "kind": item["kind"],
-                        "dp": max(1, int(round(item["dp_f"]))),
-                        "ad_ref": max(0, int(round(item["ad_ref_f"]))),
-                        "ad_alt": max(1, int(round(item["ad_alt_f"]))),
-                        "wsaf": item["wsaf"],
-                        "qual": item["qual"],
-                        "gt": "1",
-                        "gq": int(min(99, max(0, round(item["qual"])))),
-                    }
-                )
+                    for item in grp_h:
+                        if item["kind"] == "SNV":
+                            n_snv += 1
+                        else:
+                            n_indel += 1
+                        records.append(
+                            {
+                                "chrom": item["chrom"],
+                                "pos": item["pos"],
+                                "ref": item["ref"],
+                                "alt": item["alt"],
+                                "kind": item["kind"],
+                                "dp": max(1, int(round(item["dp_f"]))),
+                                "ad_ref": max(0, int(round(item["ad_ref_f"]))),
+                                "ad_alt": max(1, int(round(item["ad_alt_f"]))),
+                                "wsaf": item["wsaf"],
+                                "qual": item["qual"],
+                                "gt": "1",
+                                "gq": int(min(99, max(0, round(item["qual"])))),
+                            }
+                        )
         else:
             # Group co-located alleles at (chrom, pos, ref, kind) to emit 1/2 multiallelic diploid calls cleanly (L33)
             grouped: dict[tuple[str, int, str, str], list[dict[str, Any]]] = {}
@@ -838,6 +915,8 @@ def run_varloop_logan_unitigs(
                     dp_comb = max(g0["dp_f"], g1["dp_f"], g0["ad_alt_f"] + g1["ad_alt_f"])
                     ref_comb = max(0.0, dp_comb - g0["ad_alt_f"] - g1["ad_alt_f"])
                     m_gt, m_gq = _multiallelic_diploid_gt(ref_comb, g0["ad_alt_f"], g1["ad_alt_f"], err=err_rate)
+                    if m_gt == "0/0":
+                        continue
                     if m_gt == "1/2":
                         if kind == "SNV":
                             n_snv += 1
@@ -860,8 +939,12 @@ def run_varloop_logan_unitigs(
                             }
                         )
                         continue
-                g0 = grp[0]
+                    g0 = grp[1] if m_gt in ("0/2", "2/2") else grp[0]
+                else:
+                    g0 = grp[0]
                 gt, gq = _genotype_and_gq(g0["non_alt_f"], g0["ad_alt_f"], err=err_rate)
+                if gt == "0/0":
+                    continue
                 if kind == "SNV":
                     n_snv += 1
                 else:
@@ -884,7 +967,17 @@ def run_varloop_logan_unitigs(
                 )
 
         records.sort(key=lambda r: (ctg_order.get(r["chrom"], 10**9), r["pos"], r["ref"], r["alt"]))
-        _write_vcf_gz(out_vcf_gz, sample, ctg_lens, records)
+        ref_hdr = ref_label or ref_fa.name
+        cmd_hdr = command_line or f"focaloop variationloop --mode logan_unitigs --ploidy {eff_ploidy} --min-wsaf {eff_min_wsaf}"
+        _write_vcf_gz(
+            out_vcf_gz,
+            sample,
+            ctg_lens,
+            records,
+            ref_header=ref_hdr,
+            mapper_header=aligner_name,
+            cmd_header=cmd_hdr,
+        )
     finally:
         shutil.rmtree(sample_work, ignore_errors=True)
 

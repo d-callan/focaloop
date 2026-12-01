@@ -539,7 +539,11 @@ def sam_block(buf, n, names, name_off, coff, boff, ref, counts, delc, insc, binb
     bmask = np.zeros(4096, np.bool_)
     mmbuf = np.zeros(512, np.int64)
     use_mask = flt[0] > 0 or flt[1] > 0 or flt[2] > 0 or flt[4] > 0
-    dmask = np.uint64(len(dedup_tab) - 1) if len(dedup_tab) > 0 else np.uint64(0)
+    n_dbuckets = len(dedup_tab) >> 2
+    dmask = np.uint64(n_dbuckets - 1) if n_dbuckets > 0 else np.uint64(0)
+    cnt_cap = np.uint64(0xFFFFFFFF) if counts.itemsize >= 4 else np.uint64(65535)
+    ins_cap = np.uint64(0xFFFFFFFF) if insc.itemsize >= 4 else np.uint64(65535)
+    del_cap = np.uint64(0xFFFFFFFF) if delc.itemsize >= 4 else np.uint64(65535)
     while i < n:
         e = _line_end(buf, i, n)
         if e >= n:
@@ -610,15 +614,23 @@ def sam_block(buf, n, names, name_off, coff, boff, ref, counts, delc, insc, binb
         same_chr = f_e[6] - f_s[6] == 1 and buf[f_s[6]] == 61
         pn = _atoi(buf, f_s[7], f_e[7]) if same_chr else 0
         tlen = _atoi(buf, f_s[8], f_e[8])
-        # full 64-bit collision-free streaming coordinate + template-span PCR/optical duplicate filter
-        if len(dedup_tab) > 0 and paired and same_chr and tlen != 0 and mapq >= minmapq and (flag & 2) != 0:
+        # 4-way set-associative 64-bit coordinate + template-span + orientation PCR/optical duplicate filter
+        if n_dbuckets > 0 and paired and same_chr and tlen != 0 and mapq >= minmapq and (flag & 2) != 0:
             left_p = np.uint64((pos if tlen > 0 else pn) & 0xFFFFFFFF)
             span_u = np.uint64(abs(tlen) & 0xFFFFFFFF)
-            side_u = np.uint64(0x9E3779B97F4A7C15) if tlen > 0 else np.uint64(0xBF58476D1CE4E5B9)
+            orient_u = np.uint64(flag & 0xF0)
+            side_u = (
+                np.uint64(0x9E3779B97F4A7C15) if tlen > 0 else np.uint64(0xBF58476D1CE4E5B9)
+            ) ^ (orient_u * np.uint64(0x94D049BB133111EB))
             dk = (mix64(mix64(np.uint64(c & 0xFFFFFFFF) ^ side_u) ^ mix64((left_p << np.uint64(32)) | span_u))
                   | np.uint64(1))
-            ds = mix64(dk) & dmask
-            if dedup_tab[ds] == dk:
+            dbase = int((mix64(dk) & dmask) << np.uint64(2))
+            if (
+                dedup_tab[dbase] == dk
+                or dedup_tab[dbase + 1] == dk
+                or dedup_tab[dbase + 2] == dk
+                or dedup_tab[dbase + 3] == dk
+            ):
                 if len(stats) > 10:
                     stats[10] += 1
                 if same_spot:
@@ -628,7 +640,21 @@ def sam_block(buf, n, names, name_off, coff, boff, ref, counts, delc, insc, binb
                     prev[3] = 0
                 i = e + 1
                 continue
-            dedup_tab[ds] = dk
+            if dedup_tab[dbase] == np.uint64(0):
+                dedup_tab[dbase] = dk
+            elif dedup_tab[dbase + 1] == np.uint64(0):
+                dedup_tab[dbase + 1] = dk
+            elif dedup_tab[dbase + 2] == np.uint64(0):
+                dedup_tab[dbase + 2] = dk
+            elif dedup_tab[dbase + 3] == np.uint64(0):
+                dedup_tab[dbase + 3] = dk
+            else:
+                dedup_tab[dbase] = dedup_tab[dbase + 1]
+                dedup_tab[dbase + 1] = dedup_tab[dbase + 2]
+                dedup_tab[dbase + 2] = dedup_tab[dbase + 3]
+                dedup_tab[dbase + 3] = dk
+                if len(stats) > 11:
+                    stats[11] += 1
         # 1 kb bins (MAPQ >= binmapq, accumulated after PCR duplicate removal when enabled)
         if mapq >= binmapq and rspan > 0:
             ce = coff[c + 1]
@@ -736,7 +762,7 @@ def sam_block(buf, n, names, name_off, coff, boff, ref, counts, delc, insc, binb
                     b = ENC_T[buf[qp + t]]
                     bq_val = 30 if qual_star else (buf[qq + t] - 33)
                     if b < 4 and bq_val >= minbq:
-                        if counts[gg, b] < 65535:
+                        if np.uint64(counts[gg, b]) < cnt_cap:
                             counts[gg, b] += 1
                         counted += 1
                 qp += num
@@ -753,7 +779,7 @@ def sam_block(buf, n, names, name_off, coff, boff, ref, counts, delc, insc, binb
                             bq_ok = False
                             break
                 if bq_ok and not (g - 1 >= ov_a and g - 1 < ov_b) and g > coff[c]:
-                    if insc[g - 1] < 65535:
+                    if np.uint64(insc[g - 1]) < ins_cap:
                         insc[g - 1] += 1
                     if ev_n[0] < evcap:
                         code = np.uint64(0)
@@ -795,7 +821,7 @@ def sam_block(buf, n, names, name_off, coff, boff, ref, counts, delc, insc, binb
                         bq_ok = False
                 if bq_ok and not (g >= ov_a and g < ov_b):
                     for t in range(num):
-                        if delc[g + t] < 65535:
+                        if np.uint64(delc[g + t]) < del_cap:
                             delc[g + t] += 1
                     if ev_n[0] < evcap:
                         ev[ev_n[0], 0] = g

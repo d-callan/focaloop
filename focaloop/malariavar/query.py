@@ -117,10 +117,14 @@ class Warm:
             if v is None:
                 continue
             col = s[k]
-            if isinstance(v, (list, tuple, set)):
-                m &= col.isin(list(v)).values
-            elif isinstance(v, tuple) and len(v) == 2:
+            if (
+                isinstance(v, tuple)
+                and len(v) == 2
+                and all(isinstance(x, (int, float, np.number)) and not isinstance(x, bool) for x in v)
+            ):
                 m &= col.between(*v).values
+            elif isinstance(v, (list, tuple, set)):
+                m &= col.isin(list(v)).values
             else:
                 m &= (col == v).values
         return np.where(m)[0]

@@ -196,7 +196,7 @@ def _support(seq, counts):
 
 def diff_alleles(ref, alt):
     """minimal (offset, REF, ALT) with one anchor base, VCF style, for a single contiguous difference."""
-    if ref == alt:
+    if ref == alt or not ref or not alt:
         return None
     p = 0
     while p < min(len(ref), len(alt)) and ref[p] == alt[p]:
@@ -207,9 +207,16 @@ def diff_alleles(ref, alt):
     r = ref[p:len(ref) - s]
     a = alt[p:len(alt) - s]
     if len(r) != len(a) or len(r) == 0:
-        p -= 1  # anchor base for indels
-        r = ref[p:len(ref) - s]
-        a = alt[p:len(alt) - s]
+        if p > 0:
+            p -= 1  # left anchor base for indels
+            r = ref[p:len(ref) - s]
+            a = alt[p:len(alt) - s]
+        elif s > 0:
+            s -= 1  # right anchor base when indel occurs at window start (p == 0)
+            r = ref[:len(ref) - s]
+            a = alt[:len(alt) - s]
+        else:
+            return 0, ref, alt
     return p, r, a
 
 
