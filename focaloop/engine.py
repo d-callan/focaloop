@@ -18,12 +18,12 @@ import yaml
 from .archive import pack_state
 from .blueprint import Blueprint, regime_settings
 from .conditioner import EqClass, backward_condition, solve_em
-from .hooks import HolobiontLocusRegistry, coalesce_residual_spans
-from .kernels import KmerIndex, TargetRec, build_kernels
+from .hooks import HolobiontLocusRegistry, coalesce_residual_spans, is_holdout_block, partition_biological_holdout
+from .kernels import KmerIndex, TargetRec, build_kernels, revcomp
 from .state import EXTERNAL_PRIORS_SCHEMA, FocaloopStateStore
 from .stats import contrast_table
 from .stop_gate import StopGate, check_design
-from .streamer import FastqBlock, FastqBlockReader, open_source, read_fasta
+from .streamer import ACC_RE, ByteSource, FastqBlock, FastqBlockReader, open_source, read_fasta
 from .tournament import run_tournament
 from .variants import ALLELE_COUNTS_SCHEMA, AlleleProbes, load_sites, variant_table
 
@@ -40,6 +40,26 @@ class TrapAbort(Exception):
         self.detail = detail
 
 
+def _resolve_reads_ref(raw: str, base: Path) -> str:
+    """Resolve relative file paths against ``base`` even when filenames start with SRR/ERR/DRR.
+
+    Only a bare INSDC accession (matching ``ACC_RE`` with no path separator, no file extension,
+    and no matching file in ``base``) stays unresolved for remote streaming.
+    """
+    s = str(raw).strip()
+    if s.startswith(("http://", "https://", "ftp://")):
+        return s
+    p = Path(s)
+    if p.is_absolute():
+        return str(p)
+    cand = base / p
+    if cand.exists():
+        return str(cand)
+    if "/" not in s and "\\" not in s and "." not in s and ACC_RE.match(s):
+        return s
+    return str(cand)
+
+
 @dataclass
 class RunSpec:
     targets: Path
@@ -48,6 +68,22 @@ class RunSpec:
     priors: Path | None = None
     sites: Path | None = None
     base: Path = Path(".")
+
+    def __post_init__(self) -> None:
+        seen_samples: set[str] = set()
+        seen_runs: set[str] = set()
+        for s in self.samples:
+            sid = str(s["sample"]).strip()
+            if not sid:
+                raise ValueError("sample name in RunSpec cannot be empty")
+            rid = str(s.get("run_id") or sid).strip()
+            s["run_id"] = rid
+            if sid in seen_samples:
+                raise ValueError(f"duplicate sample {sid!r} in RunSpec")
+            if rid in seen_runs:
+                raise ValueError(f"duplicate run_id {rid!r} across samples in RunSpec")
+            seen_samples.add(sid)
+            seen_runs.add(rid)
 
     @classmethod
     def load(cls, path: str | Path) -> "RunSpec":
@@ -66,19 +102,29 @@ class RunSpec:
             s = dict(s)
             s.setdefault("run_id", s["sample"])
             s.setdefault("batch", "")
-            src = str(s["reads"])
-            if not src.startswith(("http://", "https://")) and not src[:3] in ("SRR", "ERR", "DRR"):
-                src = str(rel(src))
-            s["reads"] = src
+            s["reads"] = _resolve_reads_ref(str(s["reads"]), base)
             samples.append(s)
         c = doc.get("contrast")
-        return cls(rel(doc["targets"]), samples, tuple(c) if c else None, rel(doc.get("priors")),
-                   rel(doc.get("variant_sites")), base)
+        return cls(
+            rel(doc["targets"]),
+            samples,
+            tuple(c) if c else None,
+            rel(doc.get("priors")),
+            rel(doc.get("variant_sites")),
+            base,
+        )
 
     @classmethod
-    def from_sheet(cls, targets: str | Path, sheet: str | Path, reads: list[str], contrast: tuple[str, str] | None,
-                   priors: str | Path | None = None, sites: str | Path | None = None,
-                   read_ids: list[str] | None = None) -> "RunSpec":
+    def from_sheet(
+        cls,
+        targets: str | Path,
+        sheet: str | Path,
+        reads: list[str],
+        contrast: tuple[str, str] | None,
+        priors: str | Path | None = None,
+        sites: str | Path | None = None,
+        read_ids: list[str] | None = None,
+    ) -> "RunSpec":
         df = pd.read_csv(sheet, sep="\t", dtype=str).fillna("")
         if len(df) != len(reads):
             raise ValueError(f"sample sheet has {len(df)} rows but {len(reads)} read files were given")
@@ -88,7 +134,7 @@ class RunSpec:
             by_id = {_strip_ext(i): r for i, r in zip(read_ids, reads)}
             missing = [s_ for s_ in df["sample"] if s_ not in by_id]
             if missing:
-                raise ValueError(f"no reads for sample(s) {missing}; read ids were {sorted(by_id)}")
+                raise ValueError(f"no reads for sample(s) {missing}, available read ids: {sorted(by_id)}")
             reads = [by_id[s_] for s_ in df["sample"]]
         samples = []
         for row, r in zip(df.to_dict("records"), reads):
@@ -99,7 +145,13 @@ class RunSpec:
             row.setdefault("batch", "")
             row["reads"] = r
             samples.append(row)
-        return cls(Path(targets), samples, contrast, Path(priors) if priors else None, Path(sites) if sites else None)
+        return cls(
+            Path(targets),
+            samples,
+            contrast,
+            Path(priors) if priors else None,
+            Path(sites) if sites else None,
+        )
 
 
 def _strip_ext(name: str) -> str:
@@ -107,6 +159,94 @@ def _strip_ext(name: str) -> str:
         if name.endswith(ext):
             return name[: -len(ext)]
     return name
+
+
+class _PairedFastqBlockReader:
+    """Synchronized paired-end block reader joining mate 1 and reverse-complemented mate 2 into 1 fragment."""
+
+    def __init__(
+        self,
+        src1: ByteSource,
+        src2: ByteSource,
+        run_id: str,
+        block_bytes: int,
+        holdout_fraction: float,
+        salt: str = "focaloop-v1",
+    ) -> None:
+        half = max(1024, int(block_bytes) // 2)
+        self.r1 = FastqBlockReader(src1, run_id, half, holdout_fraction=0.0, salt=salt)
+        self.r2 = FastqBlockReader(src2, run_id, half, holdout_fraction=0.0, salt=salt)
+        self.run_id = run_id
+        self.holdout_fraction = holdout_fraction
+        self.salt = salt
+        self.block_index = 0
+        self._buf1: list[tuple[str, str]] = []
+        self._buf2: list[tuple[str, str]] = []
+
+    @property
+    def tier(self) -> str:
+        return self.r1.tier
+
+    @property
+    def consumed_bytes(self) -> int:
+        return self.r1.consumed_bytes + self.r2.consumed_bytes
+
+    @property
+    def total_bytes(self) -> int:
+        return self.r1.total_bytes + self.r2.total_bytes
+
+    @property
+    def estimated_total_bytes(self) -> int | None:
+        e1 = self.r1.estimated_total_bytes
+        e2 = self.r2.estimated_total_bytes
+        if e1 is None or e2 is None:
+            return None
+        return e1 + e2
+
+    @property
+    def exhausted(self) -> bool:
+        return self.r1.exhausted and self.r2.exhausted and not (self._buf1 and self._buf2)
+
+    def next_block(self) -> FastqBlock | None:
+        if self.exhausted:
+            return None
+        start_b = self.consumed_bytes
+        if not self.r1.exhausted:
+            b1 = self.r1.next_block()
+            if b1 is not None:
+                self._buf1.extend(zip(b1.names, b1.reads))
+        if not self.r2.exhausted:
+            b2 = self.r2.next_block()
+            if b2 is not None:
+                self._buf2.extend(zip(b2.names, b2.reads))
+        n_pair = min(len(self._buf1), len(self._buf2))
+        if n_pair == 0 and self.r1.exhausted and self.r2.exhausted:
+            # Flush any trailing unmatched reads if archive was truncated cleanly
+            rem = self._buf1 + self._buf2
+            self._buf1.clear()
+            self._buf2.clear()
+            idx = self.block_index
+            self.block_index += 1
+            part = "holdout" if is_holdout_block(self.run_id, idx, self.holdout_fraction, self.salt) else "discovery"
+            return FastqBlock(
+                self.run_id,
+                idx,
+                part,
+                start_b,
+                self.consumed_bytes,
+                [s for _, s in rem],
+                [nm for nm, _ in rem],
+            )
+        p1 = self._buf1[:n_pair]
+        p2 = self._buf2[:n_pair]
+        self._buf1 = self._buf1[n_pair:]
+        self._buf2 = self._buf2[n_pair:]
+        reads = [f"{s1}N{revcomp(s2)}" for (_, s1), (_, s2) in zip(p1, p2)]
+        names = [nm1 for (nm1, _) in p1]
+        idx = self.block_index
+        self.block_index += 1
+        part = "holdout" if is_holdout_block(self.run_id, idx, self.holdout_fraction, self.salt) else "discovery"
+        return FastqBlock(self.run_id, idx, part, start_b, self.consumed_bytes, reads, names)
 
 
 @dataclass
@@ -127,8 +267,16 @@ class SampleAcc:
 def load_targets(path: Path) -> list[TargetRec]:
     out = []
     for tid, seq, attrs in read_fasta(path):
-        out.append(TargetRec(tid, seq, attrs.get("group", tid), attrs.get("assembly", "primary"),
-                             attrs.get("kind", "transcript"), attrs.get("kingdom", "host")))
+        out.append(
+            TargetRec(
+                tid,
+                seq,
+                attrs.get("group", tid),
+                attrs.get("assembly", "primary"),
+                attrs.get("kind", "transcript"),
+                attrs.get("kingdom", "host"),
+            )
+        )
     return out
 
 
@@ -136,17 +284,30 @@ def load_priors(path: Path | None) -> pa.Table | None:
     if path is None:
         return None
     df = pd.read_csv(path, sep="\t")
-    for col, default in (("group_id", ""), ("sample", "*"), ("modality", "wgs_copy_number"), ("confidence", 1.0),
-                         ("source_uri", str(path.name))):
+    for col, default in (
+        ("group_id", ""),
+        ("sample", "*"),
+        ("modality", "wgs_copy_number"),
+        ("confidence", 1.0),
+        ("source_uri", str(path.name)),
+    ):
         if col not in df:
             df[col] = default
     return pa.Table.from_pandas(df[EXTERNAL_PRIORS_SCHEMA.names], schema=EXTERNAL_PRIORS_SCHEMA, preserve_index=False)
 
 
 class FocaloopRun:
-    def __init__(self, bp: Blueprint, spec: RunSpec, state_dir: str | Path, out_table: str | Path,
-                 out_telemetry: str | Path, state_archive: str | Path | None = None,
-                 max_bytes: int | None = None, log=None) -> None:
+    def __init__(
+        self,
+        bp: Blueprint,
+        spec: RunSpec,
+        state_dir: str | Path,
+        out_table: str | Path,
+        out_telemetry: str | Path,
+        state_archive: str | Path | None = None,
+        max_bytes: int | None = None,
+        log=None,
+    ) -> None:
         self.bp = bp
         self.spec = spec
         self.state_dir = Path(state_dir)
@@ -155,10 +316,21 @@ class FocaloopRun:
         self.state_archive = Path(state_archive) if state_archive else None
         self.max_bytes = max_bytes
         self.log = log or (lambda *_: None)
+        self._holdout_kind: str = "technical_split"
+        self._discovery_samples: set[str] = set()
+        self._holdout_samples: set[str] = set()
         self.telemetry: dict[str, Any] = {
-            "tool": "focaloop", "command": "run", "blueprint_id": bp.id, "blueprint_version": bp.version,
-            "modality": bp.modality, "container": bp.container, "status": "running", "trap_codes": [],
-            "traps": [], "warnings": [], "iterations": [],
+            "tool": "focaloop",
+            "command": "run",
+            "blueprint_id": bp.id,
+            "blueprint_version": bp.version,
+            "modality": bp.modality,
+            "container": bp.container,
+            "status": "running",
+            "trap_codes": [],
+            "traps": [],
+            "warnings": [],
+            "iterations": [],
         }
 
     # -- traps ---------------------------------------------------------------
@@ -175,7 +347,16 @@ class FocaloopRun:
         t0 = time.time()
         try:
             self._execute()
-            self.telemetry["status"] = "ok" if not self.telemetry["trap_codes"] else "ok_with_warnings"
+            stop_reason = str(self.telemetry.get("stop_reason") or "")
+            converged = bool(self.telemetry.get("converged", True))
+            if stop_reason == "byte_cap_unconverged":
+                self.telemetry["status"] = "capped_unconverged"
+            elif not converged:
+                self.telemetry["status"] = "exhausted_unconverged"
+            elif self.telemetry["trap_codes"]:
+                self.telemetry["status"] = "ok_with_warnings"
+            else:
+                self.telemetry["status"] = "ok"
             code = EXIT_OK
         except TrapAbort as exc:
             self.telemetry["status"] = "trap"
@@ -198,9 +379,55 @@ class FocaloopRun:
             contrast = (levels[-1], levels[0]) if len(levels) >= 2 else None
         self.telemetry["contrast"] = list(contrast) if contrast else None
 
-        problems = check_design(spec.samples, contrast if bp.modality == "expression" else None)
+        problems = check_design(
+            spec.samples,
+            contrast if bp.modality == "expression" else None,
+            warnings_out=self.telemetry["warnings"],
+        )
         if problems:
-            self._trap("CONFOUNDED_DESIGN", "; ".join(problems))
+            self._trap("CONFOUNDED_DESIGN", ", ".join(problems))
+
+        # Biological vs technical holdout partitioning (S1)
+        samples_by_grp: dict[str, list[str]] = {}
+        for s in spec.samples:
+            samples_by_grp.setdefault(str(s["condition"]), []).append(str(s["sample"]))
+        if cfg.holdout_fraction > 0.0:
+            disc_by_g, hold_by_g, holdout_kind = partition_biological_holdout(
+                samples_by_grp,
+                min_per_arm=4,
+                holdout_fraction=cfg.holdout_fraction,
+            )
+            self._holdout_kind = holdout_kind
+            self._discovery_samples = {sid for v in disc_by_g.values() for sid in v}
+            self._holdout_samples = {sid for v in hold_by_g.values() for sid in v}
+        else:
+            self._holdout_kind = "technical_split"
+            self._discovery_samples = {str(s["sample"]) for s in spec.samples}
+            self._holdout_samples = set()
+        self.telemetry["holdout_kind"] = self._holdout_kind
+        self.telemetry["discovery_samples"] = sorted(self._discovery_samples)
+        self.telemetry["holdout_samples"] = sorted(self._holdout_samples)
+
+        store = FocaloopStateStore(self.state_dir)
+        for name in list(store.dir.glob("*.parquet")):
+            name.unlink()
+
+        readers: dict[str, FastqBlockReader | _PairedFastqBlockReader] = {}
+        is_paired_any = False
+        for s in spec.samples:
+            sid = str(s["sample"])
+            lay_hint = str(s.get("layout") or "auto")
+            srcs = open_source(s["reads"], layout=lay_hint)
+            if self._holdout_kind == "biological_sample":
+                eff_hf = 1.0 if sid in self._holdout_samples else 0.0
+            else:
+                eff_hf = cfg.holdout_fraction
+            if len(srcs) >= 2:
+                is_paired_any = True
+                readers[sid] = _PairedFastqBlockReader(srcs[0], srcs[1], s["run_id"], cfg.block_bytes, eff_hf)
+            else:
+                readers[sid] = FastqBlockReader(srcs[0], s["run_id"], cfg.block_bytes, eff_hf)
+        self.telemetry["stream_tiers"] = {k_: r.tier for k_, r in readers.items()}
 
         targets = load_targets(spec.targets)
         facts = {
@@ -209,6 +436,7 @@ class FocaloopRun:
             "n_samples": len(spec.samples),
             "has_decoy": any(t.is_decoy for t in targets),
             "modality": bp.modality,
+            "layout": "PE" if is_paired_any else "SE",
         }
         settings = regime_settings(bp, facts)
         self.telemetry["regime_facts"] = facts
@@ -222,16 +450,6 @@ class FocaloopRun:
         probes = None
         if bp.modality == "variants" and spec.sites is not None:
             probes = AlleleProbes(load_sites(spec.sites), {t.target_id: t.seq for t in targets}, k=k)
-
-        store = FocaloopStateStore(self.state_dir)
-        for name in list(store.dir.glob("*.parquet")):
-            name.unlink()
-
-        readers: dict[str, FastqBlockReader] = {}
-        for s in spec.samples:
-            src = open_source(s["reads"], layout="SE")[0]
-            readers[s["sample"]] = FastqBlockReader(src, s["run_id"], cfg.block_bytes, cfg.holdout_fraction)
-        self.telemetry["stream_tiers"] = {k_: r.tier for k_, r in readers.items()}
 
         # ---- tournament on the first real reads (blocks are kept, not re-read) ----
         tcfg = bp.kernel_pool.tournament
@@ -252,8 +470,15 @@ class FocaloopRun:
             if not progressed:
                 break
         kernels = build_kernels(bp.kernel_pool.kernels, index)
-        result = run_tournament(kernels, index, real, n_real=tcfg.real_reads, n_per_regime=tcfg.synthetic_per_regime,
-                                seed=tcfg.seed, tie_symmetry_min=bp.trap("TIE_SYMMETRY_FAIL").threshold or tcfg.tie_symmetry_min)
+        result = run_tournament(
+            kernels,
+            index,
+            real,
+            n_real=tcfg.real_reads,
+            n_per_regime=tcfg.synthetic_per_regime,
+            seed=tcfg.seed,
+            tie_symmetry_min=bp.trap("TIE_SYMMETRY_FAIL").threshold or tcfg.tie_symmetry_min,
+        )
         self.telemetry["tournament"] = result.as_dict()
         skipped = [k_.name for k_ in kernels if not k_.available()]
         if skipped:
@@ -262,8 +487,10 @@ class FocaloopRun:
             raise RuntimeError("no available kernel in kernel_pool")
         if result.winner is None:
             worst = min((s.mate_tie_symmetry for s in result.board), default=float("nan"))
-            self._trap("TIE_SYMMETRY_FAIL",
-                       f"every kernel failed the mate-tie symmetry gate (min symmetry {worst:.3f} < {result.tie_symmetry_min})")
+            self._trap(
+                "TIE_SYMMETRY_FAIL",
+                f"every kernel failed the tournament gates (min symmetry {worst:.3f} < {result.tie_symmetry_min})",
+            )
             winner_name = result.board[0].kernel
         else:
             winner_name = result.winner
@@ -292,7 +519,7 @@ class FocaloopRun:
             cum = sum(r.consumed_bytes for r in readers.values())
             exhausted = all(r.exhausted for r in readers.values()) or cum >= max_bytes
             exhausted = exhausted and not any(pending.values())
-            per_sample = self._per_sample_frame(accs, target_ids, group_of, index)
+            per_sample = self._per_sample_frame(accs, target_ids, group_of, index, lengths)
             decision = gate.evaluate(per_sample, sample_cond, iteration, cum, exhausted)
             tot = sum(a.total for a in accs.values())
             mapped = sum(a.mapped for a in accs.values())  # pooled counts: telemetry only
@@ -302,22 +529,42 @@ class FocaloopRun:
             if d_den > 0:
                 map_rate = sum(a.disc_mapped for a in accs.values()) / d_den
             m = decision.metrics
-            tel_rows.append({
-                "iteration": iteration, "modality": bp.modality, "stage": f"stream:{winner_name}",
-                "cum_bytes": cum, "pct_archive": 100.0 * cum / max(1, sum(r.total_bytes for r in readers.values())),
-                "total_reads": tot, "mapped_reads": mapped, "n_active_targets": m.n_active_targets,
-                "median_abs_delta_estimate": _finite(m.median_abs_delta_estimate),
-                "median_tech_var_fraction": _finite(m.median_tech_var_fraction),
-                "wall_seconds": 0.0 if os.environ.get("FOCALOOP_FIXED_CLOCK") else time.time() - t_it, "stop_reason": decision.reason,
-            })
-            self.telemetry["iterations"].append({**tel_rows[-1], "map_rate": map_rate,
-                                                 "median_posterior_precision": m.median_posterior_precision})
+            est_totals = [r.estimated_total_bytes for r in readers.values()]
+            if all(et is not None and et > 0 for et in est_totals):
+                pct_arch = min(100.0, 100.0 * cum / max(1, sum(int(et) for et in est_totals if et is not None)))
+            else:
+                pct_arch = float("nan")
+            tel_rows.append(
+                {
+                    "iteration": iteration,
+                    "modality": bp.modality,
+                    "stage": f"stream:{winner_name}",
+                    "cum_bytes": cum,
+                    "pct_archive": _finite(pct_arch),
+                    "total_reads": tot,
+                    "mapped_reads": mapped,
+                    "n_active_targets": m.n_active_targets,
+                    "median_abs_delta_estimate": _finite(m.median_abs_delta_estimate),
+                    "median_tech_var_fraction": _finite(m.median_tech_var_fraction),
+                    "wall_seconds": 0.0 if os.environ.get("FOCALOOP_FIXED_CLOCK") else time.time() - t_it,
+                    "stop_reason": decision.reason,
+                }
+            )
+            self.telemetry["iterations"].append(
+                {
+                    **tel_rows[-1],
+                    "map_rate": map_rate,
+                    "median_posterior_precision": m.median_posterior_precision,
+                }
+            )
             if d_den > 0 and (not map_checked or decision.stop):
                 map_checked = True
                 if map_rate < map_thr:
                     self._persist(store, accs, tel_rows, targets, sample_cond, contrast, probes, index, readers)
-                    self._trap("LOW_MAP_RATE", f"discovery map rate {map_rate:.3f} < {map_thr} after {d_tot} "
-                                               f"discovery reads")
+                    self._trap(
+                        "LOW_MAP_RATE",
+                        f"discovery map rate {map_rate:.3f} < {map_thr} after {d_tot} discovery reads",
+                    )
             if decision.stop:
                 break
         for code in decision.traps:
@@ -373,19 +620,36 @@ class FocaloopRun:
             return ("discovery",)
         return ("discovery", "holdout")
 
-    def _per_sample_frame(self, accs: dict[str, SampleAcc], target_ids: list[str], group_of: dict[str, str],
-                          index: KmerIndex) -> pd.DataFrame:
+    def _per_sample_frame(
+        self,
+        accs: dict[str, SampleAcc],
+        target_ids: list[str],
+        group_of: dict[str, str],
+        index: KmerIndex,
+        lengths: dict[str, int] | None = None,
+    ) -> pd.DataFrame:
         rows = []
         parts = self.inference_partitions()
         self.telemetry["gate_partitions"] = list(parts)
+        eff_max_iter = 0 if self.bp.conditioner.method == "none" else min(100, self.bp.conditioner.max_iter)
         for s, acc in accs.items():
+            if self._holdout_kind == "biological_sample" and s in self._holdout_samples and parts == ("discovery",):
+                continue
             eff = {t: 0.0 for t in target_ids}
             var = {t: 0.0 for t in target_ids}
             for part in parts:
                 uniq = {index.ids[t]: c[0] + c[1] for t, c in acc.unique[part].items()}
                 classes = [EqClass(k[0], k[1], k[2], v) for k, v in acc.eq[part].items()]
-                r = solve_em(target_ids, uniq, classes, None, self.bp.conditioner.dirichlet_alpha,
-                             min(50, self.bp.conditioner.max_iter), max(1e-5, self.bp.conditioner.tol))
+                r = solve_em(
+                    target_ids,
+                    uniq,
+                    classes,
+                    None,
+                    self.bp.conditioner.dirichlet_alpha,
+                    eff_max_iter,
+                    self.bp.conditioner.tol,
+                    lengths=lengths,
+                )
                 for t in target_ids:
                     eff[t] += r.effective[t]
                     var[t] += r.variance[t]
@@ -408,41 +672,61 @@ class FocaloopRun:
         eq_rows: dict[str, list] = {n: [] for n in _EQ_NAMES}
         eq_id = 0
         for s, acc in accs.items():
-            for part in ("discovery", "holdout"):
+            if self._holdout_kind == "biological_sample":
+                s_parts = ("holdout",) if s in self._holdout_samples else ("discovery",)
+            else:
+                s_parts = ("discovery", "holdout")
+            for part in s_parts:
                 for t in target_ids:
                     u = acc.unique[part].get(index.pos[t], [0.0, 0.0])
                     rec = tmap[t]
-                    for col, val in (("run_id", run_of[s]), ("sample", s), ("condition", sample_cond[s]),
-                                     ("partition", part), ("target_id", t), ("assembly_id", rec.assembly_id),
-                                     ("group_id", rec.group_id), ("length_bp", rec.length),
-                                     ("unique_primary", u[0]), ("unique_alt_or_antisense", u[1]),
-                                     ("effective_count", u[0] + u[1]), ("assignment_variance", 0.0)):
+                    for col, val in (
+                        ("run_id", run_of[s]),
+                        ("sample", s),
+                        ("condition", sample_cond[s]),
+                        ("partition", part),
+                        ("target_id", t),
+                        ("assembly_id", rec.assembly_id),
+                        ("group_id", rec.group_id),
+                        ("length_bp", rec.length),
+                        ("unique_primary", u[0]),
+                        ("unique_alt_or_antisense", u[1]),
+                        ("effective_count", u[0] + u[1]),
+                        ("assignment_variance", 0.0),
+                    ):
                         acc_rows[col].append(val)
                 for (ts, lls, fs), cnt in sorted(acc.eq[part].items()):
                     eq_id += 1
-                    for col, val in (("run_id", run_of[s]), ("partition", part), ("eq_class_id", eq_id),
-                                     ("fragment_count", int(cnt)), ("candidate_targets", list(ts)),
-                                     ("candidate_assemblies", [tmap[t].assembly_id for t in ts]),
-                                     ("candidate_orientations", list(fs)), ("aln_loglik", list(lls)),
-                                     ("posterior_weights", [1.0 / len(ts)] * len(ts))):
+                    for col, val in (
+                        ("run_id", run_of[s]),
+                        ("partition", part),
+                        ("eq_class_id", eq_id),
+                        ("fragment_count", int(cnt)),
+                        ("candidate_targets", list(ts)),
+                        ("candidate_assemblies", [tmap[t].assembly_id for t in ts]),
+                        ("candidate_orientations", list(fs)),
+                        ("aln_loglik", list(lls)),
+                        ("posterior_weights", [1.0 / len(ts)] * len(ts)),
+                    ):
                         eq_rows[col].append(val)
         store.write("target_accumulators", pa.Table.from_pydict(acc_rows))
         store.write("ambiguous_eq", pa.Table.from_pydict(eq_rows, schema=_EQ_SCHEMA()))
-        store.write("iteration_telemetry", pa.Table.from_pylist(tel_rows) if tel_rows else
-                    pa.Table.from_pylist([], schema=_TEL_SCHEMA()))
+        store.write(
+            "iteration_telemetry",
+            pa.Table.from_pylist(tel_rows) if tel_rows else pa.Table.from_pylist([], schema=_TEL_SCHEMA()),
+        )
         reg = HolobiontLocusRegistry()
         for t in targets:
             kind = t.kind if t.kind in ("transcript", "gene_body", "cdbg_color", "vg_snarl", "plasmid_contig") else "gene_body"
             kingdom = t.kingdom if t.kingdom in ("host", "bacteria", "fungi", "virus", "protist", "archaea") else "host"
-            reg.register(t.target_id, kind, t.group_id, t.assembly_id, kingdom, t.length,
-                         hgt_mobile_flag=t.kind == "plasmid_contig")
+            reg.register(t.target_id, kind, t.group_id, t.assembly_id, kingdom, t.length, hgt_mobile_flag=t.kind == "plasmid_contig")
         reg.persist(store)
         if store.exists("residual_spans"):
             store.path("residual_spans").unlink()
         for s, acc in accs.items():
             if acc.residual:
                 coalesce_residual_spans(run_of[s], readers[s].tier, acc.residual, store=store)
-        priors = load_priors(self.spec.priors)
+        priors = load_priors(self.spec.priors if self.bp.conditioner.external_priors else None)
         if priors is not None:
             store.write("external_priors", priors)
         if probes is not None:
@@ -450,17 +734,45 @@ class FocaloopRun:
             for s, acc in accs.items():
                 for part, arr in acc.alleles.items():
                     for site, (r, a) in zip(probes.sites, arr):
-                        rows.append({"sample": s, "partition": part, "site_id": site.site_id, "target_id": site.target_id,
-                                     "kind": site.kind, "ref_reads": int(r), "alt_reads": int(a)})
+                        rows.append(
+                            {
+                                "sample": s,
+                                "partition": part,
+                                "site_id": site.site_id,
+                                "target_id": site.target_id,
+                                "kind": site.kind,
+                                "ref_reads": int(r),
+                                "alt_reads": int(a),
+                            }
+                        )
             store.write("allele_counts", pa.Table.from_pylist(rows, schema=ALLELE_COUNTS_SCHEMA), schema=ALLELE_COUNTS_SCHEMA)
-        backward_condition(store, priors, self.bp.conditioner.dirichlet_alpha, self.bp.conditioner.max_iter,
-                           self.bp.conditioner.tol)
-        shutil.copyfile(self.spec.targets, store.dir / "targets.fa") if Path(self.spec.targets).suffix != ".gz" \
-            else shutil.copyfile(self.spec.targets, store.dir / "targets.fa.gz")
+        cond_info = backward_condition(
+            store,
+            priors,
+            self.bp.conditioner.dirichlet_alpha,
+            self.bp.conditioner.max_iter,
+            self.bp.conditioner.tol,
+            method=self.bp.conditioner.method,
+        )
+        if cond_info.get("unconverged", 0) > 0:
+            w_em = f"EM conditioner reached max_iter ({self.bp.conditioner.max_iter}) without full convergence on {cond_info['unconverged']} partition(s)"
+            if w_em not in self.telemetry["warnings"]:
+                self.telemetry["warnings"].append(w_em)
+        if Path(self.spec.targets).suffix != ".gz":
+            shutil.copyfile(self.spec.targets, store.dir / "targets.fa")
+        else:
+            shutil.copyfile(self.spec.targets, store.dir / "targets.fa.gz")
         meta = {
-            "blueprint_id": self.bp.id, "blueprint_version": self.bp.version, "modality": self.bp.modality,
-            "samples": [{k: v for k, v in s.items() if k != "reads"} | {"reads": Path(str(s["reads"])).name}
-                        for s in self.spec.samples],
+            "blueprint_id": self.bp.id,
+            "blueprint_version": self.bp.version,
+            "modality": self.bp.modality,
+            "holdout_kind": self._holdout_kind,
+            "discovery_samples": sorted(self._discovery_samples),
+            "holdout_samples": sorted(self._holdout_samples),
+            "samples": [
+                {k: v for k, v in s.items() if k != "reads"} | {"reads": Path(str(s["reads"])).name}
+                for s in self.spec.samples
+            ],
             "contrast": list(contrast) if contrast else None,
             "stop_gate": self.bp.stop_gate.__dict__,
             "variants": self.bp.variants,
@@ -477,33 +789,68 @@ class FocaloopRun:
         if self.bp.modality == "variants":
             eff = acc.groupby(["sample", "group_id"], as_index=False)["effective_count"].sum()
             glen = acc_all.groupby("group_id")["length_bp"].max().to_dict()
-            alleles = store.read("allele_counts").to_pandas() if store.exists("allele_counts") else \
-                pd.DataFrame(columns=ALLELE_COUNTS_SCHEMA.names)
+            alleles = (
+                store.read("allele_counts").to_pandas()
+                if store.exists("allele_counts")
+                else pd.DataFrame(columns=ALLELE_COUNTS_SCHEMA.names)
+            )
             alleles = alleles[alleles["partition"].isin(parts)]
             tbl = variant_table(alleles, eff, glen, self.bp.variants)
         else:
-            tbl = contrast_table(acc, sample_cond, contrast) if contrast else pd.DataFrame()
+            sample_batch = {str(s["sample"]): str(s.get("batch", "") or "") for s in self.spec.samples}
+            tbl = (
+                contrast_table(
+                    acc,
+                    sample_cond,
+                    contrast,
+                    sample_batch=sample_batch,
+                    warnings_out=self.telemetry["warnings"],
+                )
+                if contrast
+                else pd.DataFrame()
+            )
+            if hasattr(tbl, "attrs") and "inference_status" in tbl.attrs:
+                self.telemetry["inference_status"] = tbl.attrs["inference_status"]
         tbl.to_csv(self.out_table, sep="\t", index=False, float_format="%.6g")
         self.telemetry["table_rows"] = int(len(tbl))
 
 
 _ACC_FIELDS = [
-    ("run_id", pa.string()), ("sample", pa.string()), ("condition", pa.string()), ("partition", pa.string()),
-    ("target_id", pa.string()), ("assembly_id", pa.string()), ("group_id", pa.string()), ("length_bp", pa.int32()),
-    ("unique_primary", pa.float64()), ("unique_alt_or_antisense", pa.float64()), ("effective_count", pa.float64()),
+    ("run_id", pa.string()),
+    ("sample", pa.string()),
+    ("condition", pa.string()),
+    ("partition", pa.string()),
+    ("target_id", pa.string()),
+    ("assembly_id", pa.string()),
+    ("group_id", pa.string()),
+    ("length_bp", pa.int32()),
+    ("unique_primary", pa.float64()),
+    ("unique_alt_or_antisense", pa.float64()),
+    ("effective_count", pa.float64()),
     ("assignment_variance", pa.float64()),
 ]
-_EQ_NAMES = ["run_id", "partition", "eq_class_id", "fragment_count", "candidate_targets", "candidate_assemblies",
-             "candidate_orientations", "aln_loglik", "posterior_weights"]
+_EQ_NAMES = [
+    "run_id",
+    "partition",
+    "eq_class_id",
+    "fragment_count",
+    "candidate_targets",
+    "candidate_assemblies",
+    "candidate_orientations",
+    "aln_loglik",
+    "posterior_weights",
+]
 
 
 def _EQ_SCHEMA():
     from .state import AMBIGUOUS_EQ_SCHEMA
+
     return AMBIGUOUS_EQ_SCHEMA
 
 
 def _TEL_SCHEMA():
     from .state import ITERATION_TELEMETRY_SCHEMA
+
     return ITERATION_TELEMETRY_SCHEMA
 
 
@@ -539,6 +886,8 @@ def _clean(o: Any) -> Any:
 
 def write_json(path: str | Path, obj: Any) -> Path:
     p = Path(path)
-    p.write_text(json.dumps(_clean(obj), indent=2, sort_keys=True, default=_json_default, allow_nan=False) + "\n",
-                 encoding="utf-8")
+    p.write_text(
+        json.dumps(_clean(obj), indent=2, sort_keys=True, default=_json_default, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
     return p

@@ -5,7 +5,7 @@ Resolution order for a public run accession:
   Tier 1 ``cram_range``   remote CRAM/BAM over HTTP ``Range`` (when an aligned URL is known)
   Tier 2 ``s3_odp_spot``  AWS Open Data ``sra-pub-run-odp`` SRA object
                           (``https://sra-pub-run-odp.s3.amazonaws.com/sra/<RUN>/<RUN>``), decoded by
-                          ``xsra dump -Q -P https <RUN>`` when ``xsra`` is on ``PATH``; ``-Q`` is mandatory
+                          ``xsra dump -Q -P https <RUN>`` when ``xsra`` is on ``PATH``, where ``-Q`` is mandatory
                           so full Illumina qualities are kept instead of SRA-lite ``?`` placeholders
   Tier 3 ``ena_https_range``  ENA FASTQ (gzip) over HTTPS ``206 Partial Content``
 
@@ -18,10 +18,16 @@ compressed byte offsets so unmapped reads can be coalesced into residual spans.
 
 from __future__ import annotations
 
+import csv
 import gzip
+import io
+import os
 import re
 import shutil
 import subprocess
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 from dataclasses import dataclass, field
@@ -40,6 +46,7 @@ __all__ = [
     "FastqBlockReader",
     "resolve_tiers",
     "ena_fastq_urls",
+    "resolve_ena_fastq_urls",
     "s3_odp_url",
     "xsra_argv",
     "XsraSource",
@@ -50,7 +57,7 @@ __all__ = [
 
 TIERS = ("cram_range", "s3_odp_spot", "ena_https_range", "local_file")
 ACC_RE = re.compile(r"^(SRR|ERR|DRR)\d{6,}$")
-USER_AGENT = "focaloop/0.1 (HTTP 206 range streamer)"
+USER_AGENT = "focaloop/0.5.0 (HTTP 206 range streamer)"
 
 
 @dataclass(frozen=True)
@@ -75,6 +82,60 @@ def ena_fastq_urls(acc: str, layout: str = "PE") -> list[str]:
     return [f"{base}/{acc}_1.fastq.gz", f"{base}/{acc}_2.fastq.gz"]
 
 
+def resolve_ena_fastq_urls(acc: str, timeout: float = 15.0) -> list[tuple[str, int | None]]:
+    """Query ENA filereport for exact FASTQ URLs and byte lengths, selecting _1/_2 mates for PE runs."""
+    if not ACC_RE.match(acc):
+        raise ValueError(f"not an INSDC run accession: {acc!r}")
+    if os.environ.get("FOCALOOP_OFFLINE", "").strip() == "1":
+        return []
+    params = urllib.parse.urlencode(
+        {
+            "accession": acc,
+            "result": "read_run",
+            "fields": "run_accession,fastq_ftp,fastq_bytes,library_layout",
+            "format": "tsv",
+        }
+    )
+    url = f"https://www.ebi.ac.uk/ena/portal/api/filereport?{params}"
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if r.status != 200:
+                return []
+            txt = r.read().decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return []
+
+    rows = list(csv.DictReader(io.StringIO(txt), delimiter="\t")) if txt.strip() else []
+    if not rows:
+        return []
+    row0 = rows[0]
+    raw_urls = [u.strip() for u in (row0.get("fastq_ftp") or "").split(";") if u.strip()]
+    if not raw_urls:
+        return []
+    raw_sizes_toks = [x.strip() for x in (row0.get("fastq_bytes") or "").split(";")]
+    sizes: list[int | None] = [
+        int(tok) if tok.isdigit() and int(tok) > 0 else None for tok in raw_sizes_toks
+    ]
+    while len(sizes) < len(raw_urls):
+        sizes.append(None)
+
+    def _to_https(u: str) -> str:
+        if u.startswith("ftp://"):
+            return "https://" + u[len("ftp://") :]
+        if not u.startswith(("http://", "https://")):
+            return "https://" + u
+        return u
+
+    r1_idx = next((i for i, u in enumerate(raw_urls) if u.endswith("_1.fastq.gz")), None)
+    r2_idx = next((i for i, u in enumerate(raw_urls) if u.endswith("_2.fastq.gz")), None)
+    if r1_idx is not None and r2_idx is not None:
+        return [(_to_https(raw_urls[r1_idx]), sizes[r1_idx]), (_to_https(raw_urls[r2_idx]), sizes[r2_idx])]
+    if len(raw_urls) == 2:
+        return [(_to_https(raw_urls[0]), sizes[0]), (_to_https(raw_urls[1]), sizes[1])]
+    return [(_to_https(raw_urls[0]), sizes[0])]
+
+
 def s3_odp_url(acc: str) -> str:
     """AWS Open Data SRA object for a run: ``https://sra-pub-run-odp.s3.amazonaws.com/sra/<RUN>/<RUN>``."""
     if not ACC_RE.match(acc):
@@ -94,7 +155,8 @@ def resolve_tiers(acc: str, layout: str = "PE", cram_url: str | None = None) -> 
         plans.append(TierPlan("cram_range", acc, (cram_url,)))
     if ACC_RE.match(acc):
         plans.append(TierPlan("s3_odp_spot", acc, (s3_odp_url(acc),)))
-        plans.append(TierPlan("ena_https_range", acc, tuple(ena_fastq_urls(acc, layout))))
+        eff_layout = "PE" if layout == "auto" else layout
+        plans.append(TierPlan("ena_https_range", acc, tuple(ena_fastq_urls(acc, eff_layout))))
     else:
         raise ValueError(f"cannot resolve {acc!r}: not an SRR/ERR/DRR accession")
     return plans
@@ -104,6 +166,16 @@ class ByteSource:
     tier: str = "local_file"
     total_bytes: int
     bytes_read: int = 0
+
+    @property
+    def estimated_total_bytes(self) -> int | None:
+        return self.total_bytes
+
+    def pct_of_archive(self, consumed_bytes: int) -> float:
+        est = self.estimated_total_bytes
+        if est is None or est <= 0:
+            return float("nan")
+        return min(100.0, 100.0 * float(consumed_bytes) / float(est))
 
     def read_range(self, start: int, end_exclusive: int) -> bytes:  # pragma: no cover - interface
         raise NotImplementedError
@@ -129,65 +201,134 @@ class LocalFileSource(ByteSource):
 
 
 class HttpRangeSource(ByteSource):
-    """HTTP(S) ``Range: bytes=a-b`` source; total size from HEAD / Content-Range."""
+    """HTTP(S) ``Range: bytes=a-b`` source requiring true 206 Partial Content and known positive byte size."""
 
-    def __init__(self, url: str, tier: str = "ena_https_range", total_bytes: int | None = None,
-                 timeout: float = 60.0, retries: int = 3) -> None:
+    def __init__(
+        self,
+        url: str,
+        tier: str = "ena_https_range",
+        total_bytes: int | None = None,
+        timeout: float = 60.0,
+        retries: int = 3,
+        backoff_base: float = 0.2,
+    ) -> None:
         self.url = url
         self.tier = tier
         self.timeout = timeout
-        self.retries = retries
+        self.retries = max(1, int(retries))
+        self.backoff_base = float(backoff_base)
         self.bytes_read = 0
         self.requests_made = 0
-        self.total_bytes = total_bytes if total_bytes is not None else self._probe_size()
+        if total_bytes is not None:
+            if int(total_bytes) <= 0:
+                raise ValueError(f"HttpRangeSource requires positive total_bytes for {url}, got {total_bytes}")
+            self.total_bytes = int(total_bytes)
+        else:
+            self.total_bytes = self._probe_size()
+            if self.total_bytes <= 0:
+                raise RuntimeError(f"Missing or zero remote byte length for {url} (got {self.total_bytes})")
 
     def _probe_size(self) -> int:
         req = urllib.request.Request(self.url, headers={"Range": "bytes=0-0", "User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            cr = r.headers.get("Content-Range")
-            if cr and "/" in cr:
-                return int(cr.rsplit("/", 1)[1])
-            return int(r.headers.get("Content-Length", 0))
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                status = getattr(r, "status", 200)
+                if status == 206:
+                    cr = (r.headers.get("Content-Range") or "").strip()
+                    if cr and "/" in cr:
+                        tot_s = cr.rsplit("/", 1)[1].strip()
+                        if tot_s.isdigit() and int(tot_s) > 0:
+                            return int(tot_s)
+                    raise RuntimeError(f"HTTP 206 response missing valid positive Content-Range total for {self.url}: {cr!r}")
+                if status == 200:
+                    cl_raw = (r.headers.get("Content-Length") or "").strip()
+                    if not cl_raw or not cl_raw.isdigit() or int(cl_raw) <= 0:
+                        raise RuntimeError(
+                            f"HTTP server at {self.url} returned 200 OK with missing or zero Content-Length ({cl_raw!r}) "
+                            "and does not support HTTP 206 Range requests"
+                        )
+                    raise RuntimeError(
+                        f"HTTP server at {self.url} ignored Range header (returned 200 OK instead of 206 Partial Content)"
+                    )
+                raise RuntimeError(f"Unexpected HTTP status {status} probing {self.url}")
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"HTTP {exc.code} error probing {self.url}: {exc}") from exc
 
     def read_range(self, start: int, end_exclusive: int) -> bytes:
         end_exclusive = min(end_exclusive, self.total_bytes)
         if end_exclusive <= start:
             return b""
         last: Exception | None = None
-        for _ in range(self.retries):
+        for attempt in range(self.retries):
             try:
                 req = urllib.request.Request(
-                    self.url, headers={"Range": f"bytes={start}-{end_exclusive - 1}", "User-Agent": USER_AGENT})
+                    self.url,
+                    headers={"Range": f"bytes={start}-{end_exclusive - 1}", "User-Agent": USER_AGENT},
+                )
                 with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                    status = getattr(r, "status", 200)
+                    if status == 200:
+                        raise RuntimeError(
+                            f"HTTP server at {self.url} ignored Range header (returned 200 OK), "
+                            "refusing repeated full-body download"
+                        )
+                    if status != 206:
+                        raise RuntimeError(f"Unexpected HTTP status {status} fetching Range from {self.url}")
                     data = r.read()
-                    if r.status == 200:  # server ignored Range: slice locally
-                        data = data[start:end_exclusive]
+                if not data:
+                    raise RuntimeError(f"Empty HTTP 206 range body from {self.url} for bytes {start}-{end_exclusive - 1}")
                 self.requests_made += 1
                 self.bytes_read += len(data)
                 return data
-            except Exception as exc:  # noqa: BLE001 - retried, then re-raised
+            except urllib.error.HTTPError as exc:
+                if 400 <= exc.code < 500 and exc.code != 429:
+                    raise RuntimeError(f"HTTP {exc.code} fatal client error for {self.url}: {exc}") from exc
                 last = exc
+            except RuntimeError as exc:
+                if "ignored Range header" in str(exc):
+                    raise
+                last = exc
+            except Exception as exc:  # noqa: BLE001 - transient error, retried with backoff
+                last = exc
+            if attempt + 1 < self.retries and self.backoff_base > 0.0:
+                time.sleep(self.backoff_base * (2**attempt))
         raise RuntimeError(f"range fetch failed for {self.url}: {last}")
 
 
 class XsraSource(ByteSource):
     """Tier 2: sequential FASTQ stream from ``xsra dump -Q -P https <RUN>`` (AWS ODP / NCBI full-quality SRA).
 
-    Byte accounting counts decoded FASTQ bytes. Reads must be sequential; the total size is unknown until
-    ``xsra`` exits, so ``total_bytes`` is a sentinel until EOF and then equals the bytes streamed. The
-    constructor primes the first chunk and raises ``RuntimeError`` if ``xsra`` produces no FASTQ, so
-    :func:`open_source` can fall back to ENA HTTPS 206 cleanly.
+    Byte accounting counts decoded FASTQ bytes. When the remote ODP ``.sra`` object size is known via
+    ``HEAD`` (``archive_bytes``), ``estimated_total_bytes`` scales ``archive_bytes`` by
+    ``decoded_per_archive_byte`` before EOF and locks to the exact decoded stream size at EOF so
+    ``pct_archive`` reports realistic progress rather than ``~0%`` against ``2^62``.
     """
 
     tier = "s3_odp_spot"
     UNKNOWN = 1 << 62
+    DECODED_PER_ARCHIVE_BYTE = 3.5
 
-    def __init__(self, acc: str, binary: str = "xsra", prime_bytes: int = 1 << 16) -> None:
+    def __init__(
+        self,
+        acc: str,
+        binary: str = "xsra",
+        prime_bytes: int = 1 << 16,
+        *,
+        archive_bytes: int | None = None,
+        probe_odp: bool = False,
+        decoded_per_archive_byte: float = DECODED_PER_ARCHIVE_BYTE,
+    ) -> None:
         self.acc = acc
         self.url = s3_odp_url(acc)
         self.argv = xsra_argv(acc, binary)
         self.bytes_read = 0
         self.total_bytes = self.UNKNOWN
+        self.decoded_per_archive_byte = max(1.0, float(decoded_per_archive_byte))
+        self.archive_bytes: int | None = (
+            int(archive_bytes)
+            if (archive_bytes is not None and int(archive_bytes) > 0)
+            else (self._probe_odp_size() if probe_odp else None)
+        )
         self._pos = 0
         self._buf = b""
         self._proc = subprocess.Popen(self.argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -195,6 +336,29 @@ class XsraSource(ByteSource):
         if not self._buf.startswith(b"@"):
             err = self._finish()
             raise RuntimeError(f"xsra produced no FASTQ for {acc} (rc={self._proc.returncode}): {err[-300:]!r}")
+
+    def _probe_odp_size(self, timeout: float = 4.0) -> int | None:
+        if os.environ.get("FOCALOOP_OFFLINE", "").strip() == "1":
+            return None
+        req = urllib.request.Request(self.url, method="HEAD", headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                if getattr(r, "status", 200) == 200:
+                    cl = (r.headers.get("Content-Length") or "").strip()
+                    if cl.isdigit() and int(cl) > 0:
+                        return int(cl)
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    @property
+    def estimated_total_bytes(self) -> int | None:
+        if self.total_bytes != self.UNKNOWN:
+            return self.total_bytes
+        if self.archive_bytes is not None and self.archive_bytes > 0:
+            est = int(round(self.archive_bytes * self.decoded_per_archive_byte))
+            return max(self.bytes_read + 1, est)
+        return None
 
     def _pull(self, n: int) -> bytes:
         out = bytearray()
@@ -222,8 +386,10 @@ class XsraSource(ByteSource):
         if len(data) < want:  # EOF: the stream size is now known
             err = self._finish()
             if self._proc.returncode != 0:  # never pass a truncated run off as complete
-                raise RuntimeError(f"xsra dump exited rc={self._proc.returncode} for {self.acc} after "
-                                   f"{self._pos + len(data)} bytes: {err[-300:]!r}")
+                raise RuntimeError(
+                    f"xsra dump exited rc={self._proc.returncode} for {self.acc} after "
+                    f"{self._pos + len(data)} bytes: {err[-300:]!r}"
+                )
             self.total_bytes = self._pos + len(data)
         self._pos += len(data)
         self.bytes_read += len(data)
@@ -239,20 +405,36 @@ class XsraSource(ByteSource):
             proc.kill()
 
 
-def open_source(ref: str | Path, layout: str = "SE", xsra: str | None = "xsra") -> list[ByteSource]:
-    """Local path -> LocalFileSource; http(s) URL -> HttpRangeSource; accession -> Tier 2 ``xsra`` when on
-    ``PATH`` (full qualities via ``-Q``), else / on failure Tier 3 ENA HTTPS 206 range sources."""
+def open_source(ref: str | Path, layout: str = "auto", xsra: str | None = "xsra") -> list[ByteSource]:
+    """Local path -> LocalFileSource, http(s) URL -> HttpRangeSource, accession -> Tier 2 ``xsra`` or Tier 3 ENA 206."""
     s = str(ref)
     if s.startswith(("http://", "https://")):
         return [HttpRangeSource(s)]
+    p = Path(s)
+    if p.exists():
+        return [LocalFileSource(p)]
     if ACC_RE.match(s):
         binary = shutil.which(xsra) if xsra else None
         if binary:
             try:
-                return [XsraSource(s, binary)]
+                return [XsraSource(s, binary, probe_odp=True)]
             except (OSError, RuntimeError):
                 pass  # fall through to ENA
-        plan = [p for p in resolve_tiers(s, layout) if p.tier == "ena_https_range"][0]
+
+        norm_layout = str(layout or "auto").strip().upper()
+        if norm_layout == "AUTO":
+            resolved = resolve_ena_fastq_urls(s)
+            if resolved:
+                return [HttpRangeSource(u, tier="ena_https_range", total_bytes=sz) for u, sz in resolved]
+            # Fallback when ENA API metadata is unreachable: try paired _1/_2 first, then single-end <acc>.fastq.gz
+            pe_urls = ena_fastq_urls(s, "PE")
+            try:
+                return [HttpRangeSource(u, tier="ena_https_range") for u in pe_urls]
+            except RuntimeError:
+                se_urls = ena_fastq_urls(s, "SE")
+                return [HttpRangeSource(u, tier="ena_https_range") for u in se_urls]
+
+        plan = [pl for pl in resolve_tiers(s, norm_layout) if pl.tier == "ena_https_range"][0]
         return [HttpRangeSource(u, tier=plan.tier) for u in plan.urls]
     return [LocalFileSource(s)]
 
@@ -271,8 +453,14 @@ class FastqBlock:
 class FastqBlockReader:
     """Sequential fixed-size block reader over one FASTQ (plain or gzip/BGZF) byte source."""
 
-    def __init__(self, source: ByteSource, run_id: str, block_bytes: int = 65_536,
-                 holdout_fraction: float = 0.10, salt: str = "focaloop-v1") -> None:
+    def __init__(
+        self,
+        source: ByteSource,
+        run_id: str,
+        block_bytes: int = 65_536,
+        holdout_fraction: float = 0.10,
+        salt: str = "focaloop-v1",
+    ) -> None:
         self.source = source
         self.run_id = run_id
         self.block_bytes = int(block_bytes)
@@ -293,6 +481,10 @@ class FastqBlockReader:
     @property
     def total_bytes(self) -> int:
         return self.source.total_bytes
+
+    @property
+    def estimated_total_bytes(self) -> int | None:
+        return self.source.estimated_total_bytes
 
     @property
     def exhausted(self) -> bool:

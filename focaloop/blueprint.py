@@ -1,13 +1,14 @@
 """Typed `.focaloop.yml` blueprint model and strict validator.
 
 A blueprint declares *what* a focal loop computes (modality, kernel pool,
-conditioner, stop gate, traps, outputs); a run spec declares *which* data.
+conditioner, stop gate, traps, outputs), while a run spec declares *which* data.
 `validate_blueprint` returns every violation at once so authors fix a file in
-one pass; `load_blueprint` raises `BlueprintError` carrying that list.
+one pass, and `load_blueprint` raises `BlueprintError` carrying that list.
 """
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 from dataclasses import dataclass, field
@@ -16,12 +17,12 @@ from typing import Any
 
 import yaml
 
-MODALITIES = ("expression", "variants", "annotation", "metagenomics", "chromatin", "proteomics", "query", "bait")
+MODALITIES = ("expression", "variants", "annotation", "assembly", "chromatin", "metagenomics", "query", "bait")
 TRAP_CODES = ("LOW_MAP_RATE", "TIE_SYMMETRY_FAIL", "BYTE_CAP_UNCONVERGED", "CONFOUNDED_DESIGN")
 TRAP_ACTIONS = ("abort", "warn")
 KNOWN_KERNELS = (
     "kmer_eq",        # builtin tie-retaining canonical k-mer equivalence-class kernel
-    "kmer_besthit",   # builtin best-hit kernel (breaks ties; tournament baseline)
+    "kmer_besthit",   # builtin best-hit kernel (breaks ties, tournament baseline)
     "kmer_bait",      # builtin Stage-0 bait screen
     "bwa_spa",        # classic bwa, single-end + all hits: bwa mem -S -P -a (no pair rescue / tie collapse)
     "bwa-mem2",
@@ -33,6 +34,28 @@ KNOWN_KERNELS = (
 )
 OUTPUT_KINDS = ("table", "telemetry", "state", "verdict", "bed")
 CONDITIONER_METHODS = ("em", "none")
+
+KNOWN_REGIME_FACTS: dict[str, str] = {
+    "n_targets": "num",
+    "n_assemblies": "num",
+    "n_samples": "num",
+    "has_decoy": "bool",
+    "modality": "str",
+    "layout": "str",
+    "has_allele_counts": "bool",
+    "gpu_available": "bool",
+    "weights_absent": "bool",
+    "has_long_reads": "bool",
+}
+KNOWN_REGIME_SET_KEYS = frozenset({
+    "k",
+    "conditioning",
+    "decoy_sieve",
+    "decoy_filter",
+    "mode",
+    "aligner",
+    "method",
+})
 
 TOP_LEVEL_KEYS = {
     "id", "name", "version", "modality", "description", "container", "regime_rules",
@@ -48,7 +71,7 @@ CONTAINER_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._+-]+)?(@sha256:[
 class BlueprintError(ValueError):
     def __init__(self, errors: list[str], source: str = "<blueprint>") -> None:
         self.errors = list(errors)
-        super().__init__(f"{source}: " + "; ".join(errors))
+        super().__init__(f"{source}: " + ", ".join(errors))
 
 
 @dataclass(frozen=True)
@@ -147,6 +170,82 @@ def _check_keys(errors: list[str], where: str, obj: dict, allowed: set[str]) -> 
             errors.append(f"{where}: unknown key {k!r}")
 
 
+def _classify_term(node: ast.AST) -> tuple[str, str, Any]:
+    """Return ``(kind, value_type, literal_or_name)`` where kind is ``'fact'`` or ``'lit'``."""
+    if isinstance(node, ast.Name):
+        if node.id in ("true", "false"):
+            return ("lit", "bool", node.id == "true")
+        if node.id in KNOWN_REGIME_FACTS:
+            return ("fact", KNOWN_REGIME_FACTS[node.id], node.id)
+        raise ValueError(f"unknown regime fact {node.id!r} (allowed: {sorted(KNOWN_REGIME_FACTS)})")
+    if isinstance(node, ast.Constant):
+        v = node.value
+        if isinstance(v, bool):
+            return ("lit", "bool", v)
+        if isinstance(v, (int, float)):
+            return ("lit", "num", v)
+        if isinstance(v, str):
+            return ("lit", "str", v)
+        raise ValueError(f"unsupported literal {v!r} in regime predicate")
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        if isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, (int, float)) and not isinstance(node.operand.value, bool):
+            val = -node.operand.value if isinstance(node.op, ast.USub) else +node.operand.value
+            return ("lit", "num", val)
+    raise ValueError(f"unsupported expression {ast.dump(node)} in regime predicate")
+
+
+def _validate_predicate_node(node: ast.AST) -> None:
+    if isinstance(node, ast.BoolOp):
+        if not isinstance(node.op, (ast.And, ast.Or)):
+            raise ValueError(f"unsupported boolean operator {type(node.op).__name__}")
+        for v in node.values:
+            _validate_predicate_node(v)
+        return
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        _validate_predicate_node(node.operand)
+        return
+    if isinstance(node, ast.Name):
+        if node.id in ("true", "false"):
+            return
+        if node.id in KNOWN_REGIME_FACTS and KNOWN_REGIME_FACTS[node.id] == "bool":
+            return
+        if node.id in KNOWN_REGIME_FACTS:
+            raise ValueError(f"non-boolean fact {node.id!r} must be used in a comparison")
+        raise ValueError(f"unknown regime fact {node.id!r} (allowed: {sorted(KNOWN_REGIME_FACTS)})")
+    if isinstance(node, ast.Constant) and isinstance(node.value, bool):
+        return
+    if isinstance(node, ast.Compare):
+        terms = [node.left, *node.comparators]
+        classified = [_classify_term(t) for t in terms]
+        if not any(k == "fact" for k, _, _ in classified):
+            raise ValueError("comparison in regime predicate must reference at least one known fact")
+        for op, (_, t_lhs, _), (_, t_rhs, _) in zip(node.ops, classified[:-1], classified[1:]):
+            if not isinstance(op, (ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                raise ValueError(f"unsupported comparison operator {type(op).__name__}")
+            if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                if t_lhs != "num" or t_rhs != "num":
+                    raise ValueError(f"ordered comparison requires numeric operands, got {t_lhs} vs {t_rhs}")
+            else:
+                if t_lhs != t_rhs:
+                    raise ValueError(f"incompatible operand types in comparison ({t_lhs} vs {t_rhs})")
+        return
+    raise ValueError(f"unsupported syntax {type(node).__name__} in regime predicate")
+
+
+def _parse_predicate(expr: str) -> ast.AST | None:
+    s = expr.strip()
+    if not s:
+        raise ValueError("regime predicate cannot be empty")
+    if s == "always":
+        return None
+    try:
+        tree = ast.parse(s, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"invalid predicate syntax {expr!r}: {exc.msg}") from exc
+    _validate_predicate_node(tree.body)
+    return tree.body
+
+
 def validate_blueprint(doc: Any) -> list[str]:
     """Return a list of human-readable violations (empty list == valid)."""
     errors: list[str] = []
@@ -156,9 +255,6 @@ def validate_blueprint(doc: Any) -> list[str]:
     for k in REQUIRED_KEYS:
         if k not in doc:
             errors.append(f"root: missing required key {k!r}")
-    if errors and any("missing" in e for e in errors):
-        # keep going: report as much as possible on present keys
-        pass
 
     bid = doc.get("id")
     if "id" in doc and (not isinstance(bid, str) or not ID_RE.match(bid)):
@@ -196,10 +292,24 @@ def validate_blueprint(doc: Any) -> list[str]:
                     if r["name"] in seen:
                         errors.append(f"{w}: duplicate rule name {r['name']!r}")
                     seen.add(r["name"])
-                if "when" in r and not isinstance(r["when"], str):
-                    errors.append(f"{w}.when: must be a string predicate")
-                if "set" in r and not isinstance(r["set"], dict):
-                    errors.append(f"{w}.set: must be a mapping")
+                if "when" in r:
+                    if not isinstance(r["when"], str):
+                        errors.append(f"{w}.when: must be a string predicate")
+                    else:
+                        try:
+                            _parse_predicate(r["when"])
+                        except ValueError as exc:
+                            errors.append(f"{w}.when: {exc}")
+                if "set" in r:
+                    if not isinstance(r["set"], dict):
+                        errors.append(f"{w}.set: must be a mapping")
+                    else:
+                        rset = r["set"]
+                        _check_keys(errors, f"{w}.set", rset, set(KNOWN_REGIME_SET_KEYS))
+                        if "k" in rset:
+                            _num(errors, f"{w}.set.k", rset["k"], 11, 31, integer=True)
+                        if "method" in rset and rset["method"] not in CONDITIONER_METHODS:
+                            errors.append(f"{w}.set.method: {rset['method']!r} not in {list(CONDITIONER_METHODS)}")
 
     pool = doc.get("kernel_pool")
     if "kernel_pool" in doc:
@@ -216,7 +326,7 @@ def validate_blueprint(doc: Any) -> list[str]:
                         errors.append(f"kernel_pool.kernels: unknown kernel {k!r}")
                 if len(set(ks)) != len(ks):
                     errors.append("kernel_pool.kernels: duplicate kernels")
-                if modality in ("expression", "variants", "metagenomics", "chromatin") and not ks:
+                if modality in ("expression", "variants", "assembly", "metagenomics", "chromatin") and not ks:
                     errors.append(f"kernel_pool.kernels: modality {modality!r} needs at least one kernel")
                 if modality == "query" and ks:
                     errors.append("kernel_pool.kernels: query modality reads zero new bytes and must declare no kernels")
@@ -383,6 +493,7 @@ def blueprint_search_path() -> list[Path]:
     env = os.environ.get("FOCALOOP_BLUEPRINT_PATH")
     paths = [Path(p) for p in env.split(os.pathsep) if p] if env else []
     paths.append(Path("/opt/focaloop/blueprints"))
+    paths.append(Path(__file__).resolve().parent / "blueprints")
     paths.append(Path(__file__).resolve().parent.parent / "blueprints")
     return paths
 
@@ -410,10 +521,10 @@ def load_blueprint(ref: str | Path) -> Blueprint:
 
 
 def regime_settings(bp: Blueprint, facts: dict[str, Any]) -> dict[str, Any]:
-    """Evaluate `regime_rules` against run facts; later matching rules override earlier ones.
+    """Evaluate `regime_rules` against run facts, where later matching rules override earlier ones.
 
-    Predicates are restricted comparisons (`n_assemblies > 1`, `layout == 'PE'`,
-    `always`) joined by `and`; anything else is rejected rather than eval'd.
+    Predicates are validated AST boolean expressions (`and`, `or`, `not`, comparisons against
+    known regime facts, or `always`).
     """
     out: dict[str, Any] = {}
     for rule in bp.regime_rules:
@@ -422,30 +533,57 @@ def regime_settings(bp: Blueprint, facts: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-_CMP_RE = re.compile(r"^\s*([a-z_][a-z0-9_]*)\s*(==|!=|>=|<=|>|<)\s*(.+?)\s*$")
+_MISSING = object()
+
+
+def _eval_term(node: ast.AST, facts: dict[str, Any]) -> Any:
+    kind, _, val = _classify_term(node)
+    if kind == "lit":
+        return val
+    return facts.get(val, _MISSING)
+
+
+def _eval_node(node: ast.AST, facts: dict[str, Any]) -> bool:
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            return all(_eval_node(v, facts) for v in node.values)
+        return any(_eval_node(v, facts) for v in node.values)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return not _eval_node(node.operand, facts)
+    if isinstance(node, ast.Name):
+        if node.id in ("true", "false"):
+            return node.id == "true"
+        v = facts.get(node.id, _MISSING)
+        return bool(v) if v is not _MISSING else False
+    if isinstance(node, ast.Constant):
+        return bool(node.value)
+    if isinstance(node, ast.Compare):
+        terms = [_eval_term(t, facts) for t in [node.left, *node.comparators]]
+        if any(t is _MISSING or t is None for t in terms):
+            return False
+        for op, lhs, rhs in zip(node.ops, terms[:-1], terms[1:]):
+            if isinstance(op, ast.Eq):
+                ok = lhs == rhs
+            elif isinstance(op, ast.NotEq):
+                ok = lhs != rhs
+            elif isinstance(op, ast.Lt):
+                ok = lhs < rhs
+            elif isinstance(op, ast.LtE):
+                ok = lhs <= rhs
+            elif isinstance(op, ast.Gt):
+                ok = lhs > rhs
+            elif isinstance(op, ast.GtE):
+                ok = lhs >= rhs
+            else:
+                raise ValueError(f"unsupported comparison operator {type(op).__name__}")
+            if not ok:
+                return False
+        return True
+    raise ValueError(f"unsupported predicate AST node {type(node).__name__}")
 
 
 def _eval_predicate(expr: str, facts: dict[str, Any]) -> bool:
-    expr = expr.strip()
-    if expr == "always":
+    body = _parse_predicate(expr)
+    if body is None:
         return True
-    for clause in expr.split(" and "):
-        m = _CMP_RE.match(clause)
-        if not m:
-            raise ValueError(f"unsupported regime predicate {clause!r}")
-        key, op, raw = m.groups()
-        lhs = facts.get(key)
-        rhs: Any = raw.strip("'\"") if raw[:1] in "'\"" else (float(raw) if re.match(r"^-?\d+(\.\d+)?$", raw) else raw)
-        if raw in ("true", "false"):
-            rhs = raw == "true"
-        if lhs is None:
-            return False
-        ok = {"==": lhs == rhs, "!=": lhs != rhs}.get(op)
-        if ok is None:
-            try:
-                ok = {">": lhs > rhs, "<": lhs < rhs, ">=": lhs >= rhs, "<=": lhs <= rhs}[op]
-            except TypeError:
-                return False
-        if not ok:
-            return False
-    return True
+    return _eval_node(body, facts)

@@ -127,6 +127,7 @@ def _make_expression_state(
     tmp_work: Path,
     *,
     with_holdout: bool = False,
+    biological_holdout: bool = False,
     holdout_depth_ratio_a_over_b: float = 1.0,
     holdout_true_lfc_g0: float = 3.0,
     holdout_reads_g0: int = 120,
@@ -151,7 +152,7 @@ def _make_expression_state(
     gid_rank = {gid: i for i, gid in enumerate(gids)}
     g1_grp = next(t.group_id for t in prim_tgts if t.gene_id == gids[1])
 
-    samples = [
+    disc_samples = [
         {"run_id": "s1", "sample": "s1", "condition": "control", "drug": "none", "plate": "p1"},
         {"run_id": "s2", "sample": "s2", "condition": "control", "drug": "none", "plate": "p1"},
         {"run_id": "s3", "sample": "s3", "condition": "control", "drug": "none", "plate": "p2"},
@@ -161,14 +162,20 @@ def _make_expression_state(
         {"run_id": "s7", "sample": "s7", "condition": "treated", "drug": "cip", "plate": "p2"},
         {"run_id": "s8", "sample": "s8", "condition": "treated", "drug": "cip", "plate": "p2"},
     ]
+    bio_hold_samples = [
+        {"run_id": "h1", "sample": "h1", "condition": "control", "drug": "none", "plate": "p1"},
+        {"run_id": "h2", "sample": "h2", "condition": "control", "drug": "none", "plate": "p2"},
+        {"run_id": "h3", "sample": "h3", "condition": "treated", "drug": "cip", "plate": "p1"},
+        {"run_id": "h4", "sample": "h4", "condition": "treated", "drug": "cip", "plate": "p2"},
+    ]
+    samples = disc_samples + (bio_hold_samples if (with_holdout and biological_holdout) else [])
     pd.DataFrame(samples).to_parquet(state_dir / "sample_metadata.parquet", index=False)
 
     tc_rows = []
     zoom_rows = []
     hold_rows = []
-    for si, sm in enumerate(samples):
+    for si, sm in enumerate(disc_samples):
         is_a = sm["condition"] == "treated"
-        in_p1 = sm["plate"] == "p1"
         for ti, tgt in enumerate(prim_tgts):
             gi = gid_rank[tgt.gene_id]
             n_iso = sum(1 for x in prim_tgts if x.gene_id == tgt.gene_id)
@@ -207,26 +214,50 @@ def _make_expression_state(
                 z_eff = ((90.0 + (si % 2) * 4.0) if is_a else (15.0 + (si % 2))) / n_iso
                 zoom_rows.append({**row, "unique_sense": float(z_eff), "effective_count": float(z_eff)})
 
-            if with_holdout:
-                lib_mult = holdout_depth_ratio_a_over_b if is_a else 1.0
+    if with_holdout:
+        hold_src = bio_hold_samples if biological_holdout else disc_samples
+        for sm in hold_src:
+            is_a = sm["condition"] == "treated"
+            in_p1 = sm["plate"] == "p1"
+            lib_mult = holdout_depth_ratio_a_over_b if is_a else 1.0
+            for tgt in prim_tgts:
+                gi = gid_rank[tgt.gene_id]
+                n_iso = sum(1 for x in prim_tgts if x.gene_id == tgt.gene_id)
                 if gi == 0:
                     if holdout_reads_g0 < 4:
-                        h_eff = ((float(holdout_reads_g0) / 4.0) if is_a else 0.0) / n_iso
+                        h_eff = ((float(holdout_reads_g0) / max(1, len(hold_src) // 2)) if is_a else 0.0) / n_iso
                     else:
-                        # Partition holdout_reads_g0 across p1 vs p2 so --subset plate=p1 is testable
-                        base_b = max(1.0, holdout_reads_g0 / 8.0) / n_iso
+                        base_b = max(1.0, holdout_reads_g0 / float(len(hold_src))) / n_iso
                         fc_lin = 2.0 ** holdout_true_lfc_g0
                         if in_p1:
                             h_eff = base_b * fc_lin * lib_mult if is_a else base_b
                         else:
-                            # Opposite sign in p2 so subsetting to p1 distinctly changes holdout result!
                             h_eff = base_b * lib_mult if is_a else base_b * 4.0
                 elif gi == 2:
-                    # Unchanged gene: raw holdout counts scale purely with lib_mult
                     h_eff = (60.0 * lib_mult) / n_iso
                 else:
                     h_eff = (200.0 * lib_mult) / n_iso
-                hold_rows.append({**row, "unique_sense": float(h_eff), "effective_count": float(h_eff)})
+                hold_rows.append(
+                    {
+                        "run_id": sm["run_id"],
+                        "sample": sm["sample"],
+                        "condition": sm["condition"],
+                        "target_id": tgt.target_id,
+                        "assembly_id": tgt.assembly_id,
+                        "gene_id": tgt.gene_id,
+                        "group_id": tgt.group_id,
+                        "symbol": tgt.symbol or tgt.gene_id,
+                        "biotype": tgt.biotype or "protein_coding",
+                        "length_bp": int(tgt.length),
+                        "unique_sense": float(h_eff),
+                        "unique_antisense": 0.0,
+                        "effective_count": float(h_eff),
+                        "assignment_variance": 0.05,
+                        "group_assignment_variance": 0.05,
+                        "wgs_dna_reads": 0.0,
+                        "dna_present_prob": 1.0,
+                    }
+                )
 
     pstore = PanStateStore(state_dir / "panexpr_state")
     pstore.write("target_counts", pa.Table.from_pylist(tc_rows, schema=TARGET_COUNTS_SCHEMA), TARGET_COUNTS_SCHEMA)
@@ -241,7 +272,7 @@ def _make_expression_state(
                 state_dir / "panexpr_state" / "zoom_context.json",
                 {
                     "zoomed_groups": [g1_grp],
-                    "sample_depth_scale": {sm["sample"]: 0.25 for sm in samples},
+                    "sample_depth_scale": {sm["sample"]: 0.25 for sm in disc_samples},
                 },
             )
     if with_holdout:
@@ -256,12 +287,13 @@ def _make_expression_state(
         state_dir / STATE_META,
         {
             "engine": "panexpr",
-            "version": "0.4.0",
+            "version": "0.5.0",
             "blueprint_id": "panexpr",
             "primary_contrast": ["condition", "treated", "control"],
             "design": "~condition",
             "organism_mode": "eukaryotic",
             "length_offsets": True,
+            "holdout_kind": "biological_sample" if (with_holdout and biological_holdout) else "technical_split",
             "catalog_summary": {
                 "primary_assembly": "primary",
                 "assemblies": [s.assembly_id for s in specs],
@@ -367,20 +399,26 @@ def test_finding_61_no_fake_holdout_no_repeat_or_zero_rewards(tmp_path):
     v_neg_zero = ledger.evaluate_query("q0003", "human", "spec_neg_zero", -2.5, 1e-6, 0.0, 1e-6, store=store)
     assert v_neg_zero.confirmed is False
 
-    # Genuine holdout confirmation earns reward once, but repeating identical spec earns 0.0 reward
+    # Genuine biological holdout confirmation earns reward once, whereas repeating identical spec earns 0.0 reward
     w_before = ledger.wealth
-    v_ok1 = ledger.evaluate_query("q0004", "human", "spec_real_hit", -2.5, 1e-8, -2.1, 1e-5, store=store)
+    v_ok1 = ledger.evaluate_query(
+        "q0004", "human", "spec_real_hit", -2.5, 1e-8, -2.1, 1e-5, store=store, holdout_kind="biological_sample"
+    )
     assert v_ok1.confirmed is True
     assert v_ok1.alpha_wealth_after > w_before
 
     w_after_1 = ledger.wealth
-    v_ok_dup = ledger.evaluate_query("q0005", "human", "spec_real_hit", -2.5, 1e-8, -2.1, 1e-5, store=store)
+    v_ok_dup = ledger.evaluate_query(
+        "q0005", "human", "spec_real_hit", -2.5, 1e-8, -2.1, 1e-5, store=store, holdout_kind="biological_sample"
+    )
     assert v_ok_dup.alpha_wealth_after < w_after_1
 
     # Persisted _seen_specs survives reload via from_store
     reloaded = HypothesisLedger.from_store(store, alpha_budget=0.05)
     w_reload = reloaded.wealth
-    v_ok_dup2 = reloaded.evaluate_query("q0006", "human", "spec_real_hit", -2.5, 1e-8, -2.1, 1e-5, store=store)
+    v_ok_dup2 = reloaded.evaluate_query(
+        "q0006", "human", "spec_real_hit", -2.5, 1e-8, -2.1, 1e-5, store=store, holdout_kind="biological_sample"
+    )
     assert v_ok_dup2.alpha_wealth_after < w_reload
 
     # 2. End-to-end ExpressionLoop Query without holdout parquet: holdout_available=False, wealth strictly decreases
@@ -445,9 +483,41 @@ def test_finding_67_holdout_non_condition_factor_subset_and_depth_normalization(
     )
     assert res_p1["holdout_available"] is True
     # Despite 2x deeper 'cip' holdout library, library-size normalization recovers negative holdout log2FC!
+    # Same-sample byte split is recorded as technical_split (technical_concordant=True, confirmed=False)
     assert res_p1["verdict"]["discovery_estimate"] < -0.5
     assert res_p1["verdict"]["holdout_estimate"] < -0.5
-    assert res_p1["verdict"]["confirmed"] is True
+    assert res_p1["verdict"]["holdout_kind"] == "technical_split"
+    assert res_p1["verdict"]["technical_concordant"] is True
+    assert res_p1["verdict"]["confirmed"] is False
+
+    # Disjoint held-out biological samples (`biological_holdout=True`) earn `confirmed=True` and alpha-wealth reward!
+    el_bio, _ = _make_expression_state(
+        tmp_path / "el_bio_depth",
+        tmp_path / "w_bio_depth",
+        with_holdout=True,
+        biological_holdout=True,
+        holdout_depth_ratio_a_over_b=2.0,
+        holdout_true_lfc_g0=-2.5,
+        holdout_reads_g0=240,
+    )
+    pq.write_table(
+        pa.Table.from_pandas(df_tc, schema=TARGET_COUNTS_SCHEMA, preserve_index=False),
+        el_bio / "panexpr_state" / "target_counts.parquet",
+        compression="zstd",
+    )
+    res_bio = run_query(
+        el_bio,
+        "drug:cip:none",
+        "human",
+        tmp_path / "q_drug_bio.tsv",
+        tmp_path / "v_drug_bio.json",
+        hypothesis=gids[0],
+        design="~drug",
+        subset="plate=p1",
+    )
+    assert res_bio["verdict"]["holdout_kind"] == "biological_sample"
+    assert res_bio["verdict"]["confirmed"] is True
+    assert res_bio["wealth_after"] > 0.05
 
     # (b) Same factor on `--subset plate=p2` (where holdout was planted in opposite direction) -> holdout differs from p1!
     el_dir2, _ = _make_expression_state(

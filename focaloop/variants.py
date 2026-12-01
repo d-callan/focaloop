@@ -4,7 +4,7 @@ Sites (SNPs or indels) come from a TSV ``site_id, target_id, pos (0-based), ref,
 Each allele becomes a k-mer centred on the site (flanks from the target), so a
 read supports an allele when it contains that allele's canonical k-mer. Copy
 number is effective depth per kb relative to the median of single-copy control
-genes; a deletion is called when that ratio stays below ``deletion_ratio``.
+genes, and a deletion is called when that ratio stays below ``0.1``.
 """
 
 from __future__ import annotations
@@ -54,34 +54,41 @@ class AlleleProbes:
     def __init__(self, sites: Sequence[Site], target_seqs: Mapping[str, str], k: int = 31) -> None:
         self.k = k
         self.sites = list(sites)
-        codes: list[int] = []
-        owner: list[tuple[int, int]] = []  # (site index, 0=ref / 1=alt)
+        code_to_owners: dict[int, list[tuple[int, int]]] = {}
         for i, s in enumerate(self.sites):
             seq = target_seqs[s.target_id]
-            if seq[s.pos:s.pos + len(s.ref)] != s.ref:
+            if seq[s.pos : s.pos + len(s.ref)] != s.ref:
                 raise ValueError(f"site {s.site_id}: ref {s.ref!r} does not match target at {s.pos}")
             for a, allele in enumerate((s.ref, s.alt)):
                 left_n = (k - len(allele)) // 2
                 right_n = k - len(allele) - left_n
                 if left_n < 0:
                     raise ValueError(f"site {s.site_id}: allele longer than k")
-                left = seq[max(0, s.pos - left_n):s.pos]
-                right = seq[s.pos + len(s.ref):s.pos + len(s.ref) + right_n]
+                left = seq[max(0, s.pos - left_n) : s.pos]
+                right = seq[s.pos + len(s.ref) : s.pos + len(s.ref) + right_n]
                 probe = left + allele + right
                 if len(probe) != k:
                     raise ValueError(f"site {s.site_id}: too close to target edge for a {k}-mer probe")
                 c, ok, _ = encode_kmers_stranded([probe], k)
-                codes.append(int(c[0, 0]))
-                owner.append((i, a))
-        arr = np.array(codes, dtype=np.uint64)
-        order = np.argsort(arr)
-        self.codes = arr[order]
-        self.owner = [owner[j] for j in order]
+                if not bool(ok[0, 0]):
+                    raise ValueError(f"site {s.site_id}: probe contains ambiguous non-ACGT bases")
+                code_int = int(c[0, 0])
+                owners_list = code_to_owners.setdefault(code_int, [])
+                if (i, a) not in owners_list:
+                    owners_list.append((i, a))
+
+        sorted_codes = sorted(code_to_owners)
+        self.codes = np.array(sorted_codes, dtype=np.uint64)
+        self.owners_by_code: list[tuple[tuple[int, int], ...]] = [
+            tuple(code_to_owners[cd]) for cd in sorted_codes
+        ]
+        # Keep flat first-owner view for compatibility
+        self.owner: list[tuple[int, int]] = [owners[0] for owners in self.owners_by_code]
 
     def count(self, reads: Sequence[str]) -> np.ndarray:
-        """(n_sites, 2) read counts supporting ref / alt."""
+        """(n_sites, 2) read counts supporting ref / alt across all probe owners."""
         out = np.zeros((len(self.sites), 2), dtype=np.int64)
-        if not reads or not self.sites:
+        if not reads or not self.sites or self.codes.size == 0:
             return out
         c, ok, _ = encode_kmers_stranded(reads, self.k)
         if c.shape[1] == 0:
@@ -91,16 +98,22 @@ class AlleleProbes:
         seen: set[tuple[int, int]] = set()
         for r, col in zip(rows, cols):
             j = int(np.searchsorted(self.codes, c[r, col]))
-            si, a = self.owner[j]
-            if (int(r), si * 2 + a) in seen:
+            if j >= len(self.owners_by_code) or self.codes[j] != c[r, col]:
                 continue
-            seen.add((int(r), si * 2 + a))
-            out[si, a] += 1
+            r_int = int(r)
+            for si, a in self.owners_by_code[j]:
+                key = (r_int, si * 2 + a)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out[si, a] += 1
         return out
 
 
 def fws_by_sample(alleles: pd.DataFrame, min_depth: int = 10) -> dict[str, float]:
     """Within-host diversity F_WS = 1 - H_w / H_s (Manske et al. 2012), SNP sites only."""
+    if alleles.empty or "kind" not in alleles.columns:
+        return {}
     df = alleles[alleles["kind"] == "snp"].groupby(["sample", "site_id"], as_index=False)[["ref_reads", "alt_reads"]].sum()
     df["depth"] = df["ref_reads"] + df["alt_reads"]
     df = df[df["depth"] >= min_depth]
@@ -144,23 +157,71 @@ def variant_table(alleles: pd.DataFrame, eff: pd.DataFrame, lengths: Mapping[str
             depth = r.ref_reads + r.alt_reads
             af = r.alt_reads / depth if depth else float("nan")
             call = "no_coverage" if depth == 0 else ("alt" if af >= 0.9 else ("mixed" if r.alt_reads >= min_alt else "ref"))
-            rows.append({"sample": r.sample, "feature_type": r.kind, "feature_id": r.site_id, "target_id": r.target_id,
-                         "value": af, "ref_reads": r.ref_reads, "alt_reads": r.alt_reads, "call": call})
+            rows.append(
+                {
+                    "sample": r.sample,
+                    "feature_type": r.kind,
+                    "feature_id": r.site_id,
+                    "target_id": r.target_id,
+                    "value": af,
+                    "ref_reads": r.ref_reads,
+                    "alt_reads": r.alt_reads,
+                    "call": call,
+                }
+            )
     cn = copy_number(eff, lengths, cfg.get("single_copy_controls", []))
     cnv_genes = set(cfg.get("cnv_genes", []))
     del_genes = set(cfg.get("deletion_genes", []))
     for r in cn.itertuples():
+        cp = r.copy_ratio
+        cp_missing = cp is None or not math.isfinite(float(cp))
         if r.group_id in cnv_genes:
-            cp = r.copy_ratio
-            call = "amplified" if cp >= 1.5 else ("single_copy" if cp >= 0.5 else "low")
-            rows.append({"sample": r.sample, "feature_type": "cnv", "feature_id": r.group_id, "target_id": r.group_id,
-                         "value": cp, "ref_reads": 0, "alt_reads": 0, "call": call})
+            if cp_missing:
+                call = "undetermined"
+            else:
+                call = "amplified" if cp >= 1.5 else ("single_copy" if cp >= 0.5 else "low")
+            rows.append(
+                {
+                    "sample": r.sample,
+                    "feature_type": "cnv",
+                    "feature_id": r.group_id,
+                    "target_id": r.group_id,
+                    "value": cp,
+                    "ref_reads": 0,
+                    "alt_reads": 0,
+                    "call": call,
+                }
+            )
         if r.group_id in del_genes:
-            call = "deleted" if (r.copy_ratio < 0.1) else "present"
-            rows.append({"sample": r.sample, "feature_type": "deletion", "feature_id": r.group_id,
-                         "target_id": r.group_id, "value": r.copy_ratio, "ref_reads": 0, "alt_reads": 0, "call": call})
-    for s, f in fws_by_sample(alleles, int(cfg.get("fws", {}).get("min_depth", 10)) if isinstance(cfg.get("fws"), dict) else 10).items():
-        rows.append({"sample": s, "feature_type": "fws", "feature_id": "F_WS", "target_id": "",
-                     "value": f, "ref_reads": 0, "alt_reads": 0, "call": "monoclonal" if f >= 0.95 else "polyclonal"})
+            if cp_missing:
+                call = "undetermined"
+            else:
+                call = "deleted" if (cp < 0.1) else "present"
+            rows.append(
+                {
+                    "sample": r.sample,
+                    "feature_type": "deletion",
+                    "feature_id": r.group_id,
+                    "target_id": r.group_id,
+                    "value": cp,
+                    "ref_reads": 0,
+                    "alt_reads": 0,
+                    "call": call,
+                }
+            )
+    fws_min_dp = int(cfg.get("fws", {}).get("min_depth", 10)) if isinstance(cfg.get("fws"), dict) else 10
+    for s, f in fws_by_sample(alleles, fws_min_dp).items():
+        rows.append(
+            {
+                "sample": s,
+                "feature_type": "fws",
+                "feature_id": "F_WS",
+                "target_id": "",
+                "value": f,
+                "ref_reads": 0,
+                "alt_reads": 0,
+                "call": "monoclonal" if f >= 0.95 else "polyclonal",
+            }
+        )
     cols = ["sample", "feature_type", "feature_id", "target_id", "value", "ref_reads", "alt_reads", "call"]
     return pd.DataFrame(rows, columns=cols).sort_values(["sample", "feature_type", "feature_id"]).reset_index(drop=True)
