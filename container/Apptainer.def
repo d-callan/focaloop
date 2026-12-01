@@ -15,7 +15,7 @@ Stage: xsra_builder
         ca-certificates curl git build-essential cmake pkg-config \
         clang libclang-dev flex bison libssl-dev zlib1g-dev libbz2-dev
     rm -rf /var/lib/apt/lists/*
-    curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.85.0
+    curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.88.0
     export PATH="/root/.cargo/bin:$PATH"
     cargo install --locked xsra --version 0.2.29 --root /usr/local
     /usr/local/bin/xsra --version

@@ -11,7 +11,7 @@
 
 FROM ubuntu:24.04 AS xsra_builder
 
-ARG RUST_TOOLCHAIN=1.85.0
+ARG RUST_TOOLCHAIN=1.88.0
 ARG XSRA_VERSION=0.2.29
 ARG HIFIASM_REPO=https://github.com/nekrut/hifiasm.git
 ARG HIFIASM_BRANCH=feat/single-pass-stream
