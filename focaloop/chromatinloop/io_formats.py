@@ -53,6 +53,87 @@ def sniff_compression_and_kind(path: str | Path) -> tuple[str, str]:
     return "none", _classify_text_payload(head)
 
 
+def _is_juicer_strand(tok: str) -> bool:
+    return tok in ("+", "-") or (bool(tok) and tok.lstrip("-").isdigit())
+
+
+def _norm_juicer_strand(tok: str) -> str:
+    return "+" if tok in ("0", "+") else "-"
+
+
+def parse_hic_pair_record(
+    line: str, *, allow_minimal_5col: bool = True
+) -> tuple[str, str, int, str, int, str, str, int, int] | None:
+    """Parse Juicer medium/short (space- or tab-delimited, any nonzero strand = '-') or 4DN `.pairs` row."""
+    f = line.split()
+    if len(f) < 5:
+        return None
+    # 1. Juicer medium with readID: <readID> <str1> <chr1> <pos1> <frag1> <str2> <chr2> <pos2> <frag2> [mapq1 mapq2 ...]
+    if (
+        len(f) >= 9
+        and _is_juicer_strand(f[1])
+        and f[3].isdigit()
+        and f[4].lstrip("-").isdigit()
+        and _is_juicer_strand(f[5])
+        and f[7].isdigit()
+        and f[8].lstrip("-").isdigit()
+    ):
+        pos1, pos2 = int(f[3]), int(f[7])
+        if pos1 <= 0 or pos2 <= 0:
+            return None
+        mq1 = int(f[9]) if (len(f) >= 11 and f[9].lstrip("-").isdigit()) else 30
+        mq2 = int(f[10]) if (len(f) >= 11 and f[10].lstrip("-").isdigit()) else 30
+        return (f[0], f[2], pos1, f[6], pos2, _norm_juicer_strand(f[1]), _norm_juicer_strand(f[5]), mq1, mq2)
+
+    # 2. 4DN .pairs: <readID> <chr1> <pos1> <chr2> <pos2> <strand1> <strand2> [pair_type] [mapq1 mapq2]
+    if (
+        len(f) >= 7
+        and f[2].isdigit()
+        and f[4].isdigit()
+        and f[5] in ("+", "-", ".")
+        and f[6] in ("+", "-", ".")
+    ):
+        pos1, pos2 = int(f[2]), int(f[4])
+        if pos1 <= 0 or pos2 <= 0:
+            return None
+        st1 = "-" if f[5] == "-" else "+"
+        st2 = "-" if f[6] == "-" else "+"
+        if len(f) >= 10 and f[8].lstrip("-").isdigit() and f[9].lstrip("-").isdigit():
+            mq1, mq2 = int(f[8]), int(f[9])
+        elif len(f) >= 9 and f[7].lstrip("-").isdigit() and f[8].lstrip("-").isdigit():
+            mq1, mq2 = int(f[7]), int(f[8])
+        else:
+            mq1, mq2 = 30, 30
+        return (f[0], f[1], pos1, f[3], pos2, st1, st2, mq1, mq2)
+
+    # 3. Juicer short / merged_nodups without readID: <str1> <chr1> <pos1> <frag1> <str2> <chr2> <pos2> <frag2> [mapq1 mapq2 ...]
+    if (
+        len(f) >= 8
+        and _is_juicer_strand(f[0])
+        and f[2].isdigit()
+        and f[3].lstrip("-").isdigit()
+        and _is_juicer_strand(f[4])
+        and f[5] not in ("+", "-", ".")
+        and f[6].isdigit()
+        and f[7].lstrip("-").isdigit()
+    ):
+        pos1, pos2 = int(f[2]), int(f[6])
+        if pos1 <= 0 or pos2 <= 0:
+            return None
+        mq1 = int(f[8]) if (len(f) >= 10 and f[8].lstrip("-").isdigit()) else 30
+        mq2 = int(f[9]) if (len(f) >= 10 and f[9].lstrip("-").isdigit()) else 30
+        return (".", f[1], pos1, f[5], pos2, _norm_juicer_strand(f[0]), _norm_juicer_strand(f[4]), mq1, mq2)
+
+    # 4. Minimal 5-6 col pairs: <readID> <chr1> <pos1> <chr2> <pos2>
+    if allow_minimal_5col and 5 <= len(f) <= 6 and f[2].isdigit() and f[4].isdigit():
+        pos1, pos2 = int(f[2]), int(f[4])
+        if pos1 <= 0 or pos2 <= 0:
+            return None
+        return (f[0], f[1], pos1, f[3], pos2, "+", "+", 30, 30)
+
+    return None
+
+
 def _classify_text_payload(sample: bytes) -> str:
     txt = sample.decode("utf-8", errors="replace").lstrip()
     if not txt:
@@ -72,7 +153,7 @@ def _classify_text_payload(sample: bytes) -> str:
             return "gtf"
         if len(cols) >= 9 and ("ID=" in cols[8] or "Parent=" in cols[8]):
             return "gff3"
-        if len(cols) >= 9 and cols[1] in ("0", "1", "+", "-") and cols[5] in ("0", "1", "+", "-"):
+        if parse_hic_pair_record(lines[0], allow_minimal_5col=False) is not None:
             return "pairs"
     return "tabular"
 
@@ -1206,23 +1287,20 @@ def write_balanced_cool_and_mcool(
     if pairs_path is not None and Path(pairs_path).is_file():
         with open_text_auto(pairs_path) as fh:
             for line in fh:
-                if not line or line.startswith("#"):
+                if not line or not line.strip() or line.startswith("#"):
                     continue
-                f = line.rstrip("\r\n").split("\t")
-                if len(f) >= 11 and f[1] in ("0", "1", "+", "-") and f[5] in ("0", "1", "+", "-"):
-                    ch1, pos1_s, ch2, pos2_s = f[2], f[3], f[6], f[7]
-                elif len(f) >= 5:
-                    ch1, pos1_s, ch2, pos2_s = f[1], f[2], f[3], f[4]
-                else:
+                parsed = parse_hic_pair_record(line, allow_minimal_5col=True)
+                if parsed is None:
                     continue
+                _, ch1, pos1_i, ch2, pos2_i, _, _, _, _ = parsed
                 i1 = chr_map.get(ch1)
                 i2 = chr_map.get(ch2)
                 if i1 is None or i2 is None:
                     continue
                 buf_c1[n_buf] = i1
-                buf_p1[n_buf] = max(0, int(pos1_s) - 1)
+                buf_p1[n_buf] = max(0, pos1_i - 1)
                 buf_c2[n_buf] = i2
-                buf_p2[n_buf] = max(0, int(pos2_s) - 1)
+                buf_p2[n_buf] = max(0, pos2_i - 1)
                 n_buf += 1
                 n_pairs_loaded += 1
                 if n_buf >= cap:

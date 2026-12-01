@@ -12,10 +12,17 @@ import shutil
 import subprocess
 import tempfile
 from typing import Any, Callable, Iterator, Sequence
+import zlib
 
 import numpy as np
 
-from .io_formats import iter_fastq_records, open_text_auto, sniff_compression_and_kind, write_balanced_cool_and_mcool
+from .io_formats import (
+    iter_fastq_records,
+    open_text_auto,
+    parse_hic_pair_record,
+    sniff_compression_and_kind,
+    write_balanced_cool_and_mcool,
+)
 from .native import ensure_chrom_bin
 
 # True filled-in blunt-end restriction ligation junctions (>=8 bp; zero raw 4-6 bp recognition sites!)
@@ -184,6 +191,39 @@ def _coarse_matrix_corr(pairs_a: Path, pairs_b: Path, chroms: list[tuple[str, in
     return float(np.corrcoef(xa, xb)[0, 1])
 
 
+class _ZlibChunkStream(io.RawIOBase):
+    """Multi-member gzip reader over bounded 16 KiB compressed chunks for accurate byte-offset tracking."""
+
+    def __init__(self, raw_fh: Any, chunk_size: int = 16384) -> None:
+        self._fh = raw_fh
+        self._chunk = chunk_size
+        self._dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        self._buf = bytearray()
+        self._eof = False
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, b: Any) -> int:
+        while len(self._buf) == 0 and not self._eof:
+            if self._dobj.unused_data:
+                rem = self._dobj.unused_data
+                self._dobj = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                self._buf.extend(self._dobj.decompress(rem))
+                continue
+            raw = self._fh.read(self._chunk)
+            if not raw:
+                self._buf.extend(self._dobj.flush())
+                self._eof = True
+                break
+            self._buf.extend(self._dobj.decompress(raw))
+        n = min(len(b), len(self._buf))
+        if n > 0:
+            b[:n] = self._buf[:n]
+            del self._buf[:n]
+        return n
+
+
 class _IncrementalFastqCursor:
     """Stateful FASTQ cursor that yields strictly new records up to each wave's cumulative byte target."""
 
@@ -195,7 +235,7 @@ class _IncrementalFastqCursor:
         self.comp, _ = sniff_compression_and_kind(self.path)
         self._raw_fh = open(self.path, "rb")
         if self.comp == "gzip":
-            stream: Any = gzip.GzipFile(fileobj=self._raw_fh, mode="rb")
+            stream: Any = _ZlibChunkStream(self._raw_fh, chunk_size=16384)
         elif self.comp == "bzip2":
             stream = bz2.BZ2File(self._raw_fh, mode="rb")
         elif self.comp == "zstd":
@@ -204,8 +244,9 @@ class _IncrementalFastqCursor:
             stream = zstd.ZstdDecompressor().stream_reader(self._raw_fh)
         else:
             stream = self._raw_fh
-        self._reader = io.BufferedReader(stream)
+        self._reader = io.BufferedReader(stream, buffer_size=16384)
         self.exhausted = False
+        self.records_emitted = 0
 
     def close(self) -> None:
         try:
@@ -215,6 +256,11 @@ class _IncrementalFastqCursor:
 
     def _compressed_pos(self) -> int:
         return int(self._raw_fh.tell()) if self.comp != "none" else int(self._reader.tell())
+
+    def bytes_read(self) -> int:
+        if self.exhausted:
+            return self.file_size
+        return min(self.file_size, max(0, self._compressed_pos()))
 
     def next_record(self) -> tuple[str, str, str] | None:
         if self.exhausted:
@@ -237,6 +283,7 @@ class _IncrementalFastqCursor:
             seq = s.decode("ascii", errors="replace").rstrip("\r\n")
             qual = q.decode("ascii", errors="replace").rstrip("\r\n")
             if len(seq) == len(qual) and len(seq) > 0:
+                self.records_emitted += 1
                 return qname, seq, qual
 
     def iter_until_fraction(self, frac: float) -> Iterator[tuple[str, str, str]]:
@@ -302,10 +349,14 @@ def run_hic_3d_pipeline(
     hic_dir = work_dir / "hic3d"
     hic_dir.mkdir(parents=True, exist_ok=True)
 
-    # Direct pairs / Juicer medium fast-path (`hic-juicermediumtabix-to-cool-cooler.ga` parity)
+    # Direct pairs / Juicer medium or short fast-path (`hic-juicermediumtabix-to-cool-cooler.ga` parity)
     if pairs_inputs and not r1_files:
         merged_pairs = hic_dir / "direct_input.pairs"
         merged_mq0 = hic_dir / "direct_input.mq0.pairs"
+        chr_set = {c for c, _ in chroms}
+        n_raw_rows = 0
+        n_malformed = 0
+        n_in = 0
         with open(merged_pairs, "w", encoding="utf-8") as fo, open(merged_mq0, "w", encoding="utf-8") as fo_mq0:
             hdr_lines = ["## pairs format v1.0.0\n#sorted: none\n"]
             for c, ln in chroms:
@@ -313,32 +364,37 @@ def run_hic_3d_pipeline(
             hdr_lines.append("#columns: readID chrom1 pos1 chrom2 pos2 strand1 strand2 pair_type mapq1 mapq2\n")
             fo.writelines(hdr_lines)
             fo_mq0.writelines(hdr_lines)
-            n_in = 0
             for pf in pairs_inputs:
                 with open_text_auto(pf) as fi:
                     for ln in fi:
                         if not ln.strip() or ln.startswith("#"):
                             continue
-                        f = ln.rstrip("\r\n").split("\t")
-                        if len(f) >= 11 and f[1] in ("0", "1", "+", "-"):
-                            mq1, mq2 = int(f[9]), int(f[10])
-                            st1 = "-" if f[1] in ("1", "-") else "+"
-                            st2 = "-" if f[5] in ("1", "-") else "+"
-                            formatted = f"{f[0]}\t{f[2]}\t{f[3]}\t{f[6]}\t{f[7]}\t{st1}\t{st2}\tUU\t{mq1}\t{mq2}\n"
-                            fo_mq0.write(formatted)
-                            if mq1 < min_mapq or mq2 < min_mapq:
-                                continue
-                            fo.write(formatted)
-                            n_in += 1
-                        elif len(f) >= 7:
-                            mq1 = int(f[8]) if len(f) >= 10 and f[8].lstrip("-").isdigit() else 30
-                            mq2 = int(f[9]) if len(f) >= 10 and f[9].lstrip("-").isdigit() else 30
-                            line_nl = ln if ln.endswith("\n") else ln + "\n"
-                            fo_mq0.write(line_nl)
-                            if mq1 < min_mapq or mq2 < min_mapq:
-                                continue
-                            fo.write(line_nl)
-                            n_in += 1
+                        n_raw_rows += 1
+                        parsed = parse_hic_pair_record(ln, allow_minimal_5col=True)
+                        if parsed is None:
+                            n_malformed += 1
+                            continue
+                        rid, ch1, pos1, ch2, pos2, st1, st2, mq1, mq2 = parsed
+                        if chr_set and (ch1 not in chr_set or ch2 not in chr_set):
+                            n_malformed += 1
+                            continue
+                        eff_rid = f"p{n_raw_rows}" if rid == "." else rid
+                        formatted = f"{eff_rid}\t{ch1}\t{pos1}\t{ch2}\t{pos2}\t{st1}\t{st2}\tUU\t{mq1}\t{mq2}\n"
+                        fo_mq0.write(formatted)
+                        if mq1 < min_mapq or mq2 < min_mapq:
+                            continue
+                        fo.write(formatted)
+                        n_in += 1
+
+        malformed_rate = (float(n_malformed) / float(n_raw_rows)) if n_raw_rows > 0 else 0.0
+        if n_raw_rows > 0 and malformed_rate > 0.05:
+            log(f"Warning: {n_malformed}/{n_raw_rows} ({100.0 * malformed_rate:.1f}%) Hi-C pair rows are malformed or on unknown contigs")
+            raise ValueError(
+                f"Hi-C pairs input contains {n_malformed}/{n_raw_rows} ({100.0 * malformed_rate:.1f}% > 5.0%) malformed or unmapped-contig pair records"
+            )
+        elif n_malformed > 0:
+            log(f"Notice: skipped {n_malformed}/{n_raw_rows} ({100.0 * malformed_rate:.2f}%) malformed Hi-C pair rows")
+
         use_pairs = merged_pairs
         if capture_bed and capture_bed.is_file():
             cap_p = hic_dir / "captured.pairs"
@@ -362,6 +418,9 @@ def run_hic_3d_pipeline(
             "cis_only": bool(hic_cis_only),
             "waves": 1,
             "stop_reason": "pairs_input_complete",
+            "raw_pair_rows": n_raw_rows,
+            "malformed_pairs": n_malformed,
+            "malformed_rate": round(malformed_rate, 6),
             "total_pairs": n_in,
             "dedup_valid_pairs": cool_stats["n_pairs_loaded"],
             "cis_pairs": cool_stats["cool"]["cis"],
@@ -418,12 +477,26 @@ def run_hic_3d_pipeline(
 
     total_in_bytes = sum(p.stat().st_size for p in r1_files) + sum(p.stat().st_size for p in r2_files)
     cap_frac = min(1.0, max(0.05, float(max_byte_fraction)))
-    if total_in_bytes < 8_000_000:
+    # Estimate total read pairs so deep libraries (>=15,000 pairs) run >=3 incremental waves [0.30, 0.60, 1.0]
+    probe_cur = _IncrementalFastqCursor(r1_files[0])
+    try:
+        n_probe = 0
+        while n_probe < 30_000:
+            if probe_cur.next_record() is None:
+                break
+            n_probe += 1
+        b_probe = max(1, probe_cur.bytes_read())
+        est_pairs_per_file = n_probe if probe_cur.exhausted else int(n_probe * (probe_cur.file_size / b_probe))
+    finally:
+        probe_cur.close()
+    est_total_pairs = est_pairs_per_file * max(1, len(r1_files))
+
+    if est_total_pairs < 15_000 and total_in_bytes < 8_000_000:
         wave_fracs = [cap_frac]
     elif cap_frac >= 0.99:
-        wave_fracs = [0.40, 1.0]
+        wave_fracs = [0.30, 0.60, 1.0]
     else:
-        wave_fracs = sorted({round(min(cap_frac, f), 4) for f in (cap_frac * 0.45, cap_frac)})
+        wave_fracs = sorted({round(min(cap_frac, f), 4) for f in (cap_frac * 0.30, cap_frac * 0.60, cap_frac)})
 
     cum_pairs_file = hic_dir / "cum_valid.pairs"
     cum_mq0_file = hic_dir / "cum_mq0.pairs"
@@ -440,6 +513,7 @@ def run_hic_3d_pipeline(
             stack.callback(cur.close)
 
         for w_idx, frac in enumerate(wave_fracs, 1):
+            is_last_wave = w_idx == len(wave_fracs)
             w_r1 = hic_dir / f"w{w_idx}_delta_r1.fq"
             w_r2 = hic_dir / f"w{w_idx}_delta_r2.fq"
             delta_pairs_written = 0
@@ -539,11 +613,21 @@ def run_hic_3d_pipeline(
             w_delta_mq0.unlink(missing_ok=True)
 
             st_w = json.loads(w_stats_json.read_text(encoding="utf-8"))
-            mat_r = _coarse_matrix_corr(prev_snapshot_pairs, cum_pairs_file, chroms) if prev_snapshot_pairs is not None else np.nan
+            tot_genome_bp = sum(ln for _, ln in chroms)
+            corr_bin_bp = min(500_000, max(10_000, tot_genome_bp // 40)) if tot_genome_bp > 0 else 500_000
+            mat_r = (
+                _coarse_matrix_corr(prev_snapshot_pairs, cum_pairs_file, chroms, bin_bp=corr_bin_bp)
+                if prev_snapshot_pairs is not None
+                else np.nan
+            )
+            actual_bytes = sum(c.bytes_read() for c in cursors_r1) + sum(c.bytes_read() for c in cursors_r2)
+            measured_pct = round(100.0 * float(actual_bytes) / float(max(1, total_in_bytes)), 2)
             telemetry.append(
                 {
                     "wave": w_idx,
-                    "pct_streamed": round(100.0 * frac, 2),
+                    "pct_streamed": measured_pct,
+                    "target_pct": round(100.0 * frac, 2),
+                    "bytes_read": int(actual_bytes),
                     "delta_pairs_aligned": delta_pairs_written,
                     "total_pairs": int(st_w.get("total_pairs", 0)),
                     "valid_pairs": int(st_w.get("dedup_pa5_emitted", 0)),
@@ -554,10 +638,12 @@ def run_hic_3d_pipeline(
                 }
             )
             final_stats = st_w
-            if not np.isnan(mat_r) and mat_r >= 0.995 and int(st_w.get("dedup_pa5_emitted", 0)) >= 5000:
+            if not is_last_wave and not np.isnan(mat_r) and mat_r >= 0.995 and int(st_w.get("dedup_pa5_emitted", 0)) >= 5000:
                 stop_reason = "converged_contact_matrix"
                 break
-            if w_idx < len(wave_fracs):
+            if is_last_wave and cap_frac < 0.999:
+                stop_reason = "max_bytes_pct_cap"
+            if not is_last_wave:
                 snap = hic_dir / f"snap_w{w_idx}.pairs"
                 shutil.copyfile(cum_pairs_file, snap)
                 if prev_snapshot_pairs is not None:

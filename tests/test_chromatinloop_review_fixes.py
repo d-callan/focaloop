@@ -517,7 +517,7 @@ def test_s4_spikein_size_factors_colinear_design_error_and_within_group_nb_wald(
             counts_df, meta_spike, contrast="condition:treated:control", design="~batch + condition", normalization="spmr", n_cpus=1
         )
 
-    # 1 vs 1 small-n fallback records `NB-Wald (small-n fallback)` in attrs and detects strong differential peak
+    # 1 vs 1 unreplicated contrast returns descriptive log2FC ONLY (`pvalue = NaN`, `padj = NaN`)
     counts_1v1 = pd.DataFrame(
         {
             "peak_id": ["dar_strong", "bg_1", "bg_2"],
@@ -530,9 +530,36 @@ def test_s4_spikein_size_factors_colinear_design_error_and_within_group_nb_wald(
     )
     meta_1v1 = pd.DataFrame({"sample_id": ["t1", "c1"], "condition": ["treated", "control"], "dedup_fragments": [5000, 5000]})
     de_1v1 = diff_peaks.fit_differential_peaks(counts_1v1, meta_1v1, contrast="condition:treated:control", n_cpus=1)
-    assert de_1v1.attrs.get("diff_method") == "NB-Wald"
+    assert de_1v1.attrs.get("diff_method") == "descriptive_lfc_no_replicates"
+    assert bool(de_1v1["pvalue"].isna().all()) and bool(de_1v1["padj"].isna().all())
     dar_row = de_1v1[de_1v1["peak_id"] == "dar_strong"].iloc[0]
-    assert float(dar_row["pvalue"]) < 1e-4
+    assert float(dar_row["log2FoldChange"]) > 4.0
+
+    # 2 vs 2 small-peak-set (<5 peaks) fallback uses empirical-Bayes moderated t (`EB-Moderated-t`)
+    counts_2v2_small = pd.DataFrame(
+        {
+            "peak_id": ["dar_strong", "bg_1", "bg_2"],
+            "chrom": ["chr1", "chr1", "chr1"],
+            "start": [100, 1000, 2000],
+            "end": [500, 1400, 2400],
+            "t1": [250, 50, 55],
+            "t2": [240, 52, 53],
+            "c1": [10, 51, 54],
+            "c2": [12, 49, 56],
+        }
+    )
+    meta_2v2_small = pd.DataFrame(
+        {
+            "sample_id": ["t1", "t2", "c1", "c2"],
+            "condition": ["treated", "treated", "control", "control"],
+            "dedup_fragments": [5000, 5000, 5000, 5000],
+        }
+    )
+    de_2v2_small = diff_peaks.fit_differential_peaks(
+        counts_2v2_small, meta_2v2_small, contrast="condition:treated:control", n_cpus=1
+    )
+    assert de_2v2_small.attrs.get("diff_method") == "EB-Moderated-t"
+    assert float(de_2v2_small[de_2v2_small["peak_id"] == "dar_strong"]["pvalue"].iloc[0]) < 1e-3
 
 
 def test_s6_x1_x2_x4_T1_T3_security_multilevel_bigwig_exon_gtf_cisonly_and_harness(strict_asan_bins, tmp_path):
