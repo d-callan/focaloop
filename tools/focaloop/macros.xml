@@ -20,6 +20,52 @@
         </requirements>
     </xml>
 
+    <xml name="expressionloop_requirements">
+        <expand macro="requirements">
+            <requirement type="package" version="0.4.12">pydeseq2</requirement>
+            <requirement type="package" version="1.10.3">salmon</requirement>
+            <requirement type="package" version="0.51.1">kallisto</requirement>
+            <requirement type="package" version="0.25.0">piscem</requirement>
+            <requirement type="package" version="2.28">minimap2</requirement>
+            <requirement type="package" version="0.15.0">strobealign</requirement>
+            <requirement type="package" version="2.2.1">bwa-mem2</requirement>
+            <requirement type="package" version="0.7.19">bwa</requirement>
+            <requirement type="package" version="2.5.4">bowtie2</requirement>
+            <requirement type="package" version="1.21">samtools</requirement>
+            <requirement type="package" version="1.21">htslib</requirement>
+            <requirement type="package" version="0.2.29">xsra</requirement>
+        </expand>
+    </xml>
+
+    <xml name="variationloop_requirements">
+        <expand macro="requirements">
+            <requirement type="package" version="1.21">samtools</requirement>
+            <requirement type="package" version="1.21">bcftools</requirement>
+            <requirement type="package" version="1.21">htslib</requirement>
+            <requirement type="package" version="2.28">minimap2</requirement>
+            <requirement type="package" version="0.15.0">strobealign</requirement>
+            <requirement type="package" version="2.2.1">bwa-mem2</requirement>
+            <requirement type="package" version="0.7.19">bwa</requirement>
+            <requirement type="package" version="0.2.29">xsra</requirement>
+        </expand>
+    </xml>
+
+    <xml name="geneloop_requirements">
+        <expand macro="requirements">
+            <requirement type="package" version="0.13">miniprot</requirement>
+            <requirement type="package" version="2.2.1">hisat2</requirement>
+            <requirement type="package" version="2.28">minimap2</requirement>
+            <requirement type="package" version="2.2.3">stringtie</requirement>
+            <requirement type="package" version="1.21">samtools</requirement>
+            <requirement type="package" version="1.21">htslib</requirement>
+            <requirement type="package" version="2.0.12">trnascan-se</requirement>
+            <requirement type="package" version="1.1.5">infernal</requirement>
+            <requirement type="package" version="0.9">barrnap</requirement>
+            <requirement type="package" version="3.4">hmmer</requirement>
+            <requirement type="package" version="0.2.29">xsra</requirement>
+        </expand>
+    </xml>
+
     <xml name="assemblyloop_requirements">
         <expand macro="requirements">
             <requirement type="package" version="0.25.0">hifiasm</requirement>
@@ -31,15 +77,16 @@
             <requirement type="package" version="2.2.1">bwa-mem2</requirement>
             <requirement type="package" version="0.15.0">strobealign</requirement>
             <requirement type="package" version="2.28">minimap2</requirement>
-            <requirement type="package" version="0.1.0">fastga</requirement>
+            <requirement type="package" version="1.5">fastga</requirement>
             <requirement type="package" version="0.1.9">pretextmap</requirement>
             <requirement type="package" version="1.21">samtools</requirement>
+            <requirement type="package" version="0.2.29">xsra</requirement>
         </expand>
     </xml>
 
     <xml name="chrom_align_requirements">
         <expand macro="requirements">
-            <requirement type="package" version="0.1.0">fastga</requirement>
+            <requirement type="package" version="1.5">fastga</requirement>
             <requirement type="package" version="2.28">minimap2</requirement>
         </expand>
     </xml>
@@ -56,7 +103,7 @@
             <requirement type="package" version="3.12.1">h5py</requirement>
             <requirement type="package" version="0.1.9">pretextmap</requirement>
             <requirement type="package" version="472">ucsc-bedgraphtobigwig</requirement>
-            <requirement type="package" version="472">ucsc-bigwigtowig</requirement>
+            <requirement type="package" version="482">ucsc-bigwigtowig</requirement>
             <requirement type="package" version="0.3.23">pybigwig</requirement>
         </expand>
     </xml>
@@ -79,7 +126,7 @@
             <requirement type="package" version="1.5.2">scikit-learn</requirement>
             <requirement type="package" version="0.14.4">statsmodels</requirement>
             <requirement type="package" version="0.11.2">rdata</requirement>
-            <requirement type="package" version="3.11.0">h5py</requirement>
+            <requirement type="package" version="3.12.1">h5py</requirement>
             <requirement type="package" version="1.0.8">bzip2</requirement>
         </expand>
     </xml>
@@ -110,7 +157,7 @@
     <xml name="citations">
         <citations>
             <citation type="bibtex">@misc{focaloop2026,
-  author = {Nekrutenko, Anton and Galaxy Project},
+  author = {Nekrutenko, Anton},
   title = {Focaloop: Adaptive Streaming Genomics Tools for Expression, Variation, Assembly, Epigenomics, Genome Annotation, and Microbiomes},
   year = {2026},
   url = {https://github.com/nekrut/focaloop}

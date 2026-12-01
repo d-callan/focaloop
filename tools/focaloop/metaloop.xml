@@ -1,5 +1,5 @@
 <tool id="focaloop_metaloop" name="Focaloop MetaLoop" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
-    <description>unified streaming amplicon denoising, shotgun taxonomic and functional profiling, and genome-resolved metagenomics</description>
+    <description>unified streaming amplicon denoising, shotgun taxonomic and marker-gene functional profiling, and genome-resolved metagenomics</description>
     <macros>
         <import>macros.xml</import>
     </macros>
@@ -16,7 +16,7 @@
     <expand macro="creator"/>
     <expand macro="metaloop_requirements"/>
     <version_command>focaloop --version</version_command>
-    <command detect_errors="aggressive"><![CDATA[
+    <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 focaloop metaloop
     --disallow-local-manifest-paths
@@ -135,14 +135,20 @@ focaloop metaloop
 
     #if str($reference_options.taxonomy_source.source) == 'cached_kraken2'
         --taxonomy-db '$reference_options.taxonomy_source.cached_kraken2_db.fields.path'
+    #elif str($reference_options.taxonomy_source.source) == 'cached_sylph'
+        --taxonomy-db '$reference_options.taxonomy_source.cached_sylph_db.fields.path'
+    #elif str($reference_options.taxonomy_source.source) == 'cached_dada2'
+        --taxonomy-db '$reference_options.taxonomy_source.cached_dada2_db.fields.path'
     #elif str($reference_options.taxonomy_source.source) == 'history'
         --taxonomy-db '$reference_options.taxonomy_source.taxonomy_db'
     #elif str($reference_options.taxonomy_source.taxonomy_loc_key).strip()
         --taxonomy-loc-key '$reference_options.taxonomy_source.taxonomy_loc_key'
     #end if
     --marker-type '$reference_options.marker_type'
-    #if $reference_options.amr_db
-        --amr-db '$reference_options.amr_db'
+    #if str($reference_options.amr_source.source) == 'cached_amrfinder'
+        --amr-db '$reference_options.amr_source.cached_amrfinder_db.fields.path'
+    #elif str($reference_options.amr_source.source) == 'history' and $reference_options.amr_source.amr_db
+        --amr-db '$reference_options.amr_source.amr_db'
     #end if
 
     #if str($statistical_options.contrast).strip()
@@ -157,6 +163,14 @@ focaloop metaloop
     #if str($statistical_options.neg_control_col).strip()
         --neg-control-col '${str($statistical_options.neg_control_col).strip()}'
     #end if
+    #if str($statistical_options.pos_control_col).strip()
+        --pos-control-col '${str($statistical_options.pos_control_col).strip()}'
+    #end if
+    --decontam-threshold $statistical_options.decontam_threshold
+    #if int($statistical_options.sampling_depth) > 0
+        --sampling-depth $statistical_options.sampling_depth
+    #end if
+    --max-qval $statistical_options.max_qval
     #if str($statistical_options.agglom_rank).strip()
         --agglom-rank '$statistical_options.agglom_rank'
     #end if
@@ -191,6 +205,8 @@ focaloop metaloop
     #if str($mag_options.emit_mag_bins) == "true" and str($mode) in ('auto', 'mag')
         --out-mags-dir 'mag_bins_out'
     #end if
+    --max-byte-fraction $streaming_options.max_byte_fraction
+    $streaming_options.adaptive_stop
 
     @THREADS@
     --state-dir 'metaloop_state_dir'
@@ -334,9 +350,11 @@ ${a}
             </conditional>
 
             <conditional name="taxonomy_source">
-                <param name="source" type="select" label="Taxonomic reference database source" help="Automatically resolve CVMFS tables first with bundled fallback, select a cached Kraken2 database from CVMFS, or supply a custom reference from History.">
-                    <option value="auto" selected="true">Automatic two-tier resolution (CVMFS first with bundled fallback)</option>
-                    <option value="cached_kraken2">Built-in Kraken2 database (CVMFS kraken2_databases)</option>
+                <param name="source" type="select" label="Taxonomic reference database source" help="Automatically resolve CVMFS tables first with compact bundled fallback, select an indexed Kraken2, Sylph, or amplicon taxonomy database from server data tables, or supply a custom reference from History.">
+                    <option value="auto" selected="true">Automatic two-tier resolution (CVMFS first with compact bundled fallback)</option>
+                    <option value="cached_kraken2">Built-in Kraken2 database (kraken2_databases table)</option>
+                    <option value="cached_sylph">Built-in Sylph sketch database (sylph_databases table)</option>
+                    <option value="cached_dada2">Built-in amplicon taxonomy database (dada2_taxonomy table)</option>
                     <option value="history">Custom taxonomy reference from Galaxy History</option>
                 </param>
                 <when value="auto">
@@ -352,24 +370,58 @@ ${a}
                         </options>
                     </param>
                 </when>
+                <when value="cached_sylph">
+                    <param name="cached_sylph_db" type="select" label="Built-in Sylph sketch database" help="Select a pre-built Sylph taxonomic sketch database configured on this Galaxy server.">
+                        <options from_data_table="sylph_databases">
+                            <filter type="sort_by" column="1"/>
+                            <validator type="no_options" message="No Sylph databases are cached on this Galaxy server. Switch to Automatic two-tier resolution."/>
+                        </options>
+                    </param>
+                </when>
+                <when value="cached_dada2">
+                    <param name="cached_dada2_db" type="select" label="Built-in amplicon taxonomy database" help="Select a pre-cached 16S, 18S, LSU, or ITS amplicon taxonomy training set configured on this Galaxy server.">
+                        <options from_data_table="dada2_taxonomy">
+                            <filter type="sort_by" column="1"/>
+                            <validator type="no_options" message="No amplicon taxonomy databases are cached on this Galaxy server. Switch to Automatic two-tier resolution."/>
+                        </options>
+                    </param>
+                </when>
                 <when value="history">
                     <param argument="--taxonomy-db" type="data" format="fasta,fasta.gz,tabular,tsv" label="Custom taxonomy reference database" help="Custom 16S, LSU, ITS, or shotgun marker reference file."/>
                 </when>
             </conditional>
 
-            <param argument="--marker-type" type="select" label="Amplicon marker reference family" help="Selects the appropriate reference lineage catalog when classifying amplicon sequences.">
-                <option value="ssu" selected="true">16S or 18S small-subunit rRNA (SILVA lineage catalog)</option>
-                <option value="lsu">23S or 28S large-subunit rRNA (SILVA LSU catalog)</option>
-                <option value="its_unite">Fungal internal transcribed spacer (UNITE catalog)</option>
-                <option value="its_itsonedb">Fungal ITS1 spacer (ITSoneDB catalog)</option>
-                <option value="all">All rRNA and ITS marker catalogs (SSU, LSU, UNITE, and ITSoneDB)</option>
+            <param argument="--marker-type" type="select" label="Amplicon marker reference family" help="Selects the appropriate reference lineage catalog when classifying amplicon sequences (uses CVMFS catalogs when staged on the server, or compact NCBI RefSeq 16S/ITS fallback sets).">
+                <option value="ssu" selected="true">16S or 18S small-subunit rRNA (CVMFS SILVA when staged, compact NCBI RefSeq 16S/18S fallback)</option>
+                <option value="lsu">23S or 28S large-subunit rRNA (CVMFS LSU when staged, compact NCBI RefSeq LSU fallback)</option>
+                <option value="its_unite">Fungal internal transcribed spacer (CVMFS UNITE when staged, compact NCBI RefSeq ITS fallback)</option>
+                <option value="its_itsonedb">Fungal ITS1 spacer (CVMFS ITSoneDB when staged, compact NCBI RefSeq ITS1 fallback)</option>
+                <option value="all">All rRNA and ITS marker catalogs</option>
             </param>
-            <param argument="--amr-db" type="data" format="fasta,fasta.gz" optional="true" label="Custom antimicrobial resistance FASTA (optional)" help="Optional nucleotide FASTA of resistance determinants. Defaults to CVMFS tables or the bundled ARO-harmonized resistance panel."/>
+            <conditional name="amr_source">
+                <param name="source" type="select" label="Antimicrobial resistance reference source" help="Automatically resolve CVMFS AMRFinderPlus tables first with compact bundled ARO fallback, select a configured AMRFinderPlus database from server data tables, or supply a custom FASTA from History.">
+                    <option value="auto" selected="true">Automatic two-tier resolution (CVMFS first with compact bundled ARO panel)</option>
+                    <option value="cached_amrfinder">Built-in AMRFinderPlus database (amrfinderplus_database table)</option>
+                    <option value="history">Custom antimicrobial resistance FASTA from Galaxy History</option>
+                </param>
+                <when value="auto"/>
+                <when value="cached_amrfinder">
+                    <param name="cached_amrfinder_db" type="select" label="Built-in AMRFinderPlus database" help="Select an AMRFinderPlus reference database configured on this Galaxy server.">
+                        <options from_data_table="amrfinderplus_database">
+                            <filter type="sort_by" column="1"/>
+                            <validator type="no_options" message="No AMRFinderPlus databases are cached on this Galaxy server. Switch to Automatic two-tier resolution."/>
+                        </options>
+                    </param>
+                </when>
+                <when value="history">
+                    <param argument="--amr-db" type="data" format="fasta,fasta.gz" label="Custom antimicrobial resistance FASTA" help="Custom nucleotide FASTA of resistance determinants."/>
+                </when>
+            </conditional>
             <param name="emit_host_depleted_reads" type="boolean" truevalue="true" falsevalue="false" checked="false" label="Output host-depleted sequencing reads collection" help="Export per-sample microbial FASTQ datasets after streaming host and contaminant removal in shotgun mode."/>
         </section>
 
         <section name="statistical_options" title="Differential microbiome contrast, batch adjustment, and decontamination" expanded="false">
-            <param argument="--contrast" type="text" value="" label="Primary group comparison (optional)" help="Optional contrast in column:test_group:reference_group format (for example condition:treated:control) used across both amplicon and shotgun association models.">
+            <param argument="--contrast" type="text" value="" label="Primary group comparison (optional)" help="Optional contrast in column:test_group:reference_group format (for example condition:treated:control) used across both amplicon and shotgun MaAsLin3-like association models.">
                 <validator type="regex" message="Leave blank or use column:test_group:reference_group">^($|([A-Za-z0-9_.-]+[:=])?[A-Za-z0-9_,.-]+:[A-Za-z0-9_,.-]+)$</validator>
             </param>
             <param argument="--formula" type="text" value="" label="Multivariable association formula (optional)" help="Optional additive formula such as ~batch + condition or ~C(batch) + condition. Leave blank to infer automatically from Primary group comparison.">
@@ -382,7 +434,13 @@ ${a}
             <param argument="--neg-control-col" type="text" value="" label="Negative-control metadata column (optional)" help="Column in sample metadata marking extraction blanks or negative controls for prevalence decontamination.">
                 <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]*$</validator>
             </param>
-            <param argument="--agglom-rank" type="select" label="Taxonomic rank for association testing" help="Test individual features (ASVs or species clades) directly or agglomerate counts to a higher rank before fitting two-part abundance and prevalence models.">
+            <param argument="--pos-control-col" type="text" value="" label="Positive-control metadata column (optional)" help="Column in sample metadata marking mock-community or spike-in positive controls for cross-contamination background calibration.">
+                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]*$</validator>
+            </param>
+            <param argument="--decontam-threshold" type="float" min="0.001" max="0.99" value="0.1" label="Prevalence decontamination score threshold" help="Probability cutoff (default 0.1) for flagging extraction-blank or reagent contaminants when negative or positive control columns are supplied."/>
+            <param argument="--sampling-depth" type="integer" min="0" value="0" label="Rarefaction sampling depth for diversity metrics (0 = automatic)" help="Fixed per-sample read depth used when computing rarefied alpha and beta diversity metrics. Leave at 0 to select an automatic cohort-safe depth."/>
+            <param argument="--max-qval" type="float" min="0.0001" max="1.0" value="0.25" label="Maximum FDR q-value threshold for multivariable associations" help="Benjamini-Hochberg adjusted p-value cutoff for reporting significant MaAsLin3-like multivariable abundance and prevalence associations (default 0.25)."/>
+            <param argument="--agglom-rank" type="select" label="Taxonomic rank for association testing" help="Test individual features (ASVs or species clades) directly or agglomerate counts to a higher rank before fitting MaAsLin3-like two-part abundance and prevalence models.">
                 <option value="" selected="true">Feature level (ASV or species clade)</option>
                 <option value="Genus">Genus</option>
                 <option value="Family">Family</option>
@@ -417,19 +475,24 @@ ${a}
                 <option value="multi">Multi-sample differential coverage depth</option>
                 <option value="both">Run both single-sample and multi-sample depth matrices</option>
             </param>
-            <param argument="--min-contig-len" type="integer" min="100" max="50000" value="500" label="Minimum assembled contig length (bp)" help="Discard assembled contigs shorter than this threshold."/>
+            <param argument="--min-contig-len" type="integer" min="100" max="50000" value="200" label="Minimum assembled contig length (bp)" help="Discard assembled contigs shorter than this threshold."/>
             <param argument="--min-mag-completeness" type="float" min="0.0" max="100.0" value="40.0" label="Minimum MAG completeness (%)" help="Minimum single-copy ortholog HMM completeness required to retain a refined genome bin."/>
             <param argument="--max-mag-contamination" type="float" min="0.0" max="100.0" value="10.0" label="Maximum MAG contamination (%)" help="Maximum single-copy ortholog HMM redundancy allowed for a retained genome bin."/>
             <param argument="--ani-threshold" type="float" min="0.85" max="1.0" value="0.95" label="Species dereplication ANI threshold" help="Average nucleotide identity cutoff for clustering bins into non-redundant species representatives (0.95 = 95% species boundary)."/>
             <param argument="--build-gene-catalog" type="boolean" truevalue="true" falsevalue="false" checked="false" label="Cluster 95% non-redundant microbial gene catalog" help="Predict prokaryotic open reading frames across assembled contigs and cluster at 95% nucleotide identity."/>
             <param name="emit_mag_bins" type="boolean" truevalue="true" falsevalue="false" checked="false" label="Output refined MAG genome FASTA collection" help="Export individual refined metagenome-assembled genome FASTA bins as a dataset collection in MAG mode."/>
         </section>
+
+        <section name="streaming_options" title="Read depth and adaptive wave stopping" expanded="false">
+            <param argument="--max-byte-fraction" type="float" min="0.05" max="1.0" value="1.0" label="Maximum fraction of each sequencing stream to read" help="Upper cap on the fraction of each FASTQ stream processed across adaptive waves (1.0 allows up to 100% of local files while stopping early on convergence)."/>
+            <param argument="--adaptive-stop" type="boolean" truevalue="--adaptive-stop" falsevalue="--no-adaptive-stop" checked="true" label="Enable adaptive Good-Turing wave stopping" help="Halt read waves early once Good-Turing unseen singleton fraction and community composition stabilize."/>
+        </section>
     </inputs>
     <outputs>
         <data name="abundance_table" format="tabular" label="${tool.name} on ${on_string}: Feature or MAG abundance table (TSV)"/>
         <data name="taxonomy_table" format="tabular" label="${tool.name} on ${on_string}: Taxonomic classifications (TSV)"/>
-        <data name="assoc_or_diversity" format="tabular" label="${tool.name} on ${on_string}: Diversity or multivariable association (TSV)"/>
-        <data name="pathway_table" format="tabular" label="${tool.name} on ${on_string}: Metabolic pathway abundance (CPM TSV)">
+        <data name="assoc_or_diversity" format="tabular" label="${tool.name} on ${on_string}: Diversity or MaAsLin3-like multivariable association (TSV)"/>
+        <data name="pathway_table" format="tabular" label="${tool.name} on ${on_string}: Marker-gene functional category abundance (CPM TSV)">
             <filter>mode in ['auto', 'shotgun']</filter>
         </data>
         <data name="amr_or_strains" format="tabular" label="${tool.name} on ${on_string}: Resistome and shared-strain calls (TSV)">
@@ -446,11 +509,11 @@ ${a}
         </data>
         <collection name="host_depleted_reads" type="list" label="${tool.name} on ${on_string}: Host-depleted microbial reads">
             <filter>mode in ['auto', 'shotgun'] and reference_options['emit_host_depleted_reads']</filter>
-            <discover_datasets pattern="__designation_and_ext__" directory="host_depleted_out"/>
+            <discover_datasets pattern="(?P&lt;designation&gt;.+)\.fastqsanger\.gz$" ext="fastqsanger.gz" directory="host_depleted_out"/>
         </collection>
         <collection name="mag_bins" type="list" label="${tool.name} on ${on_string}: Refined MAG genome bins (FASTA)">
             <filter>mode in ['auto', 'mag'] and mag_options['emit_mag_bins']</filter>
-            <discover_datasets pattern="__designation_and_ext__" directory="mag_bins_out"/>
+            <discover_datasets pattern="(?P&lt;designation&gt;.+)\.fasta$" ext="fasta" directory="mag_bins_out"/>
         </collection>
         <data name="html_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
         <data name="state_bundle" format="data" label="${tool.name} on ${on_string}: State bundle (.focaloop.tar.zst)"/>
@@ -485,11 +548,13 @@ ${a}
                 <assert_contents>
                     <has_text text='gut_ctrl_1'/>
                     <has_text text='gut_trt_1'/>
+                    <has_n_lines min="2"/>
                 </assert_contents>
             </output>
             <output name="taxonomy_table">
                 <assert_contents>
                     <has_text text='Kingdom'/>
+                    <has_n_lines min="2"/>
                 </assert_contents>
             </output>
             <output name="html_report">
@@ -562,7 +627,13 @@ ${a}
             <section name="reference_options">
                 <param name="emit_host_depleted_reads" value="true"/>
             </section>
-            <output_collection name="host_depleted_reads" type="list" count="1"/>
+            <output_collection name="host_depleted_reads" type="list" count="1">
+                <element name="donor_stool" ftype="fastqsanger.gz">
+                    <assert_contents>
+                        <has_size min="20"/>
+                    </assert_contents>
+                </element>
+            </output_collection>
             <output name="html_report">
                 <assert_contents>
                     <has_text text='SHOTGUN'/>
@@ -573,31 +644,39 @@ ${a}
     <help format="markdown"><![CDATA[
 **What this tool does**
 
-**Focaloop MetaLoop** unifies marker-gene amplicon microbiome analysis, shotgun metagenomic taxonomic, metabolic pathway, and antimicrobial resistance profiling, within-species shared-strain tracking, and genome-resolved metagenomic assembly and binning into a single streaming tool.
+**Focaloop MetaLoop** unifies marker-gene amplicon microbiome analysis, shotgun metagenomic taxonomic, marker-gene functional category, and antimicrobial resistance profiling, within-species shared-strain tracking, and genome-resolved metagenomic assembly and binning into a single streaming tool.
 
 -----
 
 **Three integrated microbiome modes**
 
-1. **Amplicon mode (`16S`, `18S`, `23S`, `28S`, `ITS`):** Performs multiplexed barcode demultiplexing with automatic orientation detection, IUPAC 5-prime and 3-prime read-through primer clipping, dovetail-aware paired-end overlap consensus merging, exact division-partitioning amplicon sequence variant (`ASV`) denoising, unequal-length chimera filtering, 8-mer Naive Bayes taxonomic classification (`SILVA`, `UNITE`, and `ITSoneDB`), midpoint-rooted `MAFFT` plus `FastTree` phylogeny, alpha and beta diversity (`Shannon`, `Faith PD`, `Bray-Curtis`, `UniFrac`, and `Aitchison`), negative-control and positive-control prevalence decontamination, zero-preserving empirical-Bayes batch adjustment, and two-part multivariable abundance and prevalence association modeling.
-2. **Shotgun mode:** Performs whole-genome human and `PhiX174` (or custom/NCBI host) canonical minimizer blocked Bloom and open-syncmer host read removal with zero intermediate `BAM` files and optional host-depleted `FASTQ` collection export, multi-marker taxonomic community profiling (`Sylph`, `Kraken2`, or `RefSeq` core markers), `CPM`-normalized metabolic pathway and gene-family quantification, colored k-mer antimicrobial resistance and virulence gene detection with `ARO` ontology harmonization, and piped zero-`BAM` core-marker four-allele pileup to distinguish shared-strain engraftment from distinct conspecific strains.
+1. **Amplicon mode (`16S`, `18S`, `23S`, `28S`, `ITS`):** Performs multiplexed barcode demultiplexing with automatic orientation detection, IUPAC 5-prime and 3-prime read-through primer clipping, dovetail-aware paired-end overlap consensus merging, exact division-partitioning amplicon sequence variant (`ASV`) denoising, unequal-length chimera filtering, 8-mer Naive Bayes taxonomic classification (using CVMFS `SILVA`, `UNITE`, or `ITSoneDB` tables when staged on the server, or compact bundled NCBI RefSeq `16S`/`ITS` catalogs), midpoint-rooted `MAFFT` plus `FastTree` phylogeny, alpha and beta diversity (`Shannon`, `Faith PD`, `Bray-Curtis`, `UniFrac`, and `Aitchison` with configurable rarefaction depth), negative-control and positive-control prevalence decontamination, zero-preserving empirical-Bayes batch adjustment, and MaAsLin3-like two-part multivariable abundance and prevalence association modeling.
+2. **Shotgun mode:** Performs whole-genome human and `PhiX174` (or custom/NCBI host) canonical minimizer blocked Bloom and open-syncmer host read removal with zero intermediate `BAM` files and optional host-depleted `fastqsanger.gz` collection export, multi-marker taxonomic community profiling (`Sylph`, `Kraken2`, or compact NCBI RefSeq core markers), `CPM`-normalized marker-gene category counts, colored k-mer antimicrobial resistance and virulence gene detection with `ARO` ontology harmonization, and piped zero-`BAM` core-marker four-allele pileup to distinguish shared-strain engraftment from distinct conspecific strains.
 3. **MAG mode:** Performs memory-bounded de novo, co-assembled, or hybrid metagenomic assembly (`MEGAHIT` or `metaSPAdes`), pipes unsorted read alignments directly into a zero-`BAM` contig coverage mean and variance accumulator, runs ensemble composition-and-coverage binning (`MetaBAT2` plus tetranucleotide-depth clustering) with 124-marker prokaryotic single-copy ortholog `HMM` quality scoring and consensus refinement, optionally exports refined `MAG` `FASTA` bins as a dataset collection, clusters species-level representatives with `skani`, assigns sequence-derived `GTDB` and `NCBI` taxonomy, and optionally exports a 95% non-redundant microbial gene catalog with `MMseqs2 Linclust`.
 
 -----
 
 **Two-tier database resolution**
 
-MetaLoop automatically checks Galaxy CVMFS reference tables first when running on a configured server and falls back transparently to curated bundled reference catalogs (`under 50 MiB` total) so fresh containers and local installations work immediately out of the box.
+MetaLoop supports explicit Galaxy data-table selection (`kraken2_databases`, `sylph_databases`, `dada2_taxonomy`, and `amrfinderplus_database`) alongside automatic two-tier resolution, checking Galaxy CVMFS reference tables first when running on a configured server and falling back transparently to compact bundled NCBI RefSeq `16S`/`ITS`, marker-gene category, and `ARO`-harmonized catalogs (`under 50 MiB` total) so fresh containers and local installations work immediately out of the box.
 
 -----
 
 **Instant follow-up comparisons with Focaloop Query**
 
-Every multi-sample MetaLoop run partitions raw sequencing reads (`90%` discovery and `10%` holdout) prior to feature discovery and exports a compressed `.focaloop.tar.zst` state bundle containing real integer count partitions, taxonomic lineages, sample metadata, metabolic pathways, resistome calls, and strain-sharing events. Pass that saved state bundle into **Focaloop Query** to test new group comparisons, multivariable formulas, beta-diversity `PERMANOVA` models, or group-pair strain-sharing enrichment in seconds with zero new sequencing bytes transferred.
+Multi-sample MetaLoop runs export a compressed `.focaloop.tar.zst` state bundle containing integer count partitions, taxonomic lineages, sample metadata, marker-gene category counts, resistome calls, and strain-sharing events. Cohorts with `n >= 4` biological replicates per arm support sample-level biological holdout (`confirmed=true`) in **Focaloop Query**, while smaller cohorts (`n < 4` per arm) use a pre-discovery `90%`/`10%` within-sample technical read split (`technical_concordant`). Pass the saved state bundle into **Focaloop Query** to test new group comparisons, multivariable formulas, beta-diversity `PERMANOVA` models, or group-pair strain-sharing enrichment in seconds with zero new sequencing bytes transferred.
     ]]></help>
     <expand macro="citations">
         <citation type="doi">10.1038/nmeth.3869</citation>
         <citation type="doi">10.1038/s41587-024-02412-y</citation>
         <citation type="doi">10.1038/s41592-023-02018-3</citation>
+        <citation type="doi">10.1186/s13059-019-1891-0</citation>
+        <citation type="doi">10.1093/bioinformatics/btv033</citation>
+        <citation type="doi">10.1101/gr.213959.116</citation>
+        <citation type="doi">10.7717/peerj.7359</citation>
+        <citation type="doi">10.1038/nbt.3988</citation>
+        <citation type="doi">10.1371/journal.pone.0009490</citation>
+        <citation type="doi">10.1093/molbev/mst010</citation>
+        <citation type="doi">10.1093/bioinformatics/bty191</citation>
     </expand>
 </tool>

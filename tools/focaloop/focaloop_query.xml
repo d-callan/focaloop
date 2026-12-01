@@ -10,9 +10,11 @@
         <edam_operation>operation_2238</edam_operation>
     </edam_operations>
     <expand macro="creator"/>
-    <expand macro="requirements"/>
+    <expand macro="requirements">
+        <requirement type="package" version="0.4.12">pydeseq2</requirement>
+    </expand>
     <version_command>focaloop --version</version_command>
-    <command detect_errors="aggressive"><![CDATA[
+    <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 focaloop query
     --state '$state'
@@ -171,7 +173,7 @@ focaloop query
         </conditional>
 
         <section name="validation_options" title="Statistical validation options" expanded="false">
-            <param argument="--alpha-budget" type="float" min="0.001" max="0.50" value="0.05" label="Cumulative significance error budget (alpha)" help="Total false-discovery budget shared across repeated follow-up queries on the same saved state bundle. Only used when initializing a fresh ledger."/>
+            <param argument="--alpha-budget" type="float" min="0.001" max="0.50" value="0.05" label="Initial cumulative significance budget (alpha)" help="Initial online alpha-wealth used only when starting a fresh ledger. Because Galaxy datasets are immutable, feed each run's Updated state bundle into the next Focaloop Query call so alpha-wealth tracks across the chained lineage."/>
             <param argument="--n-perm" type="integer" min="19" max="9999" value="199" label="Permutation replicates (Fst or PERMANOVA p-value)" help="Number of random group-label permutations used to estimate the permutation p-value in population Fst or beta-diversity PERMANOVA comparisons (minimum p-value is 1 / (replicates + 1))."/>
         </section>
     </inputs>
@@ -386,6 +388,7 @@ focaloop query
             <output name="query_table">
                 <assert_contents>
                     <has_text text="n50"/>
+                    <has_n_lines min="2"/>
                 </assert_contents>
             </output>
             <output name="verdict">
@@ -397,6 +400,7 @@ focaloop query
             <output name="curated_fasta">
                 <assert_contents>
                     <has_text text="&gt;"/>
+                    <has_n_lines min="2"/>
                 </assert_contents>
             </output>
             <output name="query_report">
@@ -407,6 +411,99 @@ focaloop query
             <output name="state_out">
                 <assert_contents>
                     <has_size min="200"/>
+                </assert_contents>
+            </output>
+        </test>
+        <test expect_num_outputs="5">
+            <param name="state" value="assemblyloop/assemblyloop_state.focaloop.tar.zst" ftype="data"/>
+            <conditional name="query_type">
+                <param name="mode" value="decon"/>
+                <param name="decon_spec" value="decon:all"/>
+            </conditional>
+            <output name="query_table">
+                <assert_contents>
+                    <has_text text="HOST_NUCLEAR"/>
+                    <has_n_lines n="4"/>
+                </assert_contents>
+            </output>
+            <output name="verdict">
+                <assert_contents>
+                    <has_text text="&quot;engine&quot;: &quot;assemblyloop&quot;"/>
+                    <has_text text="&quot;new_bytes&quot;: 0"/>
+                </assert_contents>
+            </output>
+            <output name="curated_fasta">
+                <assert_contents>
+                    <has_text text="&gt;scaffold_1"/>
+                </assert_contents>
+            </output>
+            <output name="query_report">
+                <assert_contents>
+                    <has_text text="0 B"/>
+                </assert_contents>
+            </output>
+            <output name="state_out">
+                <assert_contents>
+                    <has_size min="200"/>
+                </assert_contents>
+            </output>
+        </test>
+        <test expect_num_outputs="4">
+            <param name="state" value="assemblyloop/assemblyloop_state.focaloop.tar.zst" ftype="data"/>
+            <conditional name="query_type">
+                <param name="mode" value="gaps"/>
+            </conditional>
+            <output name="query_table">
+                <assert_contents>
+                    <has_text text="residual_kind"/>
+                    <has_n_lines min="1"/>
+                </assert_contents>
+            </output>
+            <output name="verdict">
+                <assert_contents>
+                    <has_text text="&quot;engine&quot;: &quot;assemblyloop&quot;"/>
+                    <has_text text="&quot;new_bytes&quot;: 0"/>
+                </assert_contents>
+            </output>
+            <output name="query_report">
+                <assert_contents>
+                    <has_text text="0 B"/>
+                </assert_contents>
+            </output>
+            <output name="state_out">
+                <assert_contents>
+                    <has_size min="200"/>
+                </assert_contents>
+            </output>
+        </test>
+        <test expect_num_outputs="4">
+            <param name="state" value="metaloop/metaloop_state.tar.zst" ftype="data"/>
+            <conditional name="query_type">
+                <param name="mode" value="meta_assoc"/>
+                <param name="metaloop_submode" value="meta_assoc"/>
+                <param name="factor_name" value="condition"/>
+                <param name="group_a" value="treated"/>
+                <param name="group_b" value="control"/>
+            </conditional>
+            <output name="query_table">
+                <assert_contents>
+                    <has_text text="qval_individual"/>
+                    <has_n_lines min="2"/>
+                </assert_contents>
+            </output>
+            <output name="verdict">
+                <assert_contents>
+                    <has_text text="&quot;engine&quot;: &quot;metaloop&quot;"/>
+                </assert_contents>
+            </output>
+            <output name="query_report">
+                <assert_contents>
+                    <has_text text="0 B"/>
+                </assert_contents>
+            </output>
+            <output name="state_out">
+                <assert_contents>
+                    <has_size min="500"/>
                 </assert_contents>
             </output>
         </test>
@@ -422,19 +519,22 @@ focaloop query
 
 1. **Offline recomputation and curation:** Focaloop Query opens your saved state bundle and disables network access completely while running your requested comparison or scaffold AGP edit.
 2. **Engine-aware execution:**
-   - **ExpressionLoop or 1D ChromatinLoop state:** Refits the negative-binomial differential model across every gene or consensus chromatin peak for your new group comparison and optional updated model formula.
+   - **ExpressionLoop or 1D ChromatinLoop state:** Refits the negative-binomial PyDESeq2 differential model across every gene or consensus chromatin peak for your new group comparison and optional updated model formula (`~C(batch) + condition`).
    - **VariationLoop cohort state:** Computes per-site alternate allele frequencies, allele-frequency differences, and chromosome-adjusted Hudson Fst across called samples in your two selected sub-cohorts plus a permutation p-value.
-   - **MetaLoop state:** Runs two-part taxon abundance and prevalence models, community beta-diversity PERMANOVA, or cross-group vs. within-group shared-strain enrichment tests.
+   - **MetaLoop state:** Runs MaAsLin3-like two-part taxon abundance and prevalence models, community beta-diversity PERMANOVA, or cross-group vs. within-group shared-strain enrichment tests.
    - **AssemblyLoop state:** Inspects or edits scaffold AGP layouts (`agp:summary`, `agp:break`, `agp:invert`, `agp:join`), moves sequences between nuclear and cobiont partitions (`decon:promote_cobiont`, `decon:rescue_host`), or lists unresolved scaffold gap spans (`gaps:all`).
-3. **Holdout check and cumulative error budget:** Guards against repeated-testing bias by debiting a small share of a cumulative significance error budget (default `0.05`) recorded in the state bundle's ledger and checking independent held-out reads whenever a holdout partition is stored in the bundle.
-4. **Updated state export:** Every query outputs an **Updated state bundle** with the new test or assembly edit recorded. Pass that updated bundle into your next **Focaloop Query** or **Focaloop AssemblyLoop** (`--resume-state`) call.
+3. **Holdout semantics and chained online alpha-wealth:**
+   - **Chained `--out-state-archive` lineage:** Because Galaxy History datasets are immutable, online alpha-wealth (`alpha_wealth_after`) tracks sequentially along a **chained Updated state bundle (`--out-state-archive`) lineage**. Always pass the **Updated state bundle** from query *k* as the input `--state` of query *k + 1* rather than re-running parallel queries off the original bundle.
+   - **Biological confirmation vs. technical concordance:** Biological holdout confirmation (`confirmed=true`) requires biological sample-level holdout (`n >= 4` biological replicates per arm, or an independent site/panel holdout). Smaller cohorts (`n < 4` per arm) evaluate within-sample read or molecule splits and report `technical_concordant` (`confirmed=false`) rather than claiming biological confirmation.
+   - **Non-inferential assembly curation:** **Focaloop AssemblyLoop** scaffold curation, decontamination, and gap inspection queries (`curate`, `decon`, `gaps`) are deterministic structural operations (`holdout_kind="non_inferential"`, `confirmed=null`) that leave statistical alpha-wealth unchanged.
+4. **Updated state export:** Every query outputs an **Updated state bundle** with the new ledger entry or assembly edit recorded. Pass that updated bundle into your next **Focaloop Query** or **Focaloop AssemblyLoop** (`--resume-state`) call.
 
 -----
 
 **Choosing a query mode**
 
 | State bundle source | Mode to choose | Example directive |
-|---|---|---|
+| --- | --- | --- |
 | **Focaloop ExpressionLoop** | **Differential expression or chromatin accessibility contrast** | Column `condition`, Test group `dose_high`, Reference group `control` |
 | **Focaloop ChromatinLoop** (1D multi-group) | **Differential expression or chromatin accessibility contrast** | Column `condition`, Test group `treated`, Reference group `control` |
 | **Focaloop VariationLoop** (multi-group cohort) | **Population allele-frequency and Fst comparison** | Column `site`, First group `north`, Second group `south` |
@@ -442,8 +542,11 @@ focaloop query
 | **Focaloop AssemblyLoop** | **Assembly scaffold AGP inspection and curation** | `agp:summary`, `agp:break:scaffold_1:2`, `agp:join:scaffold_1:scaffold_2:+` |
 | **Focaloop AssemblyLoop** | **Assembly decontamination audit and host rescue** | `decon:all`, `decon:rescue_host:scaffold_9`, `decon:promote_cobiont:scaffold_14` |
 | **Focaloop AssemblyLoop** | **Assembly unresolved gap and tangle spans** | `gaps:all` |
+
     ]]></help>
     <expand macro="citations">
         <citation type="doi">10.1126/science.aaa9375</citation>
+        <citation type="doi">10.1111/j.1467-9868.2007.00643.x</citation>
+        <citation type="doi">10.1093/bioinformatics/btad547</citation>
     </expand>
 </tool>

@@ -14,7 +14,7 @@
     <expand macro="creator"/>
     <expand macro="chromatinloop_requirements"/>
     <version_command>focaloop --version</version_command>
-    <command detect_errors="aggressive"><![CDATA[
+    <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 mkdir -p bigwigs_out &&
 focaloop chromatinloop
@@ -48,6 +48,11 @@ focaloop chromatinloop
     #end if
 
     #if str($input_source.source_type) == "collections_pe"
+        #set $ga_lbl = str($input_source.group_a_label).replace("'", "_").strip().lstrip("-") or "treated"
+        #set $gb_lbl = str($input_source.group_b_label).replace("'", "_").strip().lstrip("-") or "control"
+        #set $ga_raw = [str($p.element_identifier).replace("'", "_").strip().lstrip("-") or "sample" for $p in $input_source.group_a_paired]
+        #set $gb_raw = ([str($p.element_identifier).replace("'", "_").strip().lstrip("-") or "sample" for $p in $input_source.group_b_paired] if $input_source.group_b_paired else [])
+        #set $dup_ab = bool(set($ga_raw) & set($gb_raw))
         --group-a-label '${str($input_source.group_a_label).strip() or "treated"}'
         --reads-r1
         #for $pair in $input_source.group_a_paired
@@ -59,7 +64,12 @@ focaloop chromatinloop
         #end for
         --read-ids
         #for $pair in $input_source.group_a_paired
-            '${(str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+            #set $eid = (str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")
+            #if $dup_ab
+                '${ga_lbl}__${eid}'
+            #else
+                '${eid}'
+            #end if
         #end for
         #if $input_source.group_b_paired
             --group-b-label '${str($input_source.group_b_label).strip() or "control"}'
@@ -73,7 +83,12 @@ focaloop chromatinloop
             #end for
             --group-b-ids
             #for $pair in $input_source.group_b_paired
-                '${(str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+                #set $eid = (str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")
+                #if $dup_ab
+                    '${gb_lbl}__${eid}'
+                #else
+                    '${eid}'
+                #end if
             #end for
         #end if
         #if $input_source.control_paired
@@ -233,13 +248,15 @@ focaloop chromatinloop
     @THREADS@
     --state-dir chromatinloop_state_dir
     --state-archive '$chromatin_state'
-    #if str($assay) != "hic" and str($input_source.source_type) != "precomputed_pairs"
+    #if str($assay) != "hic" and str($input_source.source_type) not in ("precomputed_pairs", "replicate_bigwigs")
         --out-peaks '$consensus_peaks'
         --out-counts '$peak_counts'
         --out-de '$diff_peaks'
+    #end if
+    #if str($assay) != "hic" and str($input_source.source_type) != "precomputed_pairs"
         --out-bigwigs-dir bigwigs_out
     #end if
-    #if str($assay) in ("auto", "hic") or str($input_source.source_type) == "precomputed_pairs"
+    #if str($input_source.source_type) == "precomputed_pairs" or (str($assay) in ("auto", "hic") and str($input_source.source_type) not in ("collections_se", "prealigned_bams", "replicate_bigwigs"))
         --out-cool '$hic_cool'
         --out-mcool '$hic_mcool'
         --out-pairs '$hic_pairs'
@@ -275,7 +292,7 @@ ${a}	${gname}	${a}
 #end if]]></configfile>
     </configfiles>
     <inputs>
-        <param argument="--assay" type="select" label="Chromatin assay modality" help="Automatic detects 3D Hi-C ligation junctions vs. 1D nucleosome-free ATAC-seq, CUT and RUN, or ChIP-seq fragment distributions from initial pilot reads.">
+        <param argument="--assay" type="select" label="Chromatin assay modality" help="Automatic detects 3D Hi-C ligation junctions vs. 1D nucleosome-free ATAC-seq, CUT and RUN, or ChIP-seq fragment distributions from initial pilot reads. Select an explicit 1D or 3D modality whenever known so Galaxy emits only that modality's output datasets.">
             <option value="auto" selected="true">Automatic (detect assay physics from initial read stream)</option>
             <option value="atac">1D ATAC-seq (+4 / -5 bp Tn5 cutsite centering, NFR, and TSS enrichment)</option>
             <option value="chip">1D ChIP-seq (paired fragment or single-end strand cross-correlation shift)</option>
@@ -412,7 +429,7 @@ ${a}	${gname}	${a}
                 <param argument="--bigwig-bin-size" type="integer" min="1" max="100000" value="50" label="BigWig averaging bin size in bp" help="Genomic bin size in bp used when averaging replicate BigWig tracks."/>
             </when>
             <when value="precomputed_pairs">
-                <param argument="--pairs" type="data" format="tabular,tabular.gz,txt" multiple="true" label="Precomputed 4DN .pairs or Juicer medium contact files" help="Loads valid Hi-C interaction pairs (uncompressed or gzip-compressed) directly into multi-resolution ICE-balanced .cool and .mcool contact matrices."/>
+                <param argument="--pairs" type="data" format="4dn_pairs,4dn_pairs.gz,tabular,tabular.gz,txt" multiple="true" label="Precomputed 4DN .pairs or Juicer medium contact files" help="Loads valid Hi-C interaction pairs (uncompressed or gzip-compressed) directly into multi-resolution ICE-balanced .cool and .mcool contact matrices."/>
             </when>
         </conditional>
 
@@ -507,27 +524,27 @@ ${a}	${gname}	${a}
         </section>
     </inputs>
     <outputs>
-        <data name="consensus_peaks" format="bed" label="${tool.name} on ${on_string}: Consensus peaks (narrowPeak / broadPeak)">
-            <filter>str(assay) != "hic" and str(input_source['source_type']) != "precomputed_pairs"</filter>
+        <data name="consensus_peaks" format="bed" label="${tool.name} on ${on_string}: 1D consensus peaks (narrowPeak / broadPeak)">
+            <filter>str(assay) != "hic" and str(input_source['source_type']) not in ("precomputed_pairs", "replicate_bigwigs")</filter>
         </data>
-        <data name="peak_counts" format="tabular" label="${tool.name} on ${on_string}: Sample by consensus-peak count matrix (TSV)">
-            <filter>str(assay) != "hic" and str(input_source['source_type']) != "precomputed_pairs"</filter>
+        <data name="peak_counts" format="tabular" label="${tool.name} on ${on_string}: 1D sample by consensus-peak count matrix (TSV)">
+            <filter>str(assay) != "hic" and str(input_source['source_type']) not in ("precomputed_pairs", "replicate_bigwigs")</filter>
         </data>
-        <data name="diff_peaks" format="tabular" label="${tool.name} on ${on_string}: Differential chromatin table (TSV)">
-            <filter>str(assay) != "hic" and str(input_source['source_type']) != "precomputed_pairs"</filter>
+        <data name="diff_peaks" format="tabular" label="${tool.name} on ${on_string}: 1D differential chromatin table (TSV)">
+            <filter>str(assay) != "hic" and str(input_source['source_type']) not in ("precomputed_pairs", "replicate_bigwigs")</filter>
         </data>
-        <collection name="normalized_bigwigs" type="list" label="${tool.name} on ${on_string}: Normalized BigWig tracks">
+        <collection name="normalized_bigwigs" type="list" label="${tool.name} on ${on_string}: 1D normalized BigWig tracks">
             <filter>str(assay) != "hic" and str(input_source['source_type']) != "precomputed_pairs"</filter>
             <discover_datasets pattern="__designation__" ext="bigwig" directory="bigwigs_out"/>
         </collection>
-        <data name="hic_cool" format="cool" label="${tool.name} on ${on_string}: ICE-balanced contact matrix (.cool)">
-            <filter>str(assay) in ("auto", "hic") or str(input_source['source_type']) == "precomputed_pairs"</filter>
+        <data name="hic_cool" format="cool" label="${tool.name} on ${on_string}: 3D Hi-C ICE-balanced contact matrix (.cool)">
+            <filter>str(input_source['source_type']) == "precomputed_pairs" or (str(assay) in ("auto", "hic") and str(input_source['source_type']) not in ("collections_se", "prealigned_bams", "replicate_bigwigs"))</filter>
         </data>
-        <data name="hic_mcool" format="mcool" label="${tool.name} on ${on_string}: Multi-resolution ICE-balanced matrix (.mcool)">
-            <filter>str(assay) in ("auto", "hic") or str(input_source['source_type']) == "precomputed_pairs"</filter>
+        <data name="hic_mcool" format="mcool" label="${tool.name} on ${on_string}: 3D Hi-C multi-resolution ICE-balanced matrix (.mcool)">
+            <filter>str(input_source['source_type']) == "precomputed_pairs" or (str(assay) in ("auto", "hic") and str(input_source['source_type']) not in ("collections_se", "prealigned_bams", "replicate_bigwigs"))</filter>
         </data>
-        <data name="hic_pairs" format="tabular.gz" label="${tool.name} on ${on_string}: Deduplicated valid pairs (.pairs.gz)">
-            <filter>str(assay) in ("auto", "hic") or str(input_source['source_type']) == "precomputed_pairs"</filter>
+        <data name="hic_pairs" format="4dn_pairs.gz" label="${tool.name} on ${on_string}: 3D Hi-C deduplicated valid pairs (.4dn_pairs.gz)">
+            <filter>str(input_source['source_type']) == "precomputed_pairs" or (str(assay) in ("auto", "hic") and str(input_source['source_type']) not in ("collections_se", "prealigned_bams", "replicate_bigwigs"))</filter>
         </data>
         <data name="chromatin_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
         <data name="chromatin_state" format="data" label="${tool.name} on ${on_string}: State bundle (.focaloop.tar.zst)"/>
@@ -585,18 +602,21 @@ ${a}	${gname}	${a}
                 <assert_contents>
                     <has_text text="chr1"/>
                     <has_text text="consensus_peak_"/>
+                    <has_n_lines min="1"/>
                 </assert_contents>
             </output>
             <output name="peak_counts">
                 <assert_contents>
                     <has_text text="trt1"/>
                     <has_text text="ctrl1"/>
+                    <has_n_lines min="2"/>
                 </assert_contents>
             </output>
             <output name="diff_peaks">
                 <assert_contents>
                     <has_text text="log2FoldChange"/>
                     <has_text text="nearest_gene"/>
+                    <has_n_lines min="2"/>
                 </assert_contents>
             </output>
             <output name="chromatin_report">
@@ -658,24 +678,24 @@ ${a}	${gname}	${a}
     <help format="markdown"><![CDATA[
 **What this tool does**
 
-**Focaloop ChromatinLoop** unifies 1D regulatory chromatin profiling (**ATAC-seq**, **ChIP-seq**, and **CUT and RUN / CUT and Tag**) and 3D chromosome conformation capture (**Hi-C** and **Capture Hi-C**) into a single zero-BAM streaming engine. Instead of writing, sorting, indexing, and re-reading multi-gigabyte intermediate BAM files across dozens of separate workflow steps, ChromatinLoop pipes aligner streams directly into portable C99/OpenMP accumulators (`chrom_core` and `asm_hic_core`) and halts read waves once peak reproducibility and differential chromatin ranks converge.
+**Focaloop ChromatinLoop** unifies 1D regulatory chromatin profiling (**ATAC-seq**, **ChIP-seq**, and **CUT and RUN / CUT and Tag**) and 3D chromosome conformation capture (**Hi-C** and **Capture Hi-C**) into a single zero-BAM streaming engine. Instead of writing, sorting, indexing, and re-reading multi-gigabyte intermediate BAM files across dozens of separate workflow steps, ChromatinLoop pipes aligner streams directly into portable C99/OpenMP accumulators (`chrom_core` and `asm_hic_core`) across 4 geometric waves (`12.5%`, `25%`, `50%`, and `100%` of the stream budget) and halts early once FRiP, consensus-peak Jaccard reproducibility, and differential `|delta log2FC|` stabilize.
 
 -----
 
 **How it works**
 
-1. **Initial assay physics sensor (`--assay auto`):** Inspects pilot reads to distinguish 3D Hi-C restriction ligation junctions and long-range/trans contact pairs from 1D nucleosome-free ATAC-seq, sub-nucleosomal CUT and RUN, or sonicated ChIP-seq libraries (including automatic +/- strand cross-correlation fragment length estimation for single-end ChIP-seq).
-2. **Zero-BAM 1D fragment, cutsite, and local-lambda Poisson peak engine (`chrom_core`):** Filters organelle reads and optional blacklist regions on the fly, removes PCR duplicates via an exact `O(1)` SplitMix64 open-addressed hash table, applies `+4 / -5 bp` Tn5 cutsite centering (ATAC-seq) or fragment-span projection (ChIP-seq and CUT and RUN, with optional sub-nucleosomal TF vs. nucleosomal fragment-size filtering), builds exact base-pair run-length encoded coverage tracks without dense genome-length arrays, emits normalized per-sample and replicate-averaged **BigWig** tracks (SPMR/CPM or heterologous spike-in scaled), calls local-lambda Poisson **narrowPeak** or **broadPeak** intervals exclusively on the 90% discovery molecule split, merges replicate-reproducible **consensus peaks**, accumulates the sample-by-consensus-peak count matrix (preserving an independent 10% molecule holdout split), and fits **PyDESeq2** differential accessibility or binding models using library or heterologous spike-in size factors.
-3. **Zero-BAM 3D Hi-C contact engine (`asm_hic_core`):** Trims filled-in restriction ligation junctions (`Arima`, `DpnII/MboI`, `HindIII`, or `Omni-C`), pairs independent 5-prime walks across incremental read waves, deduplicates valid contacts in `O(1)` per pair, applies optional Capture Hi-C bait filtering, and writes Iterative-Correction (**ICE**) balanced single-resolution `.cool` and multi-resolution `.mcool` contact matrices (full genome or cis-only).
-4. **Instant follow-up contrasts in Focaloop Query:** Saves the discovery consensus-peak count matrix, independent 10% held-out molecule partition, and sample covariates into a compact `.focaloop.tar.zst` state bundle so **Focaloop Query** can test new subgroup contrasts or covariates in seconds with `0 B` of new sequencing I/O.
+1. **Initial assay physics sensor (`--assay auto`):** Inspects pilot reads to distinguish 3D Hi-C restriction ligation junctions and long-range/trans contact pairs from 1D nucleosome-free ATAC-seq, sub-nucleosomal CUT and RUN, or sonicated ChIP-seq libraries (including automatic +/- strand cross-correlation fragment length estimation for single-end ChIP-seq). When your assay modality is already known (`atac`, `chip`, `cutandrun`, or `hic`), select it explicitly so Galaxy filters out the unused modality's output slots.
+2. **Zero-BAM 1D fragment, cutsite, and local-lambda Poisson peak engine (`chrom_core`):** Filters organelle reads and optional blacklist regions on the fly, removes PCR duplicates via an exact `O(1)` SplitMix64 open-addressed hash table, applies `+4 / -5 bp` Tn5 cutsite centering (ATAC-seq) or fragment-span projection (ChIP-seq and CUT and RUN, with optional sub-nucleosomal TF vs. nucleosomal fragment-size filtering), builds exact base-pair run-length encoded coverage tracks without dense genome-length arrays, emits normalized per-sample and replicate-averaged **BigWig** tracks (SPMR/CPM or heterologous spike-in scaled), calls local-lambda Poisson **narrowPeak** or **broadPeak** intervals on the 90% discovery molecule split, merges replicate-reproducible **consensus peaks**, accumulates the sample-by-consensus-peak count matrix (alongside a 10% within-library technical molecule split), and fits **PyDESeq2** differential accessibility or binding models (`~condition`, `~batch + condition`, or categorical `~C(batch) + condition`) using library or heterologous spike-in size factors.
+3. **Zero-BAM 3D Hi-C contact engine (`asm_hic_core`):** Trims filled-in restriction ligation junctions (`Arima`, `DpnII/MboI`, `HindIII`, or `Omni-C`), pairs independent 5-prime walks across incremental read waves, deduplicates valid contacts in `O(1)` per pair, applies optional Capture Hi-C bait filtering, and writes Iterative-Correction (**ICE**) balanced single-resolution `.cool`, multi-resolution `.mcool`, and compressed `.4dn_pairs.gz` contact outputs (full genome or cis-only).
+4. **Instant follow-up contrasts and holdout semantics in Focaloop Query:** Saves the discovery consensus-peak count matrix, sample covariates, and holdout partition into a compact `.focaloop.tar.zst` state bundle so **Focaloop Query** can test new subgroup contrasts or covariates (`~C(batch) + condition`) in seconds with `0 B` of new sequencing I/O. Biological confirmation (`confirmed=true`) requires sample-level holdout (`n >= 4` biological replicates per arm), whereas smaller cohorts (`n < 4` per arm) evaluate the 90%/10% within-library molecule split strictly as a technical concordance check (`technical_concordant`, never independent biological confirmation).
 
 -----
 
 **Flexible Galaxy input modes**
 
-- **Zero-manifest collection mode (1-group or 2-group runs):** Select your primary `Treatment / Group A` collection (`list:paired` or single-end), optionally select a second `Comparison Group B` collection for automatic two-group PyDESeq2 differential chromatin testing, optionally attach an `Input / IgG` background control collection, and optionally attach a heterologous `Spike-in` genome (for example *Escherichia coli* or *Drosophila* for CUT and RUN scaling). Pre-aligned BAMs (with optional pre-called BED or MACS2 `encodepeak` intervals), replicate BigWigs, and precomputed 4DN/Juicer Hi-C contact pairs (`tabular` or `tabular.gz`) are also supported directly.
+- **Zero-manifest collection mode (1-group or 2-group runs):** Select your primary `Treatment / Group A` collection (`list:paired` or single-end), optionally select a second `Comparison Group B` collection for automatic two-group PyDESeq2 differential chromatin testing, optionally attach an `Input / IgG` background control collection, and optionally attach a heterologous `Spike-in` genome (for example *Escherichia coli* or *Drosophila* for CUT and RUN scaling). Pre-aligned BAMs (with optional pre-called BED or MACS2 `encodepeak` intervals), replicate BigWigs (which emit only averaged BigWig tracks plus report and state), and precomputed 4DN/Juicer Hi-C contact pairs (`4dn_pairs`, `4dn_pairs.gz`, `tabular`, or `tabular.gz`) are also supported directly.
 - **Inline public SRA/ENA mode:** Paste SRA/ENA run accessions directly into condition groups (or a single flat list) without uploading a TSV file.
-- **Multi-factor sample manifest mode (`~batch + condition` or `~C(batch) + condition`):** Supply a TSV or CSV sample sheet (`sample_id`, `condition`, optional `run_or_url` for public SRA/ENA streaming, optional `input_control` for matched per-donor Input/IgG pairing, and batch or donor covariates).
+- **Multi-factor sample manifest mode (`~batch + condition` or `~C(batch) + condition`):** Supply a TSV or CSV sample sheet (`sample_id`, `condition`, optional `run_or_url` for public SRA/ENA streaming, optional `input_control` for matched per-donor Input/IgG pairing, and categorical `C(batch)` or continuous covariates).
 
 -----
 
@@ -686,5 +706,10 @@ Base-conversion DNA methylation sequencing (**WGBS**, **RRBS**, and **EM-seq** 3
     <expand macro="citations">
         <citation type="doi">10.1186/gb-2008-9-9-r137</citation>
         <citation type="doi">10.1093/bioinformatics/btz540</citation>
+        <citation type="doi">10.1093/bioinformatics/btad547</citation>
+        <citation type="doi">10.1038/nmeth.1923</citation>
+        <citation type="doi">10.1186/s13059-022-02823-7</citation>
+        <citation type="doi">10.1109/IPDPS.2019.00041</citation>
+        <citation type="doi">10.1093/bioinformatics/bty191</citation>
     </expand>
 </tool>

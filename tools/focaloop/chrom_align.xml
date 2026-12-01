@@ -1,5 +1,5 @@
 <tool id="focaloop_chrom_align" name="Focaloop ChromAlign" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
-    <description>evaluate chromosome-to-chromosome reference alignability, empirical alignment QV, NGA50, synteny collinearity, and Oxford dotplot</description>
+    <description>evaluate chromosome-to-chromosome reference alignability, reference alignment identity (QV-scale), NGA50, synteny collinearity, and Oxford dotplot</description>
     <macros>
         <import>macros.xml</import>
     </macros>
@@ -13,7 +13,7 @@
     <expand macro="creator"/>
     <expand macro="chrom_align_requirements"/>
     <version_command>focaloop --version</version_command>
-    <command detect_errors="aggressive"><![CDATA[
+    <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 focaloop chrom-align
     --asm-fasta '$asm_fasta'
@@ -83,8 +83,8 @@ focaloop chrom-align
     </outputs>
     <tests>
         <test expect_num_outputs="4">
-            <param name="asm_fasta" value="assemblyloop/ref.fasta" ftype="fasta"/>
-            <param name="sample_label" value="self_check"/>
+            <param name="asm_fasta" value="assemblyloop/query_asm.fasta" ftype="fasta"/>
+            <param name="sample_label" value="diverged_asm"/>
             <conditional name="ref_source">
                 <param name="source" value="history"/>
                 <param name="ref_fasta" value="assemblyloop/ref.fasta" ftype="fasta"/>
@@ -93,21 +93,26 @@ focaloop chrom-align
                 <assert_contents>
                     <has_text text="ref_chrom&#9;ref_length_bp&#9;primary_asm_scaffold"/>
                     <has_text text="reliability_tier"/>
+                    <has_text_matching expression="^chr1\t7900\tscaffold_1\t7880\t"/>
+                    <has_n_lines n="2"/>
                 </assert_contents>
             </output>
             <output name="synteny_svg">
                 <assert_contents>
                     <has_text text="&lt;svg"/>
+                    <has_text text="scaffold_1"/>
                 </assert_contents>
             </output>
             <output name="summary_json">
                 <assert_contents>
-                    <has_text text="&quot;empirical_alignment_qv&quot;"/>
+                    <has_text text="&quot;empirical_alignment_qv&quot;: 32.94"/>
+                    <has_text text="&quot;nga50_bp&quot;: 7880"/>
                 </assert_contents>
             </output>
             <output name="chrom_align_report">
                 <assert_contents>
                     <has_text text="Focaloop ChromAlign Report"/>
+                    <has_text text="diverged_asm"/>
                 </assert_contents>
             </output>
         </test>
@@ -123,7 +128,7 @@ focaloop chrom-align
 
 1. **Per-chromosome alignability table (`TSV`):** Reports reference length, primary matching scaffold, dominant orientation, interval-union reference coverage, scaffold reference coverage, gap-compressed and BLAST sequence identity, per-chromosome `NGA50`, Spearman syntenic collinearity (`rho`), intra-scaffold inversions (`>= 10 kb`), and chromosome completion tier (`1to1_complete`, `chromosome_scale`, `fragmented`, or `unaligned`).
 2. **Vector Oxford synteny dotplot (`SVG`):** Publication-ready chromosome-by-scaffold synteny plot distinguishing forward and inverted alignments.
-3. **Summary JSON and HTML report:** Whole-assembly `NGA50` / `NGA90` / `LGA50`, empirical alignment `QV`, scaffold chromosomal purity, inter-chromosomal chimera count, and interactive summary table.
+3. **Summary JSON and HTML report:** Whole-assembly `NGA50` / `NGA90` / `LGA50`, reference alignment identity (`QV`-scale, derived from alignment divergence relative to the chosen reference rather than reference-free k-mer consensus QV), scaffold chromosomal purity, inter-chromosomal chimera count, and interactive summary table.
     ]]></help>
     <expand macro="citations">
         <citation type="doi">10.1093/bioinformatics/bty191</citation>
