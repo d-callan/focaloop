@@ -28,8 +28,9 @@ def test_shipped_blueprint_validates_and_loads(bid: str) -> None:
     assert validate_blueprint(_doc(bid)) == []
     bp = load_blueprint(BLUEPRINTS / bid / "blueprint.focaloop.yml")
     assert bp.id == bid and bp.modality in MODALITIES
+    assert "proteomics" not in MODALITIES and "assembly" in MODALITIES
     assert set(bp.traps) == set(TRAP_CODES)
-    assert bp.container == "ghcr.io/galaxyproject/focaloop:0.1.0"
+    assert bp.container in ("ghcr.io/nekrut/focaloop:0.5.0", "ghcr.io/galaxyproject/focaloop:0.1.0")
 
 
 def test_builtin_id_resolution_and_cli_validate(capsys) -> None:
@@ -83,3 +84,25 @@ def test_regime_rules_evaluate_restricted_predicates() -> None:
     assert regime_settings(bp, {"n_assemblies": 1, "n_targets": 500}) == {}
     mv = load_blueprint("malariavar")
     assert regime_settings(mv, {"has_decoy": True})["decoy_sieve"] is True
+
+    # AST boolean operators (or / not) and layout fact work cleanly
+    doc_or = _doc("panexpr")
+    doc_or["regime_rules"] = [
+        {"name": "or_rule", "when": "n_targets > 100 or (layout == 'PE' and not has_decoy)", "set": {"k": 25}}
+    ]
+    assert validate_blueprint(doc_or) == []
+    from focaloop.blueprint import blueprint_from_dict
+
+    bp_or = blueprint_from_dict(doc_or)
+    assert regime_settings(bp_or, {"n_targets": 10, "layout": "PE", "has_decoy": False}) == {"k": 25}
+    assert regime_settings(bp_or, {"n_targets": 10, "layout": "SE", "has_decoy": False}) == {}
+
+    # Unknown fact, invalid k range, and unknown set key are rejected at validation time
+    doc_bad = _doc("panexpr")
+    doc_bad["regime_rules"] = [
+        {"name": "bad_fact", "when": "nonexistent_fact > 1", "set": {"k": 40, "bogus_key": 1}}
+    ]
+    errs = "\n".join(validate_blueprint(doc_bad))
+    assert "unknown regime fact" in errs
+    assert "maximum 31" in errs
+    assert "unknown key 'bogus_key'" in errs

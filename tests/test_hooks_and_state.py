@@ -144,15 +144,26 @@ def test_hook5_interactive_hypothesis_ledger_and_holdout_split(tmp_path: Path) -
     store = FocaloopStateStore(tmp_path / "state")
     ledger = HypothesisLedger(alpha_budget=0.05, spend_fraction=0.10, discovery_reward=0.04, holdout_alpha=0.05)
 
-    # True effect confirmed on both discovery and holdout with matching sign -> earns wealth
-    v1 = ledger.evaluate_query("q1", "agent:orbit", "DEX vs Veh: FKBP5", 3.4, 1e-8, 3.1, 2e-4, store=store)
+    # Technical read-split concordant hit records technical_concordant=True without claiming biological confirmation
+    vt = ledger.evaluate_query("qt", "agent:orbit", "Tech split: GAPDH", 2.0, 1e-7, 1.9, 1e-4, store=store, holdout_kind="technical_split")
+    assert vt.confirmed is False
+    assert vt.technical_concordant is True
+    assert vt.alpha_wealth_after < 0.05
+
+    # True effect confirmed on independent biological holdout with matching sign -> earns wealth
+    w_pre = ledger.wealth
+    v1 = ledger.evaluate_query(
+        "q1", "agent:orbit", "DEX vs Veh: FKBP5", 3.4, 1e-8, 3.1, 2e-4, store=store, holdout_kind="biological_sample"
+    )
     assert v1.confirmed is True
-    assert v1.alpha_wealth_after > 0.05
+    assert v1.alpha_wealth_after > w_pre
 
     # Overfit discovery noise failing holdout -> rejected, wealth decays cleanly without going negative
     for i in range(25):
-        v = ledger.evaluate_query(f"noise_{i}", "agent:orbit", f"null_{i}", 1.1, 1e-4, -0.2, 0.65, store=store)
+        v = ledger.evaluate_query(
+            f"noise_{i}", "agent:orbit", f"null_{i}", 1.1, 1e-4, -0.2, 0.65, store=store, holdout_kind="biological_sample"
+        )
         assert v.confirmed is False
         assert v.alpha_wealth_after > 0.0
 
-    assert store.read("hypothesis_ledger").num_rows == 26
+    assert store.read("hypothesis_ledger").num_rows == 27

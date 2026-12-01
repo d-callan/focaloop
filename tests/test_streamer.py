@@ -155,15 +155,85 @@ def test_open_source_prefers_xsra_on_path(tmp_path: Path, monkeypatch) -> None:
 
 @pytest.mark.parametrize("body", [None, "echo 'error: lite-only object' >&2\nexit 3\n"])
 def test_open_source_falls_back_to_ena(tmp_path: Path, monkeypatch, body) -> None:
+    import focaloop.streamer as st_mod
+
     if body is None:
         monkeypatch.setenv("PATH", str(tmp_path / "empty"))  # no xsra anywhere
     else:
         _fake_xsra(tmp_path / "bin", body)
         monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(st_mod, "resolve_ena_fastq_urls", lambda acc, **kw: [])
     monkeypatch.setattr(HttpRangeSource, "_probe_size", lambda self: 1234)  # no network in tests
-    srcs = open_source("SRR123456")
-    assert [type(s) for s in srcs] == [HttpRangeSource]
-    assert srcs[0].tier == "ena_https_range" and srcs[0].url == ena_fastq_urls("SRR123456", "SE")[0]
+
+    # Default layout='auto' probes paired-end _1/_2 first so PE accessions do not 404 on <acc>.fastq.gz
+    srcs_auto = open_source("SRR123456")
+    assert [type(s) for s in srcs_auto] == [HttpRangeSource, HttpRangeSource]
+    assert [s.url for s in srcs_auto] == ena_fastq_urls("SRR123456", "PE")
+
+    # Explicit layout='SE' or 404 on _1.fastq.gz falls back cleanly to single-end <acc>.fastq.gz
+    srcs_se = open_source("SRR123456", layout="SE")
+    assert [s.url for s in srcs_se] == ena_fastq_urls("SRR123456", "SE")
+
+    def _probe_se_only(self) -> int:
+        if self.url.endswith("_1.fastq.gz") or self.url.endswith("_2.fastq.gz"):
+            raise RuntimeError("HTTP 404 Not Found")
+        return 1234
+
+    monkeypatch.setattr(HttpRangeSource, "_probe_size", _probe_se_only)
+    srcs_fb = open_source("SRR123456", layout="auto")
+    assert [s.url for s in srcs_fb] == ena_fastq_urls("SRR123456", "SE")
+
+
+def test_http_range_guards_against_200_ignore_range_and_missing_length() -> None:
+    payload = FQ.read_bytes()
+
+    class _IgnoreRangeHandler(SimpleHTTPRequestHandler):
+        bytes_sent = 0
+
+        def log_message(self, *a) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            _IgnoreRangeHandler.bytes_sent += len(payload)
+            self.wfile.write(payload)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _IgnoreRangeHandler)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}/file.fq.gz"
+        with pytest.raises(RuntimeError, match="ignored Range"):
+            HttpRangeSource(url)
+        # Even if total_bytes was pre-supplied, read_range refuses 200 OK instead of O(N^2) re-downloads
+        src_preset = HttpRangeSource(url, total_bytes=len(payload), retries=2, backoff_base=0.0)
+        with pytest.raises(RuntimeError, match="ignored Range"):
+            src_preset.read_range(0, 1024)
+    finally:
+        srv.shutdown()
+
+    class _NoLengthHandler(SimpleHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def log_message(self, *a) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(payload[:256])
+
+    srv2 = ThreadingHTTPServer(("127.0.0.1", 0), _NoLengthHandler)
+    th2 = threading.Thread(target=srv2.serve_forever, daemon=True)
+    th2.start()
+    try:
+        url2 = f"http://127.0.0.1:{srv2.server_address[1]}/chunked.fq.gz"
+        with pytest.raises(RuntimeError, match="Content-Length|Range"):
+            HttpRangeSource(url2)
+    finally:
+        srv2.shutdown()
 
 
 def test_xsra_truncated_stream_raises(tmp_path: Path, monkeypatch) -> None:

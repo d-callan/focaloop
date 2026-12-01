@@ -20,13 +20,14 @@ def test_run_emits_table_state_archive_and_telemetry(panexpr_run) -> None:
     assert panexpr_run["rc"] == 0
     d = panexpr_run["dir"]
     tel = panexpr_run["telemetry"]
-    assert tel["status"] == "ok" and tel["trap_codes"] == [] and tel["kernel"] == "kmer_eq"
+    assert tel["status"] == "exhausted_unconverged" and tel["converged"] is False
+    assert tel["trap_codes"] == [] and tel["kernel"] == "kmer_eq"
     assert tel["tournament"]["n_synthetic"] == 3000 and tel["tournament"]["winner"] == "kmer_eq"
     assert tel["total_consumed_bytes"] == sum(tel["consumed_bytes"].values()) > 0
     assert tel["iterations"][-1]["cum_bytes"] == tel["total_consumed_bytes"]
     de = pd.read_csv(d / "de.tsv", sep="\t").set_index("group_id")
     assert de.loc["g2", "log2fc"] > 1.5 and de.loc["g2", "padj"] < 1e-6      # planted 5x up
-    assert de.loc["g4", "log2fc"] < -1.5 and de.loc["g4", "padj"] < 1e-6     # planted 5x down
+    assert de.loc["g4", "log2fc"] < -1.5 and de.loc["g4", "padj"] < 1e-4     # planted 5x down (finite-df moderated t)
     assert abs(de.loc["g1", "log2fc"]) < 0.6
     store = FocaloopStateStore(d / "state")
     for name in ("target_accumulators", "ambiguous_eq", "iteration_telemetry", "graph_locus_map", "residual_spans"):
@@ -47,9 +48,16 @@ def test_query_is_zero_byte_and_ledger_accumulates(panexpr_run, tmp_path: Path) 
                    "--out-state-archive", out1) == 0
     v1 = json.loads((tmp_path / "v1.json").read_text())
     assert v1["new_bytes"] == 0 and v1["mode"] == "contrast"
-    assert v1["verdict"]["confirmed"] is True and v1["verdict"]["hypothesis_spec"].endswith("group=g2:log2fc!=0")
+    assert v1["parent_bundle_sha256"] and "lineage" in v1["lineage_note"]
+    # 3v3 panexpr fixture (<4 replicates/arm) uses technical_split: technical_concordant=True, confirmed=False
+    assert v1["verdict"]["holdout_kind"] == "technical_split"
+    assert v1["verdict"]["confirmed"] is False and v1["verdict"]["technical_concordant"] is True
+    assert v1["verdict"]["hypothesis_spec"].endswith("group=g2:log2fc!=0")
+    assert v1["verdict"]["n_candidates_selected_from"] >= 8
     q1 = pd.read_csv(tmp_path / "q1.tsv", sep="\t")
-    assert {"log2fc_discovery", "log2fc_holdout", "pvalue_holdout"} <= set(q1.columns)
+    assert "log2fc_discovery" in q1.columns
+    assert "pvalue_holdout" not in q1.columns and "log2fc_holdout" not in q1.columns
+    assert int(q1["holdout_pass"].notna().sum()) == 1
     # second query on the chained state: a null group is not confirmed and costs alpha-wealth
     assert run_cli("query", "--state-dir", out1, "--contrast", "condition=treated:control", "--actor", "human",
                    "--hypothesis", "group=g6", "--out-table", tmp_path / "q2.tsv", "--out-verdict", tmp_path / "v2.json",
@@ -61,6 +69,36 @@ def test_query_is_zero_byte_and_ledger_accumulates(panexpr_run, tmp_path: Path) 
     assert ledger.column("actor").to_pylist() == ["agent:ci", "human"]
     assert run_cli("query", "--state-dir", out1, "--contrast", "a:b", "--actor", "human",
                    "--out-table", tmp_path / "x.tsv", "--out-verdict", tmp_path / "x.json") == 2
+
+
+def test_biological_holdout_4v4_confirms_and_earns_wealth(panexpr_data: Path, tmp_path: Path) -> None:
+    import shutil
+
+    shutil.copyfile(panexpr_data / "ctrl1.fastq.gz", panexpr_data / "ctrl4.fastq.gz")
+    shutil.copyfile(panexpr_data / "trt1.fastq.gz", panexpr_data / "trt4.fastq.gz")
+    spec = yaml.safe_load((panexpr_data / "spec.yml").read_text())
+    spec["samples"].append({"sample": "ctrl4", "condition": "control", "batch": "b2", "reads": "ctrl4.fastq.gz"})
+    spec["samples"].append({"sample": "trt4", "condition": "treated", "batch": "b1", "reads": "trt4.fastq.gz"})
+    spec_4v4 = panexpr_data / "spec_4v4.yml"
+    spec_4v4.write_text(yaml.safe_dump(spec))
+
+    arc_bio = tmp_path / "bio.tar.zst"
+    assert run_cli(
+        "run", "--blueprint", "panexpr", "--spec", spec_4v4, "--state-dir", tmp_path / "st_bio",
+        "--state-archive", arc_bio, "--out-table", tmp_path / "de_bio.tsv", "--out-telemetry", tmp_path / "tel_bio.json",
+    ) == 0
+    tel_bio = json.loads((tmp_path / "tel_bio.json").read_text())
+    assert tel_bio["holdout_kind"] == "biological_sample"
+    assert len(tel_bio["holdout_samples"]) == 2 and len(tel_bio["discovery_samples"]) == 6
+
+    assert run_cli(
+        "query", "--state-dir", arc_bio, "--contrast", "treated:control", "--actor", "agent:ci",
+        "--out-table", tmp_path / "qb.tsv", "--out-verdict", tmp_path / "vb.json",
+    ) == 0
+    vb = json.loads((tmp_path / "vb.json").read_text())
+    assert vb["verdict"]["holdout_kind"] == "biological_sample"
+    assert vb["verdict"]["confirmed"] is True
+    assert vb["verdict"]["alpha_wealth_after"] > 0.05
 
 
 def test_bait_screens_runs(tmp_path: Path) -> None:
@@ -159,5 +197,5 @@ def test_trap_confounded_design_and_byte_cap(panexpr_data: Path, tmp_path: Path)
     rc = run_cli("run", "--blueprint", "panexpr", "--spec", panexpr_data / "spec.yml", "--state-dir", tmp_path / "st2",
                  "--out-table", tmp_path / "t2.tsv", "--out-telemetry", tmp_path / "tel2.json", "--max-bytes", "60000")
     tel = json.loads((tmp_path / "tel2.json").read_text())
-    assert rc == 0 and tel["status"] == "ok_with_warnings"
+    assert rc == 0 and tel["status"] == "capped_unconverged" and tel["converged"] is False
     assert tel["trap_codes"] == ["BYTE_CAP_UNCONVERGED"] and tel["total_consumed_bytes"] <= 60000 + 6 * 8192

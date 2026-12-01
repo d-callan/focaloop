@@ -25,9 +25,11 @@ import pandas as pd
 import pyarrow.parquet as pq
 from scipy import stats as sp_stats
 
+from . import __version__
 from .archive import materialize_state, pack_state
 from .engine import STATE_META, write_json
-from .hooks import HypothesisLedger, is_holdout_block
+from .hooks import HypothesisLedger, is_holdout_block, partition_biological_holdout
+from .ops import LINEAGE_NOTE
 from .reports import render_malariavar_report, render_panexpr_report, render_query_report
 from .state import FocaloopStateStore
 
@@ -116,7 +118,7 @@ def _ipv4_session():
 
     _conn.allowed_gai_family = lambda: socket.AF_INET  # type: ignore[assignment]
     s = requests.Session()
-    s.headers["User-Agent"] = "focaloop/0.2.0"
+    s.headers["User-Agent"] = f"focaloop/{__version__}"
     return s
 
 
@@ -175,13 +177,46 @@ def _mate_order_key(read_id: str) -> tuple[int, str]:
     return 2, read_id
 
 
+def _assert_manifest_uri_allowed(
+    uri: str,
+    sample_id: str,
+    field_name: str,
+    *,
+    allow_local: bool,
+    local_map: dict[str, Any] | None = None,
+) -> None:
+    if not uri or allow_local:
+        return
+    if local_map and (uri in local_map or sample_id in local_map):
+        return
+    if uri.startswith(("http://", "https://", "ftp://")):
+        return
+    accs = [a.strip() for a in re.split(r"[;,]", uri) if a.strip()]
+    if accs and all(_INSDC_RUN_RE.match(a) for a in accs):
+        return
+    raise ValueError(
+        f"Sample {sample_id!r}: local filesystem path in manifest {field_name} is disallowed "
+        "(pass --allow-local-manifest-paths on CLI or supply Galaxy History datasets)"
+    )
+
+
 def _resolve_panexpr_manifest(
     manifest_path: str | Path,
     reads: Sequence[str] | None = None,
     read_ids: Sequence[str] | None = None,
+    *,
+    disallow_local_manifest_paths: bool = False,
+    allow_local_manifest_paths: bool | None = None,
 ) -> tuple[Any, pd.DataFrame, bool]:
     """Resolve user manifest TSV + optional Galaxy History FASTQs into a PanExpr StudyManifest."""
     from .panexpr.manifest import FastqFile, Run, StudyManifest, fetch_ena_filereport
+
+    if disallow_local_manifest_paths:
+        eff_allow_local = False
+    elif allow_local_manifest_paths is not None:
+        eff_allow_local = bool(allow_local_manifest_paths)
+    else:
+        eff_allow_local = os.environ.get("FOCALOOP_ALLOW_LOCAL_MANIFEST_PATHS", "").strip() == "1"
 
     rows = _read_manifest_table(manifest_path)
     local_map: dict[str, list[tuple[str, Path]]] = {}
@@ -255,6 +290,23 @@ def _resolve_panexpr_manifest(
 
         if not src and sample_id in local_map:
             src = sample_id
+
+        if not row.get("fastq_ftp"):
+            _assert_manifest_uri_allowed(
+                src,
+                sample_id,
+                "run_or_url",
+                allow_local=eff_allow_local,
+                local_map=local_map,
+            )
+            if mate2:
+                _assert_manifest_uri_allowed(
+                    mate2,
+                    sample_id,
+                    "mate2",
+                    allow_local=eff_allow_local,
+                    local_map=local_map,
+                )
 
         files: list[FastqFile] = []
         run_id = sample_id
@@ -457,11 +509,14 @@ def run_panexpr_galaxy(
     threads: int = 8,
     kernel_names: Sequence[str] | None = None,
     n_tournament_reads: int = 25_000,
+    disallow_local_manifest_paths: bool = False,
+    allow_local_manifest_paths: bool | None = None,
 ) -> dict[str, Any]:
     """Execute full 5-stage PanExpr loop and emit Galaxy DE table, HTML report, and warm state bundle."""
     from .panexpr.catalog import AssemblySpec, build_catalog
     from .panexpr.kernels import Kernel, RunAccumulator, StarKernel, default_kernels, map_pooled
     from .panexpr.loop import Focaloop, LoopConfig
+    from .panexpr.manifest import StudyManifest
     from .panexpr.regime import AssemblyInput, classify
     from .panexpr.solver import quantify_cohort, strand_mode
     from .panexpr.state import TARGET_COUNTS_SCHEMA, StateStore as PanStateStore
@@ -477,13 +532,44 @@ def run_panexpr_galaxy(
         print(f"[focaloop-panexpr] {msg}", flush=True)
 
     try:
-        manifest, sample_meta_df, all_local = _resolve_panexpr_manifest(manifest_path, reads=reads, read_ids=read_ids)
+        manifest, sample_meta_df, all_local = _resolve_panexpr_manifest(
+            manifest_path,
+            reads=reads,
+            read_ids=read_ids,
+            disallow_local_manifest_paths=disallow_local_manifest_paths,
+            allow_local_manifest_paths=allow_local_manifest_paths,
+        )
         contrast_list = _parse_panexpr_contrast(contrast)
         fac, lvl_a, lvl_b = contrast_list
-        present_lvls = set(sample_meta_df.get(fac, sample_meta_df["condition"]).astype(str))
+        fac_col = sample_meta_df.get(fac, sample_meta_df["condition"]).astype(str)
+        present_lvls = set(fac_col)
         for lvl in (lvl_a, lvl_b):
             if lvl not in present_lvls:
                 raise ValueError(f"Contrast level {lvl!r} not present in manifest column {fac!r}: {sorted(present_lvls)}")
+
+        # Biological vs technical holdout partitioning (S1)
+        samples_by_grp: dict[str, list[str]] = {}
+        for s_id, g_val in zip(sample_meta_df["sample"].astype(str), fac_col):
+            samples_by_grp.setdefault(str(g_val), []).append(str(s_id))
+        disc_by_g, hold_by_g, holdout_kind = partition_biological_holdout(
+            samples_by_grp,
+            min_per_arm=4,
+            holdout_fraction=0.25,
+        )
+        holdout_samples_set = {s for v in hold_by_g.values() for s in v}
+        discovery_samples_set = {s for v in disc_by_g.values() for s in v}
+        if holdout_kind == "biological_sample" and holdout_samples_set:
+            disc_runs = [r for r in manifest.runs if r.sample not in holdout_samples_set]
+            hold_bio_runs = [r for r in manifest.rna_runs if r.sample in holdout_samples_set]
+            manifest_disc = StudyManifest(study_id=manifest.study_id, accession=manifest.accession, runs=disc_runs)
+            sample_meta_disc = sample_meta_df[~sample_meta_df["sample"].astype(str).isin(holdout_samples_set)].reset_index(drop=True)
+        else:
+            holdout_kind = "technical_split"
+            holdout_samples_set = set()
+            discovery_samples_set = set(sample_meta_df["sample"].astype(str))
+            hold_bio_runs = []
+            manifest_disc = manifest
+            sample_meta_disc = sample_meta_df
 
         if source_mode == "auto":
             eff_source_mode = "local_bytes" if all_local else "http_range"
@@ -511,7 +597,7 @@ def run_panexpr_galaxy(
 
         stream_cache = work_dir / "stream_cache"
         stream_cache.mkdir(parents=True, exist_ok=True)
-        first_run = manifest.rna_runs[0]
+        first_run = manifest_disc.rna_runs[0]
         r1, r2, sample_bytes = sample_reads(first_run, n_tournament_reads, eff_source_mode, cache_dir=stream_cache)
         _log(f"Stage 1 tournament sample: {len(r1):,} {first_run.layout} reads from {first_run.run_id} ({sample_bytes / 1e6:.2f} MB)")
 
@@ -587,11 +673,11 @@ def run_panexpr_galaxy(
             zoom_extra_fraction=min(0.01, max_pct / 100.0 * 0.15),
             length_offsets=(org_mode == "eukaryotic"),
             fetch_workers=min(4, max(1, threads // 2)),
-            sample_metadata=sample_meta_df,
+            sample_metadata=sample_meta_disc,
         )
 
         pan_state_dir = state_root / "panexpr_state"
-        loop = Focaloop(catalog, manifest, win_kernel, loop_cfg, pan_state_dir, log=_log)
+        loop = Focaloop(catalog, manifest_disc, win_kernel, loop_cfg, pan_state_dir, log=_log)
         rep = loop.run()
 
         zctx_saved = getattr(loop, "_last_zoom_ctx", None)
@@ -604,7 +690,7 @@ def run_panexpr_galaxy(
                 },
             )
 
-        # Collect a lightweight independent holdout slice from unstreamed bytes for reusable-holdout queries
+        # Collect holdout: independent held-out biological runs when n>=4/arm, else technical byte split (S1)
         from .panexpr.sra_odp import XsraRunStream
 
         holdout_saved = False
@@ -613,21 +699,13 @@ def run_panexpr_galaxy(
             hold_accs: dict[str, RunAccumulator] = {}
             hold_batches: list[tuple[str, list, list | None, Any]] = []
             decoy_set = catalog.decoy_ids
-            for r in manifest.rna_runs:
-                used_b = bytes_by_run.get(r.run_id, 0)
-                if used_b + 131_072 < r.total_bytes:
+            if holdout_kind == "biological_sample" and hold_bio_runs:
+                for r in hold_bio_runs:
                     rs = open_run_stream(r, eff_source_mode, stream_cache)
                     try:
-                        if isinstance(rs, XsraRunStream):
-                            continue
-                        # Skip discovery prefix in bounded 16 MiB chunks so RSS stays bounded
-                        rem_skip = used_b
-                        while rem_skip > 0:
-                            step = min(16 * 1024 * 1024, rem_skip)
-                            rs.advance_bytes(step)
-                            rem_skip -= step
-                        hb_target = max(131_072, min(int(r.total_bytes * 0.005), r.total_bytes - used_b, 16 * 1024 * 1024))
+                        hb_target = max(131_072, min(int(r.total_bytes * (max_pct / 100.0)), r.total_bytes, 32 * 1024 * 1024))
                         hr1, hr2 = rs.advance_bytes(hb_target)
+                        bytes_by_run[r.run_id] = int(getattr(rs, "consumed_bytes", hb_target))
                         if hr1:
                             acc_h = RunAccumulator(run=r, decoy_ids=decoy_set)
                             hold_accs[r.run_id] = acc_h
@@ -635,6 +713,29 @@ def run_panexpr_galaxy(
                     finally:
                         if hasattr(rs, "close"):
                             rs.close()
+            else:
+                for r in manifest_disc.rna_runs:
+                    used_b = bytes_by_run.get(r.run_id, 0)
+                    if used_b + 131_072 < r.total_bytes:
+                        rs = open_run_stream(r, eff_source_mode, stream_cache)
+                        try:
+                            if isinstance(rs, XsraRunStream):
+                                continue
+                            # Skip discovery prefix in bounded 16 MiB chunks so RSS stays bounded
+                            rem_skip = used_b
+                            while rem_skip > 0:
+                                step = min(16 * 1024 * 1024, rem_skip)
+                                rs.advance_bytes(step)
+                                rem_skip -= step
+                            hb_target = max(131_072, min(int(r.total_bytes * 0.005), r.total_bytes - used_b, 16 * 1024 * 1024))
+                            hr1, hr2 = rs.advance_bytes(hb_target)
+                            if hr1:
+                                acc_h = RunAccumulator(run=r, decoy_ids=decoy_set)
+                                hold_accs[r.run_id] = acc_h
+                                hold_batches.append((r.run_id, hr1, hr2, acc_h.calibrator))
+                        finally:
+                            if hasattr(rs, "close"):
+                                rs.close()
             if len(hold_batches) >= 2:
                 mapped_h = map_pooled(win_kernel, hold_batches)
                 for rid, mres in mapped_h.items():
@@ -736,12 +837,15 @@ def run_panexpr_galaxy(
         HypothesisLedger.from_store(store, alpha_budget=0.05)
         state_meta = {
             "engine": "panexpr",
-            "version": "0.2.0",
+            "version": __version__,
             "blueprint_id": "panexpr",
             "primary_contrast": contrast_list,
             "design": design,
             "organism_mode": org_mode,
             "length_offsets": (org_mode == "eukaryotic"),
+            "holdout_kind": holdout_kind,
+            "discovery_samples": sorted(discovery_samples_set),
+            "holdout_samples": sorted(holdout_samples_set),
             "catalog_summary": cat_summary,
             "loop_summary": loop_summary,
             "samples": sample_meta_df.to_dict(orient="records"),
@@ -1258,7 +1362,7 @@ def run_malariavar_galaxy(
         drm_df.to_parquet(state_root / "drm_calls.parquet", index=False)
         state_meta = {
             "engine": "malariavar",
-            "version": "0.2.0",
+            "version": __version__,
             "blueprint_id": "malariavar",
             "mode": eff_mode,
             "summary": summary_stats,
@@ -1540,6 +1644,180 @@ def _vectorized_variant_dosage_and_nocall(
     return dos, nocall
 
 
+def _normalize_biallelic_allele(pos: int, ref: str, alt: str) -> tuple[int, str, str] | None:
+    """Right-trim then left-trim shared context bases for a single biallelic VCF variant (Tan et al. 2015)."""
+    r = str(ref or "").strip().upper()
+    a = str(alt or "").strip().upper()
+    if not r or not a or a in (".", "*") or r == a:
+        return None
+    p = int(pos)
+    while len(r) > 1 and len(a) > 1 and r[-1] == a[-1]:
+        r = r[:-1]
+        a = a[:-1]
+    while len(r) > 1 and len(a) > 1 and r[0] == a[0]:
+        r = r[1:]
+        a = a[1:]
+        p += 1
+    return p, r, a
+
+
+def _evaluate_expression_holdout(
+    *,
+    tc_h_tbl: Any,
+    full_meta_df: pd.DataFrame,
+    disc_meta_df: pd.DataFrame,
+    disc_counts: pd.DataFrame,
+    fac: str,
+    lvl_a: str,
+    lvl_b: str,
+    target_gene: str,
+    target_group_id: str,
+    f_disp: pd.Series,
+    meta_holdout_kind: str,
+) -> tuple[float | None, float | None, bool, str]:
+    """Fit sample-level NB GLM across holdout replicates using discovery dispersion (never pooled binomial)."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    from .panexpr.solver import DE_EXCLUDED_BIOTYPES, nb_glm_wald
+    from .stats import size_factors as _core_size_factors
+
+    raw_kind = str(meta_holdout_kind or "technical_split").strip().lower()
+    if tc_h_tbl is None or tc_h_tbl.num_rows == 0 or fac not in full_meta_df.columns:
+        eff_k = "biological_sample" if raw_kind == "biological_sample" else "technical_split"
+        return None, None, False, eff_k
+
+    if "biotype" in tc_h_tbl.column_names and tc_h_tbl.num_rows > 0:
+        bt_col = tc_h_tbl.column("biotype")
+        keep_bt = pc.and_(
+            pc.invert(pc.starts_with(bt_col, "decoy")),
+            pc.invert(pc.is_in(bt_col, value_set=pa.array(list(DE_EXCLUDED_BIOTYPES), type=pa.string()))),
+        )
+        tc_h_tbl = tc_h_tbl.filter(keep_bt)
+    if tc_h_tbl.num_rows == 0 or "sample" not in tc_h_tbl.column_names:
+        eff_k = "biological_sample" if raw_kind == "biological_sample" else "technical_split"
+        return None, None, False, eff_k
+
+    fac_vals_all = full_meta_df[fac].astype(str)
+    cand_a = set(full_meta_df.index[fac_vals_all == str(lvl_a)].astype(str))
+    cand_b = set(full_meta_df.index[fac_vals_all == str(lvl_b)].astype(str))
+    cand_ab = sorted(cand_a | cand_b)
+    if not cand_ab:
+        return None, None, False, "technical_split"
+
+    tc_h_tbl = tc_h_tbl.filter(
+        pc.is_in(tc_h_tbl.column("sample").cast(pa.string()), value_set=pa.array(cand_ab, type=pa.string()))
+    )
+    if tc_h_tbl.num_rows == 0:
+        return None, None, False, "technical_split"
+
+    h_df = tc_h_tbl.to_pandas()
+    h_df["sample"] = h_df["sample"].astype(str)
+    h_df["effective_count"] = h_df["effective_count"].astype(float)
+    present_h = set(h_df["sample"].unique())
+    h_samps_a = sorted(cand_a & present_h)
+    h_samps_b = sorted(cand_b & present_h)
+    if not h_samps_a or not h_samps_b:
+        return None, None, False, "technical_split"
+
+    disc_fac = disc_meta_df[fac].astype(str)
+    disc_ab = set(disc_meta_df.index[disc_fac.isin([str(lvl_a), str(lvl_b)])].astype(str))
+    hold_ab = set(h_samps_a) | set(h_samps_b)
+    # Biological holdout requires strictly disjoint biological samples from discovery
+    if hold_ab.isdisjoint(disc_ab):
+        eff_holdout_kind = "biological_sample"
+    else:
+        eff_holdout_kind = "technical_split"
+
+    ordered_h = h_samps_a + h_samps_b
+    g_col = "group_id" if "group_id" in h_df.columns else ("gene_id" if "gene_id" in h_df.columns else None)
+    g_match = np.zeros(len(h_df), dtype=bool)
+    if "gene_id" in h_df.columns:
+        g_match |= h_df["gene_id"].astype(str).to_numpy() == target_gene
+    if target_group_id and "group_id" in h_df.columns:
+        g_match |= h_df["group_id"].astype(str).to_numpy() == target_group_id
+
+    target_by_samp = (
+        h_df.loc[g_match].groupby("sample")["effective_count"].sum().reindex(ordered_h, fill_value=0.0)
+    )
+    y_vec = target_by_samp.to_numpy(dtype=float)
+    a_sum = float(y_vec[: len(h_samps_a)].sum())
+    b_sum = float(y_vec[len(h_samps_a) :].sum())
+    tot_n = int(round(a_sum + b_sum))
+
+    lib_by_samp = h_df.groupby("sample")["effective_count"].sum().reindex(ordered_h, fill_value=0.0)
+    lib_a = float(lib_by_samp.iloc[: len(h_samps_a)].sum())
+    lib_b = float(lib_by_samp.iloc[len(h_samps_a) :].sum())
+    if tot_n < 4 or lib_a <= 0.0 or lib_b <= 0.0:
+        return None, None, False, eff_holdout_kind
+
+    # Compute per-sample holdout size factors (with single-gene synthetic fixture fallback)
+    if (lib_a - a_sum) <= 1e-9 and (lib_b - b_sum) <= 1e-9:
+        disc_s_lib = disc_counts.sum(axis=1)
+        if all(s in disc_s_lib.index for s in ordered_h) and float(disc_s_lib.loc[ordered_h].min()) > 0.0:
+            sf_raw = disc_s_lib.loc[ordered_h].astype(float)
+            sf_vec = (sf_raw / float(sf_raw.mean())).to_numpy(dtype=float)
+        else:
+            sf_vec = np.ones(len(ordered_h), dtype=float)
+    elif g_col is not None:
+        piv_h = h_df.pivot_table(index=g_col, columns="sample", values="effective_count", aggfunc="sum").reindex(
+            columns=ordered_h, fill_value=0.0
+        )
+        sf_ser = _core_size_factors(piv_h).reindex(ordered_h).fillna(1.0)
+        sf_vec = np.maximum(sf_ser.to_numpy(dtype=float), 1e-6)
+    else:
+        sf_raw = lib_by_samp.replace(0.0, 1.0)
+        sf_vec = np.maximum((sf_raw / float(sf_raw.mean())).to_numpy(dtype=float), 1e-6)
+
+    # Borrow empirical-Bayes NB dispersion from discovery fit
+    alpha_disc = float("nan")
+    n_disp_genes = 0
+    if isinstance(f_disp, pd.Series) and not f_disp.empty:
+        fin_d = f_disp.to_numpy(dtype=float)
+        fin_d = fin_d[np.isfinite(fin_d) & (fin_d > 0.0)]
+        n_disp_genes = int(fin_d.size)
+        if target_group_id and target_group_id in f_disp.index:
+            alpha_disc = float(f_disp.loc[target_group_id])
+        elif target_gene in f_disp.index:
+            alpha_disc = float(f_disp.loc[target_gene])
+        if (not math.isfinite(alpha_disc) or alpha_disc <= 0.0) and n_disp_genes > 0:
+            alpha_disc = float(np.median(fin_d))
+    if not math.isfinite(alpha_disc) or alpha_disc <= 0.0:
+        alpha_disc = 0.05
+
+    # Respect empirical overdispersion in holdout if >=2 replicates per arm show wider scatter
+    nh_a, nh_b = len(h_samps_a), len(h_samps_b)
+    norm_y = y_vec / sf_vec
+    alpha_h_mom = 0.0
+    if nh_a >= 2 and nh_b >= 2:
+        ma_h = float(norm_y[:nh_a].mean())
+        mb_h = float(norm_y[nh_a:].mean())
+        df_hm = (nh_a - 1) + (nh_b - 1)
+        v_pool = float(
+            ((nh_a - 1) * np.var(norm_y[:nh_a], ddof=1) + (nh_b - 1) * np.var(norm_y[nh_a:], ddof=1)) / max(1, df_hm)
+        )
+        mu_bar = max(0.5 * (ma_h + mb_h), 1e-3)
+        alpha_h_mom = max(0.0, (v_pool - mu_bar) / (mu_bar**2))
+    alpha_eff = max(1e-4, alpha_disc, alpha_h_mom)
+
+    X_h = np.column_stack(
+        [
+            np.ones(len(ordered_h), dtype=float),
+            np.array([1.0 if i < nh_a else 0.0 for i in range(len(ordered_h))], dtype=float),
+        ]
+    )
+    offset_h = np.log(np.maximum(sf_vec, 1e-9))
+    beta_h, se_h = nb_glm_wald(y_vec, X_h, offset_h, alpha_eff)
+    hold_est = float(beta_h[1] / math.log(2.0))
+    se_b1 = max(float(se_h[1]), 1e-12)
+    t_stat = float(beta_h[1]) / se_b1
+    df_disc = max(2, len(disc_meta_df) - 2)
+    d0_eb = min(10.0, float(max(0, n_disp_genes - 2))) if alpha_disc >= alpha_h_mom else 0.0
+    df_hold_extra = max(0, len(ordered_h) - 2) if eff_holdout_kind == "biological_sample" else 0
+    df_eff = float(df_disc + d0_eb + df_hold_extra)
+    hold_p = float(2.0 * sp_stats.t.sf(abs(t_stat), df=df_eff))
+    return hold_est, hold_p, True, eff_holdout_kind
+
+
 def run_warm_engine_query(
     *,
     state_dir: Path,
@@ -1556,6 +1834,7 @@ def run_warm_engine_query(
     out_report: str | Path | None = None,
     out_state_archive: str | Path | None = None,
     alpha_budget: float = 0.05,
+    parent_bundle_sha256: str = "",
 ) -> dict[str, Any]:
     """Execute 0-network-byte warm query on an ExpressionLoop or VariationLoop state directory."""
     import pyarrow as pa
@@ -1739,12 +2018,30 @@ def run_warm_engine_query(
             bridge_map = _build_ortholog_bridge_map(catalog)
             de_df = _format_panexpr_de_table(raw_de, bridge_map)
 
-            # Evaluate independent holdout if target_counts_holdout.parquet exists and has >=4 reads (#61, #67)
+            # Evaluate holdout via sample-level NB GLM with discovery dispersion (S1, S2, S3)
             holdout_available = False
             hold_est: float | None = None
             hold_p: float | None = None
+            eff_holdout_kind = str(meta.get("holdout_kind") or "technical_split").strip().lower()
             disc_est, disc_p = 0.0, 1.0
             target_gene = None
+            n_cand_expr = 1
+
+            # Build full sample metadata (including any held-out biological samples not in discovery tc)
+            full_meta_df = meta_df.copy()
+            if sample_meta is not None and not sample_meta.empty:
+                idx_col_full = (
+                    "sample"
+                    if "sample" in sample_meta.columns
+                    else ("sample_id" if "sample_id" in sample_meta.columns else None)
+                )
+                sm_full = sample_meta.set_index(idx_col_full, drop=False) if idx_col_full else sample_meta.copy()
+                sm_full.index = sm_full.index.astype(str)
+                sm_full = sm_full[~sm_full.index.duplicated(keep="first")]
+                if subset_clauses:
+                    sm_full = _apply_subset_df(sm_full, subset_clauses)
+                full_meta_df = sm_full
+
             if not de_df.empty:
                 if hypothesis and str(hypothesis).strip():
                     key = str(hypothesis).split("=", 1)[-1].strip()
@@ -1756,8 +2053,10 @@ def run_warm_engine_query(
                             f"Requested hypothesis gene {key!r} was not found in the differential expression table."
                         )
                     row0 = hit.iloc[0]
+                    n_cand_expr = 1
                 else:
                     row0 = de_df.iloc[0]
+                    n_cand_expr = max(1, int(de_df["pvalue"].notna().sum()))
                 target_gene = str(row0["gene_id"])
                 target_group_id = gid_to_group.get(target_gene, "")
                 disc_est = float(row0["log2FoldChange"]) if pd.notna(row0["log2FoldChange"]) else 0.0
@@ -1772,60 +2071,21 @@ def run_warm_engine_query(
                         if c in h_schema_names
                     ]
                     tc_h_tbl = pq.read_table(hold_path, columns=h_cols)
-                    if "biotype" in tc_h_tbl.column_names and tc_h_tbl.num_rows > 0:
-                        bt_col = tc_h_tbl.column("biotype")
-                        keep_bt = pc.and_(
-                            pc.invert(pc.starts_with(bt_col, "decoy")),
-                            pc.invert(
-                                pc.is_in(bt_col, value_set=pa.array(list(DE_EXCLUDED_BIOTYPES), type=pa.string()))
-                            ),
-                        )
-                        tc_h_tbl = tc_h_tbl.filter(keep_bt)
-
-                    fac_vals = meta_df[fac].astype(str)
-                    samples_a = set(meta_df.index[fac_vals == str(lvl_a)].astype(str))
-                    samples_b = set(meta_df.index[fac_vals == str(lvl_b)].astype(str))
-                    ab_samples = sorted(samples_a | samples_b)
-                    if ab_samples and "sample" in tc_h_tbl.column_names and tc_h_tbl.num_rows > 0:
-                        tc_h_tbl = tc_h_tbl.filter(
-                            pc.is_in(tc_h_tbl.column("sample").cast(pa.string()), value_set=pa.array(ab_samples, type=pa.string()))
-                        )
-                        if tc_h_tbl.num_rows > 0:
-                            s_col_np = np.asarray(tc_h_tbl.column("sample").to_pylist(), dtype=object)
-                            eff_col_np = tc_h_tbl.column("effective_count").to_numpy(zero_copy_only=False).astype(np.float64)
-                            in_a = np.isin(s_col_np, list(samples_a))
-                            in_b = np.isin(s_col_np, list(samples_b))
-                            lib_a = float(eff_col_np[in_a].sum())
-                            lib_b = float(eff_col_np[in_b].sum())
-
-                            g_match = np.zeros(len(s_col_np), dtype=bool)
-                            if "gene_id" in tc_h_tbl.column_names:
-                                gid_np = np.asarray(tc_h_tbl.column("gene_id").to_pylist(), dtype=object)
-                                g_match |= gid_np == target_gene
-                            if target_group_id and "group_id" in tc_h_tbl.column_names:
-                                grp_np = np.asarray(tc_h_tbl.column("group_id").to_pylist(), dtype=object)
-                                g_match |= grp_np == target_group_id
-
-                            a_sum = float(eff_col_np[in_a & g_match].sum())
-                            b_sum = float(eff_col_np[in_b & g_match].sum())
-                            tot_n = int(round(a_sum + b_sum))
-                            if tot_n >= 4 and lib_a > 0.0 and lib_b > 0.0:
-                                # Guard single-gene synthetic fixtures where 100% of tc_h rows belong to target_gene
-                                if (lib_a - a_sum) <= 1e-9 and (lib_b - b_sum) <= 1e-9:
-                                    glob_a = float(counts.loc[counts.index.astype(str).isin(samples_a)].to_numpy().sum())
-                                    glob_b = float(counts.loc[counts.index.astype(str).isin(samples_b)].to_numpy().sum())
-                                    if glob_a > 0.0 and glob_b > 0.0 and (glob_a > a_sum or glob_b > b_sum):
-                                        lib_a, lib_b = glob_a, glob_b
-                                    else:
-                                        lib_a = float(max(len(samples_a), 1))
-                                        lib_b = float(max(len(samples_b), 1))
-                                p_null = lib_a / (lib_a + lib_b)
-                                mean_lib = 0.5 * (lib_a + lib_b)
-                                norm_a = a_sum * (mean_lib / lib_a)
-                                norm_b = b_sum * (mean_lib / lib_b)
-                                hold_est = math.log2((norm_a + 0.5) / (norm_b + 0.5))
-                                hold_p = float(sp_stats.binomtest(int(round(a_sum)), tot_n, p=p_null).pvalue)
-                                holdout_available = True
+                    hold_est, hold_p, holdout_available, eff_holdout_kind = _evaluate_expression_holdout(
+                        tc_h_tbl=tc_h_tbl,
+                        full_meta_df=full_meta_df,
+                        disc_meta_df=meta_df,
+                        disc_counts=counts,
+                        fac=fac,
+                        lvl_a=lvl_a,
+                        lvl_b=lvl_b,
+                        target_gene=target_gene,
+                        target_group_id=target_group_id,
+                        f_disp=f_disp,
+                        meta_holdout_kind=eff_holdout_kind,
+                    )
+                else:
+                    eff_holdout_kind = "technical_split"
 
             qid = f"q{(ledger._query_index + 1):04d}"
             spec_parts = [f"{fac}:{lvl_a}_vs_{lvl_b}:gene={target_gene or 'none'}"]
@@ -1844,6 +2104,9 @@ def run_warm_engine_query(
                 hold_p,
                 store=store,
                 holdout_available=holdout_available,
+                holdout_kind=eff_holdout_kind,
+                n_candidates_selected_from=n_cand_expr,
+                parent_bundle_sha256=parent_bundle_sha256,
             )
             Path(out_table).parent.mkdir(parents=True, exist_ok=True)
             de_df.to_csv(out_table, sep="\t", index=False, float_format="%.6g")
@@ -1868,6 +2131,9 @@ def run_warm_engine_query(
                 "n_deg_fdr05": n_deg,
                 "top_gene": target_gene,
                 "holdout_available": holdout_available,
+                "holdout_kind": qv.holdout_kind,
+                "parent_bundle_sha256": parent_bundle_sha256,
+                "lineage_note": LINEAGE_NOTE,
                 "zoom_evidence_used": zoom_evidence_used,
                 "verdict": qv.__dict__,
                 "wealth_after": qv.alpha_wealth_after,
@@ -2199,6 +2465,9 @@ def run_warm_engine_query(
                 hold_p_val,
                 store=store,
                 holdout_available=holdout_available,
+                holdout_kind="site_panel" if holdout_available else "technical_split",
+                n_candidates_selected_from=1,
+                parent_bundle_sha256=parent_bundle_sha256,
             )
 
             Path(out_table).parent.mkdir(parents=True, exist_ok=True)
@@ -2222,6 +2491,9 @@ def run_warm_engine_query(
                 "discovery_fst": round(disc_fst, 4),
                 "holdout_fst": round(hold_fst_val, 4) if hold_fst_val is not None else None,
                 "holdout_available": holdout_available,
+                "holdout_kind": qv.holdout_kind,
+                "parent_bundle_sha256": parent_bundle_sha256,
+                "lineage_note": LINEAGE_NOTE,
                 "informative_sites": int(ok_idx.size),
                 "verdict": qv.__dict__,
                 "wealth_after": qv.alpha_wealth_after,
@@ -2260,8 +2532,10 @@ def run_warm_engine_query(
             )
             ch_h, s_h, e_h = _parse_region_hypothesis(hypothesis)
 
+            min_callable_dp = max(1.0, float(meta.get("min_callable_dp", 5.0)))
             active_set = set(samps_a) | set(samps_b)
             zero_read_samples: set[str] = set()
+            low_depth_samples: set[str] = set()
             for rec in s_rows:
                 sid_r = str(rec.get("sample") or rec.get("sample_id") or "")
                 if sid_r not in active_set:
@@ -2275,12 +2549,24 @@ def run_warm_engine_query(
                             zero_read_samples.add(sid_r)
                     except (TypeError, ValueError):
                         pass
+                for dkey in ("median_depth", "median_core_depth", "mean_depth"):
+                    if dkey in rec and rec[dkey] is not None:
+                        try:
+                            md_v = float(rec[dkey])
+                            if math.isfinite(md_v) and md_v < min_callable_dp:
+                                low_depth_samples.add(sid_r)
+                        except (TypeError, ValueError):
+                            pass
 
             tel_pq = state_dir / "sample_telemetry.parquet"
             if tel_pq.is_file():
                 tel_schema = set(pq.read_schema(tel_pq).names)
-                t_cols = [c for c in ("sample", "reads_counted", "n_variants") if c in tel_schema]
-                if "sample" in t_cols and "reads_counted" in t_cols:
+                t_cols = [
+                    c
+                    for c in ("sample", "reads_counted", "n_variants", "median_depth", "median_core_depth", "mean_depth")
+                    if c in tel_schema
+                ]
+                if "sample" in t_cols:
                     t_df = pq.read_table(tel_pq, columns=t_cols).to_pandas()
                     for _, tr in t_df.iterrows():
                         sid_t = str(tr.get("sample") or "")
@@ -2288,8 +2574,13 @@ def run_warm_engine_query(
                             continue
                         rc_t = tr.get("reads_counted")
                         nv_t = tr.get("n_variants", 0)
-                        if pd.notna(rc_t) and float(rc_t) <= 0.0 and (pd.isna(nv_t) or float(nv_t) <= 0.0):
+                        if "reads_counted" in t_cols and pd.notna(rc_t) and float(rc_t) <= 0.0 and (pd.isna(nv_t) or float(nv_t) <= 0.0):
                             zero_read_samples.add(sid_t)
+                        for dkey in ("median_depth", "median_core_depth", "mean_depth"):
+                            if dkey in t_cols and pd.notna(tr.get(dkey)):
+                                md_t = float(tr.get(dkey))
+                                if math.isfinite(md_t) and md_t < min_callable_dp:
+                                    low_depth_samples.add(sid_t)
 
             if zero_read_samples:
                 raise ValueError(
@@ -2305,14 +2596,15 @@ def run_warm_engine_query(
             all_samps = samps_a + samps_b  # [0..n_a-1] = Group A, [n_a..n_a+n_b-1] = Group B (strictly disjoint)
             n_total_samps = n_a + n_b
             samp_to_col = {s: idx for idx, s in enumerate(all_samps)}
+            low_depth_cols = np.array([s in low_depth_samples for s in all_samps], dtype=bool)
             samps_pa = pa.array(all_samps, type=pa.string())
 
-            # 2. Stream variants.parquet by row-group with column projection + predicate pushdown (#69, #62)
+            # 2. Stream variants.parquet by row-group, splitting multiallelic ALT strings & left-normalizing keys
             pf = pq.ParquetFile(vpath)
             v_schema_names = set(pf.schema_arrow.names)
             proj_cols = [
                 c
-                for c in ("sample_id", "chrom", "pos", "ref", "alt", "gt", "dp", "wsaf")
+                for c in ("sample_id", "chrom", "pos", "ref", "alt", "gt", "dp", "wsaf", "ad_alt")
                 if c in v_schema_names
             ]
             observed_contigs: set[str] = set()
@@ -2325,6 +2617,10 @@ def run_warm_engine_query(
             call_dos_chunks: list[np.ndarray] = []
             nc_site_chunks: list[np.ndarray] = []
             nc_samp_chunks: list[np.ndarray] = []
+            cov_site_chunks: list[np.ndarray] = []
+            cov_samp_chunks: list[np.ndarray] = []
+            raw_nocall_pos_pairs: list[tuple[str, int, int]] = []
+            covered_pos_pairs: list[tuple[str, int, int]] = []
 
             for rgi in range(pf.num_row_groups):
                 rg_tbl = pf.read_row_group(rgi, columns=proj_cols)
@@ -2342,8 +2638,8 @@ def run_warm_engine_query(
                         mask = pc.and_(
                             mask,
                             pc.and_(
-                                pc.greater_equal(rg_tbl.column("pos"), s_h),
-                                pc.less_equal(rg_tbl.column("pos"), e_h),
+                                pc.greater_equal(rg_tbl.column("pos"), max(1, s_h - 250)),
+                                pc.less_equal(rg_tbl.column("pos"), e_h + 250),
                             ),
                         )
                 sub = rg_tbl.filter(mask)
@@ -2355,7 +2651,11 @@ def run_warm_engine_query(
                 pos_np = sub.column("pos").to_numpy(zero_copy_only=False).astype(np.int64)
                 ref_list = sub.column("ref").cast(pa.string()).to_pylist()
                 alt_list = sub.column("alt").cast(pa.string()).to_pylist()
-                gt_list = sub.column("gt").cast(pa.string()).to_pylist() if "gt" in sub.column_names else ["1/1"] * sub.num_rows
+                gt_list = (
+                    sub.column("gt").cast(pa.string()).to_pylist()
+                    if "gt" in sub.column_names
+                    else ["1/1"] * sub.num_rows
+                )
                 dp_np = (
                     sub.column("dp").to_numpy(zero_copy_only=False).astype(np.float64)
                     if "dp" in sub.column_names
@@ -2366,31 +2666,90 @@ def run_warm_engine_query(
                     if "wsaf" in sub.column_names
                     else None
                 )
-
-                dos_np, nocall_np = _vectorized_variant_dosage_and_nocall(
-                    gt_list, dp_np, ws_np, is_haploid=is_haploid
+                ad_alt_list = (
+                    sub.column("ad_alt").cast(pa.string()).to_pylist()
+                    if "ad_alt" in sub.column_names
+                    else None
                 )
-                n_sub = len(sid_list)
-                s_idx_arr = np.fromiter((samp_to_col[str(s)] for s in sid_list), dtype=np.int32, count=n_sub)
-                site_id_arr = np.empty(n_sub, dtype=np.int32)
-                for i in range(n_sub):
-                    skey = (str(ch_list[i]), int(pos_np[i]), str(ref_list[i]), str(alt_list[i]))
-                    s_id = site_key_to_id.get(skey)
-                    if s_id is None:
-                        s_id = len(site_meta_list)
-                        site_key_to_id[skey] = s_id
-                        site_meta_list.append(skey)
-                        pos_to_site_ids.setdefault((skey[0], skey[1]), []).append(s_id)
-                    site_id_arr[i] = s_id
 
-                if np.any(nocall_np):
-                    nc_site_chunks.append(site_id_arr[nocall_np])
-                    nc_samp_chunks.append(s_idx_arr[nocall_np])
-                called_nz = (~nocall_np) & (dos_np > 0.0)
-                if np.any(called_nz):
-                    call_site_chunks.append(site_id_arr[called_nz])
-                    call_samp_chunks.append(s_idx_arr[called_nz])
-                    call_dos_chunks.append(dos_np[called_nz])
+                rg_c_sites: list[int] = []
+                rg_c_samps: list[int] = []
+                rg_c_dos: list[float] = []
+                n_sub = len(sid_list)
+                for i in range(n_sub):
+                    s_col = samp_to_col[str(sid_list[i])]
+                    ch_s = str(ch_list[i])
+                    raw_pos = int(pos_np[i])
+                    raw_ref = str(ref_list[i] or "").strip().upper()
+                    raw_alt = str(alt_list[i] or "").strip()
+                    gt_s = str(gt_list[i] or "").strip().replace("|", "/")
+                    dp_v = float(dp_np[i]) if dp_np is not None else float("nan")
+                    ws_v = float(ws_np[i]) if ws_np is not None else float("nan")
+
+                    dp_low = math.isfinite(dp_v) and (dp_v < min_callable_dp)
+                    gt_toks = gt_s.split("/") if gt_s else ["."]
+                    gt_miss = gt_s in ("", ".", "./.", ". / .", "None", "nan") or any(
+                        (not tok or tok == "." or not tok.isdigit()) for tok in gt_toks
+                    )
+                    span_len = max(1, min(len(raw_ref), 256))
+                    if dp_low or gt_miss:
+                        for p_cov in range(raw_pos, raw_pos + span_len):
+                            raw_nocall_pos_pairs.append((ch_s, p_cov, s_col))
+                        continue
+
+                    for p_cov in range(raw_pos, raw_pos + span_len):
+                        covered_pos_pairs.append((ch_s, p_cov, s_col))
+
+                    gt_ints = [int(tok) for tok in gt_toks]
+                    ploidy_row = max(1, len(gt_ints))
+                    alts_raw = [a_tok.strip() for a_tok in raw_alt.split(",") if a_tok.strip()]
+                    ad_alts_f: list[float] = []
+                    if ad_alt_list is not None and ad_alt_list[i]:
+                        for atok in str(ad_alt_list[i]).split(","):
+                            atok = atok.strip()
+                            try:
+                                ad_alts_f.append(float(atok))
+                            except ValueError:
+                                ad_alts_f.append(float("nan"))
+
+                    for k_idx, alt_tok in enumerate(alts_raw, start=1):
+                        norm = _normalize_biallelic_allele(raw_pos, raw_ref, alt_tok)
+                        if norm is None:
+                            continue
+                        n_pos, n_ref, n_alt = norm
+                        if s_h is not None and e_h is not None and not (s_h <= n_pos <= e_h):
+                            continue
+                        skey = (ch_s, n_pos, n_ref, n_alt)
+                        s_id = site_key_to_id.get(skey)
+                        if s_id is None:
+                            s_id = len(site_meta_list)
+                            site_key_to_id[skey] = s_id
+                            site_meta_list.append(skey)
+                            cov_positions = {raw_pos, n_pos} | set(range(n_pos, n_pos + min(len(n_ref), 256)))
+                            for p_idx in cov_positions:
+                                lst_p = pos_to_site_ids.setdefault((ch_s, p_idx), [])
+                                if s_id not in lst_p:
+                                    lst_p.append(s_id)
+
+                        c_gt = sum(1 for g_i in gt_ints if g_i == k_idx)
+                        dos_k = float(c_gt) / float(ploidy_row)
+                        if is_haploid:
+                            if len(alts_raw) == 1 and math.isfinite(ws_v):
+                                dos_k = float(np.clip(ws_v, 0.0, 1.0))
+                            elif len(alts_raw) > 1 and (k_idx - 1) < len(ad_alts_f) and math.isfinite(ad_alts_f[k_idx - 1]) and math.isfinite(dp_v) and dp_v > 0.0:
+                                dos_k = float(np.clip(ad_alts_f[k_idx - 1] / dp_v, 0.0, 1.0))
+                        elif ploidy_row == 1 and c_gt == 1 and len(alts_raw) == 1 and math.isfinite(ws_v):
+                            dos_k = float(np.clip(ws_v, 0.0, 1.0))
+
+                        if dos_k > 0.0:
+                            rg_c_sites.append(s_id)
+                            rg_c_samps.append(s_col)
+                            rg_c_dos.append(dos_k)
+
+                if rg_c_sites:
+                    call_site_chunks.append(np.asarray(rg_c_sites, dtype=np.int32))
+                    call_samp_chunks.append(np.asarray(rg_c_samps, dtype=np.int32))
+                    call_dos_chunks.append(np.asarray(rg_c_dos, dtype=np.float32))
 
             n_cand_sites = len(site_meta_list)
             if n_cand_sites == 0:
@@ -2400,6 +2759,29 @@ def run_warm_engine_query(
                     + (f" under --hypothesis {hypothesis!r}" if hypothesis else "")
                     + f" (available contigs in state: {contig_hint})."
                 )
+
+            if raw_nocall_pos_pairs:
+                nc_s_list: list[int] = []
+                nc_c_list: list[int] = []
+                for ch_p, p_cov, s_col in raw_nocall_pos_pairs:
+                    for m_sid in pos_to_site_ids.get((ch_p, p_cov), ()):
+                        nc_s_list.append(m_sid)
+                        nc_c_list.append(s_col)
+                if nc_s_list:
+                    nc_site_chunks.append(np.asarray(nc_s_list, dtype=np.int32))
+                    nc_samp_chunks.append(np.asarray(nc_c_list, dtype=np.int32))
+
+            if np.any(low_depth_cols) and covered_pos_pairs:
+                cv_s_list: list[int] = []
+                cv_c_list: list[int] = []
+                for ch_p, p_cov, s_col in covered_pos_pairs:
+                    if low_depth_cols[s_col]:
+                        for m_sid in pos_to_site_ids.get((ch_p, p_cov), ()):
+                            cv_s_list.append(m_sid)
+                            cv_c_list.append(s_col)
+                if cv_s_list:
+                    cov_site_chunks.append(np.asarray(cv_s_list, dtype=np.int32))
+                    cov_samp_chunks.append(np.asarray(cv_c_list, dtype=np.int32))
 
             # 3. Stream optional site_nocalls.parquet for per-site uncalled (chrom, pos, sample_id) pairs (#62)
             nocalls_pq = state_dir / "site_nocalls.parquet"
@@ -2518,6 +2900,17 @@ def run_warm_engine_query(
                 n_samps_nc = np.empty(0, dtype=np.int32)
                 nc_bounds = np.zeros(n_cand_sites + 1, dtype=np.int64)
 
+            if cov_site_chunks:
+                cv_sites = old_to_sorted[np.concatenate(cov_site_chunks)]
+                cv_samps = np.concatenate(cov_samp_chunks)
+                cv_ord = np.argsort(cv_sites, kind="mergesort")
+                cv_sites, cv_samps = cv_sites[cv_ord], cv_samps[cv_ord]
+                cv_bounds = np.searchsorted(cv_sites, np.arange(n_cand_sites + 1))
+            else:
+                cv_sites = np.empty(0, dtype=np.int32)
+                cv_samps = np.empty(0, dtype=np.int32)
+                cv_bounds = np.zeros(n_cand_sites + 1, dtype=np.int64)
+
             # 4. Site-chunked vectorized Hudson Fst + permutation test (#63, #62, #65, #69)
             n_perm_eff = max(1, int(n_perm))
             rng = np.random.default_rng(42)
@@ -2539,10 +2932,19 @@ def run_warm_engine_query(
                 b_len = s1 - s0
                 dos_blk = np.zeros((b_len, n_total_samps), dtype=np.float32)
                 called_blk = np.ones((b_len, n_total_samps), dtype=np.float32)
+                if np.any(low_depth_cols):
+                    called_blk[:, low_depth_cols] = 0.0
+                    vb0, vb1 = int(cv_bounds[s0]), int(cv_bounds[s1])
+                    if vb1 > vb0:
+                        called_blk[cv_sites[vb0:vb1] - s0, cv_samps[vb0:vb1]] = 1.0
 
                 cb0, cb1 = int(c_bounds[s0]), int(c_bounds[s1])
                 if cb1 > cb0:
-                    dos_blk[c_sites[cb0:cb1] - s0, c_samps[cb0:cb1]] = c_dos[cb0:cb1]
+                    rel_c = c_sites[cb0:cb1] - s0
+                    col_c = c_samps[cb0:cb1]
+                    np.add.at(dos_blk, (rel_c, col_c), c_dos[cb0:cb1])
+                    np.clip(dos_blk, 0.0, 1.0, out=dos_blk)
+                    called_blk[rel_c, col_c] = 1.0
 
                 nb0, nb1 = int(nc_bounds[s0]), int(nc_bounds[s1])
                 if nb1 > nb0:
@@ -2678,6 +3080,9 @@ def run_warm_engine_query(
                 None,
                 store=store,
                 holdout_available=holdout_available,
+                holdout_kind="technical_split",
+                n_candidates_selected_from=1,
+                parent_bundle_sha256=parent_bundle_sha256,
             )
             Path(out_table).parent.mkdir(parents=True, exist_ok=True)
             table_df.to_csv(out_table, sep="\t", index=False, float_format="%.6g")
@@ -2698,10 +3103,15 @@ def run_warm_engine_query(
                 "genome_fst": round(genome_fst, 4),
                 "informative_sites": len(rows_out),
                 "pvalue": round(perm_p, 6),
+                "min_callable_dp": int(min_callable_dp),
                 "holdout_available": holdout_available,
+                "holdout_kind": qv.holdout_kind,
+                "parent_bundle_sha256": parent_bundle_sha256,
+                "lineage_note": LINEAGE_NOTE,
                 "missing_genotype_policy": (
-                    "Excludes ./. and dp==0 calls plus site_nocalls.parquet entries from N_called, "
-                    "and treats remaining unrecorded sites in reads_counted>0 samples as homozygous reference."
+                    f"Excludes ./. and dp<{int(min_callable_dp)} calls plus site_nocalls.parquet entries and "
+                    f"low-depth samples (median_depth<{int(min_callable_dp)}) from N_called, "
+                    "and treats remaining unrecorded sites in covered samples as homozygous reference."
                 ),
                 "verdict": qv.__dict__,
                 "wealth_after": qv.alpha_wealth_after,
@@ -2737,6 +3147,10 @@ def run_warm_engine_query(
                 out_report=out_report,
                 t0=t0,
             )
+            if isinstance(out_doc, dict):
+                out_doc.setdefault("parent_bundle_sha256", parent_bundle_sha256)
+                out_doc.setdefault("lineage_note", LINEAGE_NOTE)
+                write_json(out_verdict, out_doc)
         elif engine == "metaloop":
             from scipy import stats as _sp_stats
             from .metaloop.amplicon import compute_diversity_suite, permanova_test, run_maaslin3_models
@@ -2836,7 +3250,20 @@ def run_warm_engine_query(
 
                 qid = f"q{(ledger._query_index + 1):04d}"
                 spec = f"strain_sharing({chosen_col}:{vals_a[0]}_vs_{vals_b[0]})"
-                qv = ledger.evaluate_query(qid, actor, spec, d_est, float(pval_s), h_est, float(h_pval), store=store)
+                ml_kind = str(meta.get("holdout_kind") or "technical_split")
+                qv = ledger.evaluate_query(
+                    qid,
+                    actor,
+                    spec,
+                    d_est,
+                    float(pval_s),
+                    h_est,
+                    float(h_pval),
+                    store=store,
+                    holdout_kind=ml_kind,
+                    n_candidates_selected_from=1,
+                    parent_bundle_sha256=parent_bundle_sha256,
+                )
                 table_df = st_sub.reset_index(drop=True)
                 headline_m = f"Shared rate = {rate_cross:.2%}"
                 headline_d = f"{cross_sh}/{cross_tot} cross-group vs {within_sh}/{within_tot} within-group pairs (p = {pval_s:.3g})"
@@ -2876,8 +3303,19 @@ def run_warm_engine_query(
                 r0 = table_df.iloc[0]
                 qid = f"q{(ledger._query_index + 1):04d}"
                 spec = f"PERMANOVA({chosen_col}:{vals_a[0]}_vs_{vals_b[0]})"
+                ml_kind = str(meta.get("holdout_kind") or "technical_split")
                 qv = ledger.evaluate_query(
-                    qid, actor, spec, float(r0["r2"]), float(r0["pvalue"]), float(r0["holdout_r2"]), float(r0["holdout_pvalue"]), store=store
+                    qid,
+                    actor,
+                    spec,
+                    float(r0["r2"]),
+                    float(r0["pvalue"]),
+                    float(r0["holdout_r2"]),
+                    float(r0["holdout_pvalue"]),
+                    store=store,
+                    holdout_kind=ml_kind,
+                    n_candidates_selected_from=1,
+                    parent_bundle_sha256=parent_bundle_sha256,
                 )
                 headline_m = f"R2 = {float(r0['r2']):.3f}"
                 headline_d = f"Bray-Curtis PERMANOVA F = {float(r0['pseudo_f']):.2f} (p = {float(r0['pvalue']):.3g})"
@@ -2958,7 +3396,21 @@ def run_warm_engine_query(
 
                 qid = f"q{(ledger._query_index + 1):04d}"
                 spec = f"meta_assoc({chosen_col}:{vals_a[0]}_vs_{vals_b[0]}:{f_name})"
-                qv = ledger.evaluate_query(qid, actor, spec, d_est, d_p, h_est, h_p, store=store)
+                ml_kind = str(meta.get("holdout_kind") or "technical_split")
+                n_cand_ml = 1 if (hypothesis and str(hypothesis).strip()) else max(1, len(table_df))
+                qv = ledger.evaluate_query(
+                    qid,
+                    actor,
+                    spec,
+                    d_est,
+                    d_p,
+                    h_est,
+                    h_p,
+                    store=store,
+                    holdout_kind=ml_kind,
+                    n_candidates_selected_from=n_cand_ml,
+                    parent_bundle_sha256=parent_bundle_sha256,
+                )
                 headline_m = f"coef = {d_est:+.3f}"
                 headline_d = f"Top feature {f_name[:28]} ({m_kind}, p = {d_p:.3g})"
 
@@ -2974,6 +3426,9 @@ def run_warm_engine_query(
                 "new_bytes": 0,
                 "network_sockets_blocked": True,
                 "wall_seconds": wall_s,
+                "holdout_kind": qv.holdout_kind,
+                "parent_bundle_sha256": parent_bundle_sha256,
+                "lineage_note": LINEAGE_NOTE,
                 "verdict": qv.__dict__,
                 "wealth_after": qv.alpha_wealth_after,
                 "alpha_spent": qv.alpha_allocated,

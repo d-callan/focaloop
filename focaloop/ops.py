@@ -11,12 +11,17 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
-from .archive import materialize_state, pack_state
+from .archive import _hash_file, materialize_state, pack_state
 from .engine import STATE_META, write_json
 from .hooks import BaitPrefilter, HypothesisLedger, SteeringMask
 from .state import FocaloopStateStore
-from .stats import contrast_table, fst_permutation
+from .stats import contrast_table, fst_permutation, holdout_target_test
 from .streamer import FastqBlockReader, open_source, read_fasta
+
+LINEAGE_NOTE = (
+    "Online alpha-wealth guarantees hold strictly along a single chained --out-state-archive "
+    "lineage where each follow-up query consumes the updated state archive emitted by the prior query."
+)
 
 
 def parse_contrast(text: str) -> tuple[str, tuple[str, str]]:
@@ -43,12 +48,25 @@ def _meta(state_dir: Path) -> dict[str, Any]:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def run_query(state_ref: str | Path, contrast: str, actor: str, out_table: str | Path, out_verdict: str | Path,
-              hypothesis: str | None = None, mode: str = "auto", out_state_archive: str | Path | None = None,
-              alpha_budget: float = 0.05, n_perm: int = 199, out_report: str | Path | None = None,
-              design: str | None = None, subset: str | None = None,
-              out_fasta: str | Path | None = None) -> dict[str, Any]:
+def run_query(
+    state_ref: str | Path,
+    contrast: str,
+    actor: str,
+    out_table: str | Path,
+    out_verdict: str | Path,
+    hypothesis: str | None = None,
+    mode: str = "auto",
+    out_state_archive: str | Path | None = None,
+    alpha_budget: float = 0.05,
+    n_perm: int = 199,
+    out_report: str | Path | None = None,
+    design: str | None = None,
+    subset: str | None = None,
+    out_fasta: str | Path | None = None,
+) -> dict[str, Any]:
     t0 = time.time()
+    ref_p = Path(state_ref)
+    input_sha = _hash_file(ref_p)[1] if ref_p.is_file() else ""
     state_dir, tmp = materialize_state(state_ref)
     try:
         meta = _meta(state_dir)
@@ -62,7 +80,7 @@ def run_query(state_ref: str | Path, contrast: str, actor: str, out_table: str |
         if eng == "assemblyloop":
             from .assemblyloop.state_ops import run_assemblyloop_warm_query
 
-            return run_assemblyloop_warm_query(
+            out_asm = run_assemblyloop_warm_query(
                 state_dir=state_dir,
                 meta=meta,
                 contrast=contrast,
@@ -76,6 +94,11 @@ def run_query(state_ref: str | Path, contrast: str, actor: str, out_table: str |
                 out_state_archive=out_state_archive,
                 out_fasta=out_fasta,
             )
+            if isinstance(out_asm, dict):
+                out_asm.setdefault("parent_bundle_sha256", input_sha)
+                out_asm.setdefault("lineage_note", LINEAGE_NOTE)
+                write_json(out_verdict, out_asm)
+            return out_asm
         if eng in ("panexpr", "expressionloop", "malariavar", "variationloop", "chromatinloop", "metaloop"):
             from .galaxy_runners import run_warm_engine_query
 
@@ -94,16 +117,23 @@ def run_query(state_ref: str | Path, contrast: str, actor: str, out_table: str |
                 out_report=out_report,
                 out_state_archive=out_state_archive,
                 alpha_budget=alpha_budget,
+                parent_bundle_sha256=input_sha,
             )
+
         store = FocaloopStateStore(state_dir)
         field, (a, b) = parse_contrast(contrast)
         level = {s["sample"]: str(s.get(field, "")) for s in meta["samples"]}
+        sample_batch = {str(s["sample"]): str(s.get("batch", "") or "") for s in meta["samples"]}
         missing = [x for x in (a, b) if x not in level.values()]
         if missing:
             raise ValueError(f"contrast levels {missing} not present in sample field {field!r}")
         if mode == "auto":
             mode = "fst" if store.exists("allele_counts") else "contrast"
+        holdout_kind = str(meta.get("holdout_kind") or "technical_split")
         ledger = HypothesisLedger.from_store(store, alpha_budget=alpha_budget)
+        n_cand = 1
+        h_avail = True
+
         if mode == "fst":
             alleles = store.read("allele_counts").to_pandas()
             rows = []
@@ -111,42 +141,84 @@ def run_query(state_ref: str | Path, contrast: str, actor: str, out_table: str |
             for part in ("discovery", "holdout"):
                 sub = alleles[alleles["partition"] == part]
                 res[part] = fst_permutation(sub, level, (a, b), n_perm=n_perm)
-                rows.append({"partition": part, "statistic": "hudson_fst", "estimate": res[part][0],
-                             "pvalue": res[part][1]})
+                rows.append(
+                    {
+                        "partition": part,
+                        "statistic": "hudson_fst",
+                        "estimate": res[part][0],
+                        "pvalue": res[part][1] if part == "discovery" else np.nan,
+                    }
+                )
             table = pd.DataFrame(rows)
             spec = hypothesis or f"F_ST({field}: {a} vs {b}) > 0"
             d_est, d_p = res["discovery"]
             h_est, h_p = res["holdout"]
+            h_avail = not math.isnan(h_est) and not math.isnan(h_p)
         else:
             acc = store.read("target_accumulators").to_pandas()
-            disc = contrast_table(acc, level, (a, b), partition="discovery")
-            hold = contrast_table(acc, level, (a, b), partition="holdout")
-            table = disc.merge(hold[["group_id", "log2fc", "se", "pvalue"]], on="group_id", how="left",
-                               suffixes=("_discovery", "_holdout"))
-            table = table.rename(columns={"padj": "padj_discovery", "z": "z_discovery"})
-            if table.empty:
+            disc = contrast_table(acc, level, (a, b), partition="discovery", sample_batch=sample_batch)
+            if disc.empty:
                 raise ValueError("no testable groups on the discovery partition")
-            if hypothesis:
-                gid = hypothesis.split("=", 1)[1] if "=" in hypothesis else hypothesis
-                hit = table[table["group_id"] == gid]
+            if hypothesis and str(hypothesis).strip():
+                gid = hypothesis.split("=", 1)[1].strip() if "=" in hypothesis else str(hypothesis).strip()
+                hit = disc[disc["group_id"] == gid]
                 if hit.empty:
                     raise ValueError(f"hypothesis group {gid!r} not found in state")
                 row = hit.iloc[0]
+                n_cand = 1
             else:
-                row = table.iloc[0]
-            gid = row["group_id"]
+                row = disc.iloc[0]
+                n_cand = max(1, int(disc["pvalue"].notna().sum()))
+            gid = str(row["group_id"])
             spec = f"{field}:{a}_vs_{b}:group={gid}:log2fc!=0"
-            d_est, d_p = float(row["log2fc_discovery"]), float(row["pvalue_discovery"])
-            h_est = float(row["log2fc_holdout"]) if not pd.isna(row["log2fc_holdout"]) else 0.0
-            h_p = float(row["pvalue_holdout"]) if not pd.isna(row["pvalue_holdout"]) else 1.0
-        clean = lambda v: 0.0 if (v is None or (isinstance(v, float) and math.isnan(v))) else float(v)  # noqa: E731
+            d_est = float(row["log2fc"]) if pd.notna(row["log2fc"]) else 0.0
+            d_p = float(row["pvalue"]) if pd.notna(row["pvalue"]) else 1.0
+            h_est, h_p, h_avail = holdout_target_test(acc, level, (a, b), gid, sample_batch=sample_batch)
+            # Never expose raw holdout p-values or fold changes across unqueried rows in out_table (S2)
+            table = disc.rename(
+                columns={
+                    "log2fc": "log2fc_discovery",
+                    "se": "se_discovery",
+                    "z": "z_discovery",
+                    "pvalue": "pvalue_discovery",
+                    "padj": "padj_discovery",
+                }
+            )
+            table["holdout_queried"] = table["group_id"].astype(str) == gid
+
+        clean_est = 0.0 if (d_est is None or math.isnan(float(d_est))) else float(d_est)
+        clean_dp = 1.0 if (d_p is None or math.isnan(float(d_p))) else float(d_p)
         qid = f"q{(ledger._query_index + 1):04d}"
-        verdict = ledger.evaluate_query(qid, actor, spec, clean(d_est), clean(d_p) if d_p == d_p else 1.0,
-                                        clean(h_est), clean(h_p) if h_p == h_p else 1.0, store=store)
+        verdict = ledger.evaluate_query(
+            qid,
+            actor,
+            spec,
+            clean_est,
+            clean_dp,
+            h_est if (h_avail and h_est is not None and math.isfinite(float(h_est))) else None,
+            h_p if (h_avail and h_p is not None and math.isfinite(float(h_p))) else None,
+            store=store,
+            holdout_available=h_avail,
+            holdout_kind=holdout_kind,
+            n_candidates_selected_from=n_cand,
+            parent_bundle_sha256=input_sha,
+        )
+        if mode != "fst":
+            gate_pass = bool(verdict.confirmed) if verdict.holdout_kind == "biological_sample" else bool(verdict.technical_concordant)
+            table["holdout_pass"] = [gate_pass if is_q else None for is_q in table["holdout_queried"]]
         table.to_csv(out_table, sep="\t", index=False, float_format="%.6g")
         out = {
-            "tool": "focaloop", "command": "query", "mode": mode, "contrast": {"field": field, "a": a, "b": b},
-            "new_bytes": 0, "wall_seconds": round(time.time() - t0, 3), "verdict": verdict.__dict__,
+            "tool": "focaloop",
+            "command": "query",
+            "mode": mode,
+            "contrast": {"field": field, "a": a, "b": b},
+            "new_bytes": 0,
+            "wall_seconds": round(time.time() - t0, 3),
+            "holdout_available": verdict.holdout_available,
+            "holdout_kind": verdict.holdout_kind,
+            "parent_bundle_sha256": input_sha,
+            "lineage_note": LINEAGE_NOTE,
+            "verdict": verdict.__dict__,
             "blueprint_id": meta.get("blueprint_id"),
         }
         write_json(out_verdict, out)
@@ -168,8 +240,10 @@ def run_query(state_ref: str | Path, contrast: str, actor: str, out_table: str |
                 "wealth_after": verdict.alpha_wealth_after,
                 "alpha_spent": verdict.alpha_allocated,
                 "wall_seconds": out["wall_seconds"],
-                "headline_metric": f"{mode}: {clean(d_est):.4g}",
+                "headline_metric": f"{mode}: {clean_est:.4g}",
                 "headline_detail": spec,
+                "parent_bundle_sha256": input_sha,
+                "lineage_note": LINEAGE_NOTE,
             }
             render_query_report(
                 out_report,
@@ -186,29 +260,55 @@ def run_query(state_ref: str | Path, contrast: str, actor: str, out_table: str |
             tmp.cleanup()
 
 
-def run_bait(query_fasta: str | Path, inputs: Sequence[str], state_dir: str | Path, out_tsv: str | Path,
-             probe_bytes: int = 1 << 20, min_kmer_hits: int = 2, min_hit_reads: int = 2, k: int = 31,
-             run_ids: Sequence[str] | None = None) -> pd.DataFrame:
+def run_bait(
+    query_fasta: str | Path,
+    inputs: Sequence[str],
+    state_dir: str | Path,
+    out_tsv: str | Path,
+    probe_bytes: int = 1 << 20,
+    min_kmer_hits: int = 2,
+    min_hit_reads: int = 2,
+    k: int = 31,
+    run_ids: Sequence[str] | None = None,
+) -> pd.DataFrame:
     recs = read_fasta(query_fasta)
     if not recs:
         raise ValueError(f"{query_fasta}: no sequences")
     qname = recs[0][0] if len(recs) == 1 else Path(str(query_fasta)).stem
-    bait = BaitPrefilter(qname, [r[1] for r in recs], k=k, min_kmer_hits_per_read=min_kmer_hits,
-                         min_hit_reads=min_hit_reads)
+    bait = BaitPrefilter(qname, [r[1] for r in recs], k=k, min_kmer_hits_per_read=min_kmer_hits, min_hit_reads=min_hit_reads)
     store = FocaloopStateStore(state_dir)
     rows = []
     for i, ref in enumerate(inputs):
         rid = run_ids[i] if run_ids else _run_id(ref)
-        src = open_source(ref, layout="SE")[0]
-        rd = FastqBlockReader(src, rid, block_bytes=probe_bytes, holdout_fraction=0.0)
-        blk = rd.next_block()
-        reads = blk.reads if blk else []
-        s = bait.screen_reads(rid, reads, rd.consumed_bytes, stream_tier=src.tier, store=store)
+        srcs = open_source(ref, layout="auto")
+        per_src_bytes = max(1024, int(probe_bytes) // max(1, len(srcs)))
+        reads: list[str] = []
+        consumed = 0
+        for src in srcs:
+            rd = FastqBlockReader(src, rid, block_bytes=per_src_bytes, holdout_fraction=0.0)
+            blk = rd.next_block()
+            if blk:
+                reads.extend(blk.reads)
+            consumed += rd.consumed_bytes
+        s = bait.screen_reads(rid, reads, consumed, stream_tier=srcs[0].tier, store=store)
         rows.append(s.__dict__)
-    df = pd.DataFrame(rows, columns=["query_name", "run_id", "stream_tier", "probe_bytes", "probe_reads", "hit_reads",
-                                     "hit_rate", "wilson_ci95_low", "pass_gate"])
+    df = pd.DataFrame(
+        rows,
+        columns=[
+            "query_name",
+            "run_id",
+            "stream_tier",
+            "probe_bytes",
+            "probe_reads",
+            "hit_reads",
+            "hit_rate",
+            "wilson_ci95_low",
+            "pass_gate",
+        ],
+    )
     df.sort_values(["pass_gate", "wilson_ci95_low", "run_id"], ascending=[False, False, True]).to_csv(
-        out_tsv, sep="\t", index=False, float_format="%.6g")
+        out_tsv, sep="\t", index=False, float_format="%.6g"
+    )
     return df
 
 
@@ -220,9 +320,15 @@ def _run_id(ref: str) -> str:
     return name
 
 
-def run_steer(state_ref: str | Path, coords_bed: str | Path, out_bed: str | Path,
-              out_telemetry: str | Path | None = None, min_precision: float | None = None,
-              iteration: int | None = None, out_state_archive: str | Path | None = None) -> dict[str, Any]:
+def run_steer(
+    state_ref: str | Path,
+    coords_bed: str | Path,
+    out_bed: str | Path,
+    out_telemetry: str | Path | None = None,
+    min_precision: float | None = None,
+    iteration: int | None = None,
+    out_state_archive: str | Path | None = None,
+) -> dict[str, Any]:
     state_dir, tmp = materialize_state(state_ref)
     try:
         meta = _meta(state_dir)
@@ -258,10 +364,17 @@ def run_steer(state_ref: str | Path, coords_bed: str | Path, out_bed: str | Path
         reason = "all targets settled: halt" if mask.halt_run else f"{len(enrich)} unsettled targets below precision {thr}"
         mask.record_telemetry(store, it, reason)
         out = {
-            "tool": "focaloop", "command": "steer", "halt_run": bool(mask.halt_run), "iteration": it,
-            "n_enrich_targets": len(mask.enrich_targets), "n_deplete_targets": len(mask.deplete_targets),
-            "n_enrich_kmers": int(mask.enrich_kmers.size), "n_deplete_kmers": int(mask.deplete_kmers.size),
-            "min_posterior_precision": thr, "reason": reason, "new_bytes": 0,
+            "tool": "focaloop",
+            "command": "steer",
+            "halt_run": bool(mask.halt_run),
+            "iteration": it,
+            "n_enrich_targets": len(mask.enrich_targets),
+            "n_deplete_targets": len(mask.deplete_targets),
+            "n_enrich_kmers": int(mask.enrich_kmers.size),
+            "n_deplete_kmers": int(mask.deplete_kmers.size),
+            "min_posterior_precision": thr,
+            "reason": reason,
+            "new_bytes": 0,
             "partitions": ["discovery"] if use_disc else ["discovery", "holdout"],
             "group_precision": {k: float(v) for k, v in precision.items()},
         }
