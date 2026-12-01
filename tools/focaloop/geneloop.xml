@@ -9,9 +9,9 @@
         <edam_operation>operation_0436</edam_operation>
     </edam_operations>
     <expand macro="creator"/>
-    <expand macro="requirements"/>
+    <expand macro="geneloop_requirements"/>
     <version_command>focaloop --version</version_command>
-    <command detect_errors="aggressive"><![CDATA[
+    <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 #if str($rna_source.source_type) == "history_bams" and not $rna_source.short_bams and not $rna_source.long_bams
 echo "Select at least one pre-aligned short-read or long-read BAM dataset." >&2 && exit 1 &&
@@ -143,6 +143,7 @@ focaloop geneloop
     #end if
     --structural-ncrna '$refinement_options.structural_ncrna'
     $refinement_options.zoom
+    $advanced_options.orphan_orf_scout
     #if $advanced_options.tiberius_weights
         --tiberius-weights '$advanced_options.tiberius_weights'
     #end if
@@ -301,17 +302,17 @@ focaloop geneloop
 
         <section name="streaming_options" title="Adaptive RNA-seq streaming options (FASTQ and SRA/ENA inputs)" expanded="false">
             <conditional name="streaming_budget">
-                <param name="preset" type="select" label="RNA-seq reading budget" help="Automatic allows up to 100% of local Galaxy History FASTQ files (stopping earlier if splice-junction discovery converges) while capping public SRA/ENA short-read streaming at 35% per library. Ignored when using pre-aligned BAMs or seed-only mode.">
-                    <option value="auto" selected="true">Automatic (up to 100% for History FASTQs, 35% cap for public SRA/ENA runs)</option>
-                    <option value="adaptive_35">Adaptive standard (stop early, cap at 35% per library)</option>
-                    <option value="full">Uncapped adaptive (up to 100% per library, stops on convergence)</option>
+                <param name="preset" type="select" label="RNA-seq reading budget" help="Automatic allows up to 100% of local Galaxy History FASTQ files (stopping earlier if splice-junction discovery converges) while capping public SRA/ENA short-read streaming at 35% both per library and across the pooled short-read budget. Ignored when using pre-aligned BAMs or seed-only mode.">
+                    <option value="auto" selected="true">Automatic (up to 100% for History FASTQs, 35% per-library and pooled cap for public SRA/ENA runs)</option>
+                    <option value="adaptive_35">Adaptive standard (stop early, 35% per-library and pooled cap)</option>
+                    <option value="full">Uncapped adaptive (up to 100% per library and pooled, stops on convergence)</option>
                     <option value="custom">Custom convergence settings</option>
                 </param>
                 <when value="auto"/>
                 <when value="adaptive_35"/>
                 <when value="full"/>
                 <when value="custom">
-                    <param argument="--max-frac-spots" type="float" min="0.01" max="1.0" value="1.0" label="Maximum fraction of each short-read library to read" help="Upper cap on the fraction of short-read pairs processed per library (0.35 = 35%, 1.0 = 100%)."/>
+                    <param argument="--max-frac-spots" type="float" min="0.01" max="1.0" value="1.0" label="Maximum short-read fraction (per library and pooled)" help="Upper cap enforced both per individual short-read library and across the pooled short-read spot budget (0.35 = 35%, 1.0 = 100%)."/>
                     <param argument="--p0-stop" type="float" min="0.0005" max="0.10" value="0.005" label="Novel splice-junction stopping threshold" help="Stops streaming once fewer than this fraction (default 0.005 = 0.5%) of newly aligned splice junctions in unresolved genes are novel across consecutive waves."/>
                     <param argument="--wave-spots" type="integer" min="1000" max="10000000" value="1000000" label="Read pairs processed per convergence wave" help="Number of read pairs streamed between convergence checks and library re-prioritization."/>
                 </when>
@@ -319,6 +320,7 @@ focaloop geneloop
         </section>
 
         <section name="advanced_options" title="Advanced and benchmarking options" expanded="false">
+            <param argument="--orphan-orf-scout" type="boolean" truevalue="--orphan-orf-scout" falsevalue="" checked="false" label="Scan intergenic windows for long orphan ORFs" help="Enable optional post-synthesis scan across unannotated intergenic intervals to rescue long open reading frames lacking homology or splice support."/>
             <param argument="--exclude-genus" type="text" value="" label="Exclude genus from protein set (benchmarking only, optional)" help="Optional genus name to strip from homology protein headers to prevent self-annotation leakage during benchmarking.">
                 <validator type="regex" message="Letters, digits, spaces, underscores, or hyphens only">^[A-Za-z0-9_ -]*$</validator>
             </param>
@@ -368,11 +370,13 @@ focaloop geneloop
                     <has_text text="##gff-version 3"/>
                     <has_text text="protein_coding"/>
                     <has_text text="CDS"/>
+                    <has_n_lines min="4"/>
                 </assert_contents>
             </output>
             <output name="proteins_faa">
                 <assert_contents>
                     <has_text text="&gt;GLC"/>
+                    <has_n_lines min="2"/>
                 </assert_contents>
             </output>
             <output name="transcripts_gtf">
@@ -479,7 +483,7 @@ The `.focaloop.tar.zst` archive stores compact locus, splice-junction, coverage-
 **Choosing an RNA-seq input mode**
 
 | Your RNA-seq evidence | Mode to choose | What happens |
-|---|---|---|
+| --- | --- | --- |
 | Paired-end FASTQs in History | **Galaxy History paired-end short-read collection** | Filters redundant housekeeping reads and aligns with `HISAT2` |
 | Long-read cDNA or direct RNA in History | **Galaxy History long-read RNA-seq FASTQ files** | Aligns full-length isoforms with `minimap2` and assembles with `StringTie` |
 | Already-aligned BAM files in History | **Galaxy History pre-aligned RNA-seq BAM files** | Extracts splice junctions and coverage directly with no re-alignment |
@@ -495,7 +499,7 @@ The `.focaloop.tar.zst` archive stores compact locus, splice-junction, coverage-
 - **Public SRA/ENA run manifest (for remote streaming):** Upload either a plain list of one run accession per line (`SRR`, `ERR`, or `DRR` prefix) or a tab-separated table:
 
 | Column | Required | Description |
-|---|---|---|
+| --- | --- | --- |
 | `run_accession` | Yes | Public SRA/ENA run accession (`SRR`, `ERR`, or `DRR` prefix) |
 | `read_type` | Optional | `short` (Illumina) or `long` (PacBio Iso-Seq or ONT), defaults to `short` |
 | `organism` | Optional | Species name for cross-species metadata tracking |
@@ -537,9 +541,13 @@ RUN_ACCESSION_2	long	Example species
 - **Custom Tiberius weights archive:** If you upload your own `.tar.gz` weights archive under **Advanced and benchmarking options**, GeneLoop extracts it automatically regardless of its Galaxy dataset filename.
     ]]></help>
     <expand macro="citations">
-        <citation type="doi">10.1093/bioinformatics/btaf036</citation>
+        <citation type="doi">10.1093/bioinformatics/btae685</citation>
         <citation type="doi">10.1093/bioinformatics/btad014</citation>
         <citation type="doi">10.1038/nmeth.3317</citation>
         <citation type="doi">10.1038/nbt.3122</citation>
+        <citation type="doi">10.1101/2024.07.30.605881</citation>
+        <citation type="doi">10.1093/bioinformatics/bty191</citation>
+        <citation type="doi">10.1093/nar/gkab688</citation>
+        <citation type="doi">10.1093/bioinformatics/btt509</citation>
     </expand>
 </tool>

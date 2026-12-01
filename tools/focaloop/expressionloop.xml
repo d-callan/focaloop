@@ -1,5 +1,5 @@
 <tool id="focaloop_expressionloop" name="Focaloop ExpressionLoop" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
-    <description>stream RNA-seq reads for adaptive differential gene and isoform expression</description>
+    <description>stream RNA-seq reads for adaptive differential gene expression and isoform abundance</description>
     <macros>
         <import>macros.xml</import>
     </macros>
@@ -11,11 +11,12 @@
         <edam_operation>operation_3800</edam_operation>
     </edam_operations>
     <expand macro="creator"/>
-    <expand macro="requirements"/>
+    <expand macro="expressionloop_requirements"/>
     <version_command>focaloop --version</version_command>
-    <command detect_errors="aggressive"><![CDATA[
+    <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 focaloop expressionloop
+    --disallow-local-manifest-paths
     #if str($ref_source.source) == "cached"
         --ref-fasta '$ref_source.cached_fasta.fields.path'
         --ref-dbkey '${str($ref_source.cached_fasta.fields.dbkey).replace("'", "_")}'
@@ -55,6 +56,8 @@ focaloop expressionloop
         --manifest '$input_source.manifest'
     #end if
     #if str($input_source.source_type) == "collections_pe"
+        #set $ga_id = (str($input_source.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
+        #set $gb_id = (str($input_source.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
         --reads-r1
         #for $pair in $input_source.group_a_paired
             '$pair.forward'
@@ -70,13 +73,17 @@ focaloop expressionloop
             '$pair.reverse'
         #end for
         --read-ids
-        #for $pair in $input_source.group_a_paired
-            '${(str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #for $idx_a, $pair in enumerate($input_source.group_a_paired, 1)
+            #set $el_id = (str($pair.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
+            '${ga_id}__${el_id}'
         #end for
-        #for $pair in $input_source.group_b_paired
-            '${(str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #for $idx_b, $pair in enumerate($input_source.group_b_paired, 1)
+            #set $el_id = (str($pair.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
+            '${gb_id}__${el_id}'
         #end for
     #elif str($input_source.source_type) == "collections_se"
+        #set $ga_id = (str($input_source.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
+        #set $gb_id = (str($input_source.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
         --reads
         #for $r in $input_source.group_a_single
             '$r'
@@ -85,11 +92,13 @@ focaloop expressionloop
             '$r'
         #end for
         --read-ids
-        #for $r in $input_source.group_a_single
-            '${(str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #for $idx_a, $r in enumerate($input_source.group_a_single, 1)
+            #set $el_id = (str($r.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
+            '${ga_id}__${el_id}'
         #end for
-        #for $r in $input_source.group_b_single
-            '${(str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #for $idx_b, $r in enumerate($input_source.group_b_single, 1)
+            #set $el_id = (str($r.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
+            '${gb_id}__${el_id}'
         #end for
     #elif str($input_source.source_type) == "history_paired"
         --reads-r1
@@ -231,25 +240,29 @@ ${a}	${gname}	${a}
 sample_id	condition
 #set $ga = str($input_source.group_a_label).strip() or "treated"
 #set $gb = str($input_source.group_b_label).strip() or "control"
-#for $pair in $input_source.group_a_paired
-#set $sid = str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample"
-${sid}	${ga}
+#set $ga_id = (str($input_source.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
+#set $gb_id = (str($input_source.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
+#for $idx_a, $pair in enumerate($input_source.group_a_paired, 1)
+#set $el_id = (str($pair.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
+${ga_id}__${el_id}	${ga}
 #end for
-#for $pair in $input_source.group_b_paired
-#set $sid = str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample"
-${sid}	${gb}
+#for $idx_b, $pair in enumerate($input_source.group_b_paired, 1)
+#set $el_id = (str($pair.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
+${gb_id}__${el_id}	${gb}
 #end for
 #elif str($input_source.source_type) == "collections_se"
 sample_id	condition
 #set $ga = str($input_source.group_a_label).strip() or "treated"
 #set $gb = str($input_source.group_b_label).strip() or "control"
-#for $r in $input_source.group_a_single
-#set $sid = str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample"
-${sid}	${ga}
+#set $ga_id = (str($input_source.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
+#set $gb_id = (str($input_source.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
+#for $idx_a, $r in enumerate($input_source.group_a_single, 1)
+#set $el_id = (str($r.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
+${ga_id}__${el_id}	${ga}
 #end for
-#for $r in $input_source.group_b_single
-#set $sid = str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample"
-${sid}	${gb}
+#for $idx_b, $r in enumerate($input_source.group_b_single, 1)
+#set $el_id = (str($r.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
+${gb_id}__${el_id}	${gb}
 #end for
 #end if]]></configfile>
     </configfiles>
@@ -555,6 +568,8 @@ ${sid}	${gb}
                     <has_text text="ortholog_bridge"/>
                     <has_text text="GENE_00"/>
                     <has_text text="v2:LEGACY_001458"/>
+                    <has_text_matching expression="^GENE_01\t"/>
+                    <has_n_lines min="5"/>
                 </assert_contents>
             </output>
             <output name="focaloop_report">
@@ -637,6 +652,8 @@ ${sid}	${gb}
                 <assert_contents>
                     <has_text text="log2FoldChange"/>
                     <has_text text="GENE_00"/>
+                    <has_text_matching expression="^GENE_01\t"/>
+                    <has_n_lines n="13"/>
                 </assert_contents>
             </output>
             <output name="focaloop_report">
@@ -654,6 +671,7 @@ ${sid}	${gb}
                     <has_text text="transcript_tpm"/>
                     <has_text text="isoform_fraction_psi"/>
                     <has_text text="GENE_00.t1"/>
+                    <has_n_lines n="79"/>
                 </assert_contents>
             </output>
         </test>
@@ -694,6 +712,100 @@ ${sid}	${gb}
                 <assert_contents>
                     <has_text text="log2FoldChange"/>
                     <has_text text="GENE_00"/>
+                    <has_n_lines min="5"/>
+                </assert_contents>
+            </output>
+            <output name="focaloop_report">
+                <assert_contents>
+                    <has_text text="Focaloop ExpressionLoop"/>
+                </assert_contents>
+            </output>
+            <output name="expression_state">
+                <assert_contents>
+                    <has_size min="500"/>
+                </assert_contents>
+            </output>
+        </test>
+
+        <!-- Test 4: Default zero-manifest collections_pe mode with shared rep1/rep2/rep3 identifiers across groups -->
+        <test expect_num_outputs="4">
+            <conditional name="ref_source">
+                <param name="source" value="history"/>
+                <param name="ref_fasta" value="expressionloop/ref_primary.fa" ftype="fasta"/>
+                <param name="ref_gtf" value="expressionloop/ref_primary.gtf" ftype="gtf"/>
+            </conditional>
+            <conditional name="input_source">
+                <param name="source_type" value="collections_pe"/>
+                <param name="group_a_paired">
+                    <collection type="list:paired">
+                        <element name="rep1">
+                            <collection type="paired">
+                                <element name="forward" value="expressionloop/pe_trt1_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="expressionloop/pe_trt1_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                        <element name="rep2">
+                            <collection type="paired">
+                                <element name="forward" value="expressionloop/pe_trt2_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="expressionloop/pe_trt2_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                        <element name="rep3">
+                            <collection type="paired">
+                                <element name="forward" value="expressionloop/pe_trt3_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="expressionloop/pe_trt3_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                    </collection>
+                </param>
+                <param name="group_a_label" value="treated"/>
+                <param name="group_b_paired">
+                    <collection type="list:paired">
+                        <element name="rep1">
+                            <collection type="paired">
+                                <element name="forward" value="expressionloop/pe_ctrl1_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="expressionloop/pe_ctrl1_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                        <element name="rep2">
+                            <collection type="paired">
+                                <element name="forward" value="expressionloop/pe_ctrl2_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="expressionloop/pe_ctrl2_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                        <element name="rep3">
+                            <collection type="paired">
+                                <element name="forward" value="expressionloop/pe_ctrl3_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="expressionloop/pe_ctrl3_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                            </collection>
+                        </element>
+                    </collection>
+                </param>
+                <param name="group_b_label" value="control"/>
+            </conditional>
+            <param name="contrast" value="condition:treated:control"/>
+            <section name="alignment_options">
+                <param name="tournament_reads" value="500"/>
+                <conditional name="kernel_selection">
+                    <param name="mode" value="custom"/>
+                    <param name="kernels" value="mappy"/>
+                </conditional>
+            </section>
+            <section name="output_options">
+                <param name="include_transcript_table" value="true"/>
+            </section>
+            <output name="de_results">
+                <assert_contents>
+                    <has_text text="log2FoldChange"/>
+                    <has_text_matching expression="^GENE_01\tGENE_01\t\t[0-9.]+\t[1-9][0-9.]*"/>
+                    <has_n_lines n="13"/>
+                </assert_contents>
+            </output>
+            <output name="transcript_abundances">
+                <assert_contents>
+                    <has_text text="treated__rep1"/>
+                    <has_text text="control__rep1"/>
+                    <has_n_lines n="79"/>
                 </assert_contents>
             </output>
             <output name="focaloop_report">
@@ -711,7 +823,7 @@ ${sid}	${gb}
     <help format="markdown"><![CDATA[
 **What this tool does**
 
-**Focaloop ExpressionLoop** measures differential gene and isoform expression from RNA-seq data without downloading or aligning 100% of every sequencing archive. It works with either FASTQ files already in your Galaxy History or public SRA/ENA run accessions streamed on demand.
+**Focaloop ExpressionLoop** measures adaptive differential gene expression and isoform abundance from RNA-seq data without downloading or aligning 100% of every sequencing archive. It works with either FASTQ files already in your Galaxy History or public SRA/ENA run accessions streamed on demand.
 
 -----
 
@@ -729,18 +841,20 @@ ${sid}	${gb}
 - **Public SRA/ENA accessions with Logan unitigs (default for remote manifests):** When every run in your manifest is available in the public Logan archive, ExpressionLoop streams compact pre-assembled 31-mer unitigs (~15-35x smaller than raw FASTQ archives), resolves multi-mapping genes with operon-aware expectation-maximization, scales k-mer abundance to expected fragment counts using ENA read lengths, and runs differential expression directly.
 - **Raw public SRA/ENA partial-file streaming:** When Logan is turned off or any run is not yet in Logan, ExpressionLoop falls back uniformly across all samples to partial-file streaming over the network and stops as soon as the contrast stabilizes (capped at 12% of each archive unless you pick a higher budget preset).
 
-**What is saved in the state bundle**
+**What is saved in the state bundle (biological sample holdout vs. technical split)**
 
-The `.focaloop.tar.zst` archive stores the transcript catalog, per-sample gene and transcript counts, placement uncertainty estimates, sample metadata, an optional held-out read slice when unstreamed archive bytes remain, and an unspent hypothesis ledger. Pass this bundle directly to **Focaloop Query** to test additional group comparisons or alternative model formulas in seconds without re-reading any FASTQ files.
+The `.focaloop.tar.zst` archive stores the transcript catalog, per-sample gene and transcript counts, placement uncertainty estimates, sample metadata, holdout counts, and an online alpha-spending ledger. When each comparison arm has `n >= 4` biological replicates, sample-level biological holdout supports `confirmed=true` follow-up validation in **Focaloop Query**. For smaller studies (`n < 4` replicates per arm), within-sample held-out read slices serve strictly as a technical concordance check (`technical_concordant`, never biological confirmation). Pass this bundle directly to **Focaloop Query** to test additional group comparisons or alternative model formulas in seconds without re-reading any FASTQ files.
 
 -----
 
 **Choosing an input mode**
 
 | Your data | Input mode to choose | What you provide |
-|---|---|---|
-| Paired-end FASTQs in your Galaxy History | **Galaxy History paired-end collection (list:paired)** | A `list:paired` collection plus a sample sheet TSV matching collection IDs |
-| Single-end FASTQs in your Galaxy History | **Galaxy History single-end FASTQ files** | Selected FASTQ(.gz) datasets plus a sample sheet TSV matching dataset names |
+| --- | --- | --- |
+| Two paired-end replicate collections (no sample sheet) | **Paired-end FASTQ collections (list:paired, zero sample sheet required)** | Group A and Group B `list:paired` collections (duplicate replicate names like `rep1` are disambiguated automatically as `treated__rep1` and `control__rep1`) |
+| Two single-end replicate groups (no sample sheet) | **Single-end FASTQ datasets (zero sample sheet required)** | Group A and Group B single-end FASTQ datasets or list collections |
+| Paired-end FASTQs with multi-factor covariates | **Galaxy History paired-end collection (list:paired) and sample sheet** | A `list:paired` collection plus a sample sheet TSV matching collection IDs |
+| Single-end FASTQs with multi-factor covariates | **Galaxy History single-end FASTQ files and sample sheet** | Selected FASTQ(.gz) datasets plus a sample sheet TSV matching dataset names |
 | Public SRA/ENA runs or remote HTTPS FASTQs | **Public SRA/ENA accessions or remote FASTQ URLs** | Either upload a TSV/CSV manifest or type condition groups and run accessions directly into the inline builder |
 
 -----
@@ -761,7 +875,7 @@ Optionally expand **Additional reference genomes and multi-strain pan-transcript
 Your sample sheet or manifest must be a tab-separated (TSV) or comma-separated (CSV) file with a header row:
 
 | Column | Required | Description |
-|---|---|---|
+| --- | --- | --- |
 | `sample_id` | Yes | Unique sample name (must match collection or dataset identifiers for History inputs) |
 | `condition` | Yes | Experimental group name referenced by your contrast and model formula |
 | `run_or_url` | Remote mode | Public SRA/ENA run accession (`SRR`, `ERR`, or `DRR` prefix) or HTTPS FASTQ URL |
@@ -810,18 +924,18 @@ column_name:test_group:reference_group
 
 **How to write the Statistical model formula (`--design`)**
 
-ExpressionLoop fits a DESeq2 negative-binomial model specified with an R-style formula that always begins with a tilde (`~`) followed by one or more column names from your sample sheet joined by `+`:
+ExpressionLoop fits a negative-binomial PyDESeq2 model specified with an R-style formula that always begins with a tilde (`~`) followed by one or more column names from your sample sheet joined by `+`:
 
 - **Simple comparison (`~condition`):** Default. Use this whenever you are comparing groups in one factor without extra covariates, including all runs built with the **inline condition-group builder**.
-- **Controlling for batch, donor, or paired samples (`~batch + condition`, `~donor + condition`):** Put nuisance or blocking covariates first and your main experimental factor last. Every column named in the formula must exist in your TSV/CSV sample sheet, and covariates must not be completely confounded with your experimental group (for example, every treated sample in batch 1 and every control sample in batch 2 cannot be separated statistically).
+- **Controlling for batch, donor, or paired samples (`~batch + condition`, `~C(batch) + condition`):** Put nuisance or blocking covariates first and your main experimental factor last. Every column named in the formula must exist in your TSV/CSV sample sheet, and covariates must not be completely confounded with your experimental group.
 - **Multiple covariates (`~batch + sex + condition`):** Add additional sample-sheet columns with `+` as long as you have enough replicates to estimate all terms.
-- **Multi-group studies (3 or more groups):** Keep `~condition` (or `~batch + condition`) and enter your primary comparison in `--contrast` (for example, `condition:high_dose:control`). Once the run completes, pass the saved `.focaloop.tar.zst` state bundle to **Focaloop Query** to test any other pair (such as `condition:low_dose:control` or `condition:high_dose:low_dose`) in seconds without streaming reads again.
-- **Two-factor (2x2) experiments (for example, genotype x treatment):** The clearest way to compare specific combinations (such as mutant treated vs. wildtype untreated) is to add a single combined column (for example, `group` with values `WT_ctrl`, `WT_drug`, `KO_ctrl`, `KO_drug`), set `--design` to `~group` (or `~batch + group`), and set `--contrast` to `group:KO_drug:WT_ctrl`.
+- **Multi-group studies (3 or more groups):** Keep `~condition` (or `~batch + condition`) and enter your primary comparison in `--contrast` (for example, `condition:high_dose:control`). Once the run completes, pass the saved `.focaloop.tar.zst` state bundle to **Focaloop Query** to test any other pair in seconds without streaming reads again.
+- **Two-factor (2x2) experiments (for example, genotype x treatment):** Add a single combined column (for example, `group` with values `WT_ctrl`, `WT_drug`, `KO_ctrl`, `KO_drug`), set `--design` to `~group` (or `~batch + group`), and set `--contrast` to `group:KO_drug:WT_ctrl`.
 
 **Quick reference examples**
 
 | Experimental design | Sample sheet columns | Statistical model formula (`--design`) | Primary contrast (`--contrast`) |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Two groups (History files or inline builder) | `sample_id`, `condition` | `~condition` | `condition:treated:control` |
 | Inline builder comparing glucose vs. control | *(created automatically as `condition`)* | `~condition` | `condition:glucose:control` |
 | Two groups across two sequencing batches | `sample_id`, `condition`, `batch` | `~batch + condition` | `condition:treated:control` |
@@ -846,7 +960,7 @@ ExpressionLoop fits a DESeq2 negative-binomial model specified with an R-style f
 Key columns in `de_results.tsv`:
 
 | Column | Meaning |
-|---|---|
+| --- | --- |
 | `gene_id`, `gene_name` | Gene identifier and symbol from your primary annotation |
 | `ortholog_bridge` | Linked gene ID(s) in the secondary assembly when dual-reference mode is enabled |
 | `baseMean` | Mean normalized count across all samples |
@@ -868,9 +982,14 @@ Key columns in `de_results.tsv`:
 - **Public archive access restricted on your cluster:** Switch **Remote archive transport** to **ENA HTTPS partial-file streaming** or upload FASTQ datasets to your Galaxy History first.
     ]]></help>
     <expand macro="citations">
+        <citation type="doi">10.1093/bioinformatics/btad547</citation>
         <citation type="doi">10.1186/s13059-014-0550-8</citation>
+        <citation type="doi">10.1101/2024.07.30.605881</citation>
         <citation type="doi">10.1038/nmeth.4197</citation>
+        <citation type="doi">10.1038/nbt.3519</citation>
         <citation type="doi">10.12688/f1000research.7563.2</citation>
         <citation type="doi">10.1093/bioinformatics/bty191</citation>
+        <citation type="doi">10.1186/s13059-022-02823-7</citation>
+        <citation type="doi">10.1109/IPDPS.2019.00041</citation>
     </expand>
 </tool>

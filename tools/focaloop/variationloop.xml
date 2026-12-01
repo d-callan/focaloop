@@ -11,10 +11,16 @@
         <edam_operation>operation_3196</edam_operation>
     </edam_operations>
     <expand macro="creator"/>
-    <expand macro="requirements"/>
+    <expand macro="variationloop_requirements"/>
     <version_command>focaloop --version</version_command>
-    <command detect_errors="aggressive"><![CDATA[
+    <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
+#if str($input_source.source_type) == "history_bam"
+    #set $crai_overrides = list($input_source.crai) if $input_source.crai else []
+    #if len($crai_overrides) > 0 and len($crai_overrides) != len($input_source.bam)
+        echo "Explicit index override (--crai) count (${len($crai_overrides)}) must match aligned BAM or CRAM dataset count (${len($input_source.bam)})." >&2 && exit 1 &&
+    #end if
+#end if
 FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
     --analysis-mode 'auto'
     #if str($ref_source.source) == "cached"
@@ -55,8 +61,8 @@ FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
         #end for
         --crai
         #for $idx, $b in enumerate($input_source.bam)
-            #if $idx == 0 and $input_source.crai
-                '$input_source.crai'
+            #if $idx < len($crai_overrides) and $crai_overrides[$idx]
+                '$crai_overrides[$idx]'
             #elif $b.is_of_type("cram") and str($b.metadata.cram_index) not in ("", "None")
                 '$b.metadata.cram_index'
             #elif $b.is_of_type("bam") and str($b.metadata.bam_index) not in ("", "None")
@@ -86,6 +92,7 @@ FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
     --logan-min-ka '$streaming_options.logan_min_ka'
     --cram-pad-bp $streaming_options.cram_pad_bp
     --subsample-fraction $streaming_options.subsample_fraction
+    --max-byte-fraction $streaming_options.max_byte_fraction
     --mapper '$streaming_options.mapper'
     $calling_options.reassembly
     --min-mapq $calling_options.min_mapq
@@ -168,7 +175,7 @@ ${a}	${gname}	${a}
             </when>
             <when value="history_bam">
                 <param argument="--bam" type="data" format="bam,cram" multiple="true" label="Aligned reads (one or more BAM or CRAM datasets)" help="Coordinate-sorted BAM or CRAM file(s) aligned to the selected reference genome (accepts a single dataset, multiple datasets, or a list collection). Dataset names become sample names automatically. Indexed CRAM inputs automatically use compressed-block region slicing."/>
-                <param argument="--crai" type="data" format="data" optional="true" label="Explicit alignment index override (.crai or .bai, optional)" help="Leave empty to use the index Galaxy already tracks for each BAM or CRAM dataset. Supply an explicit .crai file only when providing a single unindexed CRAM dataset."/>
+                <param argument="--crai" type="data" format="data" multiple="true" optional="true" label="Explicit alignment index override (.crai or .bai, optional)" help="Leave empty to use the index Galaxy already tracks for each BAM or CRAM dataset. Supply one .crai/.bai file for a single unindexed dataset, or a matching list/collection of index files in the exact same order as your BAM/CRAM datasets."/>
                 <param name="group_sheet" type="data" format="tabular,tsv,csv" optional="true" label="Population or group metadata sheet (TSV or CSV, optional)" help="Optional table with sample_id and group (or population) columns matching BAM/CRAM dataset names for downstream Focaloop Query group comparisons."/>
             </when>
             <when value="public_sra">
@@ -251,6 +258,7 @@ ${a}	${gname}	${a}
             </param>
             <param argument="--cram-pad-bp" type="integer" min="0" max="50000" value="1000" label="Flanking padding around BED targets for CRAM slicing (bp)" help="Extra bases included on both sides of each BED interval when selecting compressed CRAM containers (applies to indexed CRAM inputs only)."/>
             <param argument="--subsample-fraction" type="float" min="0.01" max="1.0" value="1.0" label="Read subsampling fraction (raw FASTQ only, 1.0 = all reads)" help="Deterministically retains this fraction of paired FASTQ reads before alignment (ignored for BAM/CRAM and Logan unitig inputs). Leave at 1.0 to analyze every read."/>
+            <param argument="--max-byte-fraction" type="float" min="0.01" max="1.0" value="1.0" label="Maximum fraction of each input stream to read (1.0 = full budget)" help="Upper cap on the fraction of each sequencing stream processed across adaptive calling waves (0.01 to 1.0, default 1.0)."/>
             <param argument="--mapper" type="select" label="Read and unitig aligner" help="Auto selects the fastest working aligner installed on the server (BWA-MEM2 preferred for Logan unitigs, strobealign/minimap2/BWA-MEM2 for raw FASTQ).">
                 <option value="auto" selected="true">Auto (recommended)</option>
                 <option value="strobealign">strobealign</option>
@@ -298,8 +306,8 @@ ${a}	${gname}	${a}
                         </element>
                         <element name="isolate_B">
                             <collection type="paired">
-                                <element name="forward" value="variationloop/sample_R1.fastq.gz" ftype="fastqsanger.gz"/>
-                                <element name="reverse" value="variationloop/sample_R2.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="forward" value="variationloop/sample_b_R1.fastq.gz" ftype="fastqsanger.gz"/>
+                                <element name="reverse" value="variationloop/sample_b_R2.fastq.gz" ftype="fastqsanger.gz"/>
                             </collection>
                         </element>
                     </collection>
@@ -313,6 +321,7 @@ ${a}	${gname}	${a}
                     <has_text text="isolate_B"/>
                     <has_text text="0/1"/>
                     <has_text text="1/1"/>
+                    <has_text_matching expression="chr20_mini\t3601\t"/>
                 </assert_contents>
             </output>
             <output name="variants_summary">
@@ -322,6 +331,8 @@ ${a}	${gname}	${a}
                     <has_text text="isolate_B"/>
                     <has_text text="SNV"/>
                     <has_text text="INDEL"/>
+                    <has_text_matching expression="^isolate_B\tchr20_mini\t3601\tC\tT\tSNV\t1/1\t"/>
+                    <has_n_lines n="4"/>
                 </assert_contents>
             </output>
             <output name="variationloop_report">
@@ -499,7 +510,7 @@ ${a}	${gname}	${a}
 **Choosing an input source**
 
 | Your data | Sequencing input source to choose | Sample names & output behavior |
-|---|---|---|
+| --- | --- | --- |
 | One or more paired-end samples in your History | **Paired-end FASTQ collection (list:paired)** | Element identifiers become sample names automatically. Runs one job and writes a single VCF (merged multi-sample VCF for cohorts) + cohort state bundle |
 | One or more aligned BAM or CRAM datasets | **Aligned BAM or CRAM file(s)** | Dataset names become sample names automatically. Indexed CRAM files automatically slice only the compressed containers overlapping your BED targets |
 | Public SRA/ENA runs or remote CRAM/FASTQ URLs | **Public SRA/ENA run accessions or remote cohort manifest** | Enter a flat accession list, organize accessions into population/condition groups inline, or upload a TSV/CSV manifest. Streams compact Logan unitigs automatically when available |
@@ -540,7 +551,7 @@ isolate_D	sensitive
 When choosing **Cohort manifest from Galaxy History (TSV or CSV)** under public/remote inputs, provide a tab- or comma-separated file with a header row:
 
 | Column | Required | Description |
-|---|---|---|
+| --- | --- | --- |
 | `sample_id` | Yes | Unique sample name written to the VCF header, summary TSV, and HTML report |
 | `group` | Yes | Population, cohort, or condition label saved in the state bundle for **Focaloop Query** |
 | `source` | Yes | Public SRA/ENA run accession (`SRR`, `ERR`, or `DRR` prefix), remote CRAM URL, or remote R1 FASTQ URL |
@@ -587,5 +598,8 @@ sample_2	site_B	https://example.org/alignments/sample_2.cram	https://example.org
     <expand macro="citations">
         <citation type="doi">10.1093/bioinformatics/bty191</citation>
         <citation type="doi">10.1093/gigascience/giab008</citation>
+        <citation type="doi">10.1101/2024.07.30.605881</citation>
+        <citation type="doi">10.1186/s13059-022-02823-7</citation>
+        <citation type="doi">10.1109/IPDPS.2019.00041</citation>
     </expand>
 </tool>
