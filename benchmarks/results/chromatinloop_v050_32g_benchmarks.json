@@ -1,0 +1,661 @@
+{
+  "benchmark": "ChromatinLoop_v0.5.0_Fair9of9_32G_and_StoppingAblation",
+  "focaloop_version": "0.5.0",
+  "cohort1_sacCer3_atac_PRJNA1523976": {
+    "study_accession": "PRJNA1523976",
+    "organism": "Saccharomyces cerevisiae (sacCer3)",
+    "assay": "ATAC-seq",
+    "n_libraries_both_arms": 9,
+    "chromatinloop_adaptive": {
+      "wall_seconds": 1032.47,
+      "cpu_seconds": 10225.27,
+      "peak_rss_mib": 555.53,
+      "intermediate_bam_bytes": 0,
+      "warm_state_archive_mib": 1.12,
+      "summary": {
+        "aligner": "bowtie2",
+        "aligner_version": "${FOCALOOP_IWC_DESK:-./iwc_desk}/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
+        "assay": "atac",
+        "assay_detection": {
+          "assay": "atac",
+          "mode": "explicit"
+        },
+        "broad_domains": false,
+        "contrast": "condition:sth1_1hr:sth1_0hr",
+        "contrast_pretty": "condition: sth1_1hr vs sth1_0hr",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "cutandrun_class": "all",
+        "design": "~condition",
+        "diff_method": "PyDESeq2",
+        "effective_archive_fraction": 0.7506,
+        "effective_archive_pct": 75.06,
+        "holdout_kind": "technical_split",
+        "mean_frip": 0.6631532222222223,
+        "mean_tss_enrichment": 2.3766333333333334,
+        "n_consensus_peaks": 2881,
+        "n_dar_fdr05": 0,
+        "n_discovery_samples": 9,
+        "n_holdout_samples": 0,
+        "n_samples": 9,
+        "normalization": "spmr",
+        "peak_set_kind": "replicate_consensus_peaks",
+        "qval": 0.05,
+        "size_factor_mode": "library",
+        "size_factors": {
+          "snf2_1hr_rep1": 1.26768377,
+          "snf2_1hr_rep2": 0.88191305,
+          "snf2_1hr_rep3": 1.2925868,
+          "sth1_0hr_rep1": 1.23517588,
+          "sth1_0hr_rep2": 1.00632068,
+          "sth1_0hr_rep3": 0.58860186,
+          "sth1_1hr_rep1": 1.51788483,
+          "sth1_1hr_rep2": 0.77518807,
+          "sth1_1hr_rep3": 0.80384231
+        },
+        "stop_reason": "converged_frip_and_peaks",
+        "telemetry": [
+          {
+            "bytes_read": 1576763392,
+            "jaccard": null,
+            "mean_frip": 0.63868,
+            "median_abs_delta_lfc": null,
+            "n_consensus_peaks": 2395,
+            "pct_streamed": 25.06,
+            "staged_pct_streamed": 25.06,
+            "target_pct": 25.0,
+            "wave": 1
+          },
+          {
+            "bytes_read": 3155296256,
+            "jaccard": 0.8703,
+            "mean_frip": 0.65645,
+            "median_abs_delta_lfc": 0.0625,
+            "n_consensus_peaks": 2696,
+            "pct_streamed": 50.14,
+            "staged_pct_streamed": 50.14,
+            "target_pct": 50.0,
+            "wave": 2
+          },
+          {
+            "bytes_read": 4723867648,
+            "jaccard": 0.9218,
+            "mean_frip": 0.66315,
+            "median_abs_delta_lfc": 0.0403,
+            "n_consensus_peaks": 2881,
+            "pct_streamed": 75.06,
+            "staged_pct_streamed": 75.06,
+            "target_pct": 75.0,
+            "wave": 3
+          }
+        ],
+        "verdict_q0001": {
+          "actor": "focaloop-chromatinloop",
+          "alpha_allocated": 0.005000000000000001,
+          "alpha_wealth_after": 0.045,
+          "confirmed": false,
+          "discovery_estimate": -0.9880739110628465,
+          "discovery_pvalue": 0.00037079487563701903,
+          "holdout_available": true,
+          "holdout_estimate": -1.41273669805712,
+          "holdout_kind": "technical_split",
+          "holdout_pvalue": 0.05069236681016049,
+          "hypothesis_spec": "condition:sth1_1hr:sth1_0hr:primary_discovery:consensus_peak_2711",
+          "n_candidates_selected_from": 2881,
+          "parent_bundle_sha256": "",
+          "query_id": "q0001",
+          "query_index": 1,
+          "selection_adjusted_pvalue": 1.0,
+          "technical_concordant": false
+        },
+        "wall_seconds": 1030.39,
+        "waves": 3
+      },
+      "sorted_peak_overlap_vs_macs3": {
+        "chromatinloop_merged_peaks": 2881,
+        "legacy_macs3_merged_peaks": 3675,
+        "chromatinloop_total_bp": 1691818,
+        "legacy_macs3_total_bp": 2126184,
+        "intersect_bp": 1570712,
+        "union_bp": 2247290,
+        "bp_jaccard": 0.6989,
+        "bp_precision": 0.9284,
+        "bp_recall": 0.7387,
+        "bp_f1": 0.8228,
+        "interval_precision": 0.9587,
+        "interval_recall": 0.7205,
+        "interval_f1": 0.8227
+      },
+      "lfc_concordance_vs_legacy": {
+        "overlapping_loci": 2762,
+        "pearson_lfc_r": 0.9348,
+        "spearman_lfc_r": 0.9385
+      },
+      "vs_full_100pct_ci95": {
+        "n_matched_loci": 2839,
+        "pearson_lfc_r": 0.9767,
+        "pearson_lfc_r_ci95": [
+          0.9745,
+          0.9788
+        ],
+        "dar_f1_vs_full": 0.0,
+        "dar_f1_ci95": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "chromatinloop_full_100pct": {
+      "wall_seconds": 1737.56,
+      "cpu_seconds": 14911.27,
+      "peak_rss_mib": 668.71,
+      "summary": {
+        "aligner": "bowtie2",
+        "aligner_version": "${FOCALOOP_IWC_DESK:-./iwc_desk}/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
+        "assay": "atac",
+        "assay_detection": {
+          "assay": "atac",
+          "mode": "explicit"
+        },
+        "broad_domains": false,
+        "contrast": "condition:sth1_1hr:sth1_0hr",
+        "contrast_pretty": "condition: sth1_1hr vs sth1_0hr",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "cutandrun_class": "all",
+        "design": "~condition",
+        "diff_method": "PyDESeq2",
+        "effective_archive_fraction": 1.0,
+        "effective_archive_pct": 100.0,
+        "holdout_kind": "technical_split",
+        "mean_frip": 0.6680893333333333,
+        "mean_tss_enrichment": 2.359766666666667,
+        "n_consensus_peaks": 3006,
+        "n_dar_fdr05": 0,
+        "n_discovery_samples": 9,
+        "n_holdout_samples": 0,
+        "n_samples": 9,
+        "normalization": "spmr",
+        "peak_set_kind": "replicate_consensus_peaks",
+        "qval": 0.05,
+        "size_factor_mode": "library",
+        "size_factors": {
+          "snf2_1hr_rep1": 1.27448037,
+          "snf2_1hr_rep2": 0.89105678,
+          "snf2_1hr_rep3": 1.30031986,
+          "sth1_0hr_rep1": 1.23511652,
+          "sth1_0hr_rep2": 1.00405868,
+          "sth1_0hr_rep3": 0.58935203,
+          "sth1_1hr_rep1": 1.50258993,
+          "sth1_1hr_rep2": 0.76968472,
+          "sth1_1hr_rep3": 0.80115421
+        },
+        "stop_reason": "all_streams_exhausted",
+        "telemetry": [
+          {
+            "bytes_read": 1576763392,
+            "jaccard": null,
+            "mean_frip": 0.63868,
+            "median_abs_delta_lfc": null,
+            "n_consensus_peaks": 2395,
+            "pct_streamed": 25.06,
+            "staged_pct_streamed": 25.06,
+            "target_pct": 25.0,
+            "wave": 1
+          },
+          {
+            "bytes_read": 3155296256,
+            "jaccard": 0.8703,
+            "mean_frip": 0.65645,
+            "median_abs_delta_lfc": 0.0625,
+            "n_consensus_peaks": 2696,
+            "pct_streamed": 50.14,
+            "staged_pct_streamed": 50.14,
+            "target_pct": 50.0,
+            "wave": 2
+          },
+          {
+            "bytes_read": 4723867648,
+            "jaccard": 0.9218,
+            "mean_frip": 0.66315,
+            "median_abs_delta_lfc": 0.0403,
+            "n_consensus_peaks": 2881,
+            "pct_streamed": 75.06,
+            "staged_pct_streamed": 75.06,
+            "target_pct": 75.0,
+            "wave": 3
+          },
+          {
+            "bytes_read": 6293058000,
+            "jaccard": 0.9448,
+            "mean_frip": 0.66809,
+            "median_abs_delta_lfc": 0.029,
+            "n_consensus_peaks": 3006,
+            "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "wave": 4
+          }
+        ],
+        "verdict_q0001": {
+          "actor": "focaloop-chromatinloop",
+          "alpha_allocated": 0.005000000000000001,
+          "alpha_wealth_after": 0.045,
+          "confirmed": false,
+          "discovery_estimate": -1.0122612535808821,
+          "discovery_pvalue": 9.902437661306877e-05,
+          "holdout_available": true,
+          "holdout_estimate": -1.2741580417615197,
+          "holdout_kind": "technical_split",
+          "holdout_pvalue": 0.0372535406313386,
+          "hypothesis_spec": "condition:sth1_1hr:sth1_0hr:primary_discovery:consensus_peak_2828",
+          "n_candidates_selected_from": 3006,
+          "parent_bundle_sha256": "",
+          "query_id": "q0001",
+          "query_index": 1,
+          "selection_adjusted_pvalue": 0.2976672760988847,
+          "technical_concordant": false
+        },
+        "wall_seconds": 1735.09,
+        "waves": 4
+      },
+      "sorted_peak_overlap_vs_macs3": {
+        "chromatinloop_merged_peaks": 3006,
+        "legacy_macs3_merged_peaks": 3675,
+        "chromatinloop_total_bp": 1769890,
+        "legacy_macs3_total_bp": 2126184,
+        "intersect_bp": 1632022,
+        "union_bp": 2264052,
+        "bp_jaccard": 0.7208,
+        "bp_precision": 0.9221,
+        "bp_recall": 0.7676,
+        "bp_f1": 0.8378,
+        "interval_precision": 0.9518,
+        "interval_recall": 0.7516,
+        "interval_f1": 0.8399
+      },
+      "lfc_concordance_vs_legacy": {
+        "overlapping_loci": 2861,
+        "pearson_lfc_r": 0.9541,
+        "spearman_lfc_r": 0.9614
+      }
+    },
+    "matched_byte_naive_ablation": [
+      {
+        "seed": 101,
+        "subsample_fraction": 0.4,
+        "wall_seconds": 450.97,
+        "cpu_seconds": 4991.57,
+        "peak_rss_mib": 380.84,
+        "n_matched_loci": 2525,
+        "pearson_lfc_r": 0.9284,
+        "pearson_lfc_r_ci95": [
+          0.9207,
+          0.9351
+        ],
+        "dar_f1_vs_full": 0.0,
+        "dar_f1_ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "seed": 202,
+        "subsample_fraction": 0.4,
+        "wall_seconds": 412.39,
+        "cpu_seconds": 4952.78,
+        "peak_rss_mib": 380.98,
+        "n_matched_loci": 2551,
+        "pearson_lfc_r": 0.925,
+        "pearson_lfc_r_ci95": [
+          0.9175,
+          0.9312
+        ],
+        "dar_f1_vs_full": 0.0,
+        "dar_f1_ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "seed": 303,
+        "subsample_fraction": 0.4,
+        "wall_seconds": 392.87,
+        "cpu_seconds": 4847.45,
+        "peak_rss_mib": 378.41,
+        "n_matched_loci": 2522,
+        "pearson_lfc_r": 0.9237,
+        "pearson_lfc_r_ci95": [
+          0.9155,
+          0.9306
+        ],
+        "dar_f1_vs_full": 0.0,
+        "dar_f1_ci95": [
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "warm_queries": {
+      "query1_snf2_vs_sth1_0hr": {
+        "wall_seconds": 6.73,
+        "cpu_seconds": 24.56,
+        "peak_rss_mib": 337.48,
+        "verdict": {
+          "alpha_spent": 0.0045,
+          "assay": "atac",
+          "command": "query",
+          "contrast": {
+            "a": "snf2_1hr",
+            "b": "sth1_0hr",
+            "design": "~condition",
+            "field": "condition"
+          },
+          "diff_method": "PyDESeq2",
+          "engine": "chromatinloop",
+          "headline_detail": "Top: consensus_peak_2206 (log2FC=-1.58, p=4.31e-08)",
+          "headline_metric": "350 DARs (PyDESeq2 FDR < 0.05)",
+          "holdout_kind": "technical_split",
+          "lineage_note": "Online alpha-wealth guarantees hold strictly along a single chained --out-state-archive lineage where each follow-up query consumes the updated state archive emitted by the prior query.",
+          "mode": "contrast",
+          "n_dar_fdr05": 350,
+          "n_peaks": 2881,
+          "network_sockets_blocked": true,
+          "new_bytes": 0,
+          "parent_bundle_sha256": "2d98660b078b7a325ae753475d3fd8d911ab1b2f8397ee33c933545776914c27",
+          "size_factor_mode": "library",
+          "tool": "focaloop",
+          "top_peak": "consensus_peak_2206",
+          "verdict": {
+            "actor": "human",
+            "alpha_allocated": 0.0045,
+            "alpha_wealth_after": 0.0405,
+            "confirmed": false,
+            "discovery_estimate": -1.5806335162377394,
+            "discovery_pvalue": 4.31033925537283e-08,
+            "holdout_available": true,
+            "holdout_estimate": -1.1853557333241533,
+            "holdout_kind": "technical_split",
+            "holdout_pvalue": 0.001322281982479363,
+            "hypothesis_spec": "condition:snf2_1hr_vs_sth1_0hr:peak=consensus_peak_2206",
+            "n_candidates_selected_from": 2881,
+            "parent_bundle_sha256": "",
+            "query_id": "q0002",
+            "query_index": 2,
+            "selection_adjusted_pvalue": 0.00012418087394729124,
+            "technical_concordant": true
+          },
+          "wall_seconds": 5.8,
+          "wealth_after": 0.0405
+        }
+      },
+      "query2_snf2_vs_sth1_1hr": {
+        "wall_seconds": 6.68,
+        "cpu_seconds": 24.75,
+        "peak_rss_mib": 348.24,
+        "verdict": {
+          "alpha_spent": 0.004050000000000001,
+          "assay": "atac",
+          "command": "query",
+          "contrast": {
+            "a": "snf2_1hr",
+            "b": "sth1_1hr",
+            "design": "~condition",
+            "field": "condition"
+          },
+          "diff_method": "PyDESeq2",
+          "engine": "chromatinloop",
+          "headline_detail": "Top: consensus_peak_348 (log2FC=-1.37, p=3.89e-11)",
+          "headline_metric": "1,118 DARs (PyDESeq2 FDR < 0.05)",
+          "holdout_kind": "technical_split",
+          "lineage_note": "Online alpha-wealth guarantees hold strictly along a single chained --out-state-archive lineage where each follow-up query consumes the updated state archive emitted by the prior query.",
+          "mode": "contrast",
+          "n_dar_fdr05": 1118,
+          "n_peaks": 2881,
+          "network_sockets_blocked": true,
+          "new_bytes": 0,
+          "parent_bundle_sha256": "d9a71b35d25b91def9683735678c8323c62b46d89c21e1b575cbf8f8c2a52536",
+          "size_factor_mode": "library",
+          "tool": "focaloop",
+          "top_peak": "consensus_peak_348",
+          "verdict": {
+            "actor": "human",
+            "alpha_allocated": 0.004050000000000001,
+            "alpha_wealth_after": 0.03645,
+            "confirmed": false,
+            "discovery_estimate": -1.370298422277229,
+            "discovery_pvalue": 3.8906474618714656e-11,
+            "holdout_available": true,
+            "holdout_estimate": -1.455721339843865,
+            "holdout_kind": "technical_split",
+            "holdout_pvalue": 6.36814793137994e-11,
+            "hypothesis_spec": "condition:snf2_1hr_vs_sth1_1hr:peak=consensus_peak_348",
+            "n_candidates_selected_from": 2881,
+            "parent_bundle_sha256": "",
+            "query_id": "q0003",
+            "query_index": 3,
+            "selection_adjusted_pvalue": 1.1208955337651692e-07,
+            "technical_concordant": true
+          },
+          "wall_seconds": 5.807,
+          "wealth_after": 0.03645
+        }
+      }
+    },
+    "legacy_all9_baseline": {
+      "n_libraries_processed": 9,
+      "wall_seconds": 590.82,
+      "cpu_seconds": 6916.25,
+      "peak_rss_mib": 2739.36,
+      "intermediate_bam_bytes": 6427041338,
+      "intermediate_bdg_bytes": 1165837835,
+      "total_temp_disk_gib": 7.071,
+      "n_consensus_peaks": 3675,
+      "n_dar_fdr05": 0,
+      "consensus_bed": "${FOCALOOP_SCRATCH:-./scratch}/chromatin_v050_work/c1_legacy_all9/legacy_consensus.bed",
+      "de_tsv": "${FOCALOOP_SCRATCH:-./scratch}/chromatin_v050_work/c1_legacy_all9/legacy_de.tsv"
+    }
+  },
+  "cohort2_dm6_chip_PRJNA612844": {
+    "study_accession": "PRJNA612844",
+    "organism": "Drosophila melanogaster (dm6)",
+    "assay": "ChIP-seq + matched Input",
+    "n_libraries_both_arms": 9,
+    "chromatinloop_adaptive": {
+      "wall_seconds": 428.92,
+      "cpu_seconds": 6172.82,
+      "peak_rss_mib": 464.65,
+      "intermediate_bam_bytes": 0,
+      "warm_state_archive_mib": 2.4,
+      "summary": {
+        "aligner": "bowtie2",
+        "aligner_version": "${FOCALOOP_IWC_DESK:-./iwc_desk}/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
+        "assay": "chip",
+        "assay_detection": {
+          "assay": "chip",
+          "mode": "explicit"
+        },
+        "broad_domains": false,
+        "contrast": "condition:H3K27ac:H3K4me3",
+        "contrast_pretty": "condition: H3K27ac vs H3K4me3",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "cutandrun_class": "all",
+        "design": "~condition",
+        "diff_method": "PyDESeq2",
+        "effective_archive_fraction": 1.0,
+        "effective_archive_pct": 100.0,
+        "holdout_kind": "technical_split",
+        "mean_frip": 0.4377918333333333,
+        "mean_tss_enrichment": 0.0,
+        "n_consensus_peaks": 6570,
+        "n_dar_fdr05": 5531,
+        "n_discovery_samples": 6,
+        "n_holdout_samples": 0,
+        "n_samples": 6,
+        "normalization": "spmr",
+        "peak_set_kind": "replicate_consensus_peaks",
+        "qval": 0.05,
+        "size_factor_mode": "library",
+        "size_factors": {
+          "H3K27ac_rep1": 1.08274006,
+          "H3K27ac_rep2": 0.9337416,
+          "H3K27ac_rep3": 0.97920949,
+          "H3K4me3_rep1": 1.11814982,
+          "H3K4me3_rep2": 0.92416291,
+          "H3K4me3_rep3": 0.9775184
+        },
+        "stop_reason": "all_streams_exhausted",
+        "telemetry": [
+          {
+            "bytes_read": 397230080,
+            "jaccard": null,
+            "mean_frip": 0.37939,
+            "median_abs_delta_lfc": null,
+            "n_consensus_peaks": 6487,
+            "pct_streamed": 25.05,
+            "staged_pct_streamed": 25.05,
+            "target_pct": 25.0,
+            "wave": 1
+          },
+          {
+            "bytes_read": 794296320,
+            "jaccard": 0.8682,
+            "mean_frip": 0.41683,
+            "median_abs_delta_lfc": 0.2458,
+            "n_consensus_peaks": 6777,
+            "pct_streamed": 50.1,
+            "staged_pct_streamed": 50.1,
+            "target_pct": 50.0,
+            "wave": 2
+          },
+          {
+            "bytes_read": 1190920192,
+            "jaccard": 0.9511,
+            "mean_frip": 0.43126,
+            "median_abs_delta_lfc": 0.1175,
+            "n_consensus_peaks": 6643,
+            "pct_streamed": 75.11,
+            "staged_pct_streamed": 75.11,
+            "target_pct": 75.0,
+            "wave": 3
+          },
+          {
+            "bytes_read": 1585515976,
+            "jaccard": 0.9523,
+            "mean_frip": 0.43779,
+            "median_abs_delta_lfc": 0.0767,
+            "n_consensus_peaks": 6570,
+            "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "wave": 4
+          }
+        ],
+        "verdict_q0001": {
+          "actor": "focaloop-chromatinloop",
+          "alpha_allocated": 0.005000000000000001,
+          "alpha_wealth_after": 0.045,
+          "confirmed": false,
+          "discovery_estimate": 2.1028766144077475,
+          "discovery_pvalue": 7.67601732040207e-101,
+          "holdout_available": true,
+          "holdout_estimate": 1.8791314794420928,
+          "holdout_kind": "technical_split",
+          "holdout_pvalue": 3.309298395513815e-09,
+          "hypothesis_spec": "condition:H3K27ac:H3K4me3:primary_discovery:consensus_peak_2056",
+          "n_candidates_selected_from": 6570,
+          "parent_bundle_sha256": "",
+          "query_id": "q0001",
+          "query_index": 1,
+          "selection_adjusted_pvalue": 5.04314337950416e-97,
+          "technical_concordant": true
+        },
+        "wall_seconds": 427.89,
+        "waves": 4
+      },
+      "sorted_peak_overlap_vs_macs3": {
+        "chromatinloop_merged_peaks": 6570,
+        "legacy_macs3_merged_peaks": 9196,
+        "chromatinloop_total_bp": 11306482,
+        "legacy_macs3_total_bp": 10091576,
+        "intersect_bp": 8958979,
+        "union_bp": 12439079,
+        "bp_jaccard": 0.7202,
+        "bp_precision": 0.7924,
+        "bp_recall": 0.8878,
+        "bp_f1": 0.8374,
+        "interval_precision": 0.9651,
+        "interval_recall": 0.8413,
+        "interval_f1": 0.899
+      },
+      "lfc_concordance_vs_legacy": {
+        "overlapping_loci": 6341,
+        "pearson_lfc_r": 0.9832,
+        "spearman_lfc_r": 0.9827
+      }
+    },
+    "warm_query_k4me3_vs_k27ac": {
+      "wall_seconds": 11.09,
+      "cpu_seconds": 40.18,
+      "peak_rss_mib": 371.65,
+      "verdict": {
+        "alpha_spent": 0.0045,
+        "assay": "chip",
+        "command": "query",
+        "contrast": {
+          "a": "H3K4me3",
+          "b": "H3K27ac",
+          "design": "~condition",
+          "field": "condition"
+        },
+        "diff_method": "PyDESeq2",
+        "engine": "chromatinloop",
+        "headline_detail": "Top: consensus_peak_2056 (log2FC=-2.10, p=7.68e-101)",
+        "headline_metric": "5,541 DARs (PyDESeq2 FDR < 0.05)",
+        "holdout_kind": "technical_split",
+        "lineage_note": "Online alpha-wealth guarantees hold strictly along a single chained --out-state-archive lineage where each follow-up query consumes the updated state archive emitted by the prior query.",
+        "mode": "contrast",
+        "n_dar_fdr05": 5541,
+        "n_peaks": 6570,
+        "network_sockets_blocked": true,
+        "new_bytes": 0,
+        "parent_bundle_sha256": "98a88ef22dd1e6f8390a10385f07f7183484d4a387e4f19436eaa0443083fecb",
+        "size_factor_mode": "library",
+        "tool": "focaloop",
+        "top_peak": "consensus_peak_2056",
+        "verdict": {
+          "actor": "human",
+          "alpha_allocated": 0.0045,
+          "alpha_wealth_after": 0.0405,
+          "confirmed": false,
+          "discovery_estimate": -2.1028766144077475,
+          "discovery_pvalue": 7.67601732040207e-101,
+          "holdout_available": true,
+          "holdout_estimate": -1.8791314794420928,
+          "holdout_kind": "technical_split",
+          "holdout_pvalue": 3.309298395513815e-09,
+          "hypothesis_spec": "condition:H3K4me3_vs_H3K27ac:peak=consensus_peak_2056",
+          "n_candidates_selected_from": 6570,
+          "parent_bundle_sha256": "",
+          "query_id": "q0002",
+          "query_index": 2,
+          "selection_adjusted_pvalue": 5.04314337950416e-97,
+          "technical_concordant": true
+        },
+        "wall_seconds": 10.37,
+        "wealth_after": 0.0405
+      }
+    },
+    "legacy_all9_baseline": {
+      "n_libraries_processed": 9,
+      "wall_seconds": 475.36,
+      "cpu_seconds": 6313.4,
+      "peak_rss_mib": 1547.21,
+      "intermediate_bam_bytes": 5242221823,
+      "intermediate_bdg_bytes": 756351813,
+      "total_temp_disk_gib": 5.587,
+      "n_consensus_peaks": 9196,
+      "n_dar_fdr05": 7450,
+      "consensus_bed": "${FOCALOOP_SCRATCH:-./scratch}/chromatin_v050_work/c2_legacy_all9/legacy_consensus.bed",
+      "de_tsv": "${FOCALOOP_SCRATCH:-./scratch}/chromatin_v050_work/c2_legacy_all9/legacy_de.tsv"
+    }
+  }
+}

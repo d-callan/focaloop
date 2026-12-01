@@ -600,3 +600,82 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
 
     build_sh = build_sh_path.read_text(encoding="utf-8")
     assert "scripts/build_native.py" in build_sh and "--no-deps" in build_sh
+
+
+def test_pretag_audit_logan_geneloop_native_ssrf_and_chromatin_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify G5 in logan_var/orf_scout/sieve_syncmer, G7 archive allowlist across runners, and ChromatinLoop XML default."""
+    from focaloop import galaxy_runners, runners_expression, runners_variation
+    from focaloop.geneloop import orf_scout, sieve_syncmer
+    from focaloop.malariavar import logan_var
+
+    # 1. G5: `$PATH` shadowing and `0777` cache directories rejected in logan_var, orf_scout, and sieve_syncmer
+    evil_path = tmp_path / "evil_path"
+    evil_path.mkdir(mode=0o755)
+    for bname in ("prep_unitigs_filt_adapt", "logan_var_pileup", "glcore"):
+        fp = evil_path / bname
+        fp.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
+        os.chmod(fp, 0o755)
+    monkeypatch.setenv("PATH", f"{evil_path}:{os.environ.get('PATH', '')}")
+
+    evil_cache = tmp_path / "evil_cache"
+    evil_cache.mkdir(mode=0o777)
+    planted_prep = evil_cache / "prep_unitigs_filt_adapt"
+    planted_prep.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
+    os.chmod(planted_prep, 0o755)
+    os.chmod(evil_cache, 0o777)
+    monkeypatch.setenv("FOCALOOP_BIN_CACHE", str(evil_cache))
+    # Prebuilt lookup rejects `0777` `evil_cache` and never returns `planted_prep`; forced compile raises PermissionError
+    prep_pre, _ = logan_var.ensure_var_logan_bins()
+    assert prep_pre.resolve() != planted_prep.resolve()
+    nat_dir = Path(logan_var.__file__).resolve().parent / "native"
+    with pytest.raises(PermissionError, match="world-writable"):
+        logan_var._ensure_c_binary("prep_unitigs_filt_adapt", nat_dir / "prep_unitigs_filt_adapt.c", force=True)
+
+    clean_cache = tmp_path / "clean_cache"
+    clean_cache.mkdir(mode=0o700)
+    monkeypatch.setenv("FOCALOOP_BIN_CACHE", str(clean_cache))
+    prep_b, pile_b = logan_var.ensure_var_logan_bins()
+    assert prep_b.resolve() != (evil_path / "prep_unitigs_filt_adapt").resolve()
+    assert pile_b.resolve() != (evil_path / "logan_var_pileup").resolve()
+    assert (prep_b.stat().st_mode & 0o022) == 0
+    compiled_b = logan_var._ensure_c_binary("prep_unitigs_filt_adapt", nat_dir / "prep_unitigs_filt_adapt.c", force=True)
+    assert (compiled_b.stat().st_mode & 0o077) == 0
+
+    gl_b = sieve_syncmer.build_glcore()
+    assert gl_b.resolve() != (evil_path / "glcore").resolve()
+    orf_b = orf_scout.build_orf_scout()
+    assert orf_b.is_file()
+
+    # 2. G7: Non-archive domains and metadata/private URLs rejected across runners_expression, galaxy_runners, and runners_variation
+    for bad_url in (
+        "http://intranet.corp/secret.fastq.gz",
+        "http://169.254.169.254/latest/meta-data/",
+        "https://evil-exfil.example.org/reads.fq.gz",
+        "file:///etc/passwd",
+    ):
+        with pytest.raises(ValueError):
+            runners_expression._assert_manifest_uri_allowed(
+                bad_url, "s1", "run_or_url", disallow_local=True, allow_local=False
+            )
+        with pytest.raises(ValueError):
+            galaxy_runners._assert_manifest_uri_allowed(bad_url, "s1", "run_or_url", allow_local=False)
+        with pytest.raises(ValueError):
+            runners_variation._assert_manifest_uri_allowed(bad_url, "s1", "run_or_url", allow_local=False)
+
+    # Public ENA / AWS SRA ODP domains pass cleanly
+    runners_expression._assert_manifest_uri_allowed(
+        "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR000/SRR000001/SRR000001.fastq.gz",
+        "s1",
+        "run_or_url",
+        disallow_local=True,
+        allow_local=False,
+    )
+
+    # 3. ChromatinLoop Galaxy XML defaults `assay` to explicit 1D `atac` (no empty 3D Cooler slots by default)
+    cl_xml = ET.parse(REPO_ROOT / "tools" / "focaloop" / "chromatinloop.xml").getroot()
+    assay_opts = cl_xml.findall(".//param[@argument='--assay']/option")
+    selected_vals = [o.attrib["value"] for o in assay_opts if o.attrib.get("selected") == "true"]
+    assert selected_vals == ["atac"]
+

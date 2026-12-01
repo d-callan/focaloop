@@ -104,78 +104,23 @@ def available_ram_bytes() -> int:
 
 
 def _is_portable_isa() -> bool:
-    return os.environ.get("FOCALOOP_PORTABLE_ISA", "1").strip() != "0"
+    from .._native_cache import use_portable_isa
+    return use_portable_isa()
 
 
-def _bin_cache_dir() -> Path:
-    env_dir = os.environ.get("FOCALOOP_BIN_CACHE", "").strip()
-    if env_dir:
-        p = Path(env_dir)
-        p.mkdir(parents=True, exist_ok=True)
-        return p
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    base = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
-    base.mkdir(parents=True, exist_ok=True)
-    p = base / f"focaloop_bins_{uid}"
-    p.mkdir(mode=0o700, exist_ok=True)
-    st = os.lstat(p)
-    if stat.S_ISLNK(st.st_mode):
-        raise RuntimeError(f"Refusing symlinked binary cache directory: {p}")
-    if hasattr(os, "getuid") and st.st_uid != uid:
-        raise RuntimeError(f"Binary cache directory {p} is not owned by current user (uid={uid})")
-    if (st.st_mode & 0o777) != 0o700:
-        os.chmod(p, 0o700)
-    return p
-
-
-def _ensure_c_binary(name: str, src_path: Path) -> Path:
-    portable = _is_portable_isa()
-    arch = platform.machine().lower()
-    isa_flags: list[str] = []
-    if portable:
-        if arch in ("x86_64", "amd64"):
-            isa_flags = ["-msse4.2", "-mpopcnt"]
-    elif arch in ("x86_64", "amd64", "aarch64", "arm64"):
-        isa_flags = ["-march=native"]
-
-    if portable:
-        for pre_dir in (
-            os.environ.get("FOCALOOP_NATIVE_CACHE", ""),
-            str(Path(sys.prefix) / "share" / "focaloop" / "native_cache"),
-            "/opt/focaloop/native_cache",
-        ):
-            if pre_dir:
-                cand = Path(pre_dir) / name
-                if cand.is_file() and os.access(cand, os.X_OK):
-                    return cand
-        pre_path = shutil.which(name)
-        if pre_path:
-            return Path(pre_path)
-
-    h_obj = hashlib.sha256()
-    h_obj.update(b"focaloop-logan-bin-v2\0")
-    h_obj.update(" ".join(isa_flags).encode("utf-8") + b"\0")
-    h_obj.update(src_path.read_bytes())
-    digest = h_obj.hexdigest()[:16]
-    out_bin = _bin_cache_dir() / f"{name}_{digest}"
-    if out_bin.is_file() and os.access(out_bin, os.X_OK):
-        return out_bin
-    with _COMPILE_LOCK:
-        if out_bin.is_file() and os.access(out_bin, os.X_OK):
-            return out_bin
-        cc_env = os.environ.get("CC")
-        cc = (shutil.which(cc_env) if cc_env else None) or shutil.which("gcc") or shutil.which("clang") or shutil.which("cc")
-        if not cc:
-            raise RuntimeError(f"C compiler required to build {name} from {src_path}")
-        tmp_out = out_bin.with_name(f".{out_bin.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        flags = [cc, "-O3", *isa_flags, str(src_path), "-o", str(tmp_out), "-lm"]
-        res = subprocess.run(flags, capture_output=True, text=True)
-        if res.returncode != 0:
-            tmp_out.unlink(missing_ok=True)
-            raise RuntimeError(f"Failed to compile {name}: {res.stderr.strip()}")
-        os.chmod(tmp_out, 0o755)
-        os.replace(tmp_out, out_bin)
-    return out_bin
+def _ensure_c_binary(name: str, src_path: Path, *, force: bool = False) -> Path:
+    from .._native_cache import ensure_compiled_artifact
+    return ensure_compiled_artifact(
+        name,
+        sources=(src_path,),
+        shared=False,
+        use_openmp=False,
+        libs=("-lm",),
+        prebuilt_names=(name,),
+        cache_subdir="logan_var_bins",
+        cache_env_vars=("FOCALOOP_BIN_CACHE",),
+        force=force,
+    )
 
 
 def ensure_var_logan_bins() -> tuple[Path, Path]:

@@ -185,15 +185,32 @@ def _assert_manifest_uri_allowed(
     allow_local: bool,
     local_map: dict[str, Any] | None = None,
 ) -> None:
-    if not uri or allow_local:
+    from .runners_expression import _check_remote_url_ssrf, _is_sensitive_local_path
+
+    if not uri:
         return
-    if local_map and (uri in local_map or sample_id in local_map):
+    u_strip = uri.strip()
+    if local_map and (u_strip in local_map or sample_id in local_map):
         return
-    if uri.startswith(("http://", "https://", "ftp://")):
+    if u_strip.lower().startswith("file:"):
+        raise ValueError(f"Sample {sample_id!r}: file:// URI in manifest {field_name} is disallowed")
+    if "://" in u_strip:
+        for sub_u in (x.strip() for x in u_strip.split(";") if x.strip()):
+            _check_remote_url_ssrf(
+                sub_u,
+                sample_id=sample_id,
+                field_name=field_name,
+                disallow_loopback=not allow_local,
+                allow_private=allow_local,
+            )
         return
-    accs = [a.strip() for a in re.split(r"[;,]", uri) if a.strip()]
+    if allow_local:
+        return
+    accs = [a.strip() for a in re.split(r"[;,]", u_strip) if a.strip()]
     if accs and all(_INSDC_RUN_RE.match(a) for a in accs):
         return
+    if _is_sensitive_local_path(u_strip):
+        raise ValueError(f"Sample {sample_id!r}: sensitive system path {u_strip!r} in manifest {field_name} is disallowed")
     raise ValueError(
         f"Sample {sample_id!r}: local filesystem path in manifest {field_name} is disallowed "
         "(pass --allow-local-manifest-paths on CLI or supply Galaxy History datasets)"

@@ -1765,8 +1765,15 @@ def ensure_structural_ncrna_raw(
                 bar_gff = work_dir / "barrnap.gff3"
                 bar_err = work_dir / "barrnap.err"
                 try:
-                    _, _wb, bar_u, bar_s = _run_ncrna_cmd(
-                        [
+                    bar_help = subprocess.run(
+                        [bins["barrnap"], "--help"],
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                    )
+                    help_txt = (bar_help.stdout or "") + "\n" + (bar_help.stderr or "")
+                    if "--reject" in help_txt:
+                        bar_cmd = [
                             bins["barrnap"],
                             "--kingdom",
                             "euk",
@@ -1776,7 +1783,19 @@ def ensure_structural_ncrna_raw(
                             "0.25",
                             "--quiet",
                             str(nuc_fa),
-                        ],
+                        ]
+                    else:
+                        bar_cmd = [
+                            bins["barrnap"],
+                            "--kingdom",
+                            "fun",
+                            "--threads",
+                            str(t_bar),
+                            "--quiet",
+                            str(nuc_fa),
+                        ]
+                    _, _wb, bar_u, bar_s = _run_ncrna_cmd(
+                        bar_cmd,
                         stdout_path=bar_gff,
                         log_path=bar_err,
                         stage_label="barrnap",

@@ -1,0 +1,140 @@
+{
+  "galaxy_version": {
+    "version_major": "26.1",
+    "version_minor": "dev0"
+  },
+  "galaxy_url": "http://127.0.0.1:8088",
+  "history_id": "20a0c4e508d9fa2d",
+  "tools_verified": 8,
+  "total_jobs_verified": 14,
+  "all_passed": true,
+  "metaloop_host_depleted_collection_elements": 8,
+  "jobs": {
+    "expressionloop_dup_ids": {
+      "job_id": "469b6388e8623685",
+      "tool_id": "focaloop_expressionloop",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:01:53.158767",
+      "update_time": "2026-12-01T05:02:12.663062"
+    },
+    "variationloop_cohort": {
+      "job_id": "47631a44bc52f389",
+      "tool_id": "focaloop_variationloop",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:01:53.660344",
+      "update_time": "2026-12-01T05:02:11.774985"
+    },
+    "geneloop_fungi": {
+      "job_id": "79e3bfa1b6c7fd8b",
+      "tool_id": "focaloop_geneloop",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:01:53.989528",
+      "update_time": "2026-12-01T05:02:12.152645"
+    },
+    "chrom_align_nonself": {
+      "job_id": "87dbba00d023094e",
+      "tool_id": "focaloop_chrom_align",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:01:54.546938",
+      "update_time": "2026-12-01T05:02:25.282008"
+    },
+    "metaloop_amplicon": {
+      "job_id": "dea8d16740adeae8",
+      "tool_id": "focaloop_metaloop",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:01:59.833975",
+      "update_time": "2026-12-01T05:03:04.697957"
+    },
+    "chromatinloop_3d": {
+      "job_id": "3ecb64a29eb1b9bb",
+      "tool_id": "focaloop_chromatinloop",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:01:59.187914",
+      "update_time": "2026-12-01T05:03:29.927514"
+    },
+    "chromatinloop_1d": {
+      "job_id": "8be0fc88dc5ee872",
+      "tool_id": "focaloop_chromatinloop",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:01:56.070723",
+      "update_time": "2026-12-01T05:06:17.037973"
+    },
+    "metaloop_shotgun_hostdep": {
+      "job_id": "d4f6697501dacb95",
+      "tool_id": "focaloop_metaloop",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:02:00.364610",
+      "update_time": "2026-12-01T05:06:38.305677"
+    },
+    "assemblyloop_yeast": {
+      "job_id": "1c2c6374af9726b8",
+      "tool_id": "focaloop_assemblyloop",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:01:54.281418",
+      "update_time": "2026-12-01T05:08:39.741926"
+    },
+    "query_assemblyloop_curate": {
+      "job_id": "8bfd87dd5e430b3b",
+      "tool_id": "focaloop_query",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:08:42.278215",
+      "update_time": "2026-12-01T05:08:56.697093"
+    },
+    "query_assemblyloop_decon": {
+      "job_id": "4eb7c0916489071f",
+      "tool_id": "focaloop_query",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:08:43.022385",
+      "update_time": "2026-12-01T05:08:56.197097"
+    },
+    "query_expressionloop": {
+      "job_id": "95ae6508dab6f1bf",
+      "tool_id": "focaloop_query",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:08:41.957216",
+      "update_time": "2026-12-01T05:08:58.476406"
+    },
+    "query_chromatinloop": {
+      "job_id": "9eb4aeb0be73c842",
+      "tool_id": "focaloop_query",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:08:44.009113",
+      "update_time": "2026-12-01T05:08:58.831941"
+    },
+    "query_metaloop_diversity": {
+      "job_id": "103b9337ff7a5126",
+      "tool_id": "focaloop_query",
+      "tool_version": null,
+      "state": "ok",
+      "exit_code": 0,
+      "create_time": "2026-12-01T05:08:44.237158",
+      "update_time": "2026-12-01T05:09:05.228364"
+    }
+  }
+}

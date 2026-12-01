@@ -210,7 +210,7 @@ def ensure_chrom_bin(name: str, *, use_openmp: bool = True) -> Path:
     ldflags_env = shlex.split(os.environ.get("LDFLAGS", ""))
     digest = compute_artifact_key(
         [src] if src.is_file() else (),
-        flags=["-std=c99", "-O3", *isa_flags, *cflags_env, *(["openmp"] if use_openmp else []), *ldflags_env, "-lpthread", "-lm"],
+        flags=["-O3", "-std=c99", *isa_flags, *cflags_env, *(["openmp"] if use_openmp else []), *ldflags_env, "-lpthread", "-lm"],
         extra=name,
     )
     src_mtime = src.stat().st_mtime if src.is_file() else None

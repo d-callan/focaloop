@@ -556,8 +556,10 @@ def build_yak_from_reads(
             eff_b = 37
         elif total_bytes >= 50_000_000:
             eff_b = 28
-        else:
+        elif total_bytes >= 5_000_000:
             eff_b = 20
+        else:
+            eff_b = 0
     else:
         eff_b = int(bloom_bits)
 
@@ -624,16 +626,27 @@ def compute_kmer_qv_and_completeness(
                 if res.returncode == 0:
                     raw_qv: float | None = None
                     adj_qv: float | None = None
+                    cov_val: float | None = None
                     for ln in res.stdout.splitlines():
                         cols = ln.split("\t")
-                        if len(cols) >= 3 and cols[0] == "QV":
+                        if len(cols) >= 2 and cols[0] == "CV":
+                            try:
+                                cov_val = float(cols[1])
+                            except ValueError:
+                                pass
+                        elif len(cols) >= 3 and cols[0] == "QV":
                             try:
                                 raw_qv = float(cols[1])
                                 adj_qv = float(cols[2])
                             except ValueError:
                                 pass
-                    if adj_qv is not None or raw_qv is not None:
-                        qv_val = adj_qv if (adj_qv is not None and math.isfinite(adj_qv) and adj_qv > 0) else (raw_qv or 0.0)
+                    empty_bloom_db = (
+                        (cov_val is None or not math.isfinite(cov_val) or cov_val <= 0.0)
+                        and (adj_qv is None or not math.isfinite(adj_qv) or adj_qv < 0.0)
+                        and (raw_qv is None or (math.isfinite(raw_qv) and raw_qv <= 0.0))
+                    )
+                    if not empty_bloom_db and (adj_qv is not None or raw_qv is not None):
+                        qv_val = adj_qv if (adj_qv is not None and math.isfinite(adj_qv) and adj_qv > 0) else (raw_qv if raw_qv is not None else 0.0)
                         if not math.isfinite(qv_val):
                             qv_val = 60.0
                         # Compute solid k-mer completeness via lightweight FracMinHash when reads are available

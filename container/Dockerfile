@@ -79,8 +79,11 @@ RUN curl -sSL --fail --retry 5 \
 
 # Install CPU-only TensorFlow + Tiberius v2.0.9 runtime
 ENV TF_USE_LEGACY_KERAS=0
-RUN python -m pip install --no-cache-dir --no-deps "bricks2marble==0.1.1" "hidten==1.0.0" \
-    && python -m pip install --no-cache-dir "tensorflow-cpu==2.18.0" "keras==3.15.1" "rich==13.9.4" "pydantic==2.10.6" \
+RUN git clone --depth 1 --branch v0.2.10 https://github.com/huangnengCSU/compleasm.git /tmp/compleasm \
+    && (cd /tmp/compleasm && python -m pip install --no-deps --no-cache-dir .) \
+    && rm -rf /tmp/compleasm \
+    && python -m pip install --no-cache-dir --no-deps "bricks2marble==0.1.1" "hidten==1.0.0" \
+    && python -m pip install --no-cache-dir "tensorflow-cpu==2.18.0" "keras==3.8.0" "rich==13.9.4" "pydantic==2.10.6" \
     && git clone --depth 1 --branch "${TIBERIUS_TAG}" https://github.com/Gaius-Augustus/Tiberius.git /opt/Tiberius \
     && (cd /opt/Tiberius && python -m pip install --no-deps --no-cache-dir .) \
     && chmod +x /opt/Tiberius/tiberius.py /opt/Tiberius/tiberius/*.py
@@ -140,6 +143,14 @@ ENV FOCALOOP_BLUEPRINT_PATH=/opt/focaloop/blueprints \
     MPLCONFIGDIR=/tmp/matplotlib \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH=/opt/focaloop/native_cache:/opt/Tiberius:/opt/Tiberius/tiberius:/opt/conda/bin:$PATH
+
+# Install official standalone kallisto v0.51.1 Linux binary (avoids hdf5 2.x ABI mismatch in older bioconda builds)
+RUN curl -sSL --fail --retry 5 \
+        "https://github.com/pachterlab/kallisto/releases/download/v0.51.1/kallisto_linux-v0.51.1.tar.gz" \
+        -o /tmp/kallisto.tar.gz \
+    && tar -xzf /tmp/kallisto.tar.gz -C /tmp \
+    && install -m 0755 /tmp/kallisto/kallisto /opt/conda/bin/kallisto \
+    && rm -rf /tmp/kallisto.tar.gz /tmp/kallisto
 
 # Build-time smoke verification across all 6 Focaloop engines, Tiberius + 8 weights, streaming hifiasm, Kraken2, FastGA, and CLI tools
 RUN focaloop --version \

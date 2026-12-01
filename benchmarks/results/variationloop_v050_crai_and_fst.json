@@ -1,0 +1,185 @@
+{
+  "benchmark": "VariationLoop_v0.5.0_LikeForLike_CRAI_Baseline_and_HudsonFst_Verification",
+  "focaloop_version": "0.5.0",
+  "n_isolates": 24,
+  "populations": {
+    "AF_W": 12,
+    "AS_SE": 12
+  },
+  "panel_loci": 10,
+  "panel_bp": 41000,
+  "variationloop_adaptive_haploid": {
+    "wall_seconds": 951.395,
+    "cpu_seconds": 400.52,
+    "peak_rss_mib": 696.46,
+    "intermediate_bam_bytes": 0,
+    "state_archive_kib": 93.5,
+    "summary": {
+      "adaptive_stop": true,
+      "callable_min_dp": 8,
+      "dedup": "auto",
+      "mapper": "prealigned_bam_cram",
+      "mapper_version": "prealigned_bam_cram",
+      "max_byte_fraction": 1.0,
+      "min_wsaf": 0.25,
+      "mode": "focused_cram",
+      "n_indel": 1928,
+      "n_samples": 24,
+      "n_snv": 1134,
+      "n_variants": 3062,
+      "pct_archive_streamed": 0.53,
+      "ploidy": "haploid",
+      "reference_label": "Pf3D7_v54.fa",
+      "reference_sha256": "cb5746feb5db1b597002f1c09b066bdcff93adcfa3fe8a4ef9fe43154b175350",
+      "stop_reason": "crai_sliced",
+      "wall_s": 949.23,
+      "waves_executed": 1
+    },
+    "accuracy": {
+      "n_genotype_checks": 195,
+      "tp": 100,
+      "fp": 0,
+      "tn": 82,
+      "fn": 13,
+      "concordance": 0.9333,
+      "precision": 1.0,
+      "recall": 0.885,
+      "f1": 0.939
+    }
+  },
+  "variationloop_full100_haploid": {
+    "wall_seconds": 1096.229,
+    "cpu_seconds": 400.4,
+    "peak_rss_mib": 626.96,
+    "intermediate_bam_bytes": 0,
+    "state_archive_kib": 93.5,
+    "summary": {
+      "adaptive_stop": false,
+      "callable_min_dp": 8,
+      "dedup": "auto",
+      "mapper": "prealigned_bam_cram",
+      "mapper_version": "prealigned_bam_cram",
+      "max_byte_fraction": 1.0,
+      "min_wsaf": 0.25,
+      "mode": "focused_cram",
+      "n_indel": 1928,
+      "n_samples": 24,
+      "n_snv": 1134,
+      "n_variants": 3062,
+      "pct_archive_streamed": 0.53,
+      "ploidy": "haploid",
+      "reference_label": "Pf3D7_v54.fa",
+      "reference_sha256": "cb5746feb5db1b597002f1c09b066bdcff93adcfa3fe8a4ef9fe43154b175350",
+      "stop_reason": "crai_sliced",
+      "wall_s": 1094.03,
+      "waves_executed": 1
+    },
+    "accuracy": {
+      "n_genotype_checks": 195,
+      "tp": 100,
+      "fp": 0,
+      "tn": 82,
+      "fn": 13,
+      "concordance": 0.9333,
+      "precision": 1.0,
+      "recall": 0.885,
+      "f1": 0.939
+    }
+  },
+  "like_for_like_crai_bcftools_ploidy1": {
+    "ploidy": 1,
+    "wall_seconds": 562.486,
+    "cpu_seconds": 81.22,
+    "peak_rss_mib": 52.21,
+    "sliced_bam_bytes": 161941421,
+    "accuracy": {
+      "n_genotype_checks": 195,
+      "tp": 113,
+      "fp": 0,
+      "tn": 82,
+      "fn": 0,
+      "concordance": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    }
+  },
+  "like_for_like_crai_bcftools_ploidy2": {
+    "ploidy": 2,
+    "wall_seconds": 639.033,
+    "cpu_seconds": 79.85,
+    "peak_rss_mib": 52.05,
+    "sliced_bam_bytes": 161941419,
+    "accuracy": {
+      "n_genotype_checks": 195,
+      "tp": 113,
+      "fp": 0,
+      "tn": 82,
+      "fn": 0,
+      "concordance": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    }
+  },
+  "warm_query_hudson_fst_verification": {
+    "wall_seconds": 3.136,
+    "cpu_seconds": 8.37,
+    "peak_rss_mib": 214.97,
+    "direct_textbook_hudson_fst": 0.246785,
+    "query_verdict": {
+      "alpha_spent": 0.005000000000000001,
+      "command": "query",
+      "contrast": {
+        "a": [
+          "AF_W"
+        ],
+        "b": [
+          "AS_SE"
+        ],
+        "field": "group"
+      },
+      "engine": "variationloop",
+      "genome_fst": 0.2061,
+      "headline_detail": "795 informative sites compared (p = 0.005)",
+      "headline_metric": "F_ST = 0.206",
+      "holdout_available": false,
+      "holdout_kind": "technical_split",
+      "hypothesis": null,
+      "informative_sites": 795,
+      "lineage_note": "Online alpha-wealth guarantees hold strictly along a single chained --out-state-archive lineage where each follow-up query consumes the updated state archive emitted by the prior query.",
+      "min_callable_dp": 5,
+      "missing_genotype_policy": "Excludes ./. and dp<5 calls plus site_nocalls.parquet entries and low-depth samples (median_depth<5) from N_called, and treats remaining unrecorded sites in covered samples as homozygous reference.",
+      "mode": "fst",
+      "n_perm": 199,
+      "network_sockets_blocked": true,
+      "new_bytes": 0,
+      "parent_bundle_sha256": "fddf33e23dd9c8f8eb1ccd5e82b0beda38b26ada2901720bb34027ab237de874",
+      "ploidy": "haploid",
+      "pvalue": 0.005,
+      "subset": null,
+      "tool": "focaloop",
+      "verdict": {
+        "actor": "human",
+        "alpha_allocated": 0.005000000000000001,
+        "alpha_wealth_after": 0.045,
+        "confirmed": false,
+        "discovery_estimate": 0.2061396089786442,
+        "discovery_pvalue": 0.005,
+        "holdout_available": false,
+        "holdout_estimate": null,
+        "holdout_kind": "technical_split",
+        "holdout_pvalue": null,
+        "hypothesis_spec": "F_ST(group: AF_W vs AS_SE)",
+        "n_candidates_selected_from": 1,
+        "parent_bundle_sha256": "fddf33e23dd9c8f8eb1ccd5e82b0beda38b26ada2901720bb34027ab237de874",
+        "query_id": "q0001",
+        "query_index": 1,
+        "selection_adjusted_pvalue": 0.005,
+        "technical_concordant": false
+      },
+      "wall_seconds": 2.189,
+      "wealth_after": 0.045
+    }
+  }
+}

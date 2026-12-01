@@ -292,12 +292,12 @@ ${a}	${gname}	${a}
 #end if]]></configfile>
     </configfiles>
     <inputs>
-        <param argument="--assay" type="select" label="Chromatin assay modality" help="Automatic detects 3D Hi-C ligation junctions vs. 1D nucleosome-free ATAC-seq, CUT and RUN, or ChIP-seq fragment distributions from initial pilot reads. Select an explicit 1D or 3D modality whenever known so Galaxy emits only that modality's output datasets.">
-            <option value="auto" selected="true">Automatic (detect assay physics from initial read stream)</option>
-            <option value="atac">1D ATAC-seq (+4 / -5 bp Tn5 cutsite centering, NFR, and TSS enrichment)</option>
+        <param argument="--assay" type="select" label="Chromatin assay modality" help="Select an explicit 1D or 3D modality so Galaxy emits only that modality's output datasets, or choose Automatic to detect 3D Hi-C ligation junctions vs. 1D ATAC-seq, CUT and RUN, or ChIP-seq fragment distributions from initial pilot reads.">
+            <option value="atac" selected="true">1D ATAC-seq (+4 / -5 bp Tn5 cutsite centering, NFR, and TSS enrichment)</option>
             <option value="chip">1D ChIP-seq (paired fragment or single-end strand cross-correlation shift)</option>
             <option value="cutandrun">1D CUT and RUN / CUT and Tag (fragment sizing and optional spike-in scaling)</option>
             <option value="hic">3D Hi-C or Capture Hi-C (zero-BAM 5-prime walk to ICE-balanced .cool and .mcool)</option>
+            <option value="auto">Automatic (detect assay physics from initial read stream)</option>
         </param>
 
         <conditional name="ref_source">

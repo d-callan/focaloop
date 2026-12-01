@@ -16,7 +16,7 @@ FORBIDDEN_PERSONAL_PATHS = re.compile(r"/media/anton|/home/anton|/Users/anton|/d
 def test_no_hardcoded_personal_paths():
     self_path = pathlib.Path(__file__).resolve()
     offenders: list[str] = []
-    for sub in ("focaloop", "tools", "container", "galaxy", "blueprints", "skills", "packaging", "scripts", "tests"):
+    for sub in ("focaloop", "tools", "container", "galaxy", "blueprints", "skills", "packaging", "scripts", "benchmarks", "tests"):
         base = REPO_ROOT / sub
         if not base.exists():
             continue

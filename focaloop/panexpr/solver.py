@@ -1083,7 +1083,9 @@ def run_pydeseq2(
     cooks_filter: bool = True,
 ) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
     """Negative-binomial GLM (PyDESeq2). counts: sample x gene. Returns (results, dispersions, size_factors)."""
+    import inspect
     from pydeseq2.dds import DeseqDataSet
+    from pydeseq2.default_inference import DefaultInference
     from pydeseq2.ds import DeseqStats
 
     parsed_terms = parse_design_terms(design)
@@ -1114,28 +1116,45 @@ def run_pydeseq2(
     # PyDESeq2 'ratio' silently falls back to N-dimensional Powell optimization when every gene
     # has >=1 zero (virtually guaranteed at 500-1,000 samples), which hangs on 1 CPU; use 'poscounts'.
     sf_fit_type = "poscounts" if (not sub.empty and bool((sub == 0).any(axis=0).all())) else "ratio"
-    dds = DeseqDataSet(
-        counts=sub,
-        metadata=meta_aligned,
-        design=deseq_design,
-        refit_cooks=True,
-        quiet=True,
-        n_cpus=n_cpus,
-        size_factors_fit_type=sf_fit_type,
-    )
+    eff_cpus = max(1, int(n_cpus))
+    inf = DefaultInference(n_cpus=eff_cpus)
+    dds_sig = inspect.signature(DeseqDataSet.__init__).parameters
+    dds_kwargs: dict[str, object] = {
+        "counts": sub,
+        "metadata": meta_aligned,
+        "refit_cooks": True,
+        "quiet": True,
+    }
+    if "design" in dds_sig:
+        dds_kwargs["design"] = deseq_design
+    else:
+        dds_kwargs["design_factors"] = [col for col, _ in parsed_terms]
+    if "inference" in dds_sig:
+        dds_kwargs["inference"] = inf
+    elif "n_cpus" in dds_sig:
+        dds_kwargs["n_cpus"] = eff_cpus
+    if "size_factors_fit_type" in dds_sig:
+        dds_kwargs["size_factors_fit_type"] = sf_fit_type
+    dds = DeseqDataSet(**dds_kwargs)
     dds.deseq2()
-    ds = DeseqStats(
-        dds,
-        contrast=contrast,
-        alpha=0.05,
-        cooks_filter=bool(cooks_filter),
-        independent_filter=True,
-        quiet=True,
-        n_cpus=n_cpus,
-    )
+
+    ds_sig = inspect.signature(DeseqStats.__init__).parameters
+    ds_kwargs: dict[str, object] = {
+        "contrast": contrast,
+        "alpha": 0.05,
+        "cooks_filter": bool(cooks_filter),
+        "independent_filter": True,
+        "quiet": True,
+    }
+    if "inference" in ds_sig:
+        ds_kwargs["inference"] = inf
+    elif "n_cpus" in ds_sig:
+        ds_kwargs["n_cpus"] = eff_cpus
+    ds = DeseqStats(dds, **ds_kwargs)
     ds.summary()
     disp = pd.Series(np.asarray(dds.var["dispersions"]), index=dds.var_names)
-    sf = pd.Series(np.asarray(dds.obs["size_factors"]), index=dds.obs_names).reindex(counts.index).fillna(1.0)
+    raw_sf = dds.obs["size_factors"] if "size_factors" in dds.obs else np.asarray(dds.obsm["size_factors"]).ravel()
+    sf = pd.Series(np.asarray(raw_sf, dtype=np.float64), index=dds.obs_names).reindex(counts.index).fillna(1.0)
     return ds.results_df.copy(), disp, sf
 
 

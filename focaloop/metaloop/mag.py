@@ -1363,7 +1363,8 @@ def annotate_mag_and_gene_catalog(
                 if lib.meta_scan_amr_baits(str(db_ref.path).encode("utf-8"), str(gpath).encode("utf-8"), None, 23, 2, str(atsv).encode("utf-8")) == 0 and atsv.is_file():
                     adf = pd.read_csv(atsv, sep="\t")
                     atsv.unlink(missing_ok=True)
-                    for r in adf[adf["coverage_frac"] >= 0.4].itertuples(index=False):
+                    keep_mask = (adf["coverage_frac"] >= 0.60) & (adf["est_identity"] >= 0.80)
+                    for r in adf[keep_mask].itertuples(index=False):
                         parts = str(r.gene_id).split("|")
                         amr_rows.append(
                             {

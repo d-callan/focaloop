@@ -293,6 +293,61 @@ _SENSITIVE_LOCAL_PREFIXES = (
     "/etc", "/proc", "/sys", "/dev", "/root", "/boot", "/var/run", "/run/secrets",
 )
 
+_PUBLIC_ARCHIVE_DOMAIN_SUFFIXES = (
+    "ebi.ac.uk",
+    "ncbi.nlm.nih.gov",
+    "nih.gov",
+    "amazonaws.com",
+    "googleapis.com",
+    "storage.googleapis.com",
+    "ucsc.edu",
+    "ensembl.org",
+    "galaxyproject.org",
+    "github.com",
+    "githubusercontent.com",
+    "zenodo.org",
+    "osf.io",
+    "figshare.com",
+    "malariagen.net",
+    "sanger.ac.uk",
+)
+
+
+def _host_matches_archive_allowlist(host: str) -> bool:
+    extra = os.environ.get("FOCALOOP_ALLOWED_REMOTE_DOMAINS", "").strip()
+    suffixes = list(_PUBLIC_ARCHIVE_DOMAIN_SUFFIXES)
+    if extra:
+        suffixes.extend(s.strip().lower().lstrip(".") for s in extra.split(",") if s.strip())
+    for suf in suffixes:
+        if host == suf or host.endswith("." + suf):
+            return True
+    return False
+
+
+def _validate_ip_address(
+    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    host: str,
+    sample_id: str,
+    field_name: str,
+    disallow_loopback: bool,
+    allow_private: bool,
+) -> None:
+    if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified or ip_obj.is_reserved:
+        raise ValueError(
+            f"Sample {sample_id!r} - link-local or non-routable IP {ip_obj} ({host!r}) in manifest {field_name} is disallowed"
+        )
+    if ip_obj.is_loopback:
+        if disallow_loopback:
+            raise ValueError(
+                f"Sample {sample_id!r} - loopback IP {ip_obj} ({host!r}) in manifest {field_name} is disallowed"
+            )
+        return
+    if ip_obj.is_private and not allow_private:
+        raise ValueError(
+            f"Sample {sample_id!r} - private network IP {ip_obj} ({host!r}) in manifest {field_name} is disallowed"
+        )
+
 
 def _check_remote_url_ssrf(
     url: str,
@@ -308,11 +363,11 @@ def _check_remote_url_ssrf(
         raise ValueError(
             f"Sample {sample_id!r} - unsupported URI scheme {scheme!r} in manifest {field_name} (expected https, http, or ftp)"
         )
-    host = (parts.hostname or "").strip().lower()
+    host = (parts.hostname or "").strip().lower().rstrip(".")
     if not host:
         raise ValueError(f"Sample {sample_id!r} - URL {url!r} in manifest {field_name} has no hostname")
-    if host in ("metadata.google.internal", "metadata", "instance-data"):
-        raise ValueError(f"Sample {sample_id!r} - cloud metadata host {host!r} in manifest {field_name} is disallowed")
+    if host in ("metadata.google.internal", "metadata", "instance-data") or host.endswith(".internal"):
+        raise ValueError(f"Sample {sample_id!r} - cloud/internal metadata host {host!r} in manifest {field_name} is disallowed")
     if host == "localhost" or host.endswith(".localhost"):
         if disallow_loopback:
             raise ValueError(f"Sample {sample_id!r} - loopback host {host!r} in manifest {field_name} is disallowed")
@@ -320,20 +375,55 @@ def _check_remote_url_ssrf(
     try:
         ip_obj = ipaddress.ip_address(host)
     except ValueError:
-        return
-    if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified:
-        raise ValueError(
-            f"Sample {sample_id!r} - link-local or non-routable IP {host!r} in manifest {field_name} is disallowed"
+        ip_obj = None
+
+    if ip_obj is not None:
+        _validate_ip_address(
+            ip_obj,
+            host=host,
+            sample_id=sample_id,
+            field_name=field_name,
+            disallow_loopback=disallow_loopback,
+            allow_private=allow_private,
         )
-    if ip_obj.is_loopback:
-        if disallow_loopback:
+        if disallow_loopback and not allow_private:
             raise ValueError(
-                f"Sample {sample_id!r} - loopback IP {host!r} in manifest {field_name} is disallowed"
+                f"Sample {sample_id!r} - raw IP literal {host!r} in manifest {field_name} is disallowed in strict mode (use an archive domain)"
             )
         return
-    if ip_obj.is_private and not allow_private:
-        raise ValueError(
-            f"Sample {sample_id!r} - private network IP {host!r} in manifest {field_name} is disallowed"
+
+    # Enforce public genomic archive domain allowlist when running in strict/Galaxy mode (`disallow_loopback=True`)
+    allow_any_https = os.environ.get("FOCALOOP_ALLOW_ANY_PUBLIC_HTTPS", "0").strip() == "1"
+    if disallow_loopback and not allow_private and not allow_any_https:
+        if not _host_matches_archive_allowlist(host):
+            raise ValueError(
+                f"Sample {sample_id!r} - remote host {host!r} in manifest {field_name} is not in the public genomic archive allowlist"
+            )
+
+    # Resolve DNS when online to reject internal hostnames / DNS rebinding into private or loopback space
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        # Offline / unresolvable external host: fail if non-allowlisted, otherwise defer network error to HTTP client
+        if not _host_matches_archive_allowlist(host) and not allow_private:
+            raise ValueError(
+                f"Sample {sample_id!r} - unresolvable non-archive host {host!r} in manifest {field_name} is disallowed"
+            ) from None
+        return
+
+    for _fam, _socktype, _proto, _canon, sockaddr in infos:
+        addr_str = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            resolved_ip = ipaddress.ip_address(addr_str)
+        except ValueError:
+            continue
+        _validate_ip_address(
+            resolved_ip,
+            host=host,
+            sample_id=sample_id,
+            field_name=field_name,
+            disallow_loopback=disallow_loopback,
+            allow_private=allow_private,
         )
 
 

@@ -65,126 +65,30 @@ def _pick_c_compiler() -> tuple[str, bool]:
 
 
 def _portable_isa_enabled() -> bool:
-    return os.environ.get("FOCALOOP_PORTABLE_ISA", "1").strip() != "0"
-
-
-def _ensure_private_cache_dir(base: Path) -> Path:
-    uid = os.getuid()
-    if base.is_symlink():
-        raise RuntimeError(f"Native cache path must not be a symlink: {base}")
-    base.mkdir(parents=True, exist_ok=True, mode=0o700)
-    st = os.lstat(base)
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-        raise RuntimeError(f"Native cache path is not a regular directory: {base}")
-    if st.st_uid != uid:
-        raise RuntimeError(f"Native cache directory {base} is not owned by uid {uid}")
-    if (st.st_mode & 0o777) != 0o700:
-        os.chmod(base, 0o700)
-        st = os.lstat(base)
-        if (st.st_mode & 0o777) != 0o700:
-            raise RuntimeError(f"Native cache directory {base} has unsafe mode {oct(st.st_mode & 0o777)}")
-    return base
-
-
-def _secure_user_native_cache() -> Path:
-    uid = os.getuid()
-    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
-    root = Path(xdg) if xdg else Path(tempfile.gettempdir())
-    return _ensure_private_cache_dir(root / f"focaloop_geneloop_native_{uid}")
-
-
-def _verify_cached_artifact(path: Path) -> bool:
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return False
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        return False
-    if st.st_uid != os.getuid():
-        return False
-    if st.st_mode & 0o022:
-        return False
-    return True
-
-
-def _compiler_available() -> bool:
-    cc, _ = _pick_c_compiler()
-    tok = cc.split()[0] if cc else ""
-    return bool(tok and (shutil.which(tok) or (Path(tok).is_file() and os.access(tok, os.X_OK))))
+    from .._native_cache import use_portable_isa
+    return use_portable_isa()
 
 
 def build_orf_scout(force: bool = False) -> Path:
     """Compile ``orf_scout.c`` into a portable owner-verified per-user cached shared library."""
+    from .._native_cache import ensure_compiled_artifact, verify_safe_artifact
+
     env_lib = os.environ.get("ORF_SCOUT_LIB")
-    if env_lib and not force and Path(env_lib).is_file():
-        return Path(env_lib)
+    if env_lib and not force and Path(env_lib).exists():
+        return verify_safe_artifact(Path(env_lib), require_per_user_mode=False, require_exec=False)
 
     arch = platform.machine().lower()
-    portable = _portable_isa_enabled()
     portable_name = f"liborf_scout_{sys.platform}_{arch}{_LIB_EXT}"
-    build_dir_env = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR")
-    has_cc = _compiler_available()
-    src_mtime = ORF_SCOUT_SRC.stat().st_mtime
-
-    if not force and not build_dir_env and portable:
-        for pre_dir in (
-            str(Path(sys.prefix) / "share" / "focaloop" / "native_cache"),
-            os.environ.get("FOCALOOP_NATIVE_CACHE"),
-            os.environ.get("FOCALOOP_NATIVE_DIR"),
-            "/opt/focaloop/native_cache",
-        ):
-            if pre_dir:
-                for cand_name in (portable_name, f"liborf_scout{_LIB_EXT}"):
-                    cand = Path(pre_dir) / cand_name
-                    if cand.is_file() and (not has_cc or cand.stat().st_mtime >= src_mtime):
-                        return cand
-
-    isa_flags: list[str] = []
-    if portable:
-        if arch in ("x86_64", "amd64"):
-            isa_flags = ["-msse4.2", "-mpopcnt"]
-    elif arch in ("x86_64", "amd64"):
-        isa_flags = ["-march=native"]
-
-    src_bytes = ORF_SCOUT_SRC.read_bytes()
-    key_blob = src_bytes + b"\0" + " ".join([sys.platform, arch, *isa_flags]).encode("utf-8")
-    digest = hashlib.sha256(key_blob).hexdigest()[:16]
-
-    if build_dir_env:
-        target = Path(build_dir_env) / portable_name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        cache_hit = not force and target.is_file() and target.stat().st_mtime >= ORF_SCOUT_SRC.stat().st_mtime
-    elif env_lib:
-        target = Path(env_lib)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        cache_hit = not force and target.is_file() and target.stat().st_mtime >= ORF_SCOUT_SRC.stat().st_mtime
-    else:
-        cache_dir = _secure_user_native_cache()
-        target = cache_dir / f"liborf_scout_{sys.platform}_{arch}_{digest}{_LIB_EXT}"
-        cache_hit = not force and _verify_cached_artifact(target)
-
-    if not cache_hit:
-        cc, has_omp = _pick_c_compiler()
-        cmd = [cc, "-O3", "-shared", "-fPIC", "-Wall", *isa_flags]
-        if platform.system() == "Darwin" and "SDKROOT" not in os.environ and "clang" not in Path(cc).name:
-            sdk = subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True, check=False).stdout.strip()
-            if sdk:
-                cmd += ["-isysroot", sdk]
-        attempts = [["-fopenmp"], []] if has_omp else [[]]
-        tmp_out = target.parent / f".tmp_orf_scout_{os.getpid()}_{digest}{_LIB_EXT}"
-        last_err = ""
-        try:
-            for omp_f in attempts:
-                res = subprocess.run(cmd + omp_f + ["-o", str(tmp_out), str(ORF_SCOUT_SRC), "-lm"], capture_output=True, text=True)
-                if res.returncode == 0 and tmp_out.exists():
-                    os.chmod(tmp_out, 0o700)
-                    os.replace(tmp_out, target)
-                    return target
-                last_err = res.stderr
-        finally:
-            tmp_out.unlink(missing_ok=True)
-        raise RuntimeError(f"Failed to compile {target.name} with {cc}: {last_err}")
-    return target
+    return ensure_compiled_artifact(
+        f"liborf_scout_{sys.platform}_{arch}",
+        sources=(ORF_SCOUT_SRC,),
+        shared=True,
+        use_openmp=True,
+        libs=("-lm",),
+        prebuilt_names=(portable_name, f"liborf_scout{_LIB_EXT}"),
+        cache_subdir="geneloop_native",
+        force=force,
+    )
 
 
 _LOADED_LIB: ctypes.CDLL | None = None
@@ -192,10 +96,11 @@ _LOADED_LIB_PATH: Path | None = None
 
 
 def _load_lib() -> ctypes.CDLL:
+    from .._native_cache import load_verified_cdll
     global _LOADED_LIB, _LOADED_LIB_PATH
     lib_path = build_orf_scout()
     if _LOADED_LIB is None or _LOADED_LIB_PATH != lib_path:
-        lib = ctypes.CDLL(str(lib_path))
+        lib = load_verified_cdll(lib_path, require_per_user_mode=False)
         lib.scan_orphan_orfs.argtypes = [
             ctypes.c_int,                                    # n_contigs
             ctypes.POINTER(ctypes.c_char_p),                 # contig_seqs

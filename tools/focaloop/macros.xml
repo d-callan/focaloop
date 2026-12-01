@@ -71,7 +71,7 @@
             <requirement type="package" version="0.25.0">hifiasm</requirement>
             <requirement type="package" version="0.1">yak</requirement>
             <requirement type="package" version="1.2.2">yahs</requirement>
-            <requirement type="package" version="0.2.6">compleasm</requirement>
+            <requirement type="package" version="0.2.10">compleasm</requirement>
             <requirement type="package" version="0.13">miniprot</requirement>
             <requirement type="package" version="3.4">hmmer</requirement>
             <requirement type="package" version="2.2.1">bwa-mem2</requirement>

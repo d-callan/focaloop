@@ -14,12 +14,7 @@
     <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 mkdir -p haplotypes_out pretext_out &&
-if [ -n "\$GALAXY_MEMORY_MB" ] && [ "\$GALAXY_MEMORY_MB" -gt 0 ]
-then
-    MEM_GIB=\$(awk "BEGIN {printf \"%.1f\", \$GALAXY_MEMORY_MB / 1024.0}")
-else
-    MEM_GIB=220
-fi &&
+export MEM_GIB=\$(awk 'BEGIN {print ((ENVIRON["GALAXY_MEMORY_MB"]+0) > 0 ? sprintf("%.1f", ENVIRON["GALAXY_MEMORY_MB"]/1024.0) : "220")}') &&
 focaloop assemblyloop
     --memory-max-gib "\$MEM_GIB"
     --sample-name '${str($sample_name).strip() or "assembly"}'
