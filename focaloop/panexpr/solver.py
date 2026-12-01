@@ -26,7 +26,7 @@ from scipy.stats import norm
 from statsmodels.stats.multitest import multipletests
 
 from ._fast_c import c_em_sparse
-from .catalog import Catalog, Target, tximport_gene_level
+from .catalog import Catalog, Target, effective_lengths_array, tximport_gene_level
 from .kernels import RunAccumulator
 from .state import TARGET_COUNTS_SCHEMA, TRANSCRIPT_ABUNDANCE_SCHEMA
 
@@ -178,6 +178,27 @@ def _vectorized_group_var(
     return {grp_labels[i]: float(sums[i]) for i in np.nonzero(sums)[0]}
 
 
+def _cached_target_eff_lengths(
+    catalog: Catalog,
+    frag_mean: float = 200.0,
+    frag_sd: float = 80.0,
+) -> dict[str, float]:
+    cache = getattr(catalog, "_eff_len_map_cache", None)
+    if cache is None:
+        cache = {}
+        setattr(catalog, "_eff_len_map_cache", cache)
+    key = (len(catalog.targets), round(float(frag_mean), 4), round(float(frag_sd), 4))
+    hit = cache.get(key)
+    if hit is not None:
+        return hit
+    tids = list(catalog.targets.keys())
+    raw_lens = np.fromiter((float(catalog.targets[t].length) for t in tids), dtype=np.float64, count=len(tids))
+    effs = effective_lengths_array(raw_lens, frag_mean=frag_mean, frag_sd=frag_sd)
+    out = {t: float(v) for t, v in zip(tids, effs.tolist())}
+    cache[key] = out
+    return out
+
+
 def _quantify_run_sparse(
     acc: RunAccumulator,
     catalog: Catalog,
@@ -185,9 +206,17 @@ def _quantify_run_sparse(
     p_dutp: float = 0.5,
     cohort_theta: dict[str, float] | None = None,
     two_way: bool = True,
-    em_iters: int = 6,
+    em_iters: int = 100,
     dirichlet_alpha: float = 0.5,
     include_posteriors: bool = True,
+    *,
+    em_tol: float = 1e-5,
+    prior_weight: float = 1e-4,
+    frag_mean: float = 200.0,
+    frag_sd: float = 80.0,
+    anchor_eff_map: dict[str, float] | None = None,
+    zoom_target_ids: set[str] | None = None,
+    zoom_ds: float = 1.0,
 ) -> tuple[dict[str, float], dict[str, float], dict[int, list[float]], dict[str, float]]:
     """Sparse active-target EM returning (active_eff, active_var, post, gvar)."""
     targets = catalog.targets
@@ -306,7 +335,8 @@ def _quantify_run_sparse(
         ec_const = strand_w_arr * exp_lls
         base_prob = np.ones(M, dtype=np.float64)
 
-    inv_len = np.fromiter((1.0 / max(100.0, float(targets[t].length)) for t in active), dtype=np.float64, count=M)
+    eff_map = _cached_target_eff_lengths(catalog, frag_mean=frag_mean, frag_sd=frag_sd)
+    inv_len = np.fromiter((1.0 / max(1.0, eff_map.get(t, 1.0)) for t in active), dtype=np.float64, count=M)
     prior_arr = (
         np.fromiter((cohort_theta.get(t, 0.0) for t in active), dtype=np.float64, count=M)
         if cohort_theta
@@ -321,11 +351,23 @@ def _quantify_run_sparse(
             else:
                 uniq_arr[ti] += c0 if mode == "reverse" else c1
 
+    anch_arr: np.ndarray | None = None
+    zmask_arr: np.ndarray | None = None
+    eff_ds = float(zoom_ds) if float(zoom_ds) > 0.0 else 1.0
+    if anchor_eff_map is not None and zoom_target_ids is not None:
+        anch_arr = np.fromiter((float(anchor_eff_map.get(t, 0.0)) for t in active), dtype=np.float64, count=M)
+        zmask_arr = np.fromiter((1 if t in zoom_target_ids else 0 for t in active), dtype=np.uint8, count=M)
+
     valid_sense = (ec_ti < M) & sense_arr
     c_res = c_em_sparse(
         M, K, L, len(grp_labels), True, em_iters, dirichlet_alpha,
         starts, lens, ec_cnt, ec_ti, t_grp, ec_const, valid_sense,
         uniq_arr, base_prob, prior_arr, inv_len,
+        em_tol=em_tol,
+        prior_weight=prior_weight,
+        anchor_eff=anch_arr,
+        zoom_mask=zmask_arr,
+        zoom_ds=eff_ds,
     )
     if c_res is not None:
         cur_arr, var_arr, ws, gvar_arr = c_res
@@ -335,13 +377,22 @@ def _quantify_run_sparse(
         ec_cnt_rep = np.repeat(ec_cnt, lens)
         inv_lens_rep = np.repeat(1.0 / np.maximum(1, lens), lens)
         theta_arr = np.empty(M + 1, dtype=np.float64)
-        theta_arr[:M] = base_prob * (prior_arr + dirichlet_alpha) * inv_len
+        alpha_tail = 1e-4 * (dirichlet_alpha if dirichlet_alpha > 0.0 else 1.0)
+        pw = max(0.0, float(prior_weight))
+        if anch_arr is not None and zmask_arr is not None:
+            zbool = zmask_arr.astype(bool)
+            base_c = np.where(zbool, (anch_arr + uniq_arr) * eff_ds, anch_arr)
+            theta_arr[:M] = base_prob * (base_c + pw * prior_arr + alpha_tail) * inv_len
+        else:
+            init_pw = max(pw, 1e-2)
+            theta_arr[:M] = base_prob * (uniq_arr + init_pw * prior_arr + dirichlet_alpha) * inv_len
         theta_arr[M] = 1e-8
         valid_ti = ec_ti[valid_sense]
         valid_cnt = ec_cnt_rep[valid_sense]
-        cur_arr = uniq_arr
+        cur_arr = uniq_arr.copy()
+        prev_arr = cur_arr.copy()
         ws = inv_lens_rep
-        for _it in range(em_iters):
+        for it in range(em_iters):
             raw = ec_const * theta_arr[ec_ti]
             z = np.add.reduceat(raw, starts)
             z_rep = np.repeat(z, lens)
@@ -349,7 +400,17 @@ def _quantify_run_sparse(
             ws = np.where(pos, raw / np.where(pos, z_rep, 1.0), inv_lens_rep)
             w_valid = ws[valid_sense]
             cur_arr = uniq_arr + np.bincount(valid_ti, weights=valid_cnt * w_valid, minlength=M)
-            theta_arr[:M] = base_prob * (cur_arr + 0.05 * prior_arr + 0.05 * dirichlet_alpha) * inv_len
+            if it >= 1 and em_tol > 0.0:
+                max_rel = float(np.max(np.abs(cur_arr - prev_arr) / np.maximum(1.0, cur_arr))) if M > 0 else 0.0
+                if max_rel < em_tol:
+                    break
+            prev_arr = cur_arr
+            if anch_arr is not None and zmask_arr is not None:
+                zbool = zmask_arr.astype(bool)
+                base_c = np.where(zbool, (anch_arr + cur_arr) * eff_ds, anch_arr)
+                theta_arr[:M] = base_prob * (base_c + pw * prior_arr + alpha_tail) * inv_len
+            else:
+                theta_arr[:M] = base_prob * (cur_arr + pw * prior_arr + alpha_tail) * inv_len
         w_valid = ws[valid_sense]
         var_arr = np.bincount(valid_ti, weights=valid_cnt * w_valid * (1.0 - w_valid), minlength=M)
         gvar = _vectorized_group_var(ec_idx, t_grp[ec_ti], ws, valid_sense, ec_cnt, grp_labels, K)
@@ -373,15 +434,18 @@ def quantify_run(
     p_dutp: float = 0.5,
     cohort_theta: dict[str, float] | None = None,
     two_way: bool = True,
-    em_iters: int = 6,
+    em_iters: int = 100,
     dirichlet_alpha: float = 0.5,
     include_posteriors: bool = True,
+    *,
+    em_tol: float = 1e-5,
 ) -> tuple[dict[str, float], dict[str, float], dict[int, list[float]], dict[str, float]]:
     """Effective counts, target assignment variance, eq-class posteriors and group-level
     (cross-group) assignment variance for one run.
     """
     act_eff, act_var, post, gvar = _quantify_run_sparse(
-        acc, catalog, dna_prob, p_dutp, cohort_theta, two_way, em_iters, dirichlet_alpha, include_posteriors
+        acc, catalog, dna_prob, p_dutp, cohort_theta, two_way, em_iters, dirichlet_alpha, include_posteriors,
+        em_tol=em_tol,
     )
     eff = dict.fromkeys(catalog.targets, 0.0)
     var = dict.fromkeys(catalog.targets, 0.0)
@@ -451,10 +515,16 @@ def quantify_cohort(
     dna_counts: dict[str, float],
     strand_priors: dict[str, float],
     two_way: bool = True,
-    em_iters: int = 6,
+    em_iters: int = 100,
     cohort_rounds: int = 2,
     include_posteriors: bool = True,
     include_decoys: bool = True,
+    *,
+    em_tol: float = 1e-5,
+    prior_weight: float = 1e-4,
+    global_eff_by_run: dict[str, dict[str, float]] | None = None,
+    zoom_target_ids: set[str] | None = None,
+    run_depth_scale: dict[str, float] | None = None,
 ) -> tuple[pa.Table, dict[tuple[str, int], list[float]]]:
     """Quantify every RNA run; returns a TARGET_COUNTS table and eq-class posteriors."""
     rna_all = [a for a in accs.values() if not a.run.is_wgs]
@@ -476,34 +546,75 @@ def quantify_cohort(
             rna.append(a)
     if not rna:
         rna = rna_all
+
+    has_zoom_anchor = (global_eff_by_run is not None and zoom_target_ids is not None)
+    eff_rounds = 1 if (not two_way or has_zoom_anchor) else cohort_rounds
+
     cohort_theta = cohort_abundance_prior(rna, catalog) if two_way else None
+    cond_theta_map: dict[str, dict[str, float]] = {}
+    if two_way and cohort_theta is not None:
+        by_cond: dict[str, list[RunAccumulator]] = {}
+        for a in rna:
+            by_cond.setdefault(a.run.condition, []).append(a)
+        for cnd, c_accs in by_cond.items():
+            ct = cohort_abundance_prior(c_accs, catalog)
+            merged_ct = {t: ct.get(t, 0.0) if ct.get(t, 0.0) > 0.0 else (0.01 * v) for t, v in cohort_theta.items()}
+            for t, v in ct.items():
+                merged_ct[t] = v
+            cond_theta_map[cnd] = merged_ct
+
     results: dict[str, tuple[dict[str, float], dict[str, float], dict[int, list[float]], dict[str, float]]] = {}
     n_rna = max(1, len(rna))
     max_workers = min(len(rna), int(os.environ.get("PANEXPR_EM_WORKERS", "8")))
-    for rnd in range(cohort_rounds if two_way else 1):
-        is_last_rnd = (rnd == (cohort_rounds - 1 if two_way else 0))
+    for rnd in range(eff_rounds):
+        is_last_rnd = (rnd == eff_rounds - 1)
         want_post = include_posteriors and is_last_rnd
         if len(rna) >= 2 and max_workers > 1:
             def _run_one(acc: RunAccumulator):
+                p_th = cond_theta_map.get(acc.run.condition, cohort_theta) if two_way else None
+                anch = global_eff_by_run.get(acc.run.run_id) if global_eff_by_run is not None else None
+                zds = float(run_depth_scale.get(acc.run.run_id, 1.0)) if run_depth_scale is not None else 1.0
                 return acc.run.run_id, _quantify_run_sparse(
                     acc, catalog, dna_prob, strand_priors.get(acc.run.run_id, 0.5),
-                    cohort_theta, two_way, em_iters, include_posteriors=want_post,
+                    p_th, two_way, em_iters, include_posteriors=want_post,
+                    em_tol=em_tol, prior_weight=prior_weight,
+                    anchor_eff_map=anch, zoom_target_ids=zoom_target_ids, zoom_ds=zds,
                 )
             with ThreadPoolExecutor(max_workers=max_workers) as ex:
                 for rid, val in ex.map(_run_one, rna):
                     results[rid] = val
         else:
             for acc in rna:
+                p_th = cond_theta_map.get(acc.run.condition, cohort_theta) if two_way else None
+                anch = global_eff_by_run.get(acc.run.run_id) if global_eff_by_run is not None else None
+                zds = float(run_depth_scale.get(acc.run.run_id, 1.0)) if run_depth_scale is not None else 1.0
                 results[acc.run.run_id] = _quantify_run_sparse(
                     acc, catalog, dna_prob, strand_priors.get(acc.run.run_id, 0.5),
-                    cohort_theta, two_way, em_iters, include_posteriors=want_post,
+                    p_th, two_way, em_iters, include_posteriors=want_post,
+                    em_tol=em_tol, prior_weight=prior_weight,
+                    anchor_eff_map=anch, zoom_target_ids=zoom_target_ids, zoom_ds=zds,
                 )
         if two_way and not is_last_rnd:
-            pooled_sparse: dict[str, float] = {}
-            for act_eff, _v, _p, _g in results.values():
+            pooled_all: dict[str, float] = {}
+            pooled_by_cond: dict[str, dict[str, float]] = {}
+            cnt_by_cond: dict[str, int] = {}
+            for acc in rna:
+                act_eff, _v, _p, _g = results[acc.run.run_id]
+                cnd = acc.run.condition
+                cnt_by_cond[cnd] = cnt_by_cond.get(cnd, 0) + 1
+                c_bucket = pooled_by_cond.setdefault(cnd, {})
                 for t, val in act_eff.items():
-                    pooled_sparse[t] = pooled_sparse.get(t, 0.0) + val
-            cohort_theta = {t: val / n_rna for t, val in pooled_sparse.items()}
+                    pooled_all[t] = pooled_all.get(t, 0.0) + val
+                    c_bucket[t] = c_bucket.get(t, 0.0) + val
+            cohort_theta = {t: val / n_rna for t, val in pooled_all.items()}
+            cond_theta_map = {}
+            for cnd, c_bucket in pooled_by_cond.items():
+                nc = max(1, cnt_by_cond.get(cnd, 1))
+                ct = {t: val / nc for t, val in c_bucket.items()}
+                merged_ct = {t: ct.get(t, 0.0) if ct.get(t, 0.0) > 0.0 else (0.01 * v) for t, v in cohort_theta.items()}
+                for t, v in ct.items():
+                    merged_ct[t] = v
+                cond_theta_map[cnd] = merged_ct
 
     cached = _catalog_arrow_static(catalog, include_decoys)
     tids = cached["tids"]
@@ -629,18 +740,28 @@ def gene_level_tables(
     length_offsets: bool = False,
     frag_mean: float = 200.0,
     exclude_biotypes: tuple[str, ...] = DE_EXCLUDED_BIOTYPES,
+    *,
+    frag_sd: float = 80.0,
 ) -> dict:
     """Aggregate target counts to groups (tx2gene / ortholog groups).
 
     Returns counts (sample x group), assignment variance (sample x group),
-    sample metadata, per-group P(DNA), and optionally length-scaled counts.
+    sample metadata, per-group P(DNA), presence flags across strains, and
+    optionally Soneson et al. (2015) length-scaled counts & offsets.
     """
     import pyarrow.compute as pc
     bt = table.column("biotype")
     keep = pc.and_(pc.invert(pc.starts_with(bt, "decoy")), pc.invert(pc.is_in(bt, value_set=pa.array(list(exclude_biotypes), pa.string()))))
+    avail_cols = set(table.column_names)
     cols_sel = ["sample", "condition", "run_id", "group_id", "effective_count", "group_assignment_variance", "dna_present_prob"]
-    if length_offsets and catalog.mode == "eukaryotic":
+    want_tx_cols = length_offsets and ("target_id" in avail_cols) and ("length_bp" in avail_cols)
+    if want_tx_cols:
         cols_sel += ["target_id", "length_bp"]
+    has_asm_col = (len(catalog.assemblies) > 1) and ("assembly_id" in avail_cols)
+    if has_asm_col:
+        cols_sel.append("assembly_id")
+    elif (len(catalog.assemblies) > 1) and ("target_id" in avail_cols) and ("target_id" not in cols_sel):
+        cols_sel.append("target_id")
     t = table.filter(keep).select(cols_sel)
     s_codes, s_lab = _sorted_codes(t.column("sample"))
     g_codes, g_lab = _sorted_codes(t.column("group_id"))
@@ -673,31 +794,65 @@ def gene_level_tables(
                          "run_id": t.column("run_id").take(pa.array(first_rows)).to_pylist()},
                         index=pd.Index([s_lab[i] for i in s_codes[first_rows]], name="sample"))
     dna = pd.Series(dna_arr, index=g_idx, name="dna_present_prob")
-    out = {"counts": counts, "avar": avar, "meta": meta, "dna_prob": dna}
-    if length_offsets and catalog.mode == "eukaryotic":
+    pres_map = catalog.present_in_all_strains
+    grp_asms = {gid: {tgt.assembly_id for tgt in ts} for gid, ts in catalog.groups.items()}
+    out: dict = {
+        "counts": counts,
+        "avar": avar,
+        "meta": meta,
+        "dna_prob": dna,
+        "present_in_all_strains": pres_map,
+        "group_asms": grp_asms,
+    }
+    if len(catalog.assemblies) > 1 and n_s > 0 and len(s_codes) > 0:
+        if has_asm_col:
+            a_codes, a_lab = _sorted_codes(t.column("assembly_id"))
+            if len(a_lab) > 0:
+                asm_mat = np.bincount(
+                    s_codes * len(a_lab) + a_codes,
+                    weights=eff_np,
+                    minlength=n_s * len(a_lab),
+                ).reshape(n_s, len(a_lab))
+                out["asm_counts"] = pd.DataFrame(asm_mat, index=s_idx, columns=pd.Index(a_lab, name="assembly_id"))
+        elif "target_id" in t.column_names:
+            tx_e = t.column("target_id").combine_chunks().dictionary_encode()
+            a_lab = sorted(catalog.assemblies)
+            a_to_i = {a: i for i, a in enumerate(a_lab)}
+            dict_a = np.fromiter(
+                (a_to_i.get(catalog.targets[x].assembly_id, -1) if x in catalog.targets else -1 for x in tx_e.dictionary.to_pylist()),
+                dtype=np.int64,
+                count=len(tx_e.dictionary),
+            )
+            row_a = dict_a[tx_e.indices.to_numpy(zero_copy_only=False)]
+            ok_a = row_a >= 0
+            if np.any(ok_a) and len(a_lab) > 0:
+                asm_mat = np.bincount(
+                    s_codes[ok_a] * len(a_lab) + row_a[ok_a],
+                    weights=eff_np[ok_a],
+                    minlength=n_s * len(a_lab),
+                ).reshape(n_s, len(a_lab))
+                out["asm_counts"] = pd.DataFrame(asm_mat, index=s_idx, columns=pd.Index(a_lab, name="assembly_id"))
+    if want_tx_cols:
         tx_codes, tx_lab = _sorted_codes(t.column("target_id"))
         n_tx, n_s = len(tx_lab), len(s_lab)
-        tx_mat = np.zeros((n_tx, n_s), dtype=np.float64)
-        np.add.at(tx_mat, (tx_codes, s_codes), t.column("effective_count").to_numpy())
-        _, tx_first = np.unique(tx_codes, return_index=True)
-        len_raw = t.column("length_bp").take(pa.array(tx_first)).to_numpy(zero_copy_only=False).astype(np.float64)
-        tx_first_codes = tx_codes[tx_first]
-        lengths_arr = np.ones(n_tx, dtype=np.float64)
-        lengths_arr[tx_first_codes] = len_raw
-        eff_arr = np.where(
-            lengths_arr > frag_mean,
-            np.maximum(1.0, lengths_arr - frag_mean),
-            np.maximum(1.0, lengths_arr / 2.0),
-        )
-        grp_first = g_codes[tx_first]
-        t2g_arr = np.empty(n_tx, dtype=np.int64)
-        t2g_arr[tx_first_codes] = grp_first
-        t2g_series = pd.Series([g_lab[i] for i in t2g_arr], index=pd.Index(tx_lab, name="target_id"))
-        tx_counts_df = pd.DataFrame(tx_mat, index=t2g_series.index, columns=pd.Index(s_lab, name="sample"))
-        tx_len_df = pd.DataFrame(np.broadcast_to(eff_arr[:, None], (n_tx, n_s)), index=t2g_series.index, columns=tx_counts_df.columns)
-        txi = tximport_gene_level(tx_counts_df, tx_len_df, t2g_series)
-        out["counts_length_scaled"] = txi["counts_length_scaled"].T.reindex(counts.index).fillna(0.0)
-        out["norm_mat"] = txi["norm_mat"].T.reindex(counts.index)
+        if n_tx > 0 and n_s > 0:
+            tx_mat = np.zeros((n_tx, n_s), dtype=np.float64)
+            np.add.at(tx_mat, (tx_codes, s_codes), t.column("effective_count").to_numpy())
+            _, tx_first = np.unique(tx_codes, return_index=True)
+            len_raw = t.column("length_bp").take(pa.array(tx_first)).to_numpy(zero_copy_only=False).astype(np.float64)
+            tx_first_codes = tx_codes[tx_first]
+            lengths_arr = np.ones(n_tx, dtype=np.float64)
+            lengths_arr[tx_first_codes] = len_raw
+            eff_arr = effective_lengths_array(lengths_arr, frag_mean=frag_mean, frag_sd=frag_sd)
+            grp_first = g_codes[tx_first]
+            t2g_arr = np.empty(n_tx, dtype=np.int64)
+            t2g_arr[tx_first_codes] = grp_first
+            t2g_series = pd.Series([g_lab[i] for i in t2g_arr], index=pd.Index(tx_lab, name="target_id"))
+            tx_counts_df = pd.DataFrame(tx_mat, index=t2g_series.index, columns=pd.Index(s_lab, name="sample"))
+            tx_len_df = pd.DataFrame(np.broadcast_to(eff_arr[:, None], (n_tx, n_s)), index=t2g_series.index, columns=tx_counts_df.columns)
+            txi = tximport_gene_level(tx_counts_df, tx_len_df, t2g_series)
+            out["counts_length_scaled"] = txi["counts_length_scaled"].T.reindex(counts.index).fillna(0.0)
+            out["norm_mat"] = txi["norm_mat"].T.reindex(counts.index)
     return out
 
 
@@ -711,7 +866,13 @@ def _sorted_codes(col) -> tuple[np.ndarray, list[str]]:
     return rank[enc.indices.to_numpy(zero_copy_only=False)], [labels[i] for i in order]
 
 
-def _gene_level_tables_pandas(table: pa.Table, catalog: Catalog, frag_mean: float, exclude_biotypes: tuple[str, ...]) -> dict:
+def _gene_level_tables_pandas(
+    table: pa.Table,
+    catalog: Catalog,
+    frag_mean: float,
+    exclude_biotypes: tuple[str, ...],
+    frag_sd: float = 80.0,
+) -> dict:
     """Original pandas path, kept for the length-offset (tximport) variant."""
     df = table.to_pandas()
     df = df[~df["biotype"].str.startswith("decoy") & ~df["biotype"].isin(exclude_biotypes)]
@@ -722,8 +883,10 @@ def _gene_level_tables_pandas(table: pa.Table, catalog: Catalog, frag_mean: floa
     out = {"counts": counts, "avar": avar, "meta": meta, "dna_prob": dna}
     tx_counts = df.pivot_table(index="target_id", columns="sample", values="effective_count", aggfunc="sum").fillna(0.0)
     lengths = df.drop_duplicates("target_id").set_index("target_id")["length_bp"].astype(float)
-    eff_len = (lengths - frag_mean).clip(lower=1.0)
-    eff_len = eff_len.where(lengths > frag_mean, (lengths / 2.0).clip(lower=1.0))
+    eff_len = pd.Series(
+        effective_lengths_array(lengths.to_numpy(dtype=np.float64), frag_mean=frag_mean, frag_sd=frag_sd),
+        index=lengths.index,
+    )
     tx_len = pd.DataFrame({s: eff_len for s in tx_counts.columns}).reindex(tx_counts.index)
     t2g = df.drop_duplicates("target_id").set_index("target_id")["group_id"]
     txi = tximport_gene_level(tx_counts, tx_len, t2g)
@@ -739,6 +902,7 @@ def transcript_level_table(
     zoom_groups: list[str] | None = None,
     depth_scale: pd.Series | None = None,
     frag_mean: float = 200.0,
+    frag_sd: float = 80.0,
 ) -> pa.Table:
     """Collapse run-level EM effective counts to biological-sample transcript TPM and within-gene PSI.
 
@@ -816,11 +980,7 @@ def transcript_level_table(
             cnt_mat[:, z_cols] = (cnt_mat[:, z_cols] + z_mat[:, z_cols]) * ds_vec
 
     len_arr = cached["base_static"]["length_bp"].to_numpy(zero_copy_only=False).astype(np.float64)
-    eff_len = np.where(
-        len_arr > frag_mean,
-        np.maximum(1.0, len_arr - frag_mean),
-        np.maximum(1.0, len_arr / 2.0),
-    )
+    eff_len = effective_lengths_array(len_arr, frag_mean=frag_mean, frag_sd=frag_sd)
     eff_len_pa = pa.array(eff_len, pa.float64())
 
     g_map: dict[str, int] = {}
@@ -919,6 +1079,8 @@ def run_pydeseq2(
     design: str = "~condition",
     min_total: int = 2,
     n_cpus: int | None = None,
+    *,
+    cooks_filter: bool = True,
 ) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
     """Negative-binomial GLM (PyDESeq2). counts: sample x gene. Returns (results, dispersions, size_factors)."""
     from pydeseq2.dds import DeseqDataSet
@@ -962,7 +1124,15 @@ def run_pydeseq2(
         size_factors_fit_type=sf_fit_type,
     )
     dds.deseq2()
-    ds = DeseqStats(dds, contrast=contrast, alpha=0.05, cooks_filter=False, independent_filter=True, quiet=True, n_cpus=n_cpus)
+    ds = DeseqStats(
+        dds,
+        contrast=contrast,
+        alpha=0.05,
+        cooks_filter=bool(cooks_filter),
+        independent_filter=True,
+        quiet=True,
+        n_cpus=n_cpus,
+    )
     ds.summary()
     disp = pd.Series(np.asarray(dds.var["dispersions"]), index=dds.var_names)
     sf = pd.Series(np.asarray(dds.obs["size_factors"]), index=dds.obs_names).reindex(counts.index).fillna(1.0)
@@ -982,8 +1152,13 @@ def _assemble_de_dataframe(
     gene_ids: dict[str, str] | None,
     iteration: int,
     min_expressed_reads: float,
+    *,
+    se_source_label: str = "pydeseq2",
+    present_in_all_strains: dict[str, bool] | None = None,
+    asm_counts: pd.DataFrame | None = None,
+    group_asms: dict[str, set[str]] | None = None,
 ) -> pd.DataFrame:
-    """Vectorized uncertainty propagation, tech-vs-bio variance fraction, and BH adjustment."""
+    """Vectorized uncertainty propagation, tech-vs-bio variance fraction, and exact BH adjustment."""
     factor, lvl_a, lvl_b = contrast
     cols = counts.columns
     n_cols = len(cols)
@@ -991,17 +1166,20 @@ def _assemble_de_dataframe(
         return pd.DataFrame(columns=[
             "iteration", "group_id", "gene_id", "symbol", "dna_present_prob", "streamed_reads",
             "base_mean", "log2fc", "lfc_se_deseq2", "var_placement_ambiguity", "lfc_se_total",
-            "ci95_low", "ci95_high", "pvalue", "padj", "tech_var_fraction", "demand_score", "status",
+            "ci95_low", "ci95_high", "pvalue", "padj", "tech_var_fraction", "demand_score",
+            "se_source", "present_in_all_strains", "status",
         ])
     sf_s = sf.reindex(counts.index)
     norm_c = counts.div(sf_s, axis=0)
     norm_v = avar.reindex(index=counts.index, columns=cols).fillna(0.0).div(sf_s ** 2, axis=0)
-    cond_col = meta.loc[counts.index, factor]
-    a_s = [s for s in counts.index if cond_col.loc[s] == lvl_a]
-    b_s = [s for s in counts.index if cond_col.loc[s] == lvl_b]
+    cond_col = meta.loc[counts.index, factor].astype(str)
+    a_s = [s for s in counts.index if cond_col.loc[s] == str(lvl_a)]
+    b_s = [s for s in counts.index if cond_col.loc[s] == str(lvl_b)]
     n_a, n_b = max(1, len(a_s)), max(1, len(b_s))
-    mean_a = (norm_c.loc[a_s].mean(axis=0) + 0.5).to_numpy(dtype=np.float64)
-    mean_b = (norm_c.loc[b_s].mean(axis=0) + 0.5).to_numpy(dtype=np.float64)
+    raw_mean_a = norm_c.loc[a_s].mean(axis=0).to_numpy(dtype=np.float64) if a_s else np.zeros(n_cols, dtype=np.float64)
+    raw_mean_b = norm_c.loc[b_s].mean(axis=0).to_numpy(dtype=np.float64) if b_s else np.zeros(n_cols, dtype=np.float64)
+    mean_a = raw_mean_a + 0.5
+    mean_b = raw_mean_b + 0.5
     v_a = norm_v.loc[a_s].sum(axis=0).to_numpy(dtype=np.float64) / (n_a ** 2)
     v_b = norm_v.loc[b_s].sum(axis=0).to_numpy(dtype=np.float64) / (n_b ** 2)
     pv_raw = (v_a / (mean_a ** 2) + v_b / (mean_b ** 2)) / LN2_SQ
@@ -1016,18 +1194,55 @@ def _assemble_de_dataframe(
     )
     gene_id_col = [gene_ids.get(g, g) for g in cols_list] if gene_ids else cols_list
     symbol_col = [symbols.get(g, g) for g in cols_list] if symbols else cols_list
+    pres_arr = np.fromiter(
+        (bool(present_in_all_strains.get(g, True)) if present_in_all_strains is not None else True for g in cols_list),
+        dtype=bool,
+        count=n_cols,
+    )
+
+    is_struct_abs = np.zeros(n_cols, dtype=bool)
+    if (
+        present_in_all_strains is not None
+        and not bool(pres_arr.all())
+        and a_s
+        and b_s
+    ):
+        share_a: dict[str, float] = {}
+        share_b: dict[str, float] = {}
+        if asm_counts is not None and group_asms is not None:
+            ac_re = asm_counts.reindex(counts.index).fillna(0.0)
+            tot_arm_a = max(1.0, float(ac_re.loc[a_s].to_numpy().sum()))
+            tot_arm_b = max(1.0, float(ac_re.loc[b_s].to_numpy().sum()))
+            share_a = {c: float(ac_re.loc[a_s, c].sum()) / tot_arm_a for c in ac_re.columns}
+            share_b = {c: float(ac_re.loc[b_s, c].sum()) / tot_arm_b for c in ac_re.columns}
+        for i, g in enumerate(cols_list):
+            if pres_arr[i]:
+                continue
+            if (raw_mean_a[i] < 0.5 and raw_mean_b[i] >= 5.0) or (raw_mean_b[i] < 0.5 and raw_mean_a[i] >= 5.0):
+                is_struct_abs[i] = True
+                continue
+            if group_asms is not None and share_a and share_b:
+                gasms = group_asms.get(g, set())
+                if gasms:
+                    sa = sum(share_a.get(a, 0.0) for a in gasms)
+                    sb = sum(share_b.get(a, 0.0) for a in gasms)
+                    if (sa < 0.05 and raw_mean_a[i] < 1.0) or (sb < 0.05 and raw_mean_b[i] < 1.0):
+                        is_struct_abs[i] = True
 
     is_absent = p_dna < 0.05
     in_res = cols.isin(res.index) if len(res) else np.zeros(n_cols, dtype=bool)
-    is_unexpr = (~is_absent) & (~in_res)
-    is_tested = (~is_absent) & in_res
+    is_unexpr = (~is_absent) & (~is_struct_abs) & (~in_res)
+    is_tested = (~is_absent) & (~is_struct_abs) & in_res
 
+    cooks_masked = np.zeros(n_cols, dtype=bool)
     if len(res):
         res_re = res.reindex(cols)
         res_bm = res_re["baseMean"].to_numpy(dtype=np.float64)
         res_lfc = res_re["log2FoldChange"].to_numpy(dtype=np.float64)
         res_se = res_re["lfcSE"].to_numpy(dtype=np.float64)
         res_padj_notna = res_re["padj"].notna().to_numpy(dtype=bool)
+        if "pvalue" in res_re.columns:
+            cooks_masked = in_res & res_re["pvalue"].isna().to_numpy(dtype=bool) & (~np.isnan(res_se))
     else:
         res_bm = np.full(n_cols, np.nan, dtype=np.float64)
         res_lfc = np.full(n_cols, np.nan, dtype=np.float64)
@@ -1036,19 +1251,19 @@ def _assemble_de_dataframe(
 
     disp_arr = np.maximum(1e-4, disp.reindex(cols).fillna(0.1).to_numpy(dtype=np.float64)) if len(disp) else np.full(n_cols, 0.1, dtype=np.float64)
 
-    base_mean = np.where(is_absent, 0.0, np.where(is_unexpr, col_mean_arr, res_bm))
+    base_mean = np.where(is_absent, 0.0, np.where(is_unexpr | is_struct_abs, col_mean_arr, res_bm))
     log2fc = np.where(is_tested, res_lfc, np.nan)
     lfc_se_deseq2 = np.where(is_tested, res_se, np.nan)
     var_pa = np.where(is_absent, 0.0, pv_raw)
     se_tot = np.where(is_tested & (~np.isnan(res_se)), np.sqrt(res_se ** 2 + pv_raw), np.nan)
 
-    pos_se = is_tested & (~np.isnan(se_tot)) & (se_tot > 0.0)
+    pos_se = is_tested & (~cooks_masked) & (~np.isnan(se_tot)) & (se_tot > 0.0)
     z_arr = np.zeros(n_cols, dtype=np.float64)
     z_arr[pos_se] = np.abs(log2fc[pos_se] / se_tot[pos_se])
     p_tot = np.full(n_cols, np.nan, dtype=np.float64)
     z_nan = np.isnan(z_arr)
-    t_ok = is_tested & (~z_nan)
-    p_tot[is_tested & z_nan] = 1.0
+    t_ok = is_tested & (~cooks_masked) & (~z_nan)
+    p_tot[is_tested & (~cooks_masked) & z_nan] = 1.0
     if np.any(t_ok):
         p_tot[t_ok] = 2.0 * norm.sf(z_arr[t_ok])
 
@@ -1056,50 +1271,34 @@ def _assemble_de_dataframe(
     ci95_high = log2fc + 1.96 * se_tot
 
     v_tech = (1.0 / (n_a * mean_a) + 1.0 / (n_b * mean_b)) / LN2_SQ
-    # Reference biological variance floor (alpha_ref = 0.025, ~15.8% CV) prevents a zero-dispersion
-    # singularity on technical aliquots / isogenic clonal replicates while leaving lfcSE, pvalue, and padj untouched.
     disp_ref = np.maximum(disp_arr, 0.025)
     v_bio = disp_ref * (1.0 / n_a + 1.0 / n_b) / LN2_SQ
     v_sum = v_tech + v_bio
     tf_tested = np.where(v_sum > 0.0, v_tech / np.where(v_sum > 0.0, v_sum, 1.0), 0.0)
-    tech_frac = np.where(is_absent, 0.0, np.where(is_unexpr, 1.0, tf_tested))
+    tech_frac = np.where(is_absent | is_struct_abs, 0.0, np.where(is_unexpr, 1.0, tf_tested))
     boundary = np.exp(-0.5 * ((z_arr - 2.2) / 1.1) ** 2)
-    demand = np.where(is_tested, tf_tested * boundary, 0.0)
+    demand = np.where(is_tested & (~cooks_masked), tf_tested * boundary, 0.0)
 
-    valid = is_tested & res_padj_notna & (~np.isnan(p_tot))
+    is_cooks = is_tested & cooks_masked
+    is_low_depth = is_tested & (~is_cooks) & ((streamed_arr < min_expressed_reads) | (~res_padj_notna))
+    valid_bh = is_tested & (~is_cooks) & (~is_low_depth) & (~np.isnan(p_tot))
+
     padj = np.full(n_cols, np.nan, dtype=np.float64)
-    if np.any(valid):
-        _, q, _, _ = multipletests(p_tot[valid], method="fdr_bh")
-        padj[valid] = q
-        # Rescue low-count tested genes masked to NaN by independent filtering without inflating the BH denominator M:
-        # interpolate against the monotone BH step-up curve on ``valid`` so dilute spike-ins / rare DEGs receive
-        # calibrated q-values (padj >= pvalue, 0 <= padj <= 1).
-        rem = is_tested & (~valid) & (~np.isnan(p_tot)) & (streamed_arr >= 2.0)
-        if np.any(rem):
-            p_val_valid = p_tot[valid]
-            ord_v = np.argsort(p_val_valid, kind="mergesort")
-            sp = p_val_valid[ord_v]
-            sq = q[ord_v]
-            m_bh = len(sp)
-            p_rem = p_tot[rem]
-            idx = np.searchsorted(sp, p_rem, side="left")
-            rk = np.clip(idx + 1, 1, m_bh)
-            raw_q = np.minimum(1.0, p_rem * (m_bh / rk))
-            step_q = np.where(idx < m_bh, np.minimum(raw_q, sq[np.minimum(idx, m_bh - 1)]), np.maximum(p_rem, sq[-1]))
-            padj[rem] = np.clip(np.maximum(step_q, p_rem), 0.0, 1.0)
-    else:
-        rem = is_tested & (~np.isnan(p_tot)) & (streamed_arr >= 2.0)
-        if np.any(rem):
-            _, q_rem, _, _ = multipletests(p_tot[rem], method="fdr_bh")
-            padj[rem] = q_rem
+    if np.any(valid_bh):
+        _, q, _, _ = multipletests(p_tot[valid_bh], method="fdr_bh")
+        padj[valid_bh] = q
 
     status = np.full(n_cols, "pending", dtype=object)
     status[is_absent] = "genetically_absent"
+    status[is_struct_abs] = "structural_absence"
     status[is_unexpr] = "unexpressed"
+    status[is_cooks] = "cooks_outlier"
+    status[is_low_depth] = "low_depth"
     sig = padj < 0.05
-    status[is_tested & sig] = "DE"
-    status[is_tested & (~sig)] = "non_DE"
-    status[(~is_absent) & (~is_unexpr) & (streamed_arr < min_expressed_reads)] = "low_depth"
+    status[valid_bh & sig] = "DE"
+    status[valid_bh & (~sig)] = "non_DE"
+
+    se_src_arr = np.where(is_tested, str(se_source_label), "")
 
     return pd.DataFrame({
         "iteration": np.full(n_cols, int(iteration), dtype=np.int64),
@@ -1119,6 +1318,8 @@ def _assemble_de_dataframe(
         "padj": padj,
         "tech_var_fraction": tech_frac,
         "demand_score": demand,
+        "se_source": se_src_arr,
+        "present_in_all_strains": pres_arr,
         "status": status,
     })
 
@@ -1160,6 +1361,10 @@ def fast_nb_mom_de(
     min_expressed_reads: float = 20.0,
     min_total: int = 2,
     irls_iters: int = 8,
+    *,
+    present_in_all_strains: dict[str, bool] | None = None,
+    asm_counts: pd.DataFrame | None = None,
+    group_asms: dict[str, set[str]] | None = None,
 ) -> pd.DataFrame:
     """Closed-form NB Method-of-Moments + batched BLAS Fisher-scoring DE for intermediate loop iterations.
 
@@ -1179,6 +1384,10 @@ def fast_nb_mom_de(
         return _assemble_de_dataframe(
             counts, avar, meta_aligned, contrast, empty_res, pd.Series(dtype=float), sf_series,
             dna_prob, symbols, gene_ids, iteration, min_expressed_reads,
+            se_source_label="nb_mom_irls",
+            present_in_all_strains=present_in_all_strains,
+            asm_counts=asm_counts,
+            group_asms=group_asms,
         )
 
     sub_cols = counts.columns[keep_g]
@@ -1257,6 +1466,10 @@ def fast_nb_mom_de(
     return _assemble_de_dataframe(
         counts, avar, meta_aligned, contrast, res_df, disp_series, sf_series,
         dna_prob, symbols, gene_ids, iteration, min_expressed_reads,
+        se_source_label="nb_mom_irls",
+        present_in_all_strains=present_in_all_strains,
+        asm_counts=asm_counts,
+        group_asms=group_asms,
     )
 
 
@@ -1272,6 +1485,10 @@ def de_with_uncertainty(
     iteration: int = 0,
     min_expressed_reads: float = 20.0,
     return_fit: bool = False,
+    *,
+    present_in_all_strains: dict[str, bool] | None = None,
+    asm_counts: pd.DataFrame | None = None,
+    group_asms: dict[str, set[str]] | None = None,
 ) -> pd.DataFrame | tuple[pd.DataFrame, pd.Series, pd.Series]:
     """DE with placement-ambiguity variance propagated into lfc_se_total, 95% CIs and BH padj.
 
@@ -1282,6 +1499,10 @@ def de_with_uncertainty(
     df = _assemble_de_dataframe(
         counts, avar, meta, contrast, res, disp, sf,
         dna_prob, symbols, gene_ids, iteration, min_expressed_reads,
+        se_source_label="pydeseq2",
+        present_in_all_strains=present_in_all_strains,
+        asm_counts=asm_counts,
+        group_asms=group_asms,
     )
     return (df, disp, sf) if return_fit else df
 
@@ -1435,19 +1656,24 @@ def combine_zoom_gene_tables(
     length_offsets: bool = False,
     frag_mean: float = 200.0,
     exclude_biotypes: tuple[str, ...] = DE_EXCLUDED_BIOTYPES,
+    *,
+    frag_sd: float = 80.0,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Build consistent ``(counts_global, combined_zoom_counts, combined_avar)`` for post-zoom refits.
 
-    When ``length_offsets=True`` on a eukaryotic catalog, ``counts_global`` is ``gl['counts_length_scaled']``
-    and zoomed groups in ``combined_zoom_counts`` are scaled on the exact same Soneson et al. (2015)
-    ``lengthScaledTPM`` scale (using depth-normalized transcript counts to weight isoform effective lengths
-    and the global library length-scaling factor per sample), preventing length-scaled and unscaled counts
-    from ever mixing in ``de_postzoom``.
+    When ``length_offsets=True`` (eukaryotic isoforms or multi-strain orthologs with cross-strain
+    length differences), ``counts_global`` is ``gl['counts_length_scaled']`` and zoomed groups in
+    ``combined_zoom_counts`` are scaled on the exact same Soneson et al. (2015) ``lengthScaledTPM``
+    scale (using depth-normalized transcript counts to weight target effective lengths and the global
+    library length-scaling factor per sample), preventing length-scaled and unscaled counts from
+    ever mixing in ``de_postzoom``.
     """
     import pyarrow.compute as pc
     raw_counts = gl["counts"]
     samples = list(raw_counts.index)
-    zgl = gene_level_tables(ztable, catalog, length_offsets=False, frag_mean=frag_mean, exclude_biotypes=exclude_biotypes)
+    zgl = gene_level_tables(
+        ztable, catalog, length_offsets=False, frag_mean=frag_mean, exclude_biotypes=exclude_biotypes, frag_sd=frag_sd,
+    )
     zc = zgl["counts"].reindex(index=raw_counts.index, columns=raw_counts.columns).fillna(0.0)
     zv = zgl["avar"].reindex(index=raw_counts.index, columns=raw_counts.columns).fillna(0.0)
     avar_comb = gl["avar"].reindex(index=raw_counts.index, columns=raw_counts.columns).fillna(0.0).copy()
@@ -1455,7 +1681,7 @@ def combine_zoom_gene_tables(
     if gset:
         avar_comb[gset] = avar_comb[gset] + zv[gset]
 
-    if not (length_offsets and catalog.mode == "eukaryotic" and "counts_length_scaled" in gl):
+    if not (length_offsets and "counts_length_scaled" in gl):
         combined = raw_counts.copy()
         if gset:
             combined[gset] = raw_counts[gset] + zc[gset]
@@ -1497,10 +1723,8 @@ def combine_zoom_gene_tables(
     tx_z = tx_z.reindex(index=all_tids, columns=samples, fill_value=0.0)
     ds_vec = depth_scale.reindex(samples).fillna(1.0).values.astype(float)
 
-    eff_lens = np.array([
-        max(1.0, catalog.targets[tid].length - frag_mean) if catalog.targets[tid].length > frag_mean else max(1.0, catalog.targets[tid].length / 2.0)
-        for tid in all_tids
-    ], dtype=float)
+    raw_lens = np.array([catalog.targets[tid].length for tid in all_tids], dtype=np.float64)
+    eff_lens = effective_lengths_array(raw_lens, frag_mean=frag_mean, frag_sd=frag_sd)
     t2g = pd.Series([catalog.targets[tid].group_id for tid in all_tids], index=pd.Index(all_tids, name="target_id"))
 
     # Global rate * mean_L on gset to recover exact per-sample global factor alpha_s (defaults to 1.0 if gset had 0 global counts)
@@ -1598,6 +1822,14 @@ def refit_genes_with_depth_offsets(
     sr_arr = out["streamed_reads"].to_numpy(dtype=np.float64, copy=True)
     bm_arr = out["base_mean"].to_numpy(dtype=np.float64, copy=True)
     status_arr = out["status"].to_numpy(dtype=object, copy=True)
+    if "se_source" in out.columns:
+        se_src_arr = out["se_source"].to_numpy(dtype=object, copy=True)
+    else:
+        se_src_arr = np.where(
+            out["status"].isin(["DE", "non_DE", "low_depth", "cooks_outlier"]),
+            "pydeseq2",
+            "",
+        ).astype(object)
 
     has_ab = bool(is_a.any() and is_b.any())
     n_a_sq = float(is_a.sum() ** 2) if has_ab else 1.0
@@ -1611,7 +1843,7 @@ def refit_genes_with_depth_offsets(
             continue
         y = zc_vals[:, zj]
         # Preserve unexpressed status when a 0-count candidate received zero reads in both global and zoom passes
-        if float(y[keep].sum()) < 1.0 and status_arr[ri] in ("unexpressed", "genetically_absent"):
+        if float(y[keep].sum()) < 1.0 and status_arr[ri] in ("unexpressed", "genetically_absent", "structural_absence"):
             continue
         alpha = float(disp.get(g, np.nan))
         if not np.isfinite(alpha):
@@ -1638,6 +1870,7 @@ def refit_genes_with_depth_offsets(
         sr_arr[ri] = float(y[ab_mask].sum())
         bm_arr[ri] = float(np.mean(y[keep] / exp_off[keep]))
         status_arr[ri] = "zoomed"
+        se_src_arr[ri] = "nb_glm_wald_ridge"
 
     out["log2fc"] = lfc_arr
     out["lfc_se_deseq2"] = se_d_arr
@@ -1649,6 +1882,8 @@ def refit_genes_with_depth_offsets(
     out["streamed_reads"] = sr_arr
     out["base_mean"] = bm_arr
     out["status"] = status_arr
+    out["se_source"] = se_src_arr
+    out["padj"] = np.nan
     valid = out["pvalue"].notna() & out["status"].isin(["DE", "non_DE", "zoomed"])
     if valid.any():
         _, q, _, _ = multipletests(out.loc[valid, "pvalue"].values, method="fdr_bh")

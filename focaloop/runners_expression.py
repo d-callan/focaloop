@@ -6,6 +6,7 @@ import csv
 from dataclasses import asdict
 import gzip
 import io
+import ipaddress
 import json
 import math
 import os
@@ -13,10 +14,12 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import time
 from typing import Any, Sequence
+from urllib.parse import urlsplit
 
 import numpy as np
 import pandas as pd
@@ -25,7 +28,7 @@ import pyarrow.parquet as pq
 
 from .archive import pack_state
 from .engine import STATE_META, write_json
-from .hooks import HypothesisLedger
+from .hooks import HypothesisLedger, partition_biological_holdout
 from .reports import render_panexpr_report
 from .state import FocaloopStateStore, HYPOTHESIS_LEDGER_SCHEMA
 
@@ -94,35 +97,103 @@ def _gunzip_if_needed(src: str | Path, dst_dir: Path, out_name: str) -> Path:
     return dst
 
 
+_STRUCTURAL_NCRNA_BIOTYPES = frozenset({
+    "trna", "rrna", "snrna", "snorna", "tmrna", "srp_rna", "rnase_p_rna",
+    "mt_trna", "mt_rrna", "5s_rrna", "5_8s_rrna", "5.8s_rrna",
+    "12s_rrna", "16s_rrna", "18s_rrna", "23s_rrna", "28s_rrna",
+    "ssu_rrna", "lsu_rrna", "ribosomal_rna", "transfer_rna",
+    "rrna_pseudogene", "trna_pseudogene",
+})
+
+
 def _detect_organism_mode(gtf_path: Path, requested: str) -> str:
     if requested in ("eukaryotic", "prokaryotic"):
         return requested
-    exon_by_tx: dict[str, int] = {}
-    n_exon = 0
-    n_cds = 0
-    from .panexpr.catalog import iter_features
+    from .panexpr.catalog import _extract_biotype, _strip_feature_prefix, iter_features
 
+    id_to_parents: dict[str, list[str]] = {}
+    id_to_biotype: dict[str, str] = {}
+    gene_level_ids: set[str] = set()
+    feats = []
     for i, feat in enumerate(iter_features(gtf_path)):
-        if i > 40_000:
+        if i > 250_000:
             break
-        if feat.ftype == "exon":
-            n_exon += 1
-            if feat.attrs.get("transcript_id"):
-                txs = [feat.attrs["transcript_id"]]
-            else:
-                txs = [p.strip() for p in (feat.attrs.get("Parent") or "").split(",") if p.strip()]
-            for tx in txs:
-                exon_by_tx[tx] = exon_by_tx.get(tx, 0) + 1
-        elif feat.ftype == "CDS":
-            n_cds += 1
-    multi_exon_tx = sum(1 for v in exon_by_tx.values() if v >= 2)
-    if multi_exon_tx >= 3:
-        return "eukaryotic"
-    if n_cds > 0 and n_exon < max(5, int(0.25 * n_cds)):
-        return "prokaryotic"
-    if n_exon > 0:
-        return "eukaryotic"
-    return "prokaryotic" if n_cds > 0 else "eukaryotic"
+        feats.append(feat)
+        fid = feat.attrs.get("ID")
+        if fid:
+            parents = [p.strip() for p in (feat.attrs.get("Parent") or "").split(",") if p.strip()]
+            if parents:
+                id_to_parents[fid] = parents
+            bt = _extract_biotype(feat.attrs, feat.ftype, parent_biotype="")
+            if bt:
+                id_to_biotype[fid] = bt
+            if feat.ftype in ("gene", "pseudogene", "ncRNA_gene"):
+                gene_level_ids.add(fid)
+
+    def _resolve_gene_and_bt(feat) -> tuple[str, str]:
+        bt = _extract_biotype(feat.attrs, feat.ftype, parent_biotype="")
+        if feat.attrs.get("gene_id"):
+            gid = _strip_feature_prefix(feat.attrs["gene_id"].strip())
+            if (not bt or bt == "protein_coding") and feat.attrs["gene_id"].strip() in id_to_biotype:
+                bt = id_to_biotype[feat.attrs["gene_id"].strip()]
+            return gid, bt
+        parents = [p.strip() for p in (feat.attrs.get("Parent") or "").split(",") if p.strip()]
+        if not parents:
+            raw_id = feat.attrs.get("ID") or feat.attrs.get("locus_tag") or ""
+            return _strip_feature_prefix(raw_id), bt
+        cur = parents[0]
+        seen: set[str] = set()
+        while cur in id_to_parents and cur not in gene_level_ids and cur not in seen:
+            if (not bt or bt == "protein_coding") and cur in id_to_biotype and id_to_biotype[cur] != "protein_coding":
+                bt = id_to_biotype[cur]
+            seen.add(cur)
+            nxt = id_to_parents[cur]
+            if not nxt:
+                break
+            cur = nxt[0]
+        if (not bt or bt == "protein_coding") and cur in id_to_biotype:
+            g_bt = id_to_biotype[cur]
+            if "pseudo" in g_bt.lower() or g_bt != "protein_coding":
+                bt = g_bt
+        return _strip_feature_prefix(cur), bt
+
+    cds_ivs_by_gene: dict[str, set[tuple[int, int]]] = {}
+    exon_ivs_by_nonstruct_gene: dict[str, set[tuple[int, int]]] = {}
+    for feat in feats:
+        if feat.ftype == "CDS":
+            gid, bt = _resolve_gene_and_bt(feat)
+            if "pseudo" in bt.lower():
+                continue
+            key = gid or f"__cds_{feat.contig}_{feat.start}_{feat.end}"
+            cds_ivs_by_gene.setdefault(key, set()).add((feat.start, feat.end))
+        elif feat.ftype == "exon":
+            gid, bt = _resolve_gene_and_bt(feat)
+            bt_low = bt.lower()
+            if bt_low in _STRUCTURAL_NCRNA_BIOTYPES or "pseudo" in bt_low:
+                continue
+            key = gid or feat.attrs.get("transcript_id") or f"__ex_{feat.contig}_{feat.start}_{feat.end}"
+            exon_ivs_by_nonstruct_gene.setdefault(key, set()).add((feat.start, feat.end))
+
+    def _has_real_intron(ivs: set[tuple[int, int]]) -> bool:
+        if len(ivs) < 2:
+            return False
+        s_ivs = sorted(ivs)
+        for idx_iv in range(len(s_ivs) - 1):
+            if s_ivs[idx_iv + 1][0] - s_ivs[idx_iv][1] - 1 >= 10:
+                return True
+        return False
+
+    if cds_ivs_by_gene:
+        n_spliced_cds = sum(1 for ivs in cds_ivs_by_gene.values() if _has_real_intron(ivs))
+        multi_exon_cds_frac = float(n_spliced_cds) / float(len(cds_ivs_by_gene))
+        return "eukaryotic" if multi_exon_cds_frac >= 0.05 else "prokaryotic"
+
+    if exon_ivs_by_nonstruct_gene:
+        n_spliced_ex = sum(1 for ivs in exon_ivs_by_nonstruct_gene.values() if _has_real_intron(ivs))
+        multi_exon_ex_frac = float(n_spliced_ex) / float(len(exon_ivs_by_nonstruct_gene))
+        return "eukaryotic" if multi_exon_ex_frac >= 0.05 else "prokaryotic"
+
+    return "prokaryotic"
 
 
 _SAMPLE_COL_CANDS = ("sample_id", "sample", "sample_alias", "Sample")
@@ -218,8 +289,153 @@ def _ipv4_session():
     return s
 
 
-def _head_content_length(url: str, timeout: float = 45.0, retries: int = 3) -> int:
+_SENSITIVE_LOCAL_PREFIXES = (
+    "/etc", "/proc", "/sys", "/dev", "/root", "/boot", "/var/run", "/run/secrets",
+)
+
+
+def _check_remote_url_ssrf(
+    url: str,
+    *,
+    sample_id: str = "",
+    field_name: str = "url",
+    disallow_loopback: bool = False,
+    allow_private: bool = False,
+) -> None:
+    parts = urlsplit(url.strip())
+    scheme = (parts.scheme or "").lower()
+    if scheme not in ("http", "https", "ftp"):
+        raise ValueError(
+            f"Sample {sample_id!r} - unsupported URI scheme {scheme!r} in manifest {field_name} (expected https, http, or ftp)"
+        )
+    host = (parts.hostname or "").strip().lower()
+    if not host:
+        raise ValueError(f"Sample {sample_id!r} - URL {url!r} in manifest {field_name} has no hostname")
+    if host in ("metadata.google.internal", "metadata", "instance-data"):
+        raise ValueError(f"Sample {sample_id!r} - cloud metadata host {host!r} in manifest {field_name} is disallowed")
+    if host == "localhost" or host.endswith(".localhost"):
+        if disallow_loopback:
+            raise ValueError(f"Sample {sample_id!r} - loopback host {host!r} in manifest {field_name} is disallowed")
+        return
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified:
+        raise ValueError(
+            f"Sample {sample_id!r} - link-local or non-routable IP {host!r} in manifest {field_name} is disallowed"
+        )
+    if ip_obj.is_loopback:
+        if disallow_loopback:
+            raise ValueError(
+                f"Sample {sample_id!r} - loopback IP {host!r} in manifest {field_name} is disallowed"
+            )
+        return
+    if ip_obj.is_private and not allow_private:
+        raise ValueError(
+            f"Sample {sample_id!r} - private network IP {host!r} in manifest {field_name} is disallowed"
+        )
+
+
+def _is_sensitive_local_path(raw_path: str) -> bool:
+    cand_strs = [str(Path(raw_path))]
+    try:
+        cand_strs.append(str(Path(raw_path).resolve()))
+    except OSError:
+        pass
+    for cs in cand_strs:
+        for pref in _SENSITIVE_LOCAL_PREFIXES:
+            if cs == pref or cs.startswith(pref + "/"):
+                return True
+    return False
+
+
+def _assert_manifest_uri_allowed(
+    uri: str,
+    sample_id: str,
+    field_name: str,
+    *,
+    disallow_local: bool,
+    allow_local: bool,
+    has_history_match: bool = False,
+) -> None:
+    if not uri or has_history_match:
+        return
+    u_strip = uri.strip()
+    if u_strip.lower().startswith("file:"):
+        raise ValueError(
+            f"Sample {sample_id!r} - file:// URI in manifest {field_name} is disallowed"
+        )
+    if "://" in u_strip:
+        for sub_u in (x.strip() for x in u_strip.split(";") if x.strip()):
+            _check_remote_url_ssrf(
+                sub_u,
+                sample_id=sample_id,
+                field_name=field_name,
+                disallow_loopback=disallow_local,
+                allow_private=(allow_local and not disallow_local),
+            )
+        return
+    accs = [a.strip() for a in re.split(r"[;,]", u_strip) if a.strip()]
+    if accs and all(_INSDC_RUN_RE.match(a) for a in accs):
+        return
+    if disallow_local and not allow_local:
+        raise ValueError(
+            f"Sample {sample_id!r} - local filesystem path in manifest {field_name} is disallowed "
+            "(pass --allow-local-manifest-paths on CLI or supply Galaxy History datasets)"
+        )
+    if not allow_local and _is_sensitive_local_path(u_strip):
+        raise ValueError(
+            f"Sample {sample_id!r} - sensitive system path {u_strip!r} in manifest {field_name} is disallowed"
+        )
+
+
+def _probe_xsra_first_spot(acc: str, timeout: float = 30.0) -> str:
+    """Probe the first SRA spot via xsra to determine genuine SE vs PE layout when ENA metadata fails."""
+    xsra_bin = shutil.which("xsra")
+    if not xsra_bin:
+        raise RuntimeError(
+            f"ENA metadata lookup failed for {acc} and xsra is not installed to probe SE vs PE layout - "
+            "specify a layout column in the manifest or retry when ENA is reachable"
+        )
+    cmd = [xsra_bin, "dump", acc, "-Q", "-P", "https", "-t", "-T", "1", "-f", "q", "-l", "1"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+    except Exception as exc:
+        raise RuntimeError(
+            f"ENA metadata lookup failed for {acc} and xsra spot probe timed out or failed ({exc})"
+        ) from exc
+    if res.returncode != 0:
+        err_snip = (res.stderr or "").strip()[:200]
+        raise RuntimeError(
+            f"ENA metadata lookup failed for {acc} and xsra spot probe exited with code {res.returncode} ({err_snip})"
+        )
+    non_empty = [ln for ln in (res.stdout or "").splitlines() if ln.strip()]
+    n_recs = len(non_empty) // 4
+    if n_recs == 2:
+        return "PE"
+    if n_recs == 1:
+        return "SE"
+    raise RuntimeError(
+        f"ENA metadata lookup failed for {acc} and xsra spot probe returned {n_recs} biological reads for spot 1 "
+        "(cannot determine SE vs PE layout)"
+    )
+
+
+def _head_content_length(
+    url: str,
+    timeout: float = 45.0,
+    retries: int = 3,
+    *,
+    disallow_loopback: bool = False,
+    allow_private: bool = False,
+) -> int:
     """Resolve remote archive byte length strictly from HTTP 200 Content-Length or HTTP 206 Content-Range (L11)."""
+    _check_remote_url_ssrf(
+        url,
+        disallow_loopback=disallow_loopback,
+        allow_private=allow_private,
+    )
     s = _ipv4_session()
     retry_base = float(os.environ.get("FOCALOOP_HEAD_RETRY_BASE_S", "1.0"))
     last_err: Exception | None = None
@@ -299,19 +515,36 @@ def _ena_row_to_meta(erow: dict[str, str], files_len: int, files_bytes: int, rea
     }
 
 
+def _parse_explicit_layout(raw_layout: str) -> str | None:
+    lu = str(raw_layout or "").strip().upper()
+    if lu in ("PE", "PAIRED", "PAIRED-END", "PAIRED_END"):
+        return "PE"
+    if lu in ("SE", "SINGLE", "SINGLE-END", "SINGLE_END"):
+        return "SE"
+    return None
+
+
 def resolve_expression_manifest(
     manifest_path: str | Path,
     reads: Sequence[str] | None = None,
     reads_r1: Sequence[str] | None = None,
     reads_r2: Sequence[str] | None = None,
     read_ids: Sequence[str] | None = None,
+    *,
+    disallow_local_manifest_paths: bool = False,
+    allow_local_manifest_paths: bool = False,
 ) -> tuple[Any, pd.DataFrame, bool]:
     """Resolve sample sheet + optional Galaxy History FASTQs (SE or paired collection) into StudyManifest."""
     from .panexpr.manifest import FastqFile, Run, StudyManifest, fetch_ena_filereport
 
+    eff_disallow = bool(disallow_local_manifest_paths)
+    eff_allow = bool(allow_local_manifest_paths) or (
+        not eff_disallow and os.environ.get("FOCALOOP_ALLOW_LOCAL_MANIFEST_PATHS", "").strip() == "1"
+    )
+
     rows = _read_manifest_table(manifest_path)
 
-    paired_map: dict[str, tuple[Path, Path]] = {}
+    paired_map: dict[str, list[tuple[Path, Path]]] = {}
     if reads_r1 or reads_r2:
         if not (reads_r1 and reads_r2) or len(reads_r1) != len(reads_r2):
             raise ValueError("Paired History inputs require equal-length --reads-r1 and --reads-r2 lists")
@@ -327,12 +560,17 @@ def resolve_expression_manifest(
         for rid, p1_raw, p2_raw in zip(ids, reads_r1, reads_r2):
             p1 = Path(p1_raw).resolve()
             p2 = Path(p2_raw).resolve()
-            paired_map[rid] = (p1, p2)
-            no_ext = _strip_ext_only(rid)
-            if no_ext and no_ext not in paired_map:
-                paired_map[no_ext] = (p1, p2)
+            pair_t = (p1, p2)
+            for key_cand in dict.fromkeys(
+                [rid, _strip_ext_only(rid)]
+                + ([rid.split("__", 1)[1], _strip_ext_only(rid.split("__", 1)[1])] if "__" in rid else [])
+            ):
+                if key_cand:
+                    lst = paired_map.setdefault(key_cand, [])
+                    if pair_t not in lst:
+                        lst.append(pair_t)
 
-    # Single-end / flat History dataset map: exact or extension-stripped keys ONLY (never strip _1/_2! #3)
+    # Single-end / flat History dataset map: exact, extension-stripped, or group__sample keys (never strip _1/_2! #3)
     local_map: dict[str, list[Path]] = {}
     explicit_r_mates: dict[str, dict[str, Path]] = {}
     if reads:
@@ -347,45 +585,98 @@ def resolve_expression_manifest(
         )
         for rid, rpath in zip(ids, reads):
             resolved = Path(rpath).resolve()
-            local_map.setdefault(rid, []).append(resolved)
             no_ext = _strip_ext_only(rid)
-            if no_ext and no_ext != rid:
-                local_map.setdefault(no_ext, []).append(resolved)
+            for key_cand in dict.fromkeys(
+                [rid, no_ext]
+                + ([rid.split("__", 1)[1], _strip_ext_only(rid.split("__", 1)[1])] if "__" in rid else [])
+            ):
+                if key_cand:
+                    lst = local_map.setdefault(key_cand, [])
+                    if resolved not in lst:
+                        lst.append(resolved)
             m_rmate = _EXPLICIT_R_MATE_RE.match(no_ext)
             if m_rmate:
                 stem, mate_num = m_rmate.group(1), m_rmate.group(2)
                 explicit_r_mates.setdefault(stem, {})[mate_num] = resolved
+                if "__" in stem:
+                    bare_stem = stem.split("__", 1)[1]
+                    if bare_stem:
+                        explicit_r_mates.setdefault(bare_stem, {}).setdefault(mate_num, resolved)
         # Only register <stem> when BOTH explicit _R1 and _R2 files were supplied
         for stem, mdict in explicit_r_mates.items():
             if "1" in mdict and "2" in mdict and stem not in local_map:
                 local_map[stem] = [mdict["1"], mdict["2"]]
 
-    def _lookup_paired(key: str) -> tuple[Path, Path] | None:
-        if not key:
-            return None
-        k_norm = _sanitize_leading_dash(key)
-        k_noext = _strip_ext_only(k_norm)
-        return paired_map.get(k_norm) or paired_map.get(k_noext)
+    claimed_local_files: dict[Path, str] = {}
 
-    def _lookup_local(key: str) -> list[Path] | None:
+    def _lookup_paired(key: str, cond_hint: str = "") -> tuple[Path, Path] | None:
         if not key:
             return None
         k_norm = _sanitize_leading_dash(key)
         k_noext = _strip_ext_only(k_norm)
-        return local_map.get(k_norm) or local_map.get(k_noext)
+        cands_keys: list[str] = []
+        if cond_hint and "__" not in k_norm:
+            cands_keys.extend([f"{cond_hint}__{k_norm}", f"{cond_hint}__{k_noext}"])
+        cands_keys.extend([k_norm, k_noext])
+        for ck in cands_keys:
+            for pair_t in paired_map.get(ck, ()):
+                if pair_t[0] not in claimed_local_files and pair_t[1] not in claimed_local_files:
+                    return pair_t
+            if ck in paired_map and paired_map[ck]:
+                return paired_map[ck][0]
+        return None
+
+    def _lookup_local(key: str, cond_hint: str = "") -> list[Path] | None:
+        if not key:
+            return None
+        k_norm = _sanitize_leading_dash(key)
+        k_noext = _strip_ext_only(k_norm)
+        cands_keys: list[str] = []
+        if cond_hint and "__" not in k_norm:
+            cands_keys.extend([f"{cond_hint}__{k_norm}", f"{cond_hint}__{k_noext}"])
+        cands_keys.extend([k_norm, k_noext])
+        for ck in cands_keys:
+            if ck not in local_map:
+                continue
+            entries = local_map[ck]
+            unclaimed = [p for p in entries if p not in claimed_local_files]
+            if unclaimed:
+                # If ck represents a single-end queue with multiple unclaimed replicates of the same bare name,
+                # return 1 file unlessck is an explicit _R1/_R2 stem pair
+                if ck in explicit_r_mates and "1" in explicit_r_mates[ck] and "2" in explicit_r_mates[ck]:
+                    return entries[:2]
+                return [unclaimed[0]] if len(entries) > 1 and not any(_EXPLICIT_R_MATE_RE.match(_strip_ext_only(p.name)) for p in entries) else unclaimed[:2]
+            if entries:
+                return entries[:2]
+        return None
+
+    # Disambiguate sample_ids that collide across DIFFERENT conditions while preserving multi-lane samples within one condition
+    conds_by_sid: dict[str, set[str]] = {}
+    for row in rows:
+        sid_chk = _sanitize_leading_dash(_pick_col(row, _SAMPLE_COL_CANDS))
+        cnd_chk = _pick_col(row, _COND_COL_CANDS)
+        conds_by_sid.setdefault(sid_chk, set()).add(cnd_chk)
+    cross_cond_dup_sids = {s for s, cs in conds_by_sid.items() if len(cs) > 1}
+    if cross_cond_dup_sids:
+        _log(
+            f"Disambiguating replicate name(s) shared across conditions as <condition>__<sample_id>: "
+            f"{sorted(cross_cond_dup_sids)}"
+        )
 
     # Batch-resolve any INSDC run accessions via ENA filereport when not backed by History FASTQs
     ena_cache: dict[str, dict[str, str]] = {}
     accs_needed = []
     for row in rows:
-        sample_id = _sanitize_leading_dash(_pick_col(row, _SAMPLE_COL_CANDS))
+        raw_sid = _sanitize_leading_dash(_pick_col(row, _SAMPLE_COL_CANDS))
+        cond = _pick_col(row, _COND_COL_CANDS)
+        sample_id = f"{cond}__{raw_sid}" if raw_sid in cross_cond_dup_sids else raw_sid
         src = _pick_col(row, ("run_or_url", "run_accession", "accession", "source", "fastq_1", "url"))
         if (
             _INSDC_RUN_RE.match(src)
-            and _lookup_paired(src) is None
-            and _lookup_local(src) is None
-            and _lookup_paired(sample_id) is None
-            and _lookup_local(sample_id) is None
+            and _lookup_paired(src, cond) is None
+            and _lookup_local(src, cond) is None
+            and _lookup_paired(raw_sid, cond) is None
+            and _lookup_local(raw_sid, cond) is None
             and not row.get("fastq_ftp")
         ):
             accs_needed.append(src.upper())
@@ -423,19 +714,20 @@ def resolve_expression_manifest(
         if acc not in ena_cache:
             odp_url = f"https://sra-pub-run-odp.s3.amazonaws.com/sra/{acc}/{acc}"
             odp_sz = _head_content_length(odp_url)
-            layout_guess = "PE"
+            explicit_layout: str | None = None
             for r_chk in rows:
                 if _pick_col(r_chk, ("run_or_url", "run_accession", "accession", "source")).upper() == acc:
-                    layout_guess = _pick_col(r_chk, ("layout", "library_layout"), "PE").upper()
+                    explicit_layout = _parse_explicit_layout(_pick_col(r_chk, ("layout", "library_layout"), ""))
                     break
+            detected_layout = explicit_layout or _probe_xsra_first_spot(acc)
             ena_cache[acc] = {
                 "run_accession": acc,
-                "library_layout": layout_guess,
+                "library_layout": "PAIRED" if detected_layout == "PE" else "SINGLE",
                 "library_strategy": "RNA-Seq",
-                "read_count": str(max(1, odp_sz // 100)),
+                "read_count": "0",
                 "base_count": "0",
-                "fastq_ftp": f"{odp_url};{odp_url}" if layout_guess == "PE" else odp_url,
-                "fastq_bytes": f"{odp_sz // 2};{odp_sz - odp_sz // 2}" if layout_guess == "PE" else str(odp_sz),
+                "fastq_ftp": "",
+                "fastq_bytes": str(odp_sz),
                 "fastq_md5": "",
             }
 
@@ -443,7 +735,9 @@ def resolve_expression_manifest(
     sample_row_totals: dict[str, int] = {}
     seen_explicit_rids: set[str] = set()
     for row in rows:
-        sid_pre = _sanitize_leading_dash(_pick_col(row, _SAMPLE_COL_CANDS))
+        raw_sid_pre = _sanitize_leading_dash(_pick_col(row, _SAMPLE_COL_CANDS))
+        cnd_pre = _pick_col(row, _COND_COL_CANDS)
+        sid_pre = f"{cnd_pre}__{raw_sid_pre}" if raw_sid_pre in cross_cond_dup_sids else raw_sid_pre
         sample_row_totals[sid_pre] = sample_row_totals.get(sid_pre, 0) + 1
         exp_rid = _sanitize_leading_dash(_pick_col(row, ("run_id",), ""))
         if exp_rid:
@@ -453,7 +747,6 @@ def resolve_expression_manifest(
 
     sample_lane_seq: dict[str, int] = {}
     used_run_ids: set[str] = set()
-    claimed_local_files: dict[Path, str] = {}
 
     runs: list[Run] = []
     meta_records: list[dict[str, Any]] = []
@@ -470,8 +763,9 @@ def resolve_expression_manifest(
             claimed_local_files[lp] = row_label
 
     for idx_r, row in enumerate(rows):
-        sample_id = _sanitize_leading_dash(_pick_col(row, _SAMPLE_COL_CANDS, f"sample_{idx_r + 1}"))
+        raw_sid = _sanitize_leading_dash(_pick_col(row, _SAMPLE_COL_CANDS, f"sample_{idx_r + 1}"))
         cond = _pick_col(row, _COND_COL_CANDS)
+        sample_id = f"{cond}__{raw_sid}" if raw_sid in cross_cond_dup_sids else raw_sid
         src = _pick_col(row, ("run_or_url", "run_accession", "accession", "source", "fastq_1", "url"))
         mate2 = _pick_col(row, ("mate2_url", "fastq_2", "mate2"))
         strategy = _pick_col(row, ("strategy", "library_strategy"), "RNA-Seq")
@@ -483,30 +777,63 @@ def resolve_expression_manifest(
         lane_num = sample_lane_seq[sample_id]
         is_multi_lane = sample_row_totals.get(sample_id, 1) > 1
 
-        if not src and (_lookup_paired(sample_id) is not None or _lookup_local(sample_id) is not None):
-            src = sample_id
+        if not src and (
+            _lookup_paired(raw_sid, cond) is not None
+            or _lookup_local(raw_sid, cond) is not None
+            or _lookup_paired(sample_id, cond) is not None
+            or _lookup_local(sample_id, cond) is not None
+        ):
+            src = raw_sid
 
         files: list[FastqFile] = []
         source_kind = "unknown"
         ena_meta_entry: dict[str, Any] | None = None
 
-        cand_pair = _lookup_paired(src) if src else None
+        cand_pair = _lookup_paired(src, cond) if src else None
         if cand_pair is None and not src:
-            cand_pair = _lookup_paired(sample_id)
-        elif cand_pair is None and src == sample_id:
-            cand_pair = _lookup_paired(sample_id)
-        elif cand_pair is None and reads_r1 and not _INSDC_RUN_RE.match(src) and not src.startswith(("http://", "https://", "ftp://")) and not (src and Path(src).exists()):
-            # Only fall back from missing/empty src to sample_id when src wasn't a distinct unmatched token
-            pass
+            cand_pair = _lookup_paired(raw_sid, cond) or _lookup_paired(sample_id, cond)
+        elif cand_pair is None and src in (raw_sid, sample_id):
+            cand_pair = _lookup_paired(raw_sid, cond) or _lookup_paired(sample_id, cond)
 
-        cand_local = _lookup_local(src) if src else None
-        if cand_local is None and src == sample_id:
-            cand_local = _lookup_local(sample_id)
+        cand_local = _lookup_local(src, cond) if src else None
+        if cand_local is None and src in (raw_sid, sample_id):
+            cand_local = _lookup_local(raw_sid, cond) or _lookup_local(sample_id, cond)
 
         # Allow sample_id lookup in History mode when manifest has no run_or_url column (src == "")
         if not src:
-            cand_pair = cand_pair or _lookup_paired(sample_id)
-            cand_local = cand_local or _lookup_local(sample_id)
+            cand_pair = cand_pair or _lookup_paired(raw_sid, cond) or _lookup_paired(sample_id, cond)
+            cand_local = cand_local or _lookup_local(raw_sid, cond) or _lookup_local(sample_id, cond)
+
+        has_hist = (cand_pair is not None) or (cand_local is not None)
+        _assert_manifest_uri_allowed(
+            src,
+            sample_id,
+            "run_or_url",
+            disallow_local=eff_disallow,
+            allow_local=eff_allow,
+            has_history_match=has_hist,
+        )
+        if mate2:
+            _assert_manifest_uri_allowed(
+                mate2,
+                sample_id,
+                "mate2_url",
+                disallow_local=eff_disallow,
+                allow_local=eff_allow,
+                has_history_match=has_hist,
+            )
+        if row.get("fastq_ftp"):
+            for ftp_u in (x.strip() for x in str(row.get("fastq_ftp") or "").split(";") if x.strip()):
+                ftp_check = ("https://" + ftp_u[len("ftp://"):]) if ftp_u.startswith("ftp://") else (
+                    ftp_u if "://" in ftp_u else f"https://{ftp_u}"
+                )
+                _check_remote_url_ssrf(
+                    ftp_check,
+                    sample_id=sample_id,
+                    field_name="fastq_ftp",
+                    disallow_loopback=eff_disallow,
+                    allow_private=(eff_allow and not eff_disallow),
+                )
 
         default_local_rid = (
             explicit_run_id
@@ -566,7 +893,7 @@ def resolve_expression_manifest(
                     files.append(FastqFile(url=u, bytes=sz, md5=raw_md5[i]))
             else:
                 odp_url = f"https://sra-pub-run-odp.s3.amazonaws.com/sra/{acc_id}/{acc_id}"
-                odp_sz = _head_content_length(odp_url)
+                odp_sz = raw_sizes[0] if raw_sizes else _head_content_length(odp_url)
                 files.append(FastqFile(url=odp_url, bytes=odp_sz))
             strategy = erow.get("library_strategy") or strategy
             source_kind = "insdc" if _INSDC_RUN_RE.match(acc_id) else "url"
@@ -594,15 +921,26 @@ def resolve_expression_manifest(
             )
 
         if run_id in used_run_ids:
-            raise ValueError(
-                f"Duplicate run_id {run_id!r} resolved from manifest (each sequencing run row must have a distinct run_id or accession)"
-            )
+            if not explicit_run_id and not _INSDC_RUN_RE.match(run_id):
+                dedup_idx = 2
+                while f"{run_id}_{dedup_idx}" in used_run_ids:
+                    dedup_idx += 1
+                run_id = f"{run_id}_{dedup_idx}"
+            else:
+                raise ValueError(
+                    f"Duplicate run_id {run_id!r} resolved from manifest (each sequencing run row must have a distinct run_id or accession)"
+                )
         used_run_ids.add(run_id)
 
-        if read_count <= 0 and files:
+        if read_count <= 0 and files and source_kind != "insdc":
             read_count = max(1, sum(f.bytes for f in files) // 100)
 
-        layout = "PE" if len(files) == 2 else "SE"
+        if len(files) == 2:
+            layout = "PE"
+        elif ena_meta_entry is not None:
+            layout = str(ena_meta_entry.get("layout") or "SE")
+        else:
+            layout = _parse_explicit_layout(_pick_col(row, ("layout", "library_layout"), "")) or "SE"
         # Retain 'group' even when 'condition' is absent so '--design ~group' and '--contrast group:A:B' work (L10)
         skip_cols = {"sample_id", "sample", "condition", "run_or_url", "fastq_ftp", "fastq_bytes", "fastq_md5", "mate2_url", "run_id"}
         cov_extra: dict[str, Any] = {k: v for k, v in row.items() if k not in skip_cols and v != ""}
@@ -786,13 +1124,20 @@ def _build_ortholog_bridge_map(catalog: Any) -> dict[str, str]:
     return {k: ";".join(v) for k, v in bridge.items()}
 
 
-def _format_de_table(raw_de: pd.DataFrame, bridge_map: dict[str, str]) -> pd.DataFrame:
+def _format_de_table(
+    raw_de: pd.DataFrame,
+    bridge_map: dict[str, str],
+    *,
+    stop_reason: str = "",
+    converged: bool = True,
+) -> pd.DataFrame:
     if raw_de.empty:
         return pd.DataFrame(
             columns=[
                 "gene_id", "gene_name", "ortholog_bridge", "baseMean", "log2FoldChange",
                 "lfcSE_deseq2", "lfcSE_total", "ci95_low", "ci95_high", "pvalue", "padj",
-                "placement_var_frac", "tech_var_frac", "streamed_reads", "dna_present_prob", "zoomed", "status",
+                "placement_var_frac", "tech_var_frac", "streamed_reads", "dna_present_prob",
+                "zoomed", "status", "se_source", "present_in_all_strains", "stop_reason", "converged",
             ]
         )
     df = raw_de.copy()
@@ -800,6 +1145,16 @@ def _format_de_table(raw_de: pd.DataFrame, bridge_map: dict[str, str]) -> pd.Dat
     var_amb = df["var_placement_ambiguity"].to_numpy(dtype=float)
     with np.errstate(divide="ignore", invalid="ignore"):
         pfrac = np.where(se_tot2 > 0, np.clip(var_amb / se_tot2, 0.0, 1.0), 0.0)
+    se_src_col = (
+        df["se_source"].fillna("").astype(str)
+        if "se_source" in df.columns
+        else pd.Series("pydeseq2", index=df.index, dtype=str)
+    )
+    pres_col = (
+        df["present_in_all_strains"].fillna(True).astype(bool)
+        if "present_in_all_strains" in df.columns
+        else pd.Series(True, index=df.index, dtype=bool)
+    )
     out = pd.DataFrame(
         {
             "gene_id": df["gene_id"].astype(str),
@@ -819,9 +1174,83 @@ def _format_de_table(raw_de: pd.DataFrame, bridge_map: dict[str, str]) -> pd.Dat
             "dna_present_prob": df["dna_present_prob"].astype(float),
             "zoomed": df["status"].astype(str).str.contains("zoom", case=False, na=False),
             "status": df["status"].astype(str),
+            "se_source": se_src_col,
+            "present_in_all_strains": pres_col,
+            "stop_reason": str(stop_reason or ""),
+            "converged": bool(converged),
         }
     )
     return out.sort_values(["padj", "pvalue", "gene_id"], ascending=[True, True, True], na_position="last").reset_index(drop=True)
+
+
+def _postprocess_panexpr_report_html(report_path: str | Path, loop_summary: dict[str, Any]) -> None:
+    """Refine report stop-reason labels, budget-cap notice, and Logan unitig streaming wording."""
+    rp = Path(report_path)
+    if not rp.is_file():
+        return
+    raw_html = rp.read_text(encoding="utf-8")
+    head_part, sep, body_part = raw_html.partition("</head>")
+    if not sep:
+        body_part = raw_html
+        head_part = ""
+
+    stop_raw = str(loop_summary.get("stop_reason") or "")
+    stop_low = stop_raw.lower()
+    is_logan = str(loop_summary.get("source_mode") or "") == "logan_unitigs"
+    converged = bool(loop_summary.get("converged", False))
+    floors_met = bool(loop_summary.get("floors_met", True))
+
+    if stop_low == "converged_at_exhaustion":
+        body_part = body_part.replace(
+            '<div class="label">Loop Stopping</div><div class="val val-sm">Converged</div>',
+            '<div class="label">Loop Stopping</div><div class="val val-sm">Converged at full archive</div>',
+            1,
+        )
+    elif stop_low == "converged_at_budget_cap":
+        body_part = body_part.replace(
+            '<div class="label">Loop Stopping</div><div class="val val-sm">Converged</div>',
+            '<div class="label">Loop Stopping</div><div class="val val-sm">Converged at budget cap</div>',
+            1,
+        )
+    elif stop_low == "budget_cap_reached":
+        body_part = body_part.replace(
+            '<div class="label">Loop Stopping</div><div class="val val-sm">Budget cap reached</div>',
+            '<div class="label">Loop Stopping</div><div class="val val-sm">Reached reading budget cap</div>',
+            1,
+        )
+
+    if is_logan:
+        wire_x = float(loop_summary.get("wire_reduction_x", 1.0) or 1.0)
+        unitig_mb = float(loop_summary.get("bytes_streamed_total", 0)) / 1e6
+        raw_mb = float(loop_summary.get("total_archive_bytes", 0)) / 1e6
+        body_part = re.sub(
+            r'<div class="kpi"><div class="label">Archive Streamed</div>.*?</div></div>',
+            (
+                f'<div class="kpi"><div class="label">Logan Unitigs</div>'
+                f'<div class="val">100.00%</div>'
+                f'<div class="sub">100% of Logan unitigs streamed ({unitig_mb:.1f} MB unitigs vs {raw_mb:.1f} MB raw FASTQ, {wire_x:.1f}x compression)</div></div>'
+            ),
+            body_part,
+            count=1,
+        )
+        body_part = body_part.replace('<th class="num">% Skipped</th>', '<th class="num">Unitigs Skipped</th>', 1)
+
+    if not is_logan and (
+        stop_low in ("budget_cap_reached", "max_bytes_pct_cap")
+        or (stop_low == "converged_at_budget_cap" and not floors_met)
+        or (not converged and not floors_met and stop_low not in ("archive_exhausted", "converged_at_exhaustion"))
+    ):
+        pct_s = float(loop_summary.get("pct_archive_streamed", 0.0))
+        banner = (
+            '  <div class="section">'
+            '<p><span class="badge b-amber">Reading Budget Cap Notice</span> '
+            f'Streaming stopped at {pct_s:.2f}% of the archive ({stop_raw}) before full convergence or sample depth floors were met. '
+            'Low-abundance transcripts may have reduced statistical power — increase max_byte_fraction if deeper sensitivity is needed.</p>'
+            '</div>\n'
+        )
+        body_part = body_part.replace('  <div class="kpis">', banner + '  <div class="kpis">', 1)
+
+    rp.write_text(head_part + sep + body_part, encoding="utf-8")
 
 
 def _init_empty_ledger(store: FocaloopStateStore, alpha_budget: float = 0.05) -> HypothesisLedger:
@@ -878,13 +1307,16 @@ def run_expressionloop_galaxy(
     threads: int = 8,
     kernel_names: Sequence[str] | None = None,
     n_tournament_reads: int = 25_000,
+    disallow_local_manifest_paths: bool = False,
+    allow_local_manifest_paths: bool = False,
 ) -> dict[str, Any]:
     """Execute full PanExpr v2.4 adaptive RNA-seq DE loop and emit Galaxy outputs & warm state bundle."""
     from .panexpr.catalog import AssemblySpec, build_catalog
     from .panexpr.kernels import Kernel, RunAccumulator, StarKernel, default_kernels, map_pooled
     from .panexpr.loop import Focaloop, LoopConfig
+    from .panexpr.manifest import StudyManifest
     from .panexpr.regime import AssemblyInput, available_ram_bytes, classify
-    from .panexpr.solver import quantify_cohort, strand_mode
+    from .panexpr.solver import parse_design_terms, quantify_cohort, strand_mode
     from .panexpr.sra_odp import XsraRunStream, xsra_runnable
     from .panexpr.state import TARGET_COUNTS_SCHEMA, StateStore as PanStateStore
     from .panexpr.streamer import open_run_stream, sample_reads
@@ -902,6 +1334,8 @@ def run_expressionloop_galaxy(
             reads_r1=reads_r1,
             reads_r2=reads_r2,
             read_ids=read_ids,
+            disallow_local_manifest_paths=disallow_local_manifest_paths,
+            allow_local_manifest_paths=allow_local_manifest_paths,
         )
         contrast_list = parse_expression_contrast(contrast)
         fac, lvl_a, lvl_b = contrast_list
@@ -1179,8 +1613,14 @@ def run_expressionloop_galaxy(
                         logan_res = None
 
                     if logan_res is not None:
+                        logan_stop = f"LOGAN_UNITIGS_COMPLETE ({logan_res['wire_reduction_x']:.1f}x wire reduction)"
                         bridge_map = _build_ortholog_bridge_map(catalog)
-                        de_df = _format_de_table(logan_res["de_raw"], bridge_map)
+                        de_df = _format_de_table(
+                            logan_res["de_raw"],
+                            bridge_map,
+                            stop_reason=logan_stop,
+                            converged=True,
+                        )
                         Path(out_de).parent.mkdir(parents=True, exist_ok=True)
                         de_df.to_csv(out_de, sep="\t", index=False, float_format="%.6g")
 
@@ -1199,13 +1639,19 @@ def run_expressionloop_galaxy(
                             "tournament_seconds": 0.0,
                             "winner": logan_res["aligner"],
                             "iterations": 1,
-                            "stop_reason": f"LOGAN_UNITIGS_COMPLETE ({logan_res['wire_reduction_x']:.1f}x wire reduction)",
+                            "stop_reason": logan_stop,
+                            "converged": True,
+                            "floors_met": True,
                             "total_archive_bytes": logan_res["total_archive_bytes"],
+                            "raw_archive_bytes_equiv": logan_res.get("raw_archive_bytes_equiv", logan_res["total_archive_bytes"]),
                             "bytes_streamed_global": logan_res["logan_wire_bytes"],
                             "bytes_streamed_zoom": 0,
                             "bytes_streamed_total": logan_res["logan_wire_bytes"],
                             "pct_archive_streamed": logan_res["pct_archive"],
+                            "pct_unitigs_streamed": logan_res.get("pct_unitigs_streamed", 100.0),
+                            "raw_wire_fraction_pct": logan_res.get("raw_wire_fraction_pct", 100.0),
                             "wire_reduction_x": logan_res["wire_reduction_x"],
+                            "unitig_stream_label": logan_res.get("unitig_stream_label", "100% of Logan unitigs streamed"),
                             "wall_seconds": round(time.time() - t_start, 2),
                             "v_tech_target": v_tech_target,
                             "delta_lfc_stop": delta_lfc_stop,
@@ -1217,6 +1663,7 @@ def run_expressionloop_galaxy(
                             },
                             "zoom_ran": False,
                             "holdout_saved": False,
+                            "holdout_kind": "non_inferential",
                             "kpf_fallback_runs": logan_res.get("kpf_fallback_runs", []),
                             "logan_runs": logan_res["run_stats"],
                         }
@@ -1231,6 +1678,7 @@ def run_expressionloop_galaxy(
                             loop_summary=loop_summary,
                             de_df=de_df,
                         )
+                        _postprocess_panexpr_report_html(out_report, loop_summary)
                         sample_meta_df.to_parquet(state_root / "sample_metadata.parquet", index=False)
                         store = FocaloopStateStore(state_root)
                         _init_empty_ledger(store, alpha_budget=0.05)
@@ -1243,6 +1691,8 @@ def run_expressionloop_galaxy(
                             "organism_mode": org_mode,
                             "length_offsets": False,
                             "holdout_saved": False,
+                            "holdout_kind": "non_inferential",
+                            "regime_decision": None,
                             "catalog_summary": cat_summary,
                             "loop_summary": loop_summary,
                             "samples": sample_meta_df.to_dict(orient="records"),
@@ -1290,6 +1740,16 @@ def run_expressionloop_galaxy(
             if not cands:
                 raise ValueError(f"Unknown --kernels selection: {list(kernel_names or [])}")
 
+        avail_cands: list[Kernel] = []
+        for k in cands:
+            if k.available():
+                avail_cands.append(k)
+            elif explicit_kernels and len(cands) == 1:
+                raise RuntimeError(f"Requested aligner kernel {k.name!r} is not installed on PATH")
+        if not avail_cands:
+            raise RuntimeError(f"No mapping kernels available from candidates {[k.name for k in cands]}")
+        cands = avail_cands
+
         ai = [AssemblyInput(a.assembly_id, a.fasta, a.annotation) for a in specs]
         regime_dec = classify(
             ai,
@@ -1301,6 +1761,9 @@ def run_expressionloop_galaxy(
             transcript_fasta=(fna_targets if org_mode == "eukaryotic" else None),
             persist_ipc_cache=False,
         )
+        for k in cands:
+            if k.name == "mappy" and hasattr(k, "preset") and regime_dec.mappy_preset:
+                k.preset = regime_dec.mappy_preset
         if not kernel_names and regime_dec.excluded:
             pruned = [k for k in cands if k.name not in regime_dec.excluded]
             if not pruned:
@@ -1324,10 +1787,6 @@ def run_expressionloop_galaxy(
 
         live: list[Kernel] = []
         for k in cands:
-            if not k.available():
-                if explicit_kernels and len(cands) == 1:
-                    raise RuntimeError(f"Requested aligner kernel {k.name!r} is not installed on PATH")
-                continue
             try:
                 if isinstance(k, StarKernel):
                     k.ensure_index(fna_targets, idx_dir, catalog=catalog, genome_fasta=p_fna)
@@ -1355,8 +1814,62 @@ def run_expressionloop_galaxy(
         gc.collect()
         _log(f"Stage 1 winner: {winner} ({t_tour:.1f}s)")
 
+        # Partition independent biological holdout replicates when every design cell has >=4 biological samples
+        rna_sample_ids_ordered = list(dict.fromkeys(r.sample for r in manifest.rna_runs))
+        bio_meta_sub = sample_meta_df[sample_meta_df["sample"].isin(rna_sample_ids_ordered)].drop_duplicates("sample").set_index("sample")
+        parsed_d_terms = parse_design_terms(design)
+        cat_d_cols = [
+            c for c, is_cat in parsed_d_terms
+            if c in bio_meta_sub.columns and (is_cat or c == fac or not pd.api.types.is_numeric_dtype(bio_meta_sub[c]))
+        ]
+        if not cat_d_cols:
+            cat_d_cols = [fac]
+        samples_by_strata: dict[str, list[str]] = {}
+        for sid_u in rna_sample_ids_ordered:
+            if sid_u not in bio_meta_sub.index:
+                continue
+            s_key = "|".join(str(bio_meta_sub.loc[sid_u, c]) for c in cat_d_cols)
+            samples_by_strata.setdefault(s_key, []).append(sid_u)
+
+        disc_by_grp, hold_by_grp, holdout_kind = partition_biological_holdout(
+            samples_by_strata,
+            min_per_arm=4,
+        )
+        hold_sample_set = {s for vs in hold_by_grp.values() for s in vs}
+        if holdout_kind == "biological_sample" and hold_sample_set:
+            disc_sample_set = {s for s in rna_sample_ids_ordered if s not in hold_sample_set}
+            disc_runs = [r for r in manifest.runs if r.is_wgs or r.sample in disc_sample_set]
+            hold_runs = [r for r in manifest.rna_runs if r.sample in hold_sample_set]
+            disc_manifest = StudyManifest(
+                study_id=manifest.study_id,
+                accession=manifest.accession,
+                runs=disc_runs,
+            )
+            disc_meta_df = sample_meta_df[sample_meta_df["sample"].isin(disc_sample_set)].copy()
+            sample_meta_df = sample_meta_df.copy()
+            sample_meta_df["holdout_partition"] = np.where(
+                sample_meta_df["sample"].isin(hold_sample_set),
+                "holdout",
+                "discovery",
+            )
+            _log(
+                f"Biological holdout partition enabled: {len(disc_sample_set)} discovery sample(s), "
+                f"{len(hold_sample_set)} independent holdout sample(s) ({sorted(hold_sample_set)})"
+            )
+        else:
+            holdout_kind = "technical_split"
+            disc_sample_set = set(rna_sample_ids_ordered)
+            hold_sample_set = set()
+            hold_runs = []
+            disc_manifest = manifest
+            disc_meta_df = sample_meta_df
+            sample_meta_df = sample_meta_df.copy()
+            sample_meta_df["holdout_partition"] = "discovery"
+
         max_pct = float(max_byte_fraction) * 100.0 if max_byte_fraction <= 1.0 else float(max_byte_fraction)
-        init_frac = min(0.004, max_pct / 400.0) if max_pct < 100.0 else 0.25
+        init_frac = min(0.004, max_pct / 400.0) if max_pct < 100.0 else 0.15
+        growth_val = 2.2 if max_pct < 100.0 else 1.65
+        use_length_offsets = (org_mode == "eukaryotic") or (len(specs) > 1)
         floor_val = int(min_mapped_per_sample) if (min_mapped_per_sample is not None and min_mapped_per_sample > 0) else None
         loop_cfg = LoopConfig(
             contrast=contrast_list,
@@ -1364,7 +1877,7 @@ def run_expressionloop_galaxy(
             source_mode=eff_source_mode,
             cache_dir=stream_cache,
             initial_fraction=max(0.0015, init_frac),
-            growth=2.2,
+            growth=growth_val,
             max_iterations=12,
             min_iterations=2,
             max_bytes_pct=max_pct,
@@ -1372,18 +1885,21 @@ def run_expressionloop_galaxy(
             tech_var_stop=v_tech_target,
             zoom=enable_zoom,
             zoom_extra_fraction=min(0.01, max_pct / 100.0 * 0.15),
-            length_offsets=(org_mode == "eukaryotic"),
+            length_offsets=use_length_offsets,
             followup_contrasts=followups,
             fetch_workers=min(8, max(1, threads)),
-            sample_metadata=sample_meta_df,
+            sample_metadata=disc_meta_df,
             min_mapped_per_sample=floor_val,
             abundant_sieve=bool(enable_abundant_filter),
             sieve_mode=filter_mode if filter_mode in ("auto", "include", "deplete") else "auto",
         )
 
         pan_state_dir = state_root / "panexpr_state"
-        loop = Focaloop(catalog, manifest, win_kernel, loop_cfg, pan_state_dir, log=_log)
+        loop = Focaloop(catalog, disc_manifest, win_kernel, loop_cfg, pan_state_dir, log=_log)
         holdout_saved = False
+        hold_accs: dict[str, RunAccumulator] = {}
+        holdout_sample_totals: dict[str, float] = {}
+        mapped_by_hold_run: dict[str, float] = {}
         bytes_by_run: dict[str, int] = {}
         try:
             rep = loop.run(close_streams=False)
@@ -1391,10 +1907,8 @@ def run_expressionloop_galaxy(
                 st_obj = loop.streams.get(rid)
                 bytes_by_run[rid] = int(st_obj.consumed_bytes) if st_obj is not None else int(acc.bytes_consumed)
 
-            # Collect a bounded independent holdout slice directly from the open streams past discovery+zoom (#16, #61)
             max_hold_wave_bytes = min(16 << 20, max(262_144, available_ram_bytes() // 64))
             decoy_set = catalog.decoy_ids
-            hold_accs: dict[str, RunAccumulator] = {}
             pending_wave: list[tuple[str, list, list | None, Any]] = []
             pending_wave_bytes = 0
 
@@ -1411,73 +1925,149 @@ def run_expressionloop_galaxy(
                 pending_wave.clear()
                 pending_wave_bytes = 0
 
-            for r in manifest.rna_runs:
-                rs = loop.streams.get(r.run_id)
-                owned_rs = False
-                try:
-                    if rs is None:
-                        used_b = bytes_by_run.get(r.run_id, 0)
-                        if used_b + 131_072 >= r.total_bytes:
-                            continue
-                        rs = open_run_stream(r, eff_source_mode, stream_cache)
-                        owned_rs = True
-                        if isinstance(rs, XsraRunStream):
-                            continue
-                        rs.skip_bytes(used_b)
-                    elif isinstance(rs, XsraRunStream):
-                        continue
-
-                    rem_after = rs.total_bytes - rs.consumed_bytes
-                    if rs.exhausted or rem_after <= 131_072:
-                        continue
-                    hb_target = max(131_072, min(int(r.total_bytes * 0.005), 8 << 20, rem_after))
-                    hr1: list = []
-                    hr2: list | None = None
-                    rem_h = hb_target
-                    while rem_h > 0 and not rs.exhausted:
-                        step_h = min(rem_h, max_hold_wave_bytes)
-                        prev_h = rs.consumed_bytes
-                        c1_h, c2_h = rs.advance_bytes(step_h)
-                        delta_h = rs.consumed_bytes - prev_h
-                        if not c1_h and delta_h <= 0:
-                            break
-                        rem_h -= max(step_h, delta_h)
-                        if c1_h:
-                            hr1.extend(c1_h)
-                            if c2_h is not None:
-                                if hr2 is None:
-                                    hr2 = []
-                                hr2.extend(c2_h)
-                except (OSError, RuntimeError) as io_exc:
-                    _log(f"Holdout stream read skipped for {r.run_id} ({type(io_exc).__name__} - {io_exc})")
-                    continue
-                finally:
-                    if owned_rs and rs is not None and hasattr(rs, "close"):
-                        rs.close()
-
-                if hr1:
-                    acc_h = RunAccumulator(run=r, decoy_ids=decoy_set)
-                    hold_accs[r.run_id] = acc_h
-                    est_batch_b = sum(len(s) * 2 for s, _ in hr1) * (2 if hr2 is not None else 1)
-                    if pending_wave and (pending_wave_bytes + est_batch_b > max_hold_wave_bytes):
-                        _flush_holdout_wave()
-                    pending_wave.append((r.run_id, hr1, hr2, acc_h.calibrator))
-                    pending_wave_bytes += est_batch_b
-
-            _flush_holdout_wave()
-            if len(hold_accs) >= 2:
-                tc_hold, _ = quantify_cohort(
-                    hold_accs,
-                    catalog,
-                    dna_prob={},
-                    dna_counts={},
-                    strand_priors=rep.strand_priors,
-                    em_iters=4,
-                    include_posteriors=False,
-                    include_decoys=False,
+            if holdout_kind == "biological_sample" and hold_runs:
+                hold_frac = min(max_pct / 100.0, max(0.15, rep.pct_archive / 100.0))
+                fallback_hb = max(262_144, int(rep.bytes_global // max(1, len(disc_manifest.rna_runs))))
+                mean_strand_p = (
+                    float(np.mean([v for k, v in rep.strand_priors.items() if not disc_manifest.run(k).is_wgs]))
+                    if rep.strand_priors
+                    else 0.5
                 )
-                PanStateStore(pan_state_dir).write("target_counts_holdout", tc_hold, TARGET_COUNTS_SCHEMA)
-                holdout_saved = True
+                hold_strand_priors: dict[str, float] = {}
+                for r in hold_runs:
+                    rs_h = None
+                    try:
+                        rs_h = open_run_stream(r, eff_source_mode, stream_cache)
+                        hb_target = (
+                            max(262_144, min(r.total_bytes, int(round(r.total_bytes * hold_frac))))
+                            if r.total_bytes > 0
+                            else fallback_hb
+                        )
+                        acc_h = RunAccumulator(run=r, decoy_ids=decoy_set)
+                        hold_accs[r.run_id] = acc_h
+                        hold_strand_priors[r.run_id] = mean_strand_p
+                        rem_h = hb_target
+                        while rem_h > 0 and not rs_h.exhausted:
+                            step_h = min(rem_h, max_hold_wave_bytes)
+                            prev_h = rs_h.consumed_bytes
+                            c1_h, c2_h = rs_h.advance_bytes(step_h)
+                            delta_h = rs_h.consumed_bytes - prev_h
+                            if not c1_h and delta_h <= 0:
+                                break
+                            rem_h -= max(step_h, delta_h)
+                            if c1_h:
+                                est_b = sum(len(s) * 2 for s, _ in c1_h) * (2 if c2_h is not None else 1)
+                                if pending_wave and (pending_wave_bytes + est_b > max_hold_wave_bytes):
+                                    _flush_holdout_wave()
+                                pending_wave.append((r.run_id, c1_h, c2_h, acc_h.calibrator))
+                                pending_wave_bytes += est_b
+                        bytes_by_run[r.run_id] = int(rs_h.consumed_bytes)
+                    except (OSError, RuntimeError) as io_exc:
+                        _log(f"Biological holdout stream skipped for {r.run_id} ({type(io_exc).__name__} - {io_exc})")
+                    finally:
+                        if rs_h is not None and hasattr(rs_h, "close"):
+                            rs_h.close()
+                _flush_holdout_wave()
+                hold_accs = {k: v for k, v in hold_accs.items() if v.n_reads > 0}
+                if hold_accs:
+                    tc_hold, _ = quantify_cohort(
+                        hold_accs,
+                        catalog,
+                        dna_prob={},
+                        dna_counts={},
+                        strand_priors=hold_strand_priors,
+                        em_iters=loop_cfg.em_iters,
+                        include_posteriors=False,
+                        include_decoys=False,
+                    )
+                    PanStateStore(pan_state_dir).write("target_counts_holdout", tc_hold, TARGET_COUNTS_SCHEMA)
+                    holdout_saved = True
+                    if tc_hold.num_rows > 0:
+                        h_run_agg = tc_hold.select(["run_id", "effective_count"]).group_by("run_id").aggregate([("effective_count", "sum")])
+                        mapped_by_hold_run = {
+                            str(rid_h): float(val_h or 0.0)
+                            for rid_h, val_h in zip(
+                                h_run_agg.column("run_id").to_pylist(),
+                                h_run_agg.column("effective_count_sum").to_pylist(),
+                            )
+                        }
+                        h_smp_agg = tc_hold.select(["sample", "effective_count"]).group_by("sample").aggregate([("effective_count", "sum")])
+                        holdout_sample_totals = {
+                            str(smp_h): round(float(val_h or 0.0), 4)
+                            for smp_h, val_h in zip(
+                                h_smp_agg.column("sample").to_pylist(),
+                                h_smp_agg.column("effective_count_sum").to_pylist(),
+                            )
+                        }
+            else:
+                # Technical split holdout: bounded slice from the open streams past discovery+zoom
+                for r in disc_manifest.rna_runs:
+                    rs = loop.streams.get(r.run_id)
+                    owned_rs = False
+                    try:
+                        if rs is None:
+                            used_b = bytes_by_run.get(r.run_id, 0)
+                            if used_b + 131_072 >= r.total_bytes:
+                                continue
+                            rs = open_run_stream(r, eff_source_mode, stream_cache)
+                            owned_rs = True
+                            if isinstance(rs, XsraRunStream):
+                                continue
+                            rs.skip_bytes(used_b)
+                        elif isinstance(rs, XsraRunStream):
+                            continue
+
+                        rem_after = rs.total_bytes - rs.consumed_bytes
+                        if rs.exhausted or rem_after <= 131_072:
+                            continue
+                        hb_target = max(131_072, min(int(r.total_bytes * 0.005), 8 << 20, rem_after))
+                        hr1: list = []
+                        hr2: list | None = None
+                        rem_h = hb_target
+                        while rem_h > 0 and not rs.exhausted:
+                            step_h = min(rem_h, max_hold_wave_bytes)
+                            prev_h = rs.consumed_bytes
+                            c1_h, c2_h = rs.advance_bytes(step_h)
+                            delta_h = rs.consumed_bytes - prev_h
+                            if not c1_h and delta_h <= 0:
+                                break
+                            rem_h -= max(step_h, delta_h)
+                            if c1_h:
+                                hr1.extend(c1_h)
+                                if c2_h is not None:
+                                    if hr2 is None:
+                                        hr2 = []
+                                    hr2.extend(c2_h)
+                    except (OSError, RuntimeError) as io_exc:
+                        _log(f"Holdout stream read skipped for {r.run_id} ({type(io_exc).__name__} - {io_exc})")
+                        continue
+                    finally:
+                        if owned_rs and rs is not None and hasattr(rs, "close"):
+                            rs.close()
+
+                    if hr1:
+                        acc_h = RunAccumulator(run=r, decoy_ids=decoy_set)
+                        hold_accs[r.run_id] = acc_h
+                        est_batch_b = sum(len(s) * 2 for s, _ in hr1) * (2 if hr2 is not None else 1)
+                        if pending_wave and (pending_wave_bytes + est_batch_b > max_hold_wave_bytes):
+                            _flush_holdout_wave()
+                        pending_wave.append((r.run_id, hr1, hr2, acc_h.calibrator))
+                        pending_wave_bytes += est_batch_b
+
+                _flush_holdout_wave()
+                if len(hold_accs) >= 2:
+                    tc_hold, _ = quantify_cohort(
+                        hold_accs,
+                        catalog,
+                        dna_prob={},
+                        dna_counts={},
+                        strand_priors=rep.strand_priors,
+                        em_iters=max(20, loop_cfg.em_iters // 2),
+                        include_posteriors=False,
+                        include_decoys=False,
+                    )
+                    PanStateStore(pan_state_dir).write("target_counts_holdout", tc_hold, TARGET_COUNTS_SCHEMA)
+                    holdout_saved = True
         finally:
             loop.close_streams()
 
@@ -1498,7 +2088,12 @@ def run_expressionloop_galaxy(
 
         bridge_map = _build_ortholog_bridge_map(catalog)
         de_raw = rep.de_postzoom if (rep.de_postzoom is not None and not rep.de_postzoom.empty) else rep.de_prezoom
-        de_df = _format_de_table(de_raw, bridge_map)
+        de_df = _format_de_table(
+            de_raw,
+            bridge_map,
+            stop_reason=rep.stop_reason,
+            converged=rep.converged,
+        )
         Path(out_de).parent.mkdir(parents=True, exist_ok=True)
         de_df.to_csv(out_de, sep="\t", index=False, float_format="%.6g")
 
@@ -1519,6 +2114,7 @@ def run_expressionloop_galaxy(
         else:
             mapped_by_run = {}
         del tc_proj
+        mapped_by_run.update(mapped_by_hold_run)
 
         per_sample_rows = []
         for r in manifest.runs:
@@ -1540,9 +2136,15 @@ def run_expressionloop_galaxy(
         # Require >0 mapped reads across EVERY RNA sample in the cohort, not only primary contrast levels (L9)
         mapped_by_sample: dict[str, float] = {}
         for r in manifest.rna_runs:
-            z_acc = getattr(loop.accs[r.run_id], "zoom", None)
-            z_mapped = float(z_acc.n_mapped) if z_acc is not None else 0.0
-            mapped_by_sample[r.sample] = mapped_by_sample.get(r.sample, 0.0) + float(loop.accs[r.run_id].n_mapped) + z_mapped
+            if r.run_id in loop.accs:
+                z_acc = getattr(loop.accs[r.run_id], "zoom", None)
+                z_mapped = float(z_acc.n_mapped) if z_acc is not None else 0.0
+                r_mapped = float(loop.accs[r.run_id].n_mapped) + z_mapped
+            elif r.run_id in hold_accs:
+                r_mapped = float(hold_accs[r.run_id].n_mapped)
+            else:
+                r_mapped = 0.0
+            mapped_by_sample[r.sample] = mapped_by_sample.get(r.sample, 0.0) + r_mapped
         empty_samples = [s for s, m in mapped_by_sample.items() if m <= 0]
         if empty_samples:
             raise RuntimeError(
@@ -1562,6 +2164,7 @@ def run_expressionloop_galaxy(
         zoom_dict = asdict(rep.zoom) if rep.zoom is not None else None
         if zoom_dict and "sieve_mode" in zoom_dict:
             zoom_dict["filter_mode"] = zoom_dict.pop("sieve_mode")
+        regime_dict = regime_dec.as_dict()
         loop_summary = {
             "source_mode": eff_source_mode,
             "strand_mode": strand_label,
@@ -1570,7 +2173,10 @@ def run_expressionloop_galaxy(
             "winner": winner,
             "iterations": rep.iterations,
             "stop_reason": rep.stop_reason,
-            "total_archive_bytes": manifest.total_archive_bytes,
+            "converged": bool(rep.converged),
+            "floors_met": bool(rep.floors_met),
+            "total_archive_bytes": disc_manifest.total_archive_bytes,
+            "cohort_total_archive_bytes": manifest.total_archive_bytes,
             "bytes_streamed_global": rep.bytes_global,
             "bytes_streamed_zoom": rep.bytes_zoom,
             "bytes_streamed_total": rep.bytes_global + rep.bytes_zoom,
@@ -1586,6 +2192,10 @@ def run_expressionloop_galaxy(
             "malformed_skipped": rep.malformed_skipped,
             "skipped_unpaired_mates": rep.skipped_unpaired_mates,
             "holdout_saved": bool(holdout_saved),
+            "holdout_kind": holdout_kind,
+            "discovery_samples": sorted(disc_sample_set),
+            "holdout_samples": sorted(hold_sample_set),
+            "regime_decision": regime_dict,
         }
         contrast_pretty = f"{fac}: {lvl_a} vs {lvl_b}"
         render_panexpr_report(
@@ -1598,10 +2208,23 @@ def run_expressionloop_galaxy(
             loop_summary=loop_summary,
             de_df=de_df,
         )
+        _postprocess_panexpr_report_html(out_report, loop_summary)
 
         sample_meta_df.to_parquet(state_root / "sample_metadata.parquet", index=False)
         store = FocaloopStateStore(state_root)
         _init_empty_ledger(store, alpha_budget=0.05)
+        holdout_meta = {
+            "holdout_kind": holdout_kind,
+            "holdout_saved": bool(holdout_saved),
+            "discovery_samples": sorted(disc_sample_set),
+            "holdout_samples": sorted(hold_sample_set),
+            "sample_effective_counts": holdout_sample_totals,
+            "parquet": (
+                str(pan_state_dir / "target_counts_holdout.parquet")
+                if holdout_saved
+                else None
+            ),
+        }
         state_meta = {
             "engine": "panexpr",
             "version": "0.5.0",
@@ -1609,8 +2232,11 @@ def run_expressionloop_galaxy(
             "primary_contrast": contrast_list,
             "design": design,
             "organism_mode": org_mode,
-            "length_offsets": (org_mode == "eukaryotic"),
+            "length_offsets": use_length_offsets,
             "holdout_saved": bool(holdout_saved),
+            "holdout_kind": holdout_kind,
+            "holdout": holdout_meta,
+            "regime_decision": regime_dict,
             "catalog_summary": cat_summary,
             "loop_summary": loop_summary,
             "samples": sample_meta_df.to_dict(orient="records"),

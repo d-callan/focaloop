@@ -53,7 +53,7 @@ class LoopConfig:
     tech_var_stop: float = 0.25
     expressed_reads: float = 20.0
     wgs_bytes_per_iter: int = 4 * 1024 * 1024
-    em_iters: int = 6
+    em_iters: int = 100
     length_offsets: bool = False
     zoom: bool = True
     zoom_extra_fraction: float = 0.01
@@ -102,6 +102,8 @@ class LoopReport:
     paths: dict[str, str]
     malformed_skipped: dict[str, int] = field(default_factory=dict)
     skipped_unpaired_mates: dict[str, int] = field(default_factory=dict)
+    converged: bool = False
+    floors_met: bool = True
 
     @property
     def zoom_ran(self) -> bool:
@@ -136,7 +138,7 @@ class Focaloop:
         dset = catalog.decoy_ids
         self.accs: dict[str, RunAccumulator] = {r.run_id: RunAccumulator(run=r, decoy_ids=dset) for r in manifest.runs}
         self.streams: dict[str, RunStream] = {r.run_id: open_run_stream(r, config.source_mode, config.cache_dir) for r in manifest.runs}
-        self.symbols = {g: ts[0].symbol for g, ts in catalog.groups.items()}
+        self.symbols = catalog.group_symbols()
         self.gene_ids = catalog.primary_gene_of_group()
         self.llm_calls = 0  # by construction: nothing in this loop talks to a model
         self.pooled_calls = 0
@@ -674,8 +676,13 @@ class Focaloop:
         use_fast = fast_de and len(counts.columns) >= self.cfg.fast_de_min_groups
         if use_fast:
             self._last_de_disp_sf = (None, None)
-            de = fast_nb_mom_de(counts, gl["avar"], gl["meta"], self.cfg.contrast, self.cfg.design, gl["dna_prob"],
-                                self.symbols, self.gene_ids, iteration, self.cfg.expressed_reads)
+            de = fast_nb_mom_de(
+                counts, gl["avar"], gl["meta"], self.cfg.contrast, self.cfg.design, gl["dna_prob"],
+                self.symbols, self.gene_ids, iteration, self.cfg.expressed_reads,
+                present_in_all_strains=gl.get("present_in_all_strains"),
+                asm_counts=gl.get("asm_counts"),
+                group_asms=gl.get("group_asms"),
+            )
         else:
             de = self._de_from_tables(gl, iteration)
         extra = {
@@ -706,6 +713,8 @@ class Focaloop:
         self._last_zoom_ctx: dict | None = None
         io_tot = map_tot = solve_tot = 0.0
         stop_reason = "max_iterations"
+        last_converged = False
+        last_floors_met = True
         if self.catalog.mode == "eukaryotic" and len(self.catalog.gene_targets) >= 25_000 and cfg.initial_fraction == 0.0015:
             frac = min(cfg.euk_initial_fraction, cfg.max_bytes_pct / 100.0)
         else:
@@ -716,16 +725,18 @@ class Focaloop:
             t_it = time.time()
             alloc = self.allocate(it, frac)
             if sum(alloc.values()) <= 0:
-                stop_reason = (
-                    "archive_exhausted"
-                    if all(
-                        self.streams[r.run_id].exhausted
-                        or (self.streams[r.run_id].consumed_bytes >= self.streams[r.run_id].total_bytes > 0)
-                        for r in self.manifest.rna_runs
-                        if self._focal(r)
-                    )
-                    else "max_bytes_pct_cap"
+                prev_cum = sum(a.bytes_consumed for a in self.accs.values())
+                prev_pct = 100.0 * prev_cum / max(1, total_archive)
+                all_exh = (prev_pct >= 99.5) or all(
+                    self.streams[r.run_id].exhausted
+                    or (self.streams[r.run_id].consumed_bytes >= self.streams[r.run_id].total_bytes > 0)
+                    for r in self.manifest.rna_runs
+                    if self._focal(r)
                 )
+                if all_exh:
+                    stop_reason = "converged_at_exhaustion" if last_converged else "archive_exhausted"
+                else:
+                    stop_reason = "converged_at_budget_cap" if last_converged else "budget_cap_reached"
                 it -= 1
                 break
             schedule.append({"iteration": it, "alloc": dict(alloc)})
@@ -743,6 +754,9 @@ class Focaloop:
                     cur_sec_de[tuple(sc)] = fast_nb_mom_de(
                         counts_it, gl_it["avar"], gl_it["meta"], sc, cfg.design, gl_it["dna_prob"],
                         self.symbols, self.gene_ids, it, cfg.expressed_reads,
+                        present_in_all_strains=gl_it.get("present_in_all_strains"),
+                        asm_counts=gl_it.get("asm_counts"),
+                        group_asms=gl_it.get("group_asms"),
                     )
                 except Exception:
                     pass
@@ -788,6 +802,7 @@ class Focaloop:
                 elif sd_f > worst_delta:
                     worst_delta = sd_f
             floors_met, _mean_sample_mapped = self._sample_depth_floors_met()
+            last_floors_met = bool(floors_met)
             n_deg = int((de["padj"] < 0.05).sum())
             total_reads = sum(a.n_reads for a in self.accs.values() if not a.run.is_wgs)
             mapped = sum(a.n_mapped for a in self.accs.values() if not a.run.is_wgs)
@@ -799,21 +814,22 @@ class Focaloop:
                 and worst_delta < cfg.delta_lfc_stop
                 and worst_tech <= cfg.tech_var_stop
             )
-            exhausted = all(
+            exhausted = (pct >= 99.5) or all(
                 self.streams[r.run_id].exhausted
                 or (self.streams[r.run_id].consumed_bytes >= self.streams[r.run_id].total_bytes > 0)
                 for r in self.manifest.rna_runs
                 if self._focal(r)
             )
-            if converged:
-                reason = "converged_tech_var_below_bio_var"
-            elif cfg.max_bytes_pct < 100.0 and (
+            cap_hit = cfg.max_bytes_pct < 100.0 and (
                 pct >= self._global_bytes_cap_pct() - 1e-6
                 or (self._last_alloc_cap_clipped and it >= cfg.min_iterations and pct >= self._global_bytes_cap_pct() * 0.98)
-            ):
-                reason = "max_bytes_pct_cap"
-            elif exhausted:
-                reason = "archive_exhausted"
+            )
+            if exhausted:
+                reason = "converged_at_exhaustion" if converged else "archive_exhausted"
+            elif cap_hit:
+                reason = "converged_at_budget_cap" if converged else "budget_cap_reached"
+            elif converged:
+                reason = "converged_tech_var_below_bio_var"
             if reason and extra.get("used_fast_de"):
                 t_exact = time.time()
                 de = self._de_from_tables(extra["gene_tables"], it)
@@ -823,8 +839,15 @@ class Focaloop:
                 conv_expr_ex, _ = self._conv_expr_subset(de)
                 med_tech = float(conv_expr_ex["tech_var_fraction"].median()) if len(conv_expr_ex) else 1.0
                 n_deg = int((de["padj"] < 0.05).sum())
-                if reason == "converged_tech_var_below_bio_var" and med_tech > cfg.tech_var_stop and it < cfg.max_iterations:
-                    reason = ""
+                if converged and med_tech > cfg.tech_var_stop:
+                    converged = False
+                    if exhausted:
+                        reason = "archive_exhausted"
+                    elif cap_hit:
+                        reason = "budget_cap_reached"
+                    elif it < cfg.max_iterations:
+                        reason = ""
+            last_converged = bool(converged)
             telemetry.append({
                 "iteration": it, "stage": "global", "cum_bytes": int(cum), "pct_archive": pct, "total_reads": int(total_reads),
                 "mapped_reads": int(mapped), "n_expressed_genes": int(len(expressed)),
@@ -967,6 +990,11 @@ class Focaloop:
                         "wall_seconds": time.time() - t_z, "stop_reason": "zoom_complete",
                     })
         bytes_zoom = zoom_res.bytes_scanned if zoom_res else 0
+        total_pct = 100.0 * (bytes_global + bytes_zoom) / max(1, total_archive)
+        if total_pct >= 99.5:
+            stop_reason = "converged_at_exhaustion" if last_converged else "archive_exhausted"
+        elif cfg.max_bytes_pct < 100.0 and total_pct >= cfg.max_bytes_pct - 0.1 and stop_reason == "converged_tech_var_below_bio_var":
+            stop_reason = "converged_at_budget_cap"
         # Warm follow-ups (0 new bytes): fitted on pure global counts, then refit zoomed genes with depth_scale offsets
         followups: dict[str, dict] = {}
         gl = extra["gene_tables"] if "gene_tables" in extra else gene_level_tables(table, self.catalog, length_offsets=cfg.length_offsets)
@@ -980,6 +1008,9 @@ class Focaloop:
                 fde, f_disp, f_sf = de_with_uncertainty(
                     counts, gl["avar"], gl["meta"], fc, cfg.design, gl["dna_prob"],
                     self.symbols, self.gene_ids, it, cfg.expressed_reads, return_fit=True,
+                    present_in_all_strains=gl.get("present_in_all_strains"),
+                    asm_counts=gl.get("asm_counts"),
+                    group_asms=gl.get("group_asms"),
                 )
                 if zctx and zctx.get("groups"):
                     fde = refit_genes_with_depth_offsets(
@@ -1068,11 +1099,13 @@ class Focaloop:
                 )
         wall = time.time() - t_start
         return LoopReport(
-            it, stop_reason, bytes_global, bytes_zoom, 100.0 * (bytes_global + bytes_zoom) / max(1, total_archive),
+            it, stop_reason, bytes_global, bytes_zoom, total_pct,
             wall, io_tot, map_tot, solve_tot, telemetry, schedule, p1_asm, p2_asm, extra["assembly_prior"], extra["strand"],
             de_pre, de_post, zoom_res, followups, paths,
             malformed_skipped=malformed_by_run,
             skipped_unpaired_mates=unpaired_by_run,
+            converged=last_converged,
+            floors_met=last_floors_met,
         )
 
     def _sample_depth_scale(self, samples: list[str], zoom_res: ZoomResult) -> pd.Series:
@@ -1148,12 +1181,40 @@ class Focaloop:
             de_global = self._de_from_tables(gl, iteration)
         if not zoom_accs:
             return de_global, table
+        samples = list(gl["counts"].index)
+        depth_scale = self._sample_depth_scale(samples, zoom_res)
+        global_eff_by_run: dict[str, dict[str, float]] = {}
+        if table.num_rows > 0:
+            rids_col = table.column("run_id").to_pylist()
+            tids_col = table.column("target_id").to_pylist()
+            effs_col = table.column("effective_count").to_numpy(zero_copy_only=False)
+            for rid_v, tid_v, eff_v in zip(rids_col, tids_col, effs_col):
+                if eff_v > 0.0:
+                    global_eff_by_run.setdefault(rid_v, {})[tid_v] = float(eff_v)
+        zoom_target_ids: set[str] = {
+            t.target_id for g in groups for t in self.catalog.groups.get(g, ())
+        }
+        zoom_ds_by_run: dict[str, float] = {}
+        has_explicit_zb = bool(zoom_res.per_run_zoom_bytes)
+        for rid_v, zacc in zoom_accs.items():
+            gb = float(self.accs[rid_v].bytes_consumed) if rid_v in self.accs else 0.0
+            if has_explicit_zb:
+                zb = float(zoom_res.per_run_zoom_bytes.get(rid_v, 0))
+            elif rid_v in self.streams and rid_v in self.accs and self.streams[rid_v].consumed_bytes > self.accs[rid_v].bytes_consumed:
+                zb = float(self.streams[rid_v].consumed_bytes - self.accs[rid_v].bytes_consumed)
+            else:
+                zb = float(zacc.bytes_consumed)
+            if gb > 0.0 and zb > 0.0:
+                zoom_ds_by_run[rid_v] = gb / (gb + zb)
+            else:
+                zoom_ds_by_run[rid_v] = float(depth_scale.get(zacc.run.sample, 0.5))
         ztable, _ = quantify_cohort(
             zoom_accs, self.catalog, dna_prob, dna_counts, extra["strand"],
             two_way=True, em_iters=self.cfg.em_iters, include_posteriors=False, include_decoys=False,
+            global_eff_by_run=global_eff_by_run,
+            zoom_target_ids=zoom_target_ids,
+            run_depth_scale=zoom_ds_by_run,
         )
-        samples = list(gl["counts"].index)
-        depth_scale = self._sample_depth_scale(samples, zoom_res)
         counts_g, combined, avar_comb = combine_zoom_gene_tables(
             gl, table, ztable, groups, depth_scale, self.catalog, length_offsets=self.cfg.length_offsets,
         )
@@ -1178,6 +1239,9 @@ class Focaloop:
         df, disp, sf = de_with_uncertainty(
             counts, gl["avar"], gl["meta"], self.cfg.contrast, self.cfg.design, gl["dna_prob"],
             self.symbols, self.gene_ids, iteration, self.cfg.expressed_reads, return_fit=True,
+            present_in_all_strains=gl.get("present_in_all_strains"),
+            asm_counts=gl.get("asm_counts"),
+            group_asms=gl.get("group_asms"),
         )
         self._last_de_disp_sf = (disp, sf)
         return df

@@ -244,11 +244,13 @@ def _annotation_chunks(path: Path) -> tuple[list[bytes], bool, int]:
 
 
 def _parse_chunk(text: str, is_gff3: bool, edge_trim: bool):
-    """Return {tx: (gene, [(s, e), ...])} for one chunk.  Exons win over CDS when a transcript has both."""
+    """Return ({tx_key: (gene, [(s, e), ...])}, struct_nc_keys) for one chunk. Exons win over CDS when a transcript has both."""
     exons: dict[str, list[tuple[int, int]]] = {}
     cds: dict[str, list[tuple[int, int]]] = {}
     tx_gene: dict[str, str] = {}
+    struct_nc_txs: set[str] = set()
     order: list[str] = []
+    _struct_ftypes = ("rRNA", "tRNA", "snRNA", "snoRNA", "tmRNA", "SRP_RNA", "RNase_P_RNA")
     for line in text.split("\n"):
         if not line or line[0] == "#":
             continue
@@ -257,17 +259,25 @@ def _parse_chunk(text: str, is_gff3: bool, edge_trim: bool):
             continue
         ftype = p[2]
         if is_gff3:
-            if ftype in ("mRNA", "transcript", "ncRNA", "lnc_RNA", "rRNA", "tRNA", "snRNA", "snoRNA", "primary_transcript"):
+            if ftype in ("mRNA", "transcript", "pseudogenic_transcript", "ncRNA", "lnc_RNA", "miRNA", "rRNA", "tRNA", "snRNA", "snoRNA", "tmRNA", "SRP_RNA", "RNase_P_RNA", "primary_transcript"):
                 m = _GFF_ID.search(p[8]); g = _GFF_PARENT.search(p[8])
                 if m:
-                    tx_gene[m.group(1)] = g.group(1).split(",")[0].strip() if g else m.group(1)
+                    tid = m.group(1)
+                    tx_gene[tid] = g.group(1).split(",")[0].strip() if g else tid
+                    if ftype in _struct_ftypes:
+                        struct_nc_txs.add(tid)
                 continue
             if ftype not in ("exon", "CDS"):
                 continue
             m = _GFF_PARENT.search(p[8])
             if not m:
-                continue
-            txs = [x.strip() for x in m.group(1).split(",") if x.strip()]
+                if ftype == "CDS":
+                    m_id = _GFF_ID.search(p[8])
+                    txs = [m_id.group(1).strip()] if m_id else []
+                else:
+                    txs = []
+            else:
+                txs = [x.strip() for x in m.group(1).split(",") if x.strip()]
             if not txs:
                 continue
         else:
@@ -279,6 +289,8 @@ def _parse_chunk(text: str, is_gff3: bool, edge_trim: bool):
             if not tx:
                 continue
             tx_gene.setdefault(tx, gene or tx)
+            if any(f'"{bt}"' in p[8] for bt in _struct_ftypes):
+                struct_nc_txs.add(tx)
             txs = [tx]
         try:
             iv = (int(p[3]), int(p[4]))
@@ -292,13 +304,16 @@ def _parse_chunk(text: str, is_gff3: bool, edge_trim: bool):
     if edge_trim and len(order) > 2:      # first / last transcript of a sampled chunk may be cut
         order = order[1:-1]
     out = {}
+    struct_nc_keys: set[str] = set()
     for key in order:
         ivs = exons.get(key) or cds.get(key)
         if not ivs:
             continue
         tx = key.split("|", 1)[1]
         out[key] = (tx_gene.get(tx, tx), sorted(set(ivs)))
-    return out
+        if tx in struct_nc_txs and key not in cds:
+            struct_nc_keys.add(key)
+    return out, struct_nc_keys
 
 
 def annotation_features(path: str | Path) -> AnnotationFeatures:
@@ -307,16 +322,22 @@ def annotation_features(path: str | Path) -> AnnotationFeatures:
     chunks, sampled, size = _annotation_chunks(path)
     parsed_bytes = sum(len(c) for c in chunks)
     tx: dict[str, tuple[str, list[tuple[int, int]]]] = {}
+    struct_nc_keys: set[str] = set()
     for c in chunks:
-        tx.update(_parse_chunk(c.decode("ascii", "replace"), is_gff3, sampled))
+        c_tx, c_nc = _parse_chunk(c.decode("ascii", "replace"), is_gff3, sampled)
+        tx.update(c_tx)
+        struct_nc_keys.update(c_nc)
     genes: dict[str, list[list[tuple[int, int]]]] = {}
-    contig_of: dict[str, str] = {}
+    non_struct_genes: set[str] = set()
     for key, (g, ivs) in tx.items():
         gk = f"{key.split('|', 1)[0]}|{g}"
         genes.setdefault(gk, []).append(ivs)
+        if key not in struct_nc_keys:
+            non_struct_genes.add(gk)
     n_tx = len(tx)
     n_genes = len(genes)
     multi = 0
+    multi_non_struct = 0
     introns_total = 0
     exon_bp_tx = 0
     intron_bp_tx = 0
@@ -333,12 +354,15 @@ def annotation_features(path: str | Path) -> AnnotationFeatures:
             lo = ivs[0][0] if lo is None else min(lo, ivs[0][0])
             hi = max(e for _, e in ivs) if hi is None else max(hi, max(e for _, e in ivs))
             if len(ivs) >= 2:
-                has_multi = True
                 for (s1, e1), (s2, _e2) in zip(ivs, ivs[1:]):
                     if s2 > e1 + 1:
+                        if s2 - 1 - e1 >= 10:
+                            has_multi = True
                         intr.add((e1 + 1, s2 - 1))
                         intron_bp_tx += s2 - 1 - e1
         multi += has_multi
+        if gk in non_struct_genes:
+            multi_non_struct += has_multi
         introns_total += len(intr)
         span_bp += (hi - lo + 1) if lo is not None else 0
         if intr:
@@ -362,10 +386,15 @@ def annotation_features(path: str | Path) -> AnnotationFeatures:
             scale = size / max(1, consumed)
         except Exception:
             pass
+    eff_multi_frac = (
+        (multi_non_struct / len(non_struct_genes))
+        if non_struct_genes
+        else (multi / n_genes if n_genes else 0.0)
+    )
     return AnnotationFeatures(
         path=str(path), file_bytes=size, sampled=sampled, bytes_parsed=parsed_bytes,
         n_genes=int(round(n_genes * scale)), n_transcripts=int(round(n_tx * scale)),
-        multi_exon_gene_frac=multi / n_genes if n_genes else 0.0,
+        multi_exon_gene_frac=eff_multi_frac,
         introns_per_gene=introns_total / n_genes if n_genes else 0.0,
         intron_bp_per_exon_bp=intron_bp_tx / exon_bp_tx if exon_bp_tx else 0.0,
         tx_per_gene=n_tx / n_genes if n_genes else 0.0,
@@ -1113,13 +1142,16 @@ def classify(
     cat_bp = predict_catalog_bp(annots, genomes, spliced)
     genome_bp = genomes[0].genome_bp
     long_reads = reads.read_class == "long"
+    from .kernels import tool_path as _kernel_tool_path
+
+    installed_fast_euk = {k for k in kernels if k in FAST_EUK_KERNELS and _kernel_tool_path(k) is not None}
     fast_euk = (
         spliced
         and high_iso
         and not junction_risk
         and not long_reads
         and (prim.n_transcripts >= FAST_EUK_MIN_TRANSCRIPTS or genome_bp >= FAST_EUK_MIN_GENOME_BP)
-        and any(k in FAST_EUK_KERNELS for k in kernels)
+        and bool(installed_fast_euk)
     )
     router_verdict: dict | None = None
     pseudoaligners_disqualified = False
@@ -1198,8 +1230,11 @@ def classify(
             excluded[k] = f"short-read kernel, median read length {reads.read_len_median:.0f} > {LONG_READ_MEDIAN}"
         elif need > budget * RAM_SAFETY:
             excluded[k] = f"predicted index RAM {need / 2**30:.1f} GiB > {RAM_SAFETY:.0%} of budget {budget / 2**30:.1f} GiB"
-        elif fast_euk and k not in FAST_EUK_KERNELS:
-            excluded[k] = f"pruned on large high-isoform eukaryotic catalog (n_tx~{prim.n_transcripts}, genome_bp={genome_bp:,})"
+        elif fast_euk and k not in installed_fast_euk:
+            if k in FAST_EUK_KERNELS:
+                excluded[k] = f"fast cDBG kernel {k!r} is not installed or runnable on PATH"
+            else:
+                excluded[k] = f"pruned on large high-isoform eukaryotic catalog (n_tx~{prim.n_transcripts}, genome_bp={genome_bp:,})"
         else:
             cands.append(k)
     feats = {

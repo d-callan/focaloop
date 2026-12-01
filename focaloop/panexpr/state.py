@@ -56,6 +56,8 @@ GENE_DE_SCHEMA = pa.schema([
     ("padj", pa.float64()),
     ("tech_var_fraction", pa.float64()),
     ("demand_score", pa.float64()),
+    ("se_source", pa.string()),
+    ("present_in_all_strains", pa.bool_()),
     ("status", pa.string()),
 ])
 

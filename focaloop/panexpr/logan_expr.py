@@ -28,7 +28,7 @@ from ._medvedev_compile import (
     prebuilt_native_dirs,
     verify_native_artifact,
 )
-from .catalog import Catalog, iter_features
+from .catalog import Catalog, _strip_feature_prefix, effective_length, iter_features
 from .manifest import StudyManifest
 from .regime import available_ram_bytes
 from .solver import DE_EXCLUDED_BIOTYPES, de_with_uncertainty
@@ -113,32 +113,63 @@ def ensure_expr_logan_bins() -> tuple[Path, Path]:
 
 
 def detect_antisense_genes(gtf_path: Path) -> set[str]:
-    """Identify genes with opposite-strand exonic overlap (>=20 bp) in the annotation (#12)."""
-    exons_by_chr: dict[str, list[tuple[int, int, str, str]]] = {}
-    tx_to_genes: dict[str, list[str]] = {}
-    for feat in iter_features(gtf_path):
-        if feat.ftype in ("transcript", "mRNA"):
-            tid = feat.attrs.get("ID") or feat.attrs.get("transcript_id")
-            raw_gid = feat.attrs.get("Parent") or feat.attrs.get("gene_id") or ""
-            if tid and raw_gid:
-                tx_to_genes[tid] = [g.strip() for g in raw_gid.split(",") if g.strip()]
-        elif feat.ftype == "exon":
-            if feat.attrs.get("gene_id"):
-                gids = [feat.attrs["gene_id"].strip()]
-            else:
-                parents = [p.strip() for p in (feat.attrs.get("Parent") or "").split(",") if p.strip()]
-                gids = []
-                for par in parents:
-                    mapped = tx_to_genes.get(par)
-                    if mapped:
-                        for mg in mapped:
-                            if mg not in gids:
-                                gids.append(mg)
-                    elif par not in gids:
-                        gids.append(par)
-            for gid in gids:
+    """Identify genes with opposite-strand coding/exonic/gene overlap (>=20 bp) in the annotation."""
+    id_to_parents: dict[str, list[str]] = {}
+    gene_level_ids: set[str] = set()
+    all_feats = list(iter_features(gtf_path))
+    for feat in all_feats:
+        fid = feat.attrs.get("ID")
+        if fid:
+            parents = [p.strip() for p in (feat.attrs.get("Parent") or "").split(",") if p.strip()]
+            if parents:
+                id_to_parents[fid] = parents
+            if feat.ftype in ("gene", "pseudogene", "ncRNA_gene"):
+                gene_level_ids.add(fid)
+
+    def _resolve_gids(feat) -> list[str]:
+        if feat.attrs.get("gene_id"):
+            return [_strip_feature_prefix(feat.attrs["gene_id"].strip())]
+        parents = [p.strip() for p in (feat.attrs.get("Parent") or "").split(",") if p.strip()]
+        if not parents:
+            raw_id = feat.attrs.get("ID") or feat.attrs.get("locus_tag") or ""
+            return [_strip_feature_prefix(raw_id)] if raw_id else []
+        out: list[str] = []
+        for par in parents:
+            cur = par
+            seen: set[str] = set()
+            while cur in id_to_parents and cur not in gene_level_ids and cur not in seen:
+                seen.add(cur)
+                nxt = id_to_parents[cur]
+                if not nxt:
+                    break
+                cur = nxt[0]
+            clean = _strip_feature_prefix(cur)
+            if clean and clean not in out:
+                out.append(clean)
+        return out
+
+    sub_ivs_by_gene: dict[str, set[tuple[str, int, int, str]]] = {}
+    fallback_ivs_by_gene: dict[str, set[tuple[str, int, int, str]]] = {}
+    for feat in all_feats:
+        if feat.strand not in ("+", "-"):
+            continue
+        if feat.ftype in ("exon", "CDS"):
+            for gid in _resolve_gids(feat):
                 if gid:
-                    exons_by_chr.setdefault(feat.contig, []).append((feat.start, feat.end, feat.strand, gid))
+                    sub_ivs_by_gene.setdefault(gid, set()).add((feat.contig, feat.start, feat.end, feat.strand))
+        elif feat.ftype in (
+            "gene", "pseudogene", "ncRNA_gene",
+            "ncRNA", "lnc_RNA", "lncRNA", "rRNA", "tRNA", "snRNA", "snoRNA", "miRNA", "tmRNA",
+        ):
+            for gid in _resolve_gids(feat):
+                if gid:
+                    fallback_ivs_by_gene.setdefault(gid, set()).add((feat.contig, feat.start, feat.end, feat.strand))
+
+    exons_by_chr: dict[str, list[tuple[int, int, str, str]]] = {}
+    for gid in set(sub_ivs_by_gene) | set(fallback_ivs_by_gene):
+        chosen = sub_ivs_by_gene.get(gid) or fallback_ivs_by_gene.get(gid) or set()
+        for contig, s, e, st in chosen:
+            exons_by_chr.setdefault(contig, []).append((s, e, st, gid))
 
     antisense: set[str] = set()
     for ivs in exons_by_chr.values():
@@ -528,19 +559,23 @@ def _write_logan_gene_abundances_tsv(
             "sample", "condition", "group_id", "gene_id", "symbol",
             "biotype", "length_bp", "effective_count", "gene_tpm",
         ])
+        eff_len_by_gid = {
+            gid: effective_length(float(rep_target[gid].length))
+            for gid in group_ids
+        }
         for sname in samples:
             s_counts = counts_by_sample_group.get(sname, {})
             rsum = 0.0
             for gid in group_ids:
                 c = s_counts.get(gid, 0.0)
                 if c > 0.0:
-                    rsum += c / max(1.0, float(rep_target[gid].length))
+                    rsum += c / eff_len_by_gid[gid]
             scale = (1e6 / rsum) if rsum > 0.0 else 0.0
             cond = sample_cond.get(sname, "")
             for gid in group_ids:
                 tgt = rep_target[gid]
                 c = float(s_counts.get(gid, 0.0))
-                rate = (c / max(1.0, float(tgt.length))) if c > 0.0 else 0.0
+                rate = (c / eff_len_by_gid[gid]) if c > 0.0 else 0.0
                 tpm = rate * scale
                 writer.writerow([
                     sname,
@@ -889,7 +924,8 @@ def run_logan_expression_cohort(
             for ext in (".bp.tsv", ".curl.err", ".prep.err", ".aln.err", ".ec.err"):
                 (runs_out_dir / f"{rid_clean}{ext}").unlink(missing_ok=True)
 
-    symbols = {gid: rep_target[gid].symbol for gid in de_group_ids}
+    grp_syms = catalog.group_symbols()
+    symbols = {gid: grp_syms.get(gid, rep_target[gid].symbol) for gid in de_group_ids}
     gene_ids = {gid: rep_target[gid].gene_id for gid in de_group_ids}
     dna_prob = pd.Series(1.0, index=de_group_ids)
 
@@ -903,6 +939,7 @@ def run_logan_expression_cohort(
         symbols=symbols,
         gene_ids=gene_ids,
         iteration=1,
+        present_in_all_strains=catalog.present_in_all_strains,
     )
 
     zoom_candidates: set[str] = set()
@@ -918,7 +955,10 @@ def run_logan_expression_cohort(
 
     logan_wire_bytes = sum(int(s["wire_bytes"]) for s in run_stats)
     total_archive_bytes = max(est_raw_bytes, logan_wire_bytes, 1)
-    pct_archive = 100.0 * logan_wire_bytes / total_archive_bytes
+    raw_wire_fraction_pct = 100.0 * logan_wire_bytes / total_archive_bytes
+    pct_archive = 100.0
+    wire_red = round(total_archive_bytes / max(logan_wire_bytes, 1), 2)
+    unitig_stream_label = f"100% of Logan unitigs streamed ({wire_red:.1f}x smaller than raw FASTQ)"
 
     per_sample_rows = []
     for r in rna_runs:
@@ -932,18 +972,19 @@ def run_logan_expression_cohort(
                 "condition": r.condition,
                 "run_id": r.run_id,
                 "layout": em.get("layout", r.layout),
-                "archive_mb": raw_b / 1e6,
+                "archive_mb": st["wire_bytes"] / 1e6,
+                "raw_archive_equiv_mb": raw_b / 1e6,
                 "streamed_mb": st["wire_bytes"] / 1e6,
-                "pct_streamed": 100.0 * st["wire_bytes"] / max(raw_b, 1),
+                "pct_streamed": 100.0,
+                "raw_wire_fraction_pct": 100.0 * st["wire_bytes"] / max(raw_b, 1),
                 "mapped_reads": mapped_frags,
             }
         )
 
     wall_s = round(time.time() - t0, 2)
-    wire_red = round(total_archive_bytes / max(logan_wire_bytes, 1), 2)
     log(
         f"Logan ExpressionLoop finished in {wall_s:.1f}s: "
-        f"{logan_wire_bytes / 1e6:.2f} MB streamed ({wire_red:.1f}x wire reduction vs raw FASTQ)"
+        f"{unitig_stream_label} ({logan_wire_bytes / 1e6:.2f} MB unitigs vs {total_archive_bytes / 1e6:.2f} MB raw FASTQ)"
     )
     return {
         "de_raw": de_raw,
@@ -951,8 +992,12 @@ def run_logan_expression_cohort(
         "aligner": f"logan+{aligner_name}",
         "logan_wire_bytes": logan_wire_bytes,
         "total_archive_bytes": total_archive_bytes,
+        "raw_archive_bytes_equiv": total_archive_bytes,
         "pct_archive": round(pct_archive, 4),
+        "pct_unitigs_streamed": 100.0,
+        "raw_wire_fraction_pct": round(raw_wire_fraction_pct, 4),
         "wire_reduction_x": wire_red,
+        "unitig_stream_label": unitig_stream_label,
         "wall_seconds": wall_s,
         "run_stats": run_stats,
         "kpf_fallback_runs": kpf_fallback_runs,

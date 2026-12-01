@@ -19,7 +19,8 @@ import hashlib
 import math
 from pathlib import Path
 import re
-from typing import Iterable, Iterator
+from typing import Any, Iterable, Iterator, Sequence
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -169,41 +170,100 @@ class ExtraWindow:
     product: str = ""
 
 
+def _strip_feature_prefix(val: str) -> str:
+    if val.startswith(("gene:", "rna:", "transcript:", "CDS:")):
+        return val.split(":", 1)[1]
+    return val
+
+
 def _gene_id_from(attrs: dict[str, str], id_attr: tuple[str, ...]) -> str:
     for k in id_attr:
         v = attrs.get(k)
         if v:
-            return v.split(":")[-1] if k == "ID" and v.startswith("gene:") else v
+            return _strip_feature_prefix(v) if k == "ID" else v
     return ""
+
+
+_GENE_CONTAINER_FTYPES = frozenset({"gene", "ncRNA_gene", "pseudogene"})
+_NON_GENE_FTYPES = frozenset({
+    "region", "chromosome", "supercontig", "scaffold", "contig", "biological_region",
+    "repeat_region", "cDNA_match", "match", "EST_match", "protein_match", "STS", "gap",
+    "sequence_feature", "origin_of_replication", "mobile_genetic_element", "telomere",
+    "centromere", "five_prime_UTR", "three_prime_UTR", "UTR", "start_codon", "stop_codon",
+    "intron", "splice_site", "polyA_site", "promoter", "enhancer", "TF_binding_site",
+})
+
+
+def _extract_biotype(attrs: dict[str, str], ftype: str, parent_biotype: str = "") -> str:
+    explicit = (
+        attrs.get("transcript_biotype")
+        or attrs.get("transcript_type")
+        or attrs.get("gene_biotype")
+        or attrs.get("gene_type")
+        or attrs.get("biotype")
+        or attrs.get("ebi_biotype")
+        or ""
+    ).strip()
+    fl = ftype.lower()
+    pl = parent_biotype.lower()
+    is_pseudo = (
+        attrs.get("pseudo", "").strip().lower() == "true"
+        or "pseudogene" in fl
+        or "pseudogenic" in fl
+        or "pseudogene" in pl
+    )
+    if explicit:
+        if is_pseudo and "pseudogene" not in explicit.lower() and explicit.lower() in ("protein_coding", "mrna"):
+            return "pseudogene"
+        return explicit
+    if is_pseudo:
+        if "rrna" in fl or "rrna" in pl:
+            return "rRNA_pseudogene"
+        if "trna" in fl or "trna" in pl:
+            return "tRNA_pseudogene"
+        return "pseudogene"
+    if parent_biotype:
+        return parent_biotype
+    if ftype == "ncRNA_gene":
+        return "ncRNA"
+    if ftype not in ("gene", "mRNA", "transcript", "CDS", "exon"):
+        return ftype
+    return "protein_coding"
 
 
 # ---------------------------------------------------------------------------
 # Prokaryotic mode
 # ---------------------------------------------------------------------------
 
-_PROK_TARGET_FTYPES = ("CDS", "rRNA", "tRNA", "tmRNA", "ncRNA", "SRP_RNA", "RNase_P_RNA")
-_PROK_NONCODING_FTYPES = ("rRNA", "tRNA", "tmRNA", "ncRNA", "SRP_RNA", "RNase_P_RNA")
-_PROK_PRODUCT_FTYPES = ("CDS", "transcript", "exon", "mRNA", "rRNA", "tRNA", "tmRNA", "ncRNA", "SRP_RNA", "RNase_P_RNA")
+_PROK_TARGET_FTYPES = ("CDS", "rRNA", "tRNA", "tmRNA", "ncRNA", "lnc_RNA", "miRNA", "snoRNA", "snRNA", "SRP_RNA", "RNase_P_RNA", "pseudogenic_transcript", "pseudogenic_tRNA", "pseudogenic_rRNA")
+_PROK_NONCODING_FTYPES = ("rRNA", "tRNA", "tmRNA", "ncRNA", "lnc_RNA", "miRNA", "snoRNA", "snRNA", "SRP_RNA", "RNase_P_RNA")
+_PROK_PRODUCT_FTYPES = ("CDS", "transcript", "exon", "mRNA", "pseudogenic_transcript", "rRNA", "tRNA", "tmRNA", "ncRNA", "lnc_RNA", "miRNA", "snoRNA", "snRNA", "SRP_RNA", "RNase_P_RNA")
 
 
 def build_prokaryotic_targets(spec: AssemblySpec, genome: dict[str, str] | None = None) -> list[Target]:
-    """One target per annotated gene (CDS/rRNA/tRNA/...): whole gene body, strand-oriented."""
+    """One target per annotated gene (CDS/rRNA/tRNA/pseudogene/...): strand-oriented, splicing intron-bearing tRNAs."""
     if genome is None:
         genome = load_fasta(spec.fasta)
     feats = list(iter_features(spec.annotation))
     genes: dict[str, Feature] = {}
+    gene_span: dict[str, tuple[int, int]] = {}
+    exon_ivs_by_gid: dict[str, list[tuple[int, int]]] = {}
     products: dict[str, str] = {}
     child_ftype: dict[str, str] = {}
+    child_biotype: dict[str, str] = {}
+    child_pseudo: set[str] = set()
     raw_id_to_gid: dict[str, str] = {}
     parent_of: dict[str, str] = {}
 
     for f in feats:
+        if f.ftype in _NON_GENE_FTYPES:
+            continue
         fid = f.attrs.get("ID", "")
         if fid and "Parent" in f.attrs:
             p0 = f.attrs["Parent"].split(",")[0].strip()
             if p0:
                 parent_of[fid] = p0
-        if f.ftype == "gene":
+        if f.ftype in _GENE_CONTAINER_FTYPES:
             gid = _gene_id_from(f.attrs, spec.id_attr)
             if not gid:
                 continue
@@ -212,61 +272,98 @@ def build_prokaryotic_targets(spec: AssemblySpec, genome: dict[str, str] | None 
             raw_id_to_gid[gid] = gid
             if spec.only_genes is None or gid in spec.only_genes:
                 genes[gid] = f
+                gene_span[gid] = (f.start, f.end)
 
     def _resolve_prok_gid(feat: Feature) -> str:
         cur = feat.attrs.get("Parent", "").split(",")[0].strip()
         seen_p: set[str] = set()
+        last_anc = ""
         while cur and cur not in seen_p:
             seen_p.add(cur)
+            last_anc = cur
             if cur in raw_id_to_gid:
                 return raw_id_to_gid[cur]
-            stripped = cur.split(":", 1)[1] if cur.startswith("gene:") else cur
+            stripped = _strip_feature_prefix(cur)
             if stripped in genes:
                 return stripped
             cur = parent_of.get(cur, "")
-        return _gene_id_from(feat.attrs, spec.id_attr)
+        gid_direct = _gene_id_from(feat.attrs, spec.id_attr)
+        if gid_direct:
+            return gid_direct
+        return _strip_feature_prefix(last_anc) if last_anc else ""
 
     for f in feats:
-        if f.ftype == "gene":
+        if f.ftype in _GENE_CONTAINER_FTYPES or f.ftype in _NON_GENE_FTYPES:
             continue
         gid = _resolve_prok_gid(f)
         if not gid:
             continue
         if spec.only_genes is not None and gid not in spec.only_genes:
             continue
+        if f.attrs.get("pseudo", "").strip().lower() == "true" or "pseudogene" in f.ftype.lower() or "pseudogenic" in f.ftype.lower():
+            child_pseudo.add(gid)
+        cbt = (
+            f.attrs.get("gene_biotype")
+            or f.attrs.get("gene_type")
+            or f.attrs.get("transcript_biotype")
+            or f.attrs.get("transcript_type")
+            or f.attrs.get("biotype")
+            or f.attrs.get("ebi_biotype")
+        )
+        if cbt and gid not in child_biotype:
+            child_biotype[gid] = cbt
         if f.ftype in _PROK_PRODUCT_FTYPES and "product" in f.attrs and gid not in products:
             products[gid] = f.attrs["product"]
         if f.ftype in _PROK_NONCODING_FTYPES and gid not in child_ftype:
             child_ftype[gid] = f.ftype
-        if f.ftype in _PROK_TARGET_FTYPES and gid not in genes:
-            genes[gid] = f
-            if "ID" in f.attrs:
-                raw_id_to_gid[f.attrs["ID"]] = gid
-            raw_id_to_gid[gid] = gid
+        if f.ftype == "exon":
+            exon_ivs_by_gid.setdefault(gid, []).append((f.start, f.end))
+        if f.ftype in _PROK_TARGET_FTYPES or f.ftype == "exon":
+            if gid not in genes:
+                genes[gid] = f
+                gene_span[gid] = (f.start, f.end)
+                if "ID" in f.attrs:
+                    raw_id_to_gid[f.attrs["ID"]] = gid
+                raw_id_to_gid[gid] = gid
+            elif gid in gene_span and genes[gid].ftype not in _GENE_CONTAINER_FTYPES and f.contig == genes[gid].contig:
+                s0, e0 = gene_span[gid]
+                gene_span[gid] = (min(s0, f.start), max(e0, f.end))
 
     out: list[Target] = []
     for gid, f in genes.items():
         ctg = genome.get(f.contig)
         if not ctg:
             continue
-        raw = ctg[max(0, f.start - 1):f.end]
+        s_span, e_span = gene_span.get(gid, (f.start, f.end))
+        ex_ivs = sorted(set(exon_ivs_by_gid.get(gid, [])))
+        if len(ex_ivs) >= 2:
+            raw = "".join(ctg[max(0, a - 1):b] for a, b in ex_ivs)
+            s_span, e_span = ex_ivs[0][0], ex_ivs[-1][1]
+            used_exons = ex_ivs
+        else:
+            raw = ctg[max(0, s_span - 1):e_span]
+            used_exons = []
         if not raw:
             continue
         seq = revcomp(raw) if f.strand == "-" else raw
-        explicit_bt = f.attrs.get("gene_biotype") or f.attrs.get("gene_type") or f.attrs.get("biotype")
-        if explicit_bt:
-            biotype = explicit_bt
-        elif gid in child_ftype:
-            biotype = child_ftype[gid]
-        elif f.ftype in ("gene", "CDS"):
-            biotype = "protein_coding"
-        else:
-            biotype = f.ftype
-        sym = spec.symbol_overrides.get(gid) or f.attrs.get("gene") or f.attrs.get("Name") or f.attrs.get("gene_name") or gid
+        p_bt = child_biotype.get(gid, "")
+        if not p_bt and gid in child_ftype:
+            p_bt = child_ftype[gid]
+        attrs_merged = dict(f.attrs)
+        if gid in child_pseudo:
+            attrs_merged["pseudo"] = "true"
+        biotype = _extract_biotype(attrs_merged, f.ftype, parent_biotype=p_bt)
+        sym = (
+            spec.symbol_overrides.get(gid)
+            or f.attrs.get("gene")
+            or f.attrs.get("gene_name")
+            or f.attrs.get("Name")
+            or gid
+        )
         out.append(Target(
             target_id=f"{spec.assembly_id}|{gid}", assembly_id=spec.assembly_id, gene_id=gid, transcript_id=gid,
-            group_id="", symbol=sym, biotype=biotype, contig=f.contig, start_1b=f.start, end_1b=f.end,
-            strand=f.strand, seq=seq, product=products.get(gid, ""),
+            group_id="", symbol=sym, biotype=biotype, contig=f.contig, start_1b=s_span, end_1b=e_span,
+            strand=f.strand, seq=seq, product=products.get(gid, ""), exons=used_exons,
         ))
     return out
 
@@ -360,51 +457,95 @@ def build_spliced_transcripts(
     min_exon_total: int = 30,
     genome: dict[str, str] | None = None,
 ) -> list[Target]:
-    """Mature spliced cDNA for every transcript (pure-Python exon splicer, +/- strand safe)."""
+    """Mature spliced cDNA for every transcript (exon chains when present, per-gene spliced CDS fallback)."""
     if genome is None:
         genome = load_fasta(spec.fasta)
+    feats = list(iter_features(spec.annotation))
     exons: dict[str, list[tuple[int, int]]] = {}
+    cds_ivs: dict[str, list[tuple[int, int]]] = {}
     tx_contig: dict[str, str] = {}
     tx_strand: dict[str, str] = {}
     tx_gene: dict[str, str] = {}
-    tx_biotype: dict[str, str] = {}
+    tx_ftype: dict[str, str] = {}
+    tx_attrs: dict[str, dict[str, str]] = {}
+    tx_sym: dict[str, str] = {}
     gene_sym: dict[str, str] = {}
     gene_biotype: dict[str, str] = {}
+    gene_pseudo: set[str] = set()
     gene_product: dict[str, str] = {}
-    mrna_parent: dict[str, str] = {}  # GFF3: transcript ID -> gene ID
+    parent_of: dict[str, str] = {}
     gff3_gene_ids: dict[str, str] = {}
-    for f in iter_features(spec.annotation):
+    standalone_loci: dict[str, Feature] = {}
+    has_child_ids: set[str] = set()
+
+    for f in feats:
+        if f.ftype in _NON_GENE_FTYPES:
+            continue
         a = f.attrs
-        if f.ftype == "gene":
+        fid = a.get("ID", "").strip()
+        parents = [p.strip() for p in a.get("Parent", "").split(",") if p.strip()]
+        for p in parents:
+            has_child_ids.add(p)
+        if fid and parents:
+            parent_of[fid] = parents[0]
+        if f.ftype in _GENE_CONTAINER_FTYPES:
             gid = _gene_id_from(a, spec.id_attr)
             if gid:
-                gene_sym[gid] = spec.symbol_overrides.get(gid) or a.get("gene") or a.get("gene_name") or a.get("Name") or gid
-                gbt = a.get("gene_biotype") or a.get("gene_type") or a.get("biotype")
+                sym_val = spec.symbol_overrides.get(gid) or a.get("gene") or a.get("gene_name") or a.get("Name") or gid
+                gene_sym[gid] = sym_val
+                gbt = _extract_biotype(a, f.ftype)
                 if gbt:
                     gene_biotype[gid] = gbt
-                if "ID" in a:
-                    gff3_gene_ids[a["ID"]] = gid
-        elif f.ftype in ("mRNA", "transcript", "rRNA", "tRNA", "ncRNA", "lnc_RNA", "snoRNA", "snRNA", "tmRNA", "SRP_RNA", "RNase_P_RNA") and "ID" in a:
-            tid_raw = a["ID"]
-            parents = [p.strip() for p in a.get("Parent", "").split(",") if p.strip()]
-            if parents:
-                mrna_parent[tid_raw] = parents[0]
-                if "product" in a:
-                    for p in parents:
-                        gene_product.setdefault(gff3_gene_ids.get(p, p), a["product"])
-                        gene_product.setdefault(p, a["product"])
-            tbt = a.get("transcript_biotype") or a.get("transcript_type") or a.get("biotype")
-            if not tbt and f.ftype not in ("mRNA", "transcript"):
-                tbt = f.ftype
-            if tbt:
-                tx_biotype[tid_raw] = tbt
+                if a.get("pseudo", "").strip().lower() == "true" or "pseudogene" in f.ftype.lower() or "pseudogene" in gbt.lower():
+                    gene_pseudo.add(gid)
+                if fid:
+                    gff3_gene_ids[fid] = gid
+                gff3_gene_ids[gid] = gid
+                if f.ftype in ("pseudogene", "ncRNA_gene") or a.get("pseudo", "").strip().lower() == "true":
+                    standalone_loci[fid or gid] = f
+        elif f.ftype not in ("exon", "CDS") and fid:
+            tx_ftype[fid] = f.ftype
+            tx_attrs[fid] = a
+            tsym = a.get("gene") or a.get("gene_name") or a.get("Name") or ""
+            if tsym and tsym != fid and not tsym.startswith(("transcript:", "rna:")):
+                tx_sym[fid] = tsym
+            if f.ftype in _PROK_NONCODING_FTYPES or "pseudogen" in f.ftype.lower():
+                standalone_loci.setdefault(fid, f)
+
+    def _resolve_gid_from_raw(raw_tk: str) -> str:
+        cur = raw_tk
+        seen_c: set[str] = set()
+        last_id = raw_tk
+        while cur and cur not in seen_c:
+            seen_c.add(cur)
+            last_id = cur
+            if cur in gff3_gene_ids:
+                return gff3_gene_ids[cur]
+            stripped = _strip_feature_prefix(cur)
+            if stripped in gene_sym or stripped in gene_biotype:
+                return stripped
+            nxt = parent_of.get(cur, "")
+            if not nxt:
+                break
+            cur = nxt
+        return _strip_feature_prefix(last_id)
+
+    for f in feats:
+        if f.ftype in _NON_GENE_FTYPES or f.ftype in _GENE_CONTAINER_FTYPES:
+            continue
+        a = f.attrs
+        if f.ftype not in ("exon", "CDS") and "ID" in a and "product" in a:
+            rg = _resolve_gid_from_raw(a["ID"])
+            if rg:
+                gene_product.setdefault(rg, a["product"])
         elif f.ftype == "exon":
             tks = _tx_keys(a)
+            if not tks and a.get("gene_id"):
+                tks = [a["gene_id"]]
             if not tks:
                 continue
             gid = a.get("gene_id") or ""
-            gbt = a.get("gene_biotype") or a.get("gene_type")
-            tbt = a.get("transcript_biotype") or a.get("transcript_type")
+            gbt = a.get("gene_biotype") or a.get("gene_type") or a.get("biotype") or a.get("ebi_biotype")
             if gid:
                 if "gene_name" in a and gid not in gene_sym:
                     gene_sym[gid] = spec.symbol_overrides.get(gid) or a["gene_name"]
@@ -416,24 +557,72 @@ def build_spliced_transcripts(
                 tx_strand.setdefault(tk, f.strand)
                 if gid:
                     tx_gene[tk] = gid
-                if tbt:
-                    tx_biotype[tk] = tbt
-        elif f.ftype == "CDS" and "product" in a:
-            if a.get("gene_id"):
-                gene_product.setdefault(a["gene_id"], a["product"])
-            else:
-                for p in (x.strip() for x in a.get("Parent", "").split(",") if x.strip()):
-                    gp = mrna_parent.get(p, p)
-                    if gp:
-                        gene_product.setdefault(gff3_gene_ids.get(gp, gp), a["product"])
-                        gene_product.setdefault(gp, a["product"])
+                if tk not in tx_attrs:
+                    tx_attrs[tk] = a
+                else:
+                    tx_attrs[tk] = {**a, **tx_attrs[tk]}
+        elif f.ftype == "CDS":
+            tks = _tx_keys(a)
+            if not tks:
+                ck = a.get("gene_id") or a.get("locus_tag") or a.get("ID") or ""
+                if ck:
+                    tks = [ck]
+            gid = a.get("gene_id") or ""
+            if gid and "gene_name" in a and gid not in gene_sym:
+                gene_sym[gid] = spec.symbol_overrides.get(gid) or a["gene_name"]
+            gbt = a.get("gene_biotype") or a.get("gene_type") or a.get("biotype") or a.get("ebi_biotype")
+            if gid and gbt and gid not in gene_biotype:
+                gene_biotype[gid] = gbt
+            if "product" in a:
+                if gid:
+                    gene_product.setdefault(gid, a["product"])
+                for tk in tks:
+                    rg = _resolve_gid_from_raw(tk)
+                    if rg:
+                        gene_product.setdefault(rg, a["product"])
+            for tk in tks:
+                cds_ivs.setdefault(tk, []).append((f.start, f.end))
+                tx_contig.setdefault(tk, f.contig)
+                tx_strand.setdefault(tk, f.strand)
+                if gid:
+                    tx_gene.setdefault(tk, gid)
+                if tk not in tx_attrs:
+                    tx_attrs[tk] = a
+
+    genes_with_exons: set[str] = set()
+    for tk in exons:
+        rg = tx_gene.get(tk) or _resolve_gid_from_raw(tk)
+        genes_with_exons.add(_strip_feature_prefix(rg))
+
+    merged_tx_ivs: dict[str, list[tuple[int, int]]] = dict(exons)
+    genes_covered: set[str] = set(genes_with_exons)
+    for tk, civs in cds_ivs.items():
+        if tk in merged_tx_ivs:
+            continue
+        rg = _strip_feature_prefix(tx_gene.get(tk) or _resolve_gid_from_raw(tk))
+        if rg in genes_with_exons:
+            continue
+        merged_tx_ivs[tk] = civs
+        genes_covered.add(rg)
+
+    for raw_fid, sf in standalone_loci.items():
+        if raw_fid in has_child_ids or raw_fid in merged_tx_ivs:
+            continue
+        rg = _strip_feature_prefix(_resolve_gid_from_raw(raw_fid) or _gene_id_from(sf.attrs, spec.id_attr) or raw_fid)
+        if rg in genes_covered:
+            continue
+        merged_tx_ivs[raw_fid] = [(sf.start, sf.end)]
+        tx_contig.setdefault(raw_fid, sf.contig)
+        tx_strand.setdefault(raw_fid, sf.strand)
+        tx_ftype.setdefault(raw_fid, sf.ftype)
+        tx_attrs.setdefault(raw_fid, sf.attrs)
+        genes_covered.add(rg)
+
     out: list[Target] = []
-    for tk, raw_ivs in exons.items():
-        gid = tx_gene.get(tk)
-        if not gid:
-            parent = mrna_parent.get(tk, "")
-            gid = gff3_gene_ids.get(parent, parent) or tk
-        gid = gid.split(":")[-1] if gid.startswith("gene:") else gid
+    seen_target_ids: set[str] = set()
+    for tk, raw_ivs in merged_tx_ivs.items():
+        gid = tx_gene.get(tk) or _resolve_gid_from_raw(tk)
+        gid = _strip_feature_prefix(gid) or _strip_feature_prefix(tk)
         if spec.only_genes is not None and gid not in spec.only_genes:
             continue
         ctg_name = tx_contig[tk]
@@ -442,19 +631,33 @@ def build_spliced_transcripts(
             continue
         strand = tx_strand[tk]
         ivs = sorted(set(raw_ivs))
-        pieces = [ctg_seq[s - 1:e] for s, e in ivs]
+        pieces = [ctg_seq[max(0, s - 1):e] for s, e in ivs]
         cdna = "".join(pieces)
         if len(cdna) < min_exon_total:
             continue
         if strand == "-":
             cdna = revcomp(cdna)
-        tid = tk.split(":")[-1] if tk.startswith(("rna:", "transcript:")) else tk
+        tid = _strip_feature_prefix(tk)
         safe_tid = tid.replace("|", "_").replace(" ", "_")
-        biotype = tx_biotype.get(tk) or gene_biotype.get(gid) or "protein_coding"
-        prod = gene_product.get(gid) or gene_product.get(mrna_parent.get(tk, ""), "")
+        full_tid = f"{spec.assembly_id}|{safe_tid}"
+        if full_tid in seen_target_ids:
+            idx_dup = 2
+            while f"{full_tid}_{idx_dup}" in seen_target_ids:
+                idx_dup += 1
+            safe_tid = f"{safe_tid}_{idx_dup}"
+            full_tid = f"{spec.assembly_id}|{safe_tid}"
+        seen_target_ids.add(full_tid)
+
+        ta = dict(tx_attrs.get(tk, {}))
+        if gid in gene_pseudo:
+            ta["pseudo"] = "true"
+        p_bt = gene_biotype.get(gid, "")
+        biotype = _extract_biotype(ta, tx_ftype.get(tk, "mRNA"), parent_biotype=p_bt)
+        sym = spec.symbol_overrides.get(gid) or gene_sym.get(gid) or tx_sym.get(tk) or gid
+        prod = gene_product.get(gid) or gene_product.get(parent_of.get(tk, ""), "")
         out.append(Target(
-            target_id=f"{spec.assembly_id}|{safe_tid}", assembly_id=spec.assembly_id, gene_id=gid, transcript_id=safe_tid,
-            group_id="", symbol=gene_sym.get(gid, gid), biotype=biotype,
+            target_id=full_tid, assembly_id=spec.assembly_id, gene_id=gid, transcript_id=safe_tid,
+            group_id="", symbol=sym, biotype=biotype,
             contig=ctg_name, start_1b=ivs[0][0], end_1b=ivs[-1][1], strand=strand, seq=cdna,
             product=prod, exons=ivs,
         ))
@@ -466,38 +669,52 @@ def build_intron_decoys(
     transcripts: list[Target],
     min_len: int = 60,
     chunk: int = 2000,
-    flank: int = 20,
+    flank: int = 0,
     genome: dict[str, str] | None = None,
 ) -> list[Target]:
-    """Intron (retention) decoys: each intron with ``flank`` bp of adjoining exon on either side."""
+    """Exon-subtracted, deduplicated intron decoys: all exonic spans across isoforms and nested genes are removed."""
     if genome is None:
         genome = load_fasta(spec.fasta)
-    seen: set[tuple[str, int, int]] = set()
-    out: list[Target] = []
+    raw_introns: dict[str, list[tuple[int, int]]] = {}
+    raw_exons: dict[str, list[tuple[int, int]]] = {}
     for t in transcripts:
-        if t.assembly_id != spec.assembly_id or len(t.exons) < 2:
+        if t.assembly_id != spec.assembly_id or t.is_decoy:
             continue
-        ctg = genome.get(t.contig)
-        if not ctg:
+        if t.exons:
+            raw_exons.setdefault(t.contig, []).extend(t.exons)
+        elif t.start_1b > 0 and t.end_1b >= t.start_1b:
+            raw_exons.setdefault(t.contig, []).append((t.start_1b, t.end_1b))
+        if len(t.exons) < 2:
             continue
-        for (s1, e1), (s2, e2) in zip(t.exons[:-1], t.exons[1:]):
+        for (_s1, e1), (s2, _e2) in zip(t.exons[:-1], t.exons[1:]):
             istart, iend = e1 + 1, s2 - 1
-            if iend - istart + 1 < min_len:
-                continue
-            key = (t.contig, istart, iend)
-            if key in seen:
-                continue
-            seen.add(key)
-            ws, we = max(1, istart - flank), min(len(ctg), iend + flank)
+            if iend - istart + 1 >= min_len:
+                raw_introns.setdefault(t.contig, []).append((istart, iend))
+
+    out: list[Target] = []
+    for ctg in sorted(raw_introns):
+        ctg_seq = genome.get(ctg)
+        if not ctg_seq:
+            continue
+        ctg_len = len(ctg_seq)
+        clamped_int = [(max(1, a), min(ctg_len, b)) for a, b in raw_introns[ctg] if a <= ctg_len]
+        merged_int = _merge_intervals(clamped_int)
+        merged_ex = _merge_intervals([(max(1, a), min(ctg_len, b)) for a, b in raw_exons.get(ctg, []) if a <= ctg_len])
+        pure_int = [
+            (a, b)
+            for a, b in _subtract_intervals(merged_int, merged_ex)
+            if b - a + 1 >= min_len
+        ]
+        for ws, we in pure_int:
             for cs in range(ws, we + 1, chunk):
                 ce = min(we, cs + chunk - 1)
                 if ce - cs + 1 < min_len:
                     continue
-                name = f"DECOY_INTRON_{t.contig}_{cs}_{ce}"
+                name = f"DECOY_INTRON_{ctg}_{cs}_{ce}"
                 out.append(Target(
                     target_id=f"{spec.assembly_id}|{name}", assembly_id=spec.assembly_id, gene_id=name, transcript_id=name,
-                    group_id=f"DECOY_{spec.assembly_id}_{name}", symbol=name, biotype="decoy_intron", contig=t.contig,
-                    start_1b=cs, end_1b=ce, strand="+", seq=ctg[cs - 1:ce],
+                    group_id=f"DECOY_{spec.assembly_id}_{name}", symbol=name, biotype="decoy_intron", contig=ctg,
+                    start_1b=cs, end_1b=ce, strand="+", seq=ctg_seq[cs - 1:ce],
                 ))
     return out
 
@@ -568,18 +785,19 @@ def build_merged_intron_decoys(
     raw_exons: dict[str, list[tuple[int, int]]] = {}
     tx_seqs: list[str] = []
     for t in transcripts:
-        if t.assembly_id != spec.assembly_id:
+        if t.assembly_id != spec.assembly_id or t.is_decoy:
             continue
         tx_seqs.append(t.seq)
-        if not t.exons:
-            continue
-        raw_exons.setdefault(t.contig, []).extend(t.exons)
+        if t.exons:
+            raw_exons.setdefault(t.contig, []).extend(t.exons)
+        elif t.start_1b > 0 and t.end_1b >= t.start_1b:
+            raw_exons.setdefault(t.contig, []).append((t.start_1b, t.end_1b))
         if len(t.exons) < 2:
             continue
         for (_s1, e1), (s2, _e2) in zip(t.exons[:-1], t.exons[1:]):
             istart, iend = e1 + 1, s2 - 1
             if iend - istart + 1 >= min_len:
-                raw_introns.setdefault(t.contig, []).append((max(1, istart - flank), iend + flank))
+                raw_introns.setdefault(t.contig, []).append((istart, iend))
     if use_ust_decoys:
         from .ust_simplitigs import build_ust_decoy_simplitigs_chunked, pack_n_spacer_super_decoys
 
@@ -614,14 +832,10 @@ def build_merged_intron_decoys(
         ctg_len = len(seq)
         clamped = [(max(1, a), min(ctg_len, b)) for a, b in raw_introns[ctg] if a <= ctg_len]
         merged_int = _merge_intervals(clamped)
-        exon_cores = [
-            (a + flank, b - flank)
-            for a, b in _merge_intervals(raw_exons.get(ctg, []))
-            if b - a + 1 > 2 * flank
-        ]
+        merged_ex = _merge_intervals([(max(1, a), min(ctg_len, b)) for a, b in raw_exons.get(ctg, []) if a <= ctg_len])
         pure_int = [
             (a, b)
-            for a, b in _subtract_intervals(merged_int, exon_cores)
+            for a, b in _subtract_intervals(merged_int, merged_ex)
             if b - a + 1 >= min_len
         ]
         pieces: list[tuple[int, int]] = []
@@ -703,8 +917,16 @@ def _gene_representatives(targets: list[Target]) -> dict[str, Target]:
     return rep
 
 
-def _rbh_pairs(a: list[Target], b: list[Target], tmp_dir: Path, min_frac: float = 0.5) -> dict[str, str]:
+def _rbh_pairs(
+    a: list[Target],
+    b: list[Target],
+    tmp_dir: Path,
+    min_frac: float = 0.5,
+    min_ident: float = 0.70,
+) -> dict[str, str]:
     """Reciprocal best hits a.gene -> b.gene by libminimap2 asm20 alignment of representatives."""
+    if not a or not b:
+        return {}
     import mappy
 
     tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -720,7 +942,12 @@ def _rbh_pairs(a: list[Target], b: list[Target], tmp_dir: Path, min_frac: float 
         for t in recs:
             bc, bm = "", 0
             for h in idx.map(t.seq):
-                if h.strand == 1 and h.mlen > bm and h.mlen >= min_frac * min(len(t.seq), h.ctg_len):
+                if (
+                    h.strand == 1
+                    and h.mlen > bm
+                    and h.blen >= min_frac * min(len(t.seq), h.ctg_len)
+                    and h.mlen >= min_ident * max(1, h.blen)
+                ):
                     bc, bm = h.ctg, h.mlen
             if bc:
                 out[t.gene_id] = (bc, bm)
@@ -739,64 +966,209 @@ def link_orthologs(
     tmp_dir: str | Path,
     provided_map: dict[str, str] | None = None,
 ) -> dict[str, dict]:
-    """Assign ``group_id`` across assemblies.
+    """Assign 1-to-1 ``group_id`` across assemblies and cluster shared non-primary accessory genes.
 
-    Order of evidence: (1) provided map ``"{assembly}|{gene}" -> primary gene``,
-    (2) exact sequence hash identity of gene representatives, (3) reciprocal-best-hit
-    alignment of the remaining representatives against the primary assembly.
-    Returns per-assembly linking statistics.
+    Order of evidence against primary (strictly 1-to-1 per secondary assembly):
+      1. provided map ``"{assembly}|{gene}" -> primary gene``,
+      2. exact sequence hash identity against unclaimed primary representatives,
+      3. reciprocal-best-hit alignment of remaining secondary representatives against
+         unclaimed primary representatives (preventing many-to-one paralog collapse).
+    Remaining unlinked accessory genes across >=2 secondary assemblies are clustered
+    into shared ``OG_ACC_*`` groups (1-to-1 per assembly).
     """
     tmp_dir = Path(tmp_dir)
     reps = _gene_representatives(targets)
-    assemblies = sorted({t.assembly_id for t in targets})
-    prim = [t for k, t in reps.items() if t.assembly_id == primary_assembly]
-    prim_by_hash: dict[str, str] = {}
+    assemblies = sorted({t.assembly_id for t in targets if not t.is_decoy and t.biotype != "window"})
+    if primary_assembly not in assemblies and any(t.assembly_id == primary_assembly for t in targets):
+        assemblies = sorted(set(assemblies) | {primary_assembly})
+    prim = sorted(
+        [t for t in reps.values() if t.assembly_id == primary_assembly],
+        key=lambda t: (t.contig, t.start_1b, t.gene_id),
+    )
+    prim_by_hash: dict[str, list[str]] = {}
     for t in prim:
-        prim_by_hash.setdefault(hashlib.sha1(t.seq.encode()).hexdigest(), t.gene_id)
+        h = hashlib.sha1(t.seq.encode()).hexdigest()
+        prim_by_hash.setdefault(h, []).append(t.gene_id)
+
     gene_to_group: dict[str, str] = {f"{primary_assembly}|{t.gene_id}": f"OG_{t.gene_id}" for t in prim}
-    stats: dict[str, dict] = {primary_assembly: {"n_genes": len(prim), "linked_provided": 0, "linked_identical": 0, "linked_rbh": 0, "unlinked": 0}}
+    stats: dict[str, dict] = {
+        primary_assembly: {
+            "n_genes": len(prim),
+            "linked_provided": 0,
+            "linked_identical": 0,
+            "linked_rbh": 0,
+            "linked_accessory": 0,
+            "unlinked": 0,
+        }
+    }
+    unlinked_by_asm: dict[str, list[Target]] = {}
+
     for asm in assemblies:
         if asm == primary_assembly:
             continue
-        others = [t for k, t in reps.items() if t.assembly_id == asm]
-        st = {"n_genes": len(others), "linked_provided": 0, "linked_identical": 0, "linked_rbh": 0, "unlinked": 0}
-        remaining: list[Target] = []
+        others = sorted(
+            [t for t in reps.values() if t.assembly_id == asm],
+            key=lambda t: (t.contig, t.start_1b, t.gene_id),
+        )
+        st = {
+            "n_genes": len(others),
+            "linked_provided": 0,
+            "linked_identical": 0,
+            "linked_rbh": 0,
+            "linked_accessory": 0,
+            "unlinked": 0,
+        }
+        claimed_prim_in_asm: set[str] = set()
+        after_prov: list[Target] = []
         for t in others:
             key = f"{asm}|{t.gene_id}"
-            if provided_map and key in provided_map and f"{primary_assembly}|{provided_map[key]}" in gene_to_group:
-                gene_to_group[key] = gene_to_group[f"{primary_assembly}|{provided_map[key]}"]
-                st["linked_provided"] += 1
-                continue
+            if provided_map and key in provided_map:
+                gp = provided_map[key]
+                if f"{primary_assembly}|{gp}" in gene_to_group and gp not in claimed_prim_in_asm:
+                    gene_to_group[key] = gene_to_group[f"{primary_assembly}|{gp}"]
+                    claimed_prim_in_asm.add(gp)
+                    st["linked_provided"] += 1
+                    continue
+            after_prov.append(t)
+
+        remaining: list[Target] = []
+        for t in after_prov:
+            key = f"{asm}|{t.gene_id}"
             h = hashlib.sha1(t.seq.encode()).hexdigest()
-            if h in prim_by_hash:
-                gene_to_group[key] = f"OG_{prim_by_hash[h]}"
+            cands_h = prim_by_hash.get(h)
+            matched_gp = next((gp for gp in cands_h if gp not in claimed_prim_in_asm), None) if cands_h else None
+            if matched_gp is not None:
+                gene_to_group[key] = f"OG_{matched_gp}"
+                claimed_prim_in_asm.add(matched_gp)
                 st["linked_identical"] += 1
                 continue
             remaining.append(t)
-        if remaining and prim:
-            linked_prim = {g.split("|", 1)[1] for g in gene_to_group if g.startswith(asm + "|")}
-            pairs = _rbh_pairs(remaining, prim, tmp_dir)
+
+        avail_prim = [t for t in prim if t.gene_id not in claimed_prim_in_asm]
+        if remaining and avail_prim:
+            pairs = _rbh_pairs(remaining, avail_prim, tmp_dir)
             for ga, gp in pairs.items():
+                if gp in claimed_prim_in_asm:
+                    continue
                 gene_to_group[f"{asm}|{ga}"] = f"OG_{gp}"
+                claimed_prim_in_asm.add(gp)
                 st["linked_rbh"] += 1
-        for t in others:
-            key = f"{asm}|{t.gene_id}"
-            if key not in gene_to_group:
-                gene_to_group[key] = f"OG_{asm}_ONLY_{t.gene_id}"
-                st["unlinked"] += 1
+
+        still_unlinked = [t for t in others if f"{asm}|{t.gene_id}" not in gene_to_group]
+        unlinked_by_asm[asm] = still_unlinked
         stats[asm] = st
+
+    # Cluster unlinked non-primary accessory genes across secondary strains (1-to-1 per strain)
+    sec_asms = [a for a in assemblies if a != primary_assembly]
+    if len(sec_asms) >= 2:
+        acc_clusters: list[dict[str, Any]] = []
+        acc_by_hash: dict[str, list[int]] = {}
+        for asm in sec_asms:
+            ulist = unlinked_by_asm.get(asm, [])
+            rem_u: list[Target] = []
+            for t in ulist:
+                h = hashlib.sha1(t.seq.encode()).hexdigest()
+                hit_idx = next(
+                    (ci for ci in acc_by_hash.get(h, []) if asm not in acc_clusters[ci]["asms"]),
+                    None,
+                )
+                if hit_idx is not None:
+                    acc_clusters[hit_idx]["members"].append((asm, t))
+                    acc_clusters[hit_idx]["asms"].add(asm)
+                else:
+                    rem_u.append(t)
+
+            avail_c_indices = [ci for ci, c in enumerate(acc_clusters) if asm not in c["asms"]]
+            matched_rem: set[str] = set()
+            if rem_u and avail_c_indices:
+                rep_targets = [
+                    Target(
+                        target_id=f"ACC|{ci}",
+                        assembly_id="ACC",
+                        gene_id=f"__ACC_{ci}__",
+                        transcript_id=f"__ACC_{ci}__",
+                        group_id="",
+                        symbol="",
+                        biotype="protein_coding",
+                        contig="",
+                        start_1b=1,
+                        end_1b=acc_clusters[ci]["rep"].length,
+                        strand="+",
+                        seq=acc_clusters[ci]["rep"].seq,
+                    )
+                    for ci in avail_c_indices
+                ]
+                rbh_acc = _rbh_pairs(rem_u, rep_targets, tmp_dir)
+                t_by_gid = {t.gene_id: t for t in rem_u}
+                for ga, g_acc in rbh_acc.items():
+                    ci = int(g_acc.replace("__ACC_", "").rstrip("_"))
+                    if asm not in acc_clusters[ci]["asms"]:
+                        acc_clusters[ci]["members"].append((asm, t_by_gid[ga]))
+                        acc_clusters[ci]["asms"].add(asm)
+                        matched_rem.add(ga)
+
+            for t in rem_u:
+                if t.gene_id in matched_rem:
+                    continue
+                ci_new = len(acc_clusters)
+                acc_clusters.append({"rep": t, "members": [(asm, t)], "asms": {asm}})
+                h_new = hashlib.sha1(t.seq.encode()).hexdigest()
+                acc_by_hash.setdefault(h_new, []).append(ci_new)
+
+        used_acc_names: set[str] = set()
+        for cl in acc_clusters:
+            members: list[tuple[str, Target]] = cl["members"]
+            if len(members) >= 2:
+                base_gid = f"OG_ACC_{members[0][1].gene_id}"
+                grp_name = base_gid
+                k_dup = 2
+                while grp_name in used_acc_names:
+                    grp_name = f"{base_gid}_{k_dup}"
+                    k_dup += 1
+                used_acc_names.add(grp_name)
+                for asm_m, t_m in members:
+                    gene_to_group[f"{asm_m}|{t_m.gene_id}"] = grp_name
+                    stats[asm_m]["linked_accessory"] += 1
+            else:
+                asm_m, t_m = members[0]
+                gene_to_group[f"{asm_m}|{t_m.gene_id}"] = f"OG_{asm_m}_ONLY_{t_m.gene_id}"
+                stats[asm_m]["unlinked"] += 1
+    else:
+        for asm, ulist in unlinked_by_asm.items():
+            for t in ulist:
+                gene_to_group[f"{asm}|{t.gene_id}"] = f"OG_{asm}_ONLY_{t.gene_id}"
+                stats[asm]["unlinked"] += 1
+
     for t in targets:
         if t.is_decoy or t.group_id:
             continue
         t.group_id = gene_to_group.get(f"{t.assembly_id}|{t.gene_id}", f"OG_{t.assembly_id}_ONLY_{t.gene_id}")
-    # Harmonise symbols within a group when one member is informative
+
+    # Harmonise symbols within a group, strictly preserving primary-assembly symbols when informative
     sym_by_group: dict[str, str] = {}
     for t in targets:
-        if not t.is_decoy and t.symbol != t.gene_id:
+        if not t.is_decoy and t.assembly_id == primary_assembly and t.symbol != t.gene_id:
+            sym_by_group.setdefault(t.group_id, t.symbol)
+    for t in targets:
+        if not t.is_decoy and t.assembly_id != primary_assembly and t.symbol != t.gene_id:
             sym_by_group.setdefault(t.group_id, t.symbol)
     for t in targets:
         if not t.is_decoy and t.symbol == t.gene_id and t.group_id in sym_by_group:
             t.symbol = sym_by_group[t.group_id]
+
+    # Record core vs assembly-absent ortholog group summary
+    asms_by_grp: dict[str, set[str]] = {}
+    for t in targets:
+        if not t.is_decoy and t.biotype != "window":
+            asms_by_grp.setdefault(t.group_id, set()).add(t.assembly_id)
+    n_asms = max(1, len(assemblies))
+    n_core = sum(1 for s in asms_by_grp.values() if len(s) == n_asms)
+    n_acc = sum(1 for s in asms_by_grp.values() if len(s) < n_asms)
+    stats["_summary"] = {
+        "n_assemblies": n_asms,
+        "n_core_groups": n_core,
+        "n_accessory_groups": n_acc,
+    }
     return stats
 
 
@@ -815,22 +1187,26 @@ def _parse_exons(s: str | None) -> list[tuple[int, int]]:
 
 
 def restore_exons_from_annotation(catalog: "Catalog", annotation: str | Path, assembly_id: str | None = None) -> int:
-    """Re-attach genomic exon intervals to spliced targets of a catalog saved before exons were persisted.
-
-    Targets are matched on ``transcript_id`` with the same key rules ``build_spliced_transcripts`` used.
-    Returns the number of targets that received exons."""
+    """Re-attach genomic exon (or spliced CDS fallback) intervals to spliced targets."""
     ex: dict[str, set[tuple[int, int]]] = {}
+    cds: dict[str, set[tuple[int, int]]] = {}
     for f in iter_features(annotation):
-        if f.ftype != "exon":
+        if f.ftype not in ("exon", "CDS"):
             continue
-        for tk in _tx_keys(f.attrs):
-            tid = tk.split(":")[-1] if tk.startswith(("rna:", "transcript:")) else tk
-            ex.setdefault(tid.replace("|", "_").replace(" ", "_"), set()).add((f.start, f.end))
+        tks = _tx_keys(f.attrs)
+        if not tks and f.ftype == "CDS":
+            ck = f.attrs.get("gene_id") or f.attrs.get("locus_tag") or f.attrs.get("ID") or ""
+            if ck:
+                tks = [ck]
+        bucket = ex if f.ftype == "exon" else cds
+        for tk in tks:
+            tid = _strip_feature_prefix(tk)
+            bucket.setdefault(tid.replace("|", "_").replace(" ", "_"), set()).add((f.start, f.end))
     n = 0
     for t in catalog.gene_targets:
         if assembly_id is not None and t.assembly_id != assembly_id:
             continue
-        e = ex.get(t.transcript_id)
+        e = ex.get(t.transcript_id) or cds.get(t.transcript_id)
         if e and sum(b - a + 1 for a, b in e) == t.length:
             t.exons = sorted(e)
             n += 1
@@ -895,6 +1271,35 @@ class Catalog:
         if self._groups_cache is not None:
             self._primary_gene_cache = out
         return out
+
+    def group_symbols(self) -> dict[str, str]:
+        """Return group_id -> display symbol, preferring primary-assembly symbols over secondary strains."""
+        out: dict[str, str] = {}
+        for gid, ts in self.groups.items():
+            prim = [t for t in ts if t.assembly_id == self.primary_assembly]
+            if prim:
+                prim_inf = [t for t in prim if t.symbol and t.symbol != t.gene_id]
+                if prim_inf:
+                    out[gid] = prim_inf[0].symbol
+                else:
+                    sec_inf = [t for t in ts if t.symbol and t.symbol != t.gene_id]
+                    out[gid] = sec_inf[0].symbol if sec_inf else prim[0].symbol
+            else:
+                sec_inf = [t for t in ts if t.symbol and t.symbol != t.gene_id]
+                out[gid] = sec_inf[0].symbol if sec_inf else ts[0].symbol
+        return out
+
+    @property
+    def present_in_all_strains(self) -> dict[str, bool]:
+        """Return group_id -> True when the ortholog group has >=1 member in every catalog assembly."""
+        non_decoy_asms = {t.assembly_id for t in self.gene_targets if t.biotype != "window"}
+        n_asms = max(1, len(non_decoy_asms) if non_decoy_asms else len(self.assemblies))
+        if n_asms <= 1:
+            return {gid: True for gid in self.groups}
+        return {
+            gid: (len({t.assembly_id for t in ts}) >= n_asms)
+            for gid, ts in self.groups.items()
+        }
 
     def write_fasta(self, path: str | Path) -> Path:
         write_fasta(path, ((t.target_id, t.seq) for t in self.targets.values()))
@@ -990,6 +1395,71 @@ class Catalog:
         return idx
 
 
+def _audit_annotation_genes(spec: AssemblySpec, genome: dict[str, str]) -> tuple[set[str], set[str], list[str]]:
+    """Return (annotated_genes, matched_seqid_genes, sample_missing_seqids) for an AssemblySpec."""
+    parent_of: dict[str, str] = {}
+    gene_id_map: dict[str, str] = {}
+    feats = list(iter_features(spec.annotation))
+    for f in feats:
+        if f.ftype in _NON_GENE_FTYPES:
+            continue
+        fid = f.attrs.get("ID", "").strip()
+        if fid and "Parent" in f.attrs:
+            p0 = f.attrs["Parent"].split(",")[0].strip()
+            if p0:
+                parent_of[fid] = p0
+        if f.ftype in _GENE_CONTAINER_FTYPES:
+            gid = _gene_id_from(f.attrs, spec.id_attr)
+            if gid:
+                if fid:
+                    gene_id_map[fid] = gid
+                gene_id_map[gid] = gid
+
+    def _root_gid(f: Feature) -> str:
+        if f.ftype in _GENE_CONTAINER_FTYPES:
+            return _gene_id_from(f.attrs, spec.id_attr)
+        if f.attrs.get("gene_id"):
+            return f.attrs["gene_id"]
+        cur = f.attrs.get("Parent", "").split(",")[0].strip()
+        seen_c: set[str] = set()
+        last_c = cur
+        while cur and cur not in seen_c:
+            seen_c.add(cur)
+            last_c = cur
+            if cur in gene_id_map:
+                return gene_id_map[cur]
+            nxt = parent_of.get(cur, "")
+            if not nxt:
+                break
+            cur = nxt
+        if last_c:
+            return _strip_feature_prefix(last_c)
+        return _gene_id_from(f.attrs, spec.id_attr)
+
+    annot_genes: set[str] = set()
+    matched_genes: set[str] = set()
+    missing_ctgs: list[str] = []
+    seen_missing_ctgs: set[str] = set()
+    for f in feats:
+        if f.ftype in _NON_GENE_FTYPES:
+            continue
+        if f.ftype not in _GENE_CONTAINER_FTYPES and f.ftype not in ("exon", "CDS") and f.ftype not in _PROK_TARGET_FTYPES:
+            continue
+        gid = _strip_feature_prefix(_root_gid(f))
+        if not gid:
+            continue
+        if spec.only_genes is not None and gid not in spec.only_genes:
+            continue
+        annot_genes.add(gid)
+        if f.contig in genome:
+            matched_genes.add(gid)
+        elif f.contig not in seen_missing_ctgs:
+            seen_missing_ctgs.add(f.contig)
+            if len(missing_ctgs) < 5:
+                missing_ctgs.append(f.contig)
+    return annot_genes, matched_genes, missing_ctgs
+
+
 def build_catalog(
     assemblies: list[AssemblySpec],
     mode: str,
@@ -1002,7 +1472,7 @@ def build_catalog(
 ) -> Catalog:
     """Build a Catalog in ``mode`` = "prokaryotic" or "eukaryotic".
 
-    decoys: "auto" (intergenic for prokaryotic, intron for eukaryotic), "none".
+    decoys: "auto" (intergenic for prokaryotic or intronless annotations, exon-subtracted intron for eukaryotic), "none".
     """
     if mode not in ("prokaryotic", "eukaryotic"):
         raise ValueError(mode)
@@ -1011,23 +1481,69 @@ def build_catalog(
     primary_assembly = primary_assembly or assemblies[0].assembly_id
     targets: list[Target] = []
     preloaded_genomes: dict[str, dict[str, str]] = {}
+    audit_by_asm: dict[str, dict[str, Any]] = {}
     for spec in assemblies:
         asm_genome = load_fasta(spec.fasta)
+        annot_genes, matched_seqid_genes, missing_ctgs = _audit_annotation_genes(spec, asm_genome)
         if extra_windows:
             preloaded_genomes[spec.assembly_id] = asm_genome
         if mode == "prokaryotic":
-            genes = build_prokaryotic_targets(spec, genome=asm_genome)
-            targets.extend(genes)
+            asm_genes = build_prokaryotic_targets(spec, genome=asm_genome)
+            targets.extend(asm_genes)
             if decoys in ("auto", "intergenic") and spec.assembly_id == primary_assembly:
-                targets.extend(build_intergenic_decoys(spec, genes, use_ust_decoys=use_ust_decoys, genome=asm_genome))
+                targets.extend(build_intergenic_decoys(spec, asm_genes, use_ust_decoys=use_ust_decoys, genome=asm_genome))
+            extracted_non_decoy = asm_genes
         else:
             txs = build_spliced_transcripts(spec, genome=asm_genome)
             targets.extend(txs)
             if spec.assembly_id == primary_assembly and decoys != "none":
-                if use_ust_decoys or decoys == "merged_intron" or (decoys == "auto" and len(txs) >= 25_000):
-                    targets.extend(build_merged_intron_decoys(spec, txs, use_ust_decoys=use_ust_decoys, genome=asm_genome))
+                if decoys == "intergenic":
+                    targets.extend(build_intergenic_decoys(spec, txs, use_ust_decoys=use_ust_decoys, genome=asm_genome))
+                elif use_ust_decoys or decoys == "merged_intron" or (decoys == "auto" and len(txs) >= 25_000):
+                    idcs = build_merged_intron_decoys(spec, txs, use_ust_decoys=use_ust_decoys, genome=asm_genome)
+                    if not idcs and decoys == "auto" and sum(1 for t in txs if len(t.exons) >= 2) == 0:
+                        idcs = build_intergenic_decoys(spec, txs, use_ust_decoys=use_ust_decoys, genome=asm_genome)
+                    targets.extend(idcs)
                 elif decoys in ("auto", "intron"):
-                    targets.extend(build_intron_decoys(spec, txs, genome=asm_genome))
+                    idcs = build_intron_decoys(spec, txs, genome=asm_genome)
+                    if not idcs and decoys == "auto" and sum(1 for t in txs if len(t.exons) >= 2) == 0:
+                        idcs = build_intergenic_decoys(spec, txs, use_ust_decoys=use_ust_decoys, genome=asm_genome)
+                    targets.extend(idcs)
+            extracted_non_decoy = txs
+
+        n_annot = len(annot_genes)
+        extracted_gene_set = {t.gene_id for t in extracted_non_decoy}
+        n_extracted = len(extracted_gene_set)
+        n_missing_seqid = len(annot_genes - matched_seqid_genes)
+        if not extracted_non_decoy:
+            role_lbl = "primary assembly" if spec.assembly_id == primary_assembly else "assembly"
+            seqid_hint = f" Missing annotation seqids: {missing_ctgs}." if missing_ctgs else ""
+            raise ValueError(
+                f"Catalog build produced 0 non-decoy targets for {role_lbl} {spec.assembly_id!r} in {mode} mode "
+                f"(0/{n_annot} annotated genes extracted).{seqid_hint} "
+                "Verify that FASTA contig names match annotation seqids and that the annotation contains gene/CDS/exon features."
+            )
+        dropped_frac = max(0.0, (n_annot - n_extracted) / n_annot) if n_annot > 0 else 0.0
+        missing_frac = (n_missing_seqid / n_annot) if n_annot > 0 else 0.0
+        if n_annot >= 5 and missing_frac > 0.20:
+            raise ValueError(
+                f"Catalog build for assembly {spec.assembly_id!r} lost {n_missing_seqid}/{n_annot} "
+                f"({missing_frac:.1%}) annotated genes due to FASTA/annotation seqid mismatch "
+                f"(unmatched seqids: {missing_ctgs})."
+            )
+        if n_missing_seqid > 0 or (n_annot >= 5 and dropped_frac > 0.20):
+            warnings.warn(
+                f"Catalog build for assembly {spec.assembly_id!r} extracted {n_extracted}/{n_annot} annotated genes "
+                f"({dropped_frac:.1%} dropped, {n_missing_seqid} missing FASTA seqids: {missing_ctgs}).",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        audit_by_asm[spec.assembly_id] = {
+            "n_annotated_genes": n_annot,
+            "n_extracted_genes": n_extracted,
+            "n_missing_seqid_genes": n_missing_seqid,
+            "dropped_gene_fraction": round(dropped_frac, 4),
+        }
         del asm_genome
     if extra_windows:
         targets.extend(build_window_targets(extra_windows, {s.assembly_id: s.fasta for s in assemblies}, preloaded_genomes=preloaded_genomes))
@@ -1040,6 +1556,8 @@ def build_catalog(
         )
     cat = Catalog(targets, primary_assembly, mode)
     cat.link_stats = link_orthologs(targets, primary_assembly, tmp_dir, provided_ortholog_map)
+    for asm_id, audit_info in audit_by_asm.items():
+        cat.link_stats.setdefault(asm_id, {}).update(audit_info)
     cat.invalidate_caches()
     return cat
 
@@ -1048,19 +1566,55 @@ def build_catalog(
 # Effective lengths & tximport offsets (Soneson et al. 2015)
 # ---------------------------------------------------------------------------
 
-def effective_length(length: int, frag_mean: float, frag_sd: float) -> float:
-    """Salmon/kallisto style effective length: length minus the conditional mean fragment length."""
-    if length <= 0:
+def effective_length(length: int, frag_mean: float = 200.0, frag_sd: float = 80.0) -> float:
+    """Salmon/kallisto style continuous effective length via truncated normal FLD on [1, length]."""
+    L = int(round(float(length)))
+    if L <= 1:
         return 1.0
-    if frag_sd <= 0:
-        return max(1.0, length - frag_mean) if length > frag_mean else max(1.0, length / 2.0)
-    # Conditional mean of truncated normal fragment length distribution on [1, length]
-    xs = np.arange(1, length + 1, dtype=np.float64)
-    w = np.exp(-0.5 * ((xs - frag_mean) / frag_sd) ** 2)
-    if w.sum() <= 0:
+    sd = float(frag_sd) if float(frag_sd) > 0.0 else max(20.0, 0.25 * max(1.0, float(frag_mean)))
+    mu = float(frag_mean)
+    k_max = min(L, max(2, int(math.ceil(mu + 10.0 * sd)) + 16))
+    xs = np.arange(1, k_max + 1, dtype=np.float64)
+    z = (xs - mu) / sd
+    z -= float(np.min(z ** 2)) * 0.0  # keep exact exponent scale within range
+    log_w = -0.5 * (z ** 2)
+    log_w -= float(np.max(log_w))
+    w = np.exp(log_w)
+    w_sum = float(w.sum())
+    if w_sum <= 0.0:
         return 1.0
-    cond_mean = float((xs * w).sum() / w.sum())
-    return max(1.0, length - cond_mean + 1.0)
+    cond_mean = float((xs * w).sum() / w_sum)
+    return max(1.0, float(L) - cond_mean + 1.0)
+
+
+def effective_lengths_array(
+    lengths: np.ndarray | Sequence[float],
+    frag_mean: float = 200.0,
+    frag_sd: float = 80.0,
+) -> np.ndarray:
+    """Vectorized exact truncated-normal FLD effective lengths matching ``effective_length``."""
+    arr = np.asarray(lengths, dtype=np.float64)
+    if arr.size == 0:
+        return np.empty(0, dtype=np.float64)
+    L_int = np.maximum(1, np.rint(arr).astype(np.int64))
+    sd = float(frag_sd) if float(frag_sd) > 0.0 else max(20.0, 0.25 * max(1.0, float(frag_mean)))
+    mu = float(frag_mean)
+    max_l = int(L_int.max())
+    if max_l <= 1:
+        return np.ones_like(arr, dtype=np.float64)
+    k_max = min(max_l, max(2, int(math.ceil(mu + 10.0 * sd)) + 16))
+    xs = np.arange(1, k_max + 1, dtype=np.float64)
+    log_w = -0.5 * (((xs - mu) / sd) ** 2)
+    log_w -= float(np.max(log_w))
+    w = np.exp(log_w)
+    w_cum = np.cumsum(w)
+    xw_cum = np.cumsum(xs * w)
+    cond_means = np.where(w_cum > 0.0, xw_cum / np.where(w_cum > 0.0, w_cum, 1.0), 1.0)
+    idx = np.minimum(L_int, k_max) - 1
+    cm = cond_means[idx]
+    out = np.maximum(1.0, L_int.astype(np.float64) - cm + 1.0)
+    out[L_int <= 1] = 1.0
+    return out
 
 
 def tximport_gene_level(

@@ -167,8 +167,7 @@ def _collapse_decoy_eq_key(k: EqKey, decoy_ids: frozenset[str] | set[str]) -> Eq
         else:
             kept.append((t, fl, ll))
     best_t, best_fl, best_ll = max(dec_cands, key=lambda x: x[2])
-    lse = best_ll + math.log(sum(math.exp(x[2] - best_ll) for x in dec_cands))
-    kept.append((best_t, best_fl, round(lse * 4.0) / 4.0))
+    kept.append((best_t, best_fl, round(best_ll * 4.0) / 4.0))
     kept.sort(key=lambda x: (x[0], x[1]))
     return (
         tuple(x[0] for x in kept),

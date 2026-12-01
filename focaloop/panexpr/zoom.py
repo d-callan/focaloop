@@ -89,7 +89,10 @@ def bait_filter(reads: list[Read], bait: np.ndarray, min_hits: int = 2, k: int =
 
 
 def select_borderline(de: pd.DataFrame, padj_lo: float = 0.005, padj_hi: float = 0.25, reads_lo: float = 5.0, reads_hi: float = 35.0) -> list[str]:
-    m = (de["padj"] >= padj_lo) & (de["padj"] <= padj_hi) & (de["streamed_reads"] >= reads_lo) & (de["streamed_reads"] < reads_hi)
+    in_reads = (de["streamed_reads"] >= reads_lo) & (de["streamed_reads"] < reads_hi)
+    in_padj = (de["padj"] >= padj_lo) & (de["padj"] <= padj_hi)
+    in_low_pval = de["padj"].isna() & de["pvalue"].notna() & (de["pvalue"] <= padj_hi)
+    m = in_reads & (in_padj | in_low_pval)
     return list(de.loc[m.fillna(False), "group_id"])
 
 
