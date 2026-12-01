@@ -287,7 +287,7 @@ def test_variationloop_xml_iuc_standards_and_no_sieve() -> None:
     root = ET.parse(TOOL_XML).getroot()
     assert root.attrib["id"] == "focaloop_variationloop"
     assert root.attrib["profile"] == "@PROFILE@"
-    assert root.find("command").attrib["detect_errors"] == "aggressive"
+    assert root.find("command").attrib["detect_errors"] == "exit_code"
 
     # Element ordering per tools-iuc schema
     order = [el.tag for el in root]

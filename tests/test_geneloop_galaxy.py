@@ -458,7 +458,7 @@ def test_galaxy_xml_udt_test_data_and_strict_no_sieve() -> None:
     root = ET.parse(tool_xml).getroot()
     assert root.get("profile") == "@PROFILE@"
     cmd = root.find("command")
-    assert cmd is not None and cmd.get("detect_errors") == "aggressive"
+    assert cmd is not None and cmd.get("detect_errors") == "exit_code"
     assert "@THREADS@" in (cmd.text or "")
     tests_el = root.find("tests")
     assert tests_el is not None

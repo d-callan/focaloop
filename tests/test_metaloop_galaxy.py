@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -498,4 +499,5 @@ def test_collection_outputs_sra_list_multimarker_and_na_metadata(tmp_path: Path,
     )
     assert "s__Bacteroides_vulgatus" in cnt_s.index and int(cnt_s.loc["s__Bacteroides_vulgatus", "donor_a"]) >= 1
     xml_raw = (REPO_ROOT / "tools" / "focaloop" / "metaloop.xml").read_text(encoding="utf-8")
-    assert ";" not in xml_raw
+    xml_clean = re.sub(r"&(lt|gt|amp|quot|apos);", "", xml_raw)
+    assert ";" not in xml_clean

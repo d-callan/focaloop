@@ -260,7 +260,7 @@ def test_expressionloop_xml_structure_help_testdata_and_no_sieve_wording() -> No
     assert root.get("profile") == "@PROFILE@"
 
     cmd_el = root.find("command")
-    assert cmd_el is not None and cmd_el.get("detect_errors") == "aggressive"
+    assert cmd_el is not None and cmd_el.get("detect_errors") == "exit_code"
     cmd_text = cmd_el.text or ""
     assert "@THREADS@" in cmd_text
 

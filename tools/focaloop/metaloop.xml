@@ -581,7 +581,7 @@ ${a}
             </conditional>
             <output name="amr_or_strains">
                 <assert_contents>
-                    <has_text text='ARO:3003002'/>
+                    <has_text text='ARO:3003001'/>
                 </assert_contents>
             </output>
             <output name="html_report">

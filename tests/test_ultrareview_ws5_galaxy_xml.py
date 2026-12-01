@@ -17,9 +17,20 @@ from focaloop.runners_expression import resolve_expression_manifest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOOLS_DIR = REPO_ROOT / "tools" / "focaloop"
 TEST_DATA_DIR = TOOLS_DIR / "test-data"
-XSD_CANDIDATES = (
-    Path("/media/anton/wd4tb/galaxy_local/server/lib/galaxy/tool_util/xsd/galaxy.xsd"),
-)
+def _discover_xsd_candidates() -> tuple[Path, ...]:
+    cands: list[Path] = []
+    env_xsd = os.environ.get("GALAXY_XSD_PATH")
+    if env_xsd:
+        cands.append(Path(env_xsd))
+    try:
+        import galaxy.tool_util  # type: ignore[import-not-found]
+        cands.append(Path(galaxy.tool_util.__file__).resolve().parent / "xsd" / "galaxy.xsd")
+    except Exception:
+        pass
+    return tuple(cands)
+
+
+XSD_CANDIDATES = _discover_xsd_candidates()
 
 WRAPPER_FILES = (
     "expressionloop.xml",

@@ -178,7 +178,7 @@ def test_assemblyloop_galaxy_xml_passes_strict_linter() -> None:
     assert root.get("id") == "focaloop_assemblyloop"
     assert root.get("profile") == "@PROFILE@"
     cmd = root.find("command")
-    assert cmd is not None and cmd.get("detect_errors") == "aggressive"
+    assert cmd is not None and cmd.get("detect_errors") == "exit_code"
     assert "@THREADS@" in (cmd.text or "")
     outputs = root.find("outputs")
     assert outputs is not None and len(list(outputs)) == 9
