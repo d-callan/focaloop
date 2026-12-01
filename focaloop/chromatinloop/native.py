@@ -3,40 +3,60 @@
 from __future__ import annotations
 
 import errno
-import hashlib
 import os
 from pathlib import Path
-import platform
 import shlex
-import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 
+from .._native_cache import (
+    _ensure_private_dir,
+    _is_under_container_root,
+    _is_under_sys_prefix,
+    compute_artifact_key,
+    has_artifact_stamp,
+    pick_c_compiler,
+    portable_isa_flags,
+    prebuilt_search_dirs,
+    use_portable_isa,
+    verify_safe_artifact,
+    write_artifact_stamp,
+)
+
 CSRC_DIR = Path(__file__).resolve().parent / "csrc"
+
+_ELF_OR_MACHO_MAGICS = (
+    b"\x7fELF",
+    b"\xcf\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf",
+    b"\xca\xfe\xba\xbe",
+    b"\xbe\xba\xfe\xca",
+)
 
 
 def _candidate_prebuilt_dirs() -> list[Path]:
-    dirs: list[Path] = []
-    for env_key in ("FOCALOOP_NATIVE_CACHE", "FOCALOOP_NATIVE_DIR", "FOCALOOP_BIN_CACHE", "FOCALOOP_BUILD_NATIVE_DIR"):
-        raw = os.environ.get(env_key, "").strip()
-        if raw:
-            dirs.append(Path(raw))
-    sp = Path(sys.prefix)
-    dirs.append(sp / "share" / "focaloop" / "native_cache")
-    dirs.append(sp / "bin")
-    return dirs
+    return prebuilt_search_dirs(extra_dirs=(Path(sys.prefix) / "bin",))
+
+
+def _is_native_object_file(bin_path: Path) -> bool:
+    """Verify ``bin_path`` begins with an ELF or Mach-O header (rejecting shell scripts)."""
+    try:
+        with open(bin_path, "rb") as fh:
+            hdr = fh.read(4)
+        return hdr in _ELF_OR_MACHO_MAGICS
+    except OSError:
+        return False
 
 
 def _can_execute_binary(bin_path: Path) -> bool:
-    """Verify binary is regular, executable, and not on a `noexec`-mounted filesystem."""
+    """Verify binary is regular, native ELF/Mach-O, executable, and passes `--help` signature check."""
     try:
         st = os.lstat(bin_path)
     except OSError:
         return False
     if stat.S_ISLNK(st.st_mode):
-        # Allow symlinks only in trusted prebuilt dirs when target is a regular executable file
         try:
             rst = os.stat(bin_path)
         except OSError:
@@ -47,9 +67,22 @@ def _can_execute_binary(bin_path: Path) -> bool:
         return False
     if not os.access(bin_path, os.X_OK):
         return False
+    if not _is_native_object_file(bin_path):
+        return False
+    expected_stem = ""
+    if bin_path.name.startswith("chrom_core"):
+        expected_stem = "chrom_core"
+    elif bin_path.name.startswith("asm_hic_core"):
+        expected_stem = "asm_hic_core"
     try:
-        res = subprocess.run([str(bin_path), "--help"], capture_output=True, timeout=5)
-        return res.returncode == 0
+        res = subprocess.run([str(bin_path), "--help"], capture_output=True, text=True, timeout=5)
+        if res.returncode != 0:
+            return False
+        if expected_stem:
+            combined = f"{res.stdout}\n{res.stderr}"
+            if f"Usage: {expected_stem}" not in combined:
+                return False
+        return True
     except PermissionError:
         return False
     except OSError as exc:
@@ -61,72 +94,38 @@ def _can_execute_binary(bin_path: Path) -> bool:
 
 
 def _ensure_secure_user_dir(cache_dir: Path) -> Path:
-    """Create or validate a private `0o700` per-user directory, rejecting symlinks or foreign UIDs."""
-    uid = os.getuid()
-    parent = cache_dir.parent
-    if not parent.exists():
-        parent.mkdir(parents=True, exist_ok=True)
+    """Create or validate a private `0o700` per-user directory, rejecting symlinks, `0777`, or foreign UIDs."""
+    return _ensure_private_dir(cache_dir)
+
+
+def _validate_cached_user_binary(bin_path: Path, *, expected_sha256: str | None = None) -> bool:
+    """Verify a user-cached binary via `verify_safe_artifact` (`0700`, current UID, no symlinks) and execution probe."""
     try:
-        st = os.lstat(cache_dir)
-    except FileNotFoundError:
-        os.mkdir(cache_dir, 0o700)
-        st = os.lstat(cache_dir)
-
-    if stat.S_ISLNK(st.st_mode):
-        raise PermissionError(f"Refusing symlinked native cache directory: {cache_dir}")
-    if not stat.S_ISDIR(st.st_mode):
-        raise PermissionError(f"Native cache path is not a directory: {cache_dir}")
-    if st.st_uid != uid:
-        raise PermissionError(f"Native cache directory {cache_dir} owned by uid {st.st_uid}, expected {uid}")
-    if (st.st_mode & 0o777) != 0o700:
-        os.chmod(cache_dir, 0o700)
-        st = os.lstat(cache_dir)
-        if (st.st_mode & 0o077) != 0:
-            raise PermissionError(f"Native cache directory {cache_dir} has insecure permissions {oct(st.st_mode & 0o777)}")
-    return cache_dir
-
-
-def _validate_cached_user_binary(bin_path: Path) -> bool:
-    """Verify a user-cached binary is a non-symlink regular file owned by current UID without group/world write."""
-    uid = os.getuid()
-    try:
-        st = os.lstat(bin_path)
+        verify_safe_artifact(
+            bin_path,
+            require_per_user_mode=True,
+            require_exec=True,
+            expected_sha256=expected_sha256,
+        )
     except FileNotFoundError:
         return False
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        raise PermissionError(f"Refusing non-regular or symlinked cached binary: {bin_path}")
-    if st.st_uid != uid:
-        raise PermissionError(f"Refusing cached binary {bin_path} owned by uid {st.st_uid} (expected {uid})")
-    if (st.st_mode & 0o022) != 0:
-        os.chmod(bin_path, 0o700)
-        st = os.lstat(bin_path)
-        if (st.st_mode & 0o022) != 0:
-            raise PermissionError(f"Cached binary {bin_path} remains group/world writable: {oct(st.st_mode & 0o777)}")
     return _can_execute_binary(bin_path)
 
 
-def _compile_c_binary(src: Path, out_bin: Path, *, use_openmp: bool) -> Path:
-    cc_raw = ""
-    for cand in (os.environ.get("CC"), "gcc", "clang", "cc"):
-        if cand:
-            toks = shlex.split(cand)
-            if toks and (shutil.which(toks[0]) or Path(toks[0]).is_file()):
-                cc_raw = cand
-                break
-    if not cc_raw:
-        raise RuntimeError(f"Cannot locate prebuilt {out_bin.name} and no C compiler (CC/gcc/clang) is installed")
-
-    cc_cmd = shlex.split(cc_raw)
-    arch = platform.machine().lower()
+def _compile_c_binary(src: Path, out_bin: Path, *, use_openmp: bool, digest: str = "") -> Path:
+    cc_cmd = pick_c_compiler()
     is_darwin = sys.platform == "darwin"
-    isa_flags = ["-msse4.2", "-mpopcnt"] if (arch in ("x86_64", "amd64") and os.environ.get("FOCALOOP_PORTABLE_ISA", "1") != "0") else []
+    portable = use_portable_isa()
+    isa_flags = portable_isa_flags(is_darwin=is_darwin, portable=portable)
+    cflags_env = shlex.split(os.environ.get("CFLAGS", ""))
+    ldflags_env = shlex.split(os.environ.get("LDFLAGS", ""))
 
     omp_attempts: list[list[str]] = [[]]
     if use_openmp:
         omp_attempts = [["-Xpreprocessor", "-fopenmp", "-lomp"], ["-fopenmp"], []] if is_darwin else [["-fopenmp"], []]
 
     _ensure_secure_user_dir(out_bin.parent)
-    tmp_out = out_bin.with_name(f".{out_bin.name}.{os.getpid()}.tmp")
+    tmp_out = out_bin.with_name(f".{out_bin.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
     try:
         tst = os.lstat(tmp_out)
         if stat.S_ISLNK(tst.st_mode) or tst.st_uid != os.getuid():
@@ -139,11 +138,13 @@ def _compile_c_binary(src: Path, out_bin: Path, *, use_openmp: bool) -> Path:
     for omp in omp_attempts:
         cmd = [
             *cc_cmd,
+            *cflags_env,
             "-std=c99",
             "-O3",
             *isa_flags,
             *(f for f in omp if not f.startswith("-l")),
             str(src),
+            *ldflags_env,
             *(f for f in omp if f.startswith("-l")),
             "-lpthread",
             "-lm",
@@ -159,6 +160,8 @@ def _compile_c_binary(src: Path, out_bin: Path, *, use_openmp: bool) -> Path:
             if tst is not None and not stat.S_ISLNK(tst.st_mode) and stat.S_ISREG(tst.st_mode) and tst.st_uid == os.getuid():
                 os.chmod(tmp_out, 0o700)
                 os.replace(tmp_out, out_bin)
+                if digest:
+                    write_artifact_stamp(out_bin, digest, per_user_only=True)
                 return out_bin
         tmp_out.unlink(missing_ok=True)
         last_err = res.stderr.strip()
@@ -166,14 +169,17 @@ def _compile_c_binary(src: Path, out_bin: Path, *, use_openmp: bool) -> Path:
 
 
 def _candidate_user_cache_dirs() -> list[Path]:
-    """Ordered per-user `0o700` cache directories with automatic `noexec` fallback."""
+    """Ordered per-user `0o700` cache directories with automatic `noexec` fallback (never `cwd` or `site-packages`)."""
     uid = os.getuid()
     tag = f"focaloop_chrom_native_{uid}"
-    cands: list[Path] = [Path(tempfile.gettempdir()) / tag]
+    cands: list[Path] = []
+    explicit_build = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
+    if explicit_build:
+        cands.append(Path(explicit_build))
+    cands.append(Path(tempfile.gettempdir()) / tag)
     xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
     if xdg:
         cands.append(Path(xdg) / tag)
-    cands.append(Path.cwd() / f".{tag}")
     shm = Path("/dev/shm")
     if shm.is_dir() and os.access(shm, os.W_OK | os.X_OK):
         cands.append(shm / tag)
@@ -195,35 +201,75 @@ def _candidate_user_cache_dirs() -> list[Path]:
 
 
 def ensure_chrom_bin(name: str, *, use_openmp: bool = True) -> Path:
-    """Resolve prebuilt ``chrom_core`` or ``asm_hic_core``, compiling into a `0o700` dir with `noexec` fallback."""
+    """Resolve verified prebuilt ``chrom_core`` or ``asm_hic_core``, compiling into a `0o700` dir with `noexec` fallback."""
+    src = CSRC_DIR / f"{name}.c"
+    is_darwin = sys.platform == "darwin"
+    portable = use_portable_isa()
+    isa_flags = portable_isa_flags(is_darwin=is_darwin, portable=portable)
+    cflags_env = shlex.split(os.environ.get("CFLAGS", ""))
+    ldflags_env = shlex.split(os.environ.get("LDFLAGS", ""))
+    digest = compute_artifact_key(
+        [src] if src.is_file() else (),
+        flags=["-std=c99", "-O3", *isa_flags, *cflags_env, *(["openmp"] if use_openmp else []), *ldflags_env, "-lpthread", "-lm"],
+        extra=name,
+    )
+    src_mtime = src.stat().st_mtime if src.is_file() else None
+
     env_override = os.environ.get(f"{name.upper()}_BIN", "").strip()
     if env_override:
         env_p = Path(env_override)
-        if _can_execute_binary(env_p):
-            return env_p
+        try:
+            verify_safe_artifact(env_p, require_per_user_mode=False, require_exec=True)
+            if _can_execute_binary(env_p):
+                return env_p
+        except (PermissionError, FileNotFoundError, OSError):
+            pass
 
-    for d in _candidate_prebuilt_dirs():
-        cand = d / name
-        if _can_execute_binary(cand):
-            return cand
+    explicit_build = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
+    if not explicit_build:
+        hashed_name = f"{name}_{digest}"
+        cand_names = (hashed_name, name) if portable else (hashed_name,)
+        for d in _candidate_prebuilt_dirs():
+            for cname in cand_names:
+                cand = d / cname
+                try:
+                    if not (cand.exists() or cand.is_symlink()):
+                        continue
+                    verify_safe_artifact(
+                        cand,
+                        require_per_user_mode=False,
+                        require_exec=True,
+                        expected_sha256=digest,
+                    )
+                    if cname == name and src_mtime is not None and not has_artifact_stamp(cand):
+                        rparent = cand.resolve().parent
+                        if (
+                            not _is_under_sys_prefix(rparent)
+                            and not _is_under_container_root(rparent)
+                            and os.access(rparent, os.W_OK)
+                            and cand.stat().st_mtime < src_mtime
+                        ):
+                            continue
+                    if _can_execute_binary(cand):
+                        return cand
+                except (PermissionError, FileNotFoundError, OSError):
+                    continue
 
-    which_hit = shutil.which(name)
-    if which_hit and _can_execute_binary(Path(which_hit)):
-        return Path(which_hit)
-
-    src = CSRC_DIR / f"{name}.c"
-    digest = hashlib.sha256(src.read_bytes()).hexdigest()[:12]
+    # Never fall back to arbitrary $PATH lookups (`shutil.which`) to prevent binary shadowing.
     last_exc: Exception | None = None
-
     for idx, cache_root in enumerate(_candidate_user_cache_dirs()):
         try:
             _ensure_secure_user_dir(cache_root)
         except PermissionError:
-            # Propagate active symlink / UID tampering on the primary cache root immediately
-            if idx == 0 and cache_root.exists() or os.path.islink(cache_root):
+            if idx == 0 and (cache_root.exists() or os.path.islink(cache_root)):
                 try:
                     st0 = os.lstat(cache_root)
-                    if stat.S_ISLNK(st0.st_mode) or st0.st_uid != os.getuid() or not stat.S_ISDIR(st0.st_mode):
+                    if (
+                        stat.S_ISLNK(st0.st_mode)
+                        or st0.st_uid != os.getuid()
+                        or not stat.S_ISDIR(st0.st_mode)
+                        or (st0.st_mode & 0o002) != 0
+                    ):
                         raise
                 except FileNotFoundError:
                     pass
@@ -233,21 +279,20 @@ def ensure_chrom_bin(name: str, *, use_openmp: bool = True) -> Path:
             last_exc = exc
             continue
 
-        out_bin = cache_root / f"{name}_{digest}"
+        out_bin = cache_root / (name if explicit_build else f"{name}_{digest}")
         if os.path.lexists(out_bin):
-            if _validate_cached_user_binary(out_bin):
+            if _validate_cached_user_binary(out_bin, expected_sha256=digest):
                 return out_bin
-            # Binary exists and is valid-owned, but mount is `noexec`: try next fallback directory
             last_exc = PermissionError(f"Compiled binary in {cache_root} is not executable (possible noexec mount)")
             continue
 
         try:
-            compiled = _compile_c_binary(src, out_bin, use_openmp=use_openmp)
+            compiled = _compile_c_binary(src, out_bin, use_openmp=use_openmp, digest=digest)
         except OSError as exc:
             last_exc = exc
             continue
 
-        if _validate_cached_user_binary(compiled):
+        if _validate_cached_user_binary(compiled, expected_sha256=digest):
             return compiled
         compiled.unlink(missing_ok=True)
         last_exc = PermissionError(f"Compiled binary in {cache_root} failed execution probe (possible noexec mount)")

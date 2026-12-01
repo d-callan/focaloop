@@ -1,9 +1,9 @@
 class: GalaxyUserTool
 id: focaloop-malariavar
-version: "0.2.0"
+version: "0.5.0"
 name: Focaloop MalariaVar Plasmodium variation and drug-resistance loop
-description: Focused .crai CRAM HTTP range surveillance or raw SRA host-depleted streaming for WHO drug resistance, hrp2/3 deletions, CNVs and F_WS
-container: ghcr.io/galaxyproject/focaloop:0.2.0
+description: Legacy prototype focused .crai CRAM HTTP range surveillance or raw SRA host-depleted streaming for WHO drug resistance, hrp2/3 deletions, CNVs and F_WS
+container: ghcr.io/nekrut/focaloop:0.5.0
 shell_command: |
   focaloop malariavar \
   --manifest '$(inputs.manifest.path)' \
@@ -26,7 +26,7 @@ inputs:
     type: data
     format: [fasta, fasta.gz]
     optional: true
-    label: Pf3D7 reference genome FASTA (optional; uses bundled PlasmoDB-54 Pf3D7 if omitted)
+    label: Pf3D7 reference genome FASTA (optional, uses bundled PlasmoDB-54 Pf3D7 if omitted)
   - name: mode
     type: select
     label: Surveillance streaming mode

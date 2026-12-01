@@ -11,29 +11,64 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: mambaorg/setup-micromamba@v2
         with:
-          python-version: "3.12"
-      - name: Install system and Python test dependencies
+          environment-name: focaloop-ci
+          create-args: >-
+            -c conda-forge -c bioconda
+            python=3.12
+            gcc_linux-64 gxx_linux-64 make libgomp zstd bzip2 curl
+            bwa=0.7.19 bwa-mem2=2.2.1 minimap2=2.28 strobealign=0.15.0
+            bowtie2=2.5.4 hisat2=2.2.1 salmon=1.10.3 kallisto=0.51.1
+            samtools=1.21 bcftools=1.21 htslib=1.21
+            miniprot=0.13 stringtie=2.2.3 hmmer=3.4 infernal=1.1.5 trnascan-se=2.0.12
+            megahit=1.2.9 spades=4.0.0 metabat2=2.17 kraken2=2.1.3 sylph=0.8.0 skani=0.2.2
+            fastga=1.5 yahs=1.2.2 yak=0.1 hifiasm=0.25.0 compleasm=0.2.6
+            ucsc-bedgraphtobigwig=482 ucsc-bigwigtowig=482
+      - name: Install Focaloop, precompile native kernels, and install Galaxy linter deps
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-            bwa minimap2 samtools bcftools zstd make gcc libc6-dev libgomp1
-          python -m pip install --upgrade pip
-          pip install ".[engines,test]"
-      - name: Run portability and core unit tests
+          make install-native PREFIX="$CONDA_PREFIX" PYTHON=python
+          python -m pip install --no-build-isolation -e ".[engines,test]"
+          python -m pip install "galaxy-tool-util>=26.1" "edam-ontology>=1.25"
+      - name: Validate Galaxy XML wrappers (XSD + galaxy-tool-util lint) and UDTs
         run: |
-          pytest -q \
-            tests/test_portability.py \
-            tests/test_blueprint.py \
-            tests/test_cli_e2e.py \
-            tests/test_conditioner_stop_gate.py \
-            tests/test_galaxy_packaging.py \
-            tests/test_holdout_isolation.py \
-            tests/test_hooks_and_state.py \
-            tests/test_streamer.py \
-            tests/test_tournament.py
+          python - <<'PY'
+          from pathlib import Path
+          from galaxy.tool_util.lint import lint_tool_source
+          from galaxy.tool_util.loader_directory import load_tool_sources_from_path
+          import galaxy.tool_util.xsd as gx_xsd
+          from lxml import etree
+          from focaloop.galaxy_lint import lint_tool_xml, official_udt_errors
+
+          xsd_dir = Path(next(iter(gx_xsd.__path__)))
+          schema = etree.XMLSchema(etree.parse(str(xsd_dir / "galaxy.xsd")))
+
+          xml_files = sorted(p for p in Path("tools/focaloop").glob("*.xml") if p.name != "macros.xml")
+          assert len(xml_files) == 8, f"Expected 8 Galaxy tool XMLs, found {xml_files}"
+
+          for p in xml_files:
+              sources = load_tool_sources_from_path(str(p))
+              assert sources, f"No tool source loaded from {p}"
+              for _, ts in sources:
+                  schema.assertValid(ts.xml_tree.getroot())
+                  assert lint_tool_source(ts, fail_level="ERROR"), f"Lint failed: {p}"
+
+          for udt in sorted(Path("blueprints").glob("*/galaxy_udt.yml")):
+              errs = official_udt_errors(udt)
+              assert errs == [], f"{udt}: {errs}"
+          for lxml in sorted(Path("blueprints").glob("*/galaxy_tool.xml")):
+              errs = lint_tool_xml(lxml)
+              assert errs == [], f"{lxml}: {errs}"
+          print("Validated 8 tools/focaloop XMLs + all legacy blueprints XMLs/UDTs cleanly.")
+          PY
+      - name: Run full pytest suite
+        run: |
+          pytest -q tests
 
   container:
     needs: test
@@ -44,6 +79,12 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - name: Derive package version from pyproject.toml
+        id: pkg_ver
+        run: |
+          ver="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          test -n "${ver}"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -58,7 +99,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=0.4.1,enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=${{ steps.pkg_ver.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: Build and push container image

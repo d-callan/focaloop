@@ -1,11 +1,15 @@
-# Legacy Blueprints & UDT Prototypes (Frozen)
+# Legacy Blueprints and UDT Prototypes (Frozen Reference)
 
-This directory holds the archived `0.1.0`–`0.2.0` declarative `.focaloop.yml` blueprints and `GalaxyUserTool` (`galaxy_udt.yml`) prototypes retained for reference and backward-compatible unit tests.
+This directory archives the `0.1`–`0.3` declarative `.focaloop.yml` blueprints, `GalaxyUserTool` (`galaxy_udt.yml`) definitions, and prototype `galaxy_tool.xml` wrappers retained for backward-compatible schema tests and historical reference. All container pins point to `ghcr.io/nekrut/focaloop:0.5.0`.
 
-Starting in `0.3.0`, the maintained Galaxy tool surface is the `tools-iuc` XML suite under [`tools/focaloop/`](../tools/focaloop/):
+In Focaloop `0.5.0`, the maintained production Galaxy tool suite lives under [`tools/focaloop/`](../tools/focaloop/) (`0.5.0+galaxy0`, profile `25.0`):
 
-- `tools/focaloop/expressionloop.xml`
-- `tools/focaloop/variationloop.xml`
-- `tools/focaloop/geneloop.xml`
-- `tools/focaloop/focaloop_query.xml`
+- `tools/focaloop/expressionloop.xml` (`focaloop_expressionloop`)
+- `tools/focaloop/variationloop.xml` (`focaloop_variationloop`)
+- `tools/focaloop/geneloop.xml` (`focaloop_geneloop`)
+- `tools/focaloop/assemblyloop.xml` (`focaloop_assemblyloop`)
+- `tools/focaloop/chrom_align.xml` (`focaloop_chrom_align`)
+- `tools/focaloop/chromatinloop.xml` (`focaloop_chromatinloop`)
+- `tools/focaloop/metaloop.xml` (`focaloop_metaloop`)
+- `tools/focaloop/focaloop_query.xml` (`focaloop_query`)
 - `tools/focaloop/macros.xml` and `tools/focaloop/.shed.yml`

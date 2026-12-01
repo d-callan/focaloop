@@ -6,22 +6,28 @@
 #   apptainer build focaloop_0.5.0.sif docker-daemon://ghcr.io/nekrut/focaloop:0.5.0
 # Or build the SIF directly from container/Apptainer.def:
 #   apptainer build focaloop_0.5.0.sif container/Apptainer.def
+#
+# Licensing: LicenseRef-Mixed-MIT-GPL-CCBY (see DATA_LICENSES.md).
 
 FROM ubuntu:24.04 AS xsra_builder
 
+ARG RUST_TOOLCHAIN=1.85.0
 ARG XSRA_VERSION=0.2.29
 ARG HIFIASM_REPO=https://github.com/nekrut/hifiasm.git
 ARG HIFIASM_BRANCH=feat/single-pass-stream
+ARG HIFIASM_COMMIT=a8b131bd6e950db384658ea09076d31291b821dc
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git build-essential cmake pkg-config \
         clang libclang-dev flex bison libssl-dev zlib1g-dev libbz2-dev \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable \
+    && curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
     && . "$HOME/.cargo/env" \
     && cargo install --locked xsra --version "${XSRA_VERSION}" --root /usr/local \
     && /usr/local/bin/xsra --version \
-    && git clone --depth 1 --branch "${HIFIASM_BRANCH}" "${HIFIASM_REPO}" /tmp/hifiasm \
+    && git clone --branch "${HIFIASM_BRANCH}" "${HIFIASM_REPO}" /tmp/hifiasm \
+    && git -C /tmp/hifiasm checkout "${HIFIASM_COMMIT}" \
+    && test "$(git -C /tmp/hifiasm rev-parse HEAD)" = "${HIFIASM_COMMIT}" \
     && make -C /tmp/hifiasm -j"$(nproc)" CXXFLAGS="-g -O3 -msse4.2 -mpopcnt -fomit-frame-pointer -Wall" \
     && install -m 0755 /tmp/hifiasm/hifiasm /usr/local/bin/hifiasm \
     && rm -rf /tmp/hifiasm \
@@ -33,9 +39,9 @@ FROM mambaorg/micromamba:2.0.5-ubuntu24.04
 
 LABEL org.opencontainers.image.title="focaloop" \
       org.opencontainers.image.version="0.5.0" \
-      org.opencontainers.image.description="Adaptive streaming genomics tools for ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query" \
+      org.opencontainers.image.description="Stateful streaming genomics tools for ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query (see DATA_LICENSES.md)" \
       org.opencontainers.image.source="https://github.com/nekrut/focaloop" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="LicenseRef-Mixed-MIT-GPL-CCBY"
 
 ARG THEMISTO_VERSION=3.2.2
 ARG TIBERIUS_TAG=v2.0.9
@@ -74,7 +80,7 @@ RUN curl -sSL --fail --retry 5 \
 # Install CPU-only TensorFlow + Tiberius v2.0.9 runtime
 ENV TF_USE_LEGACY_KERAS=0
 RUN python -m pip install --no-cache-dir --no-deps "bricks2marble==0.1.1" "hidten==1.0.0" \
-    && python -m pip install --no-cache-dir "tensorflow-cpu>=2.17,<2.21" "keras==3.15.1" "rich==13.9.4" "pydantic>=2.0" \
+    && python -m pip install --no-cache-dir "tensorflow-cpu==2.18.0" "keras==3.15.1" "rich==13.9.4" "pydantic==2.10.6" \
     && git clone --depth 1 --branch "${TIBERIUS_TAG}" https://github.com/Gaius-Augustus/Tiberius.git /opt/Tiberius \
     && (cd /opt/Tiberius && python -m pip install --no-deps --no-cache-dir .) \
     && chmod +x /opt/Tiberius/tiberius.py /opt/Tiberius/tiberius/*.py
@@ -102,7 +108,8 @@ RUN set -eu; \
     unpack_weights "https://bioinf.uni-greifswald.de/bioinf/tiberius/models/diatoms_unmasked.tar.gz" "diatoms_weights"
 
 # Install Focaloop 0.5.0 and precompile all portable (-msse4.2 -mpopcnt) C99/OpenMP binaries and libs
-COPY --chown=$MAMBA_USER:$MAMBA_USER pyproject.toml MANIFEST.in README.md Makefile /opt/focaloop/src/
+COPY --chown=$MAMBA_USER:$MAMBA_USER pyproject.toml MANIFEST.in README.md DATA_LICENSES.md Makefile /opt/focaloop/src/
+COPY --chown=$MAMBA_USER:$MAMBA_USER DATA_LICENSES.md /opt/focaloop/DATA_LICENSES.md
 COPY --chown=$MAMBA_USER:$MAMBA_USER scripts /opt/focaloop/src/scripts
 COPY --chown=$MAMBA_USER:$MAMBA_USER blueprints /opt/focaloop/src/blueprints
 COPY --chown=$MAMBA_USER:$MAMBA_USER focaloop /opt/focaloop/src/focaloop
@@ -112,9 +119,10 @@ RUN (cd /opt/focaloop/src && FOCALOOP_PORTABLE_ISA=1 make install-native PREFIX=
        FOCALOOP_BUILD_NATIVE_DIR=/opt/focaloop/native_cache \
        FOCALOOP_NATIVE_CACHE=/opt/focaloop/native_cache \
        FOCALOOP_BIN_CACHE=/opt/focaloop/native_cache \
-       python -c "from focaloop.galaxy_runners import prebuild_all_native_libs; libs = prebuild_all_native_libs(); print('Native libs:', len(libs), sorted(libs))"
+       python -c "from focaloop.galaxy_runners import prebuild_all_native_libs; libs = prebuild_all_native_libs(); print('Native libs:', len(libs), sorted(libs))" \
+    && chmod -R u+rwX,go+rX,go-w /opt/focaloop /opt/Tiberius /opt/themisto
 
-# Built-in blueprints
+# Built-in legacy blueprints
 COPY --chown=$MAMBA_USER:$MAMBA_USER blueprints/panexpr/blueprint.focaloop.yml /opt/focaloop/blueprints/panexpr/
 COPY --chown=$MAMBA_USER:$MAMBA_USER blueprints/malariavar/blueprint.focaloop.yml /opt/focaloop/blueprints/malariavar/
 COPY --chown=$MAMBA_USER:$MAMBA_USER blueprints/geneloop/blueprint.focaloop.yml /opt/focaloop/blueprints/geneloop/
@@ -133,7 +141,7 @@ ENV FOCALOOP_BLUEPRINT_PATH=/opt/focaloop/blueprints \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH=/opt/focaloop/native_cache:/opt/Tiberius:/opt/Tiberius/tiberius:/opt/conda/bin:$PATH
 
-# Build-time smoke verification across all 6 Focaloop engines, Tiberius + 8 weights, streaming hifiasm, and CLI tools
+# Build-time smoke verification across all 6 Focaloop engines, Tiberius + 8 weights, streaming hifiasm, Kraken2, FastGA, and CLI tools
 RUN focaloop --version \
     && focaloop validate panexpr malariavar geneloop focaloop_query focaloop_bait \
     && xsra --version \
@@ -158,11 +166,14 @@ print('FOCALOOP_050_DOCKER_VERIFIED_OK', len(found), prep, len(tiles))" \
     && hifiasm --version \
     && (hifiasm -h 2>&1 | grep -q -- '--stream-ram-gb') \
     && (hifiasm -h 2>&1 | grep -q -- '--no-write-bin') \
-    && megahit --version && spades.py --version && sylph --version && skani --version && mmseqs version \
+    && ((FastGA 2>&1 || true) | grep -q 'Usage: FastGA') \
+    && kraken2 --version \
+    && megahit --version && spades.py --version && metabat2 --help >/dev/null && sylph --version && skani --version && mmseqs version \
     && focaloop assemblyloop --help >/dev/null \
     && focaloop chrom-align --help >/dev/null \
     && focaloop chromatinloop --help >/dev/null \
     && focaloop metaloop --help >/dev/null \
+    && test -f /opt/focaloop/DATA_LICENSES.md \
     && test -x /opt/themisto/themisto && test -x /opt/conda/bin/themisto
 
 WORKDIR /data

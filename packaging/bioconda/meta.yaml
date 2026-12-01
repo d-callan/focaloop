@@ -1,0 +1,117 @@
+{% set name = "focaloop" %}
+{% set version = "0.5.0" %}
+
+package:
+  name: {{ name|lower }}
+  version: {{ version }}
+
+source:
+  url: https://github.com/nekrut/focaloop/archive/refs/tags/v{{ version }}.tar.gz
+  # Populate with `curl -sL .../v0.5.0.tar.gz | sha256sum` when tagging v0.5.0 for bioconda-recipes PR
+  sha256: 0000000000000000000000000000000000000000000000000000000000000000
+
+build:
+  number: 0
+  skip: True  # [py < 310 or win]
+  run_exports:
+    - {{ pin_subpackage('focaloop', max_pin="x.x") }}
+  entry_points:
+    - focaloop = focaloop.cli:main
+
+requirements:
+  build:
+    - {{ compiler('c') }}
+    - make
+    - llvm-openmp  # [osx]
+    - libgomp      # [linux]
+  host:
+    - python
+    - pip
+    - setuptools >=68
+  run:
+    - python
+    - numpy >=1.24
+    - pandas >=2.0
+    - pyarrow >=14
+    - scipy >=1.10
+    - pyyaml >=6
+    - requests >=2.28
+    - zstandard >=0.21
+    - h5py >=3.8
+    - pydeseq2 >=0.4.12
+    - statsmodels >=0.14
+    - scikit-learn >=1.3
+    - numba >=0.58
+    - mappy >=2.28
+    - pysam >=0.22
+    - pybigwig >=0.3.22
+    - cooler >=0.10.3
+    - pyrodigal >=3.6
+    - pyhmmer >=0.10
+    - biom-format >=2.1
+    - rdata >=0.11
+    - samtools >=1.21
+    - bcftools >=1.21
+    - htslib >=1.21
+    - minimap2 >=2.28
+    - strobealign >=0.15.0
+    - bwa >=0.7.18
+    - bwa-mem2 >=2.2.1
+    - bowtie2 >=2.5.4
+    - hisat2 >=2.2.1
+    - stringtie >=2.2.3
+    - miniprot >=0.13
+    - trnascan-se >=2.0.12
+    - infernal >=1.1.5
+    - hmmer >=3.4
+    - salmon >=1.10.3
+    - kraken2 >=2.1.3
+    - megahit >=1.2.9
+    - metabat2 >=2.17
+    - fastga >=1.5
+    - yahs >=1.2.2
+    - yak >=0.1
+    - hifiasm >=0.25.0
+    - compleasm >=0.2.6
+    - xsra >=0.2.29
+
+test:
+  imports:
+    - focaloop
+    - focaloop.assemblyloop
+    - focaloop.chromatinloop
+    - focaloop.geneloop
+    - focaloop.malariavar
+    - focaloop.metaloop
+    - focaloop.panexpr
+  commands:
+    - focaloop --version
+    - focaloop validate panexpr malariavar geneloop focaloop_query focaloop_bait
+    - focaloop expressionloop --help >/dev/null
+    - focaloop variationloop --help >/dev/null
+    - focaloop geneloop --help >/dev/null
+    - focaloop assemblyloop --help >/dev/null
+    - focaloop chrom-align --help >/dev/null
+    - focaloop chromatinloop --help >/dev/null
+    - focaloop metaloop --help >/dev/null
+    - focaloop query --help >/dev/null
+    - test -x "$PREFIX/bin/glcore"
+    - test -x "$PREFIX/bin/chrom_core"
+    - test -x "$PREFIX/bin/asm_trim_core"
+    - test -x "$PREFIX/bin/asm_logan_yak_core"
+    - test -x "$PREFIX/bin/meta_depth_stream"
+
+about:
+  home: https://github.com/nekrut/focaloop
+  license: LicenseRef-Mixed-MIT-CCBY
+  license_family: OTHER
+  license_file:
+    - DATA_LICENSES.md
+  summary: "Stateful streaming genomics suite across ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query."
+  dev_url: https://github.com/nekrut/focaloop
+
+extra:
+  recipe-maintainers:
+    - nekrut
+  identifiers:
+    - biotools:focaloop

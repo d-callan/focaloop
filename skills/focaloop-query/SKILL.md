@@ -1,39 +1,32 @@
 ---
 name: focaloop-query
-description: Use when asking a follow-up question of a saved focaloop state -- a new contrast, a specific gene/group, or a spatiotemporal F_ST between sample groups -- without streaming new bytes, while keeping the hypothesis ledger's alpha-wealth honest.
-version: 0.1.0
+description: Use when running zero-download follow-up queries against a saved `.focaloop.tar.zst` state archive via `focaloop query` or the Galaxy `focaloop_query` tool (`0.5.0+galaxy0`).
+version: 0.5.0
 ---
 
-# Zero-byte warm-state queries
+# Zero-Download Warm-State Queries (`focaloop query`)
 
-A focaloop state (`state/` or `state.tar.zst`) already holds per-sample, per-partition accumulators,
-equivalence classes and (for variants) allele counts. `focaloop query` answers new questions from it
-with `new_bytes: 0`. Every query is estimated on the **discovery** partition, re-tested on the
-**holdout** partition, and charged to the `HypothesisLedger` (online alpha-investing).
+A Focaloop `0.5.0` state bundle (`.focaloop.tar.zst` or state directory) stores sufficient per-sample count matrices, variant allele counts, microbiome profiles, or scaffold AGP graphs so `focaloop query` (`focaloop_query` in Galaxy, container `ghcr.io/nekrut/focaloop:0.5.0`) executes follow-up questions with `new_bytes: 0`.
+
+## Supported `0.5.0` Query Modes
+
+- `contrast`: Pairwise or multi-factor differential contrast on saved `expressionloop` or `chromatinloop` state bundles.
+- `fst`: Sub-cohort Hudson `F_ST` and variant prevalence comparisons on saved `variationloop` state bundles.
+- `meta_assoc`: Microbiome PERMANOVA and two-part feature association tests on saved `metaloop` state bundles.
+- `curate`, `decon`, `gaps`: Zero-reassembly scaffold AGP curation, cobiont partition adjustment, and gap inspection on saved `assemblyloop` state bundles.
 
 ## Command
 
 ```bash
-focaloop query --state-dir state.tar.zst --contrast treated:control --actor agent:<name> \
-  [--hypothesis group=g2] [--mode auto|contrast|fst] \
-  --out-table q.tsv --out-verdict verdict.json --out-state-archive state_next.tar.zst
+focaloop query --state-dir state.focaloop.tar.zst --contrast condition:treated:control --actor agent:<name> \
+  [--mode auto|contrast|fst|meta_assoc|curate|decon|gaps] \
+  --out-table query_table.tsv --out-verdict verdict.json \
+  --out-report query_report.html --out-state-archive state_next.focaloop.tar.zst
 ```
 
-- `--contrast A:B` uses the `condition` column; `field=A:B` uses any sample-sheet column
-  (`site=Ghana:Mali`, `year=2021:2019`).
-- `--mode auto` picks F_ST when the state has `allele_counts`, otherwise a log2 fold-change contrast.
-- Without `--hypothesis`, the top discovery group is tested.
+## Protocol for Agents
 
-## Protocol for agents
-
-1. **Always chain state**: pass `--out-state-archive` and use it for the next query; otherwise the
-   ledger forgets spent alpha and later "confirmations" are inflated.
-2. Record yourself as `--actor agent:<name>`; humans use `human`.
-3. Report `verdict.confirmed`, both estimates and p-values, and `alpha_wealth_after`. A discovery hit
-   with `confirmed: false` is **not** a finding.
-4. Stop asking when `alpha_wealth_after` approaches zero; further queries cannot be confirmed.
-5. Never re-run `focaloop run` to "get more significance" on the same data; that bypasses the holdout.
-
-## Galaxy
-
-Use the `focaloop_query` XML tool or the `focaloop-query` UDT; feed its `state_out` into the next query.
+1. **Always chain state archives.** Pass `--out-state-archive` and feed the updated archive into subsequent queries so the recorded query audit trail and `HypothesisLedger` state remain intact.
+2. **Identify the caller.** Pass `--actor agent:<name>` for automated runs or `human` for interactive runs.
+3. **Inspect both table and verdict.** Check `verdict.json` alongside `query_table.tsv` and report `alpha_wealth_after` and effect estimates honestly.
+4. **Use the maintained Galaxy wrapper.** On Galaxy `25.0+`, invoke `focaloop_query` (`tools/focaloop/focaloop_query.xml`) rather than legacy `blueprints/focaloop_query/` prototypes.

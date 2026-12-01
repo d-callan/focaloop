@@ -6,14 +6,23 @@ import ctypes
 import os
 from pathlib import Path
 import platform
-import shutil
-import stat
+import shlex
 import subprocess
 import sys
-import tempfile
 import threading
 
-from . import secure_user_cache_dir
+from .._native_cache import (
+    _ensure_private_dir,
+    candidate_user_cache_dirs,
+    compute_artifact_key,
+    find_prebuilt_artifact,
+    load_verified_cdll,
+    pick_c_compiler,
+    portable_isa_flags,
+    use_portable_isa,
+    verify_safe_artifact,
+    write_artifact_stamp,
+)
 
 CSRC_DIR = Path(__file__).resolve().parent / "csrc"
 LIB_SOURCES = (
@@ -136,135 +145,266 @@ def native_lib_filename() -> str:
     return f"libmeta_core_{plat}_{arch}.{ext}"
 
 
-def _is_safe_owned_dir(p: Path) -> bool:
-    try:
-        st = os.lstat(p)
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-            return False
-        if p.as_posix().startswith(tempfile.gettempdir()):
-            return st.st_uid == os.getuid() and (st.st_mode & 0o077) == 0
-        return True
-    except OSError:
-        return False
-
-
 def _fallback_exec_dirs() -> list[Path]:
-    out: list[Path] = []
-    d_tmp = secure_user_cache_dir("focaloop_native")
-    out.append(d_tmp)
-    home = os.environ.get("HOME", "").strip()
-    if home and os.access(home, os.W_OK):
-        out.append(Path(home) / ".cache" / "focaloop" / "native")
-    pkg_local = Path(__file__).resolve().parent / ".native_cache"
-    if os.access(Path(__file__).resolve().parent, os.W_OK):
-        out.append(pkg_local)
-    return out
+    """Ordered per-user `0700` runtime cache candidates (never writes into `site-packages`)."""
+    return candidate_user_cache_dirs("metaloop")
 
 
-def _candidate_cache_dirs() -> list[Path]:
-    dirs: list[Path] = []
-    for env_k in ("FOCALOOP_NATIVE_CACHE", "FOCALOOP_NATIVE_DIR", "FOCALOOP_BUILD_NATIVE_DIR"):
-        raw = os.environ.get(env_k, "").strip()
-        if raw:
-            p = Path(raw)
-            if _is_safe_owned_dir(p):
-                dirs.append(p)
-    sys_c = Path(sys.prefix) / "share" / "focaloop" / "native_cache"
-    if sys_c.is_dir():
-        dirs.append(sys_c)
-    for fb in _fallback_exec_dirs():
-        if _is_safe_owned_dir(fb):
-            dirs.append(fb)
-    return dirs
+def _meta_artifact_digest(srcs: tuple[str, ...], *, shared: bool, use_omp: bool, portable_isa: bool) -> str:
+    is_darwin = sys.platform == "darwin"
+    isa_flags = portable_isa_flags(is_darwin=is_darwin, portable=portable_isa)
+    cflags_env = shlex.split(os.environ.get("CFLAGS", ""))
+    ldflags_env = shlex.split(os.environ.get("LDFLAGS", ""))
+    src_paths = [CSRC_DIR / "meta_core.h", *(CSRC_DIR / s for s in srcs)]
+    return compute_artifact_key(
+        src_paths,
+        flags=[
+            "-std=c99",
+            "-O3",
+            *isa_flags,
+            *cflags_env,
+            *(["-fPIC", "-shared"] if shared else []),
+            *(["openmp"] if use_omp else []),
+            *ldflags_env,
+            "-lm",
+        ],
+        extra="libmeta_core" if shared else "meta_depth_stream",
+    )
 
 
-def find_meta_depth_stream_bin() -> Path | None:
+def find_meta_depth_stream_bin(*, portable_isa: bool | None = None) -> Path | None:
+    eff_portable = use_portable_isa() if portable_isa is None else bool(portable_isa)
+    digest = _meta_artifact_digest(STREAM_BIN_SOURCES, shared=False, use_omp=False, portable_isa=eff_portable)
     newest_src = max((CSRC_DIR / s).stat().st_mtime for s in ("meta_core.h", *STREAM_BIN_SOURCES))
+
     env_bin = os.environ.get("META_DEPTH_STREAM_BIN", "").strip()
-    if env_bin and Path(env_bin).is_file() and os.access(env_bin, os.X_OK):
-        return Path(env_bin)
-    cand_sys = Path(sys.prefix) / "bin" / "meta_depth_stream"
-    if cand_sys.is_file() and os.access(cand_sys, os.X_OK) and cand_sys.stat().st_mtime >= newest_src:
-        return cand_sys
-    for d in _candidate_cache_dirs():
-        p = d / "meta_depth_stream"
-        if p.is_file() and os.access(p, os.X_OK) and p.stat().st_mtime >= newest_src:
-            return p
+    if env_bin:
+        try:
+            return verify_safe_artifact(Path(env_bin), require_per_user_mode=False, require_exec=True)
+        except (PermissionError, FileNotFoundError, OSError):
+            pass
+
+    hashed_name = f"meta_depth_stream_{digest}"
+    lookup = [hashed_name, "meta_depth_stream"] if eff_portable else [hashed_name]
+    pre = find_prebuilt_artifact(
+        lookup,
+        require_exec=True,
+        extra_dirs=(Path(sys.prefix) / "bin",) if eff_portable else (),
+        expected_sha256=digest,
+        min_mtime=newest_src,
+        hashed_names=(hashed_name,),
+    )
+    if pre is not None:
+        return pre
+
+    for d in _fallback_exec_dirs():
+        cand = d / hashed_name
+        try:
+            if cand.exists() or cand.is_symlink():
+                return verify_safe_artifact(cand, require_per_user_mode=True, require_exec=True, expected_sha256=digest)
+        except (PermissionError, FileNotFoundError, OSError):
+            continue
     return None
 
 
-def _compile_into(target_path: Path, srcs: list[str], *, shared: bool, use_omp: bool, portable_isa: bool) -> Path:
-    target_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    cc = os.environ.get("CC", "gcc")
-    arch = platform.machine().lower()
-    isa_flags: list[str] = []
-    if not portable_isa:
-        isa_flags.append("-march=native")
-    elif arch in ("x86_64", "amd64"):
-        isa_flags.append("-msse4.2")
+def _compile_into(
+    target_path: Path,
+    srcs: list[str],
+    *,
+    shared: bool,
+    use_omp: bool,
+    portable_isa: bool,
+    digest: str = "",
+    per_user_cache: bool = True,
+) -> Path:
+    if per_user_cache:
+        _ensure_private_dir(target_path.parent)
+    else:
+        target_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    cc_cmd = pick_c_compiler()
+    is_darwin = sys.platform == "darwin"
+    isa_flags = portable_isa_flags(is_darwin=is_darwin, portable=portable_isa)
+    cflags_env = shlex.split(os.environ.get("CFLAGS", ""))
+    ldflags_env = shlex.split(os.environ.get("LDFLAGS", ""))
+
+    omp_attempts: list[list[str]] = [[]]
+    if use_omp:
+        omp_attempts = (
+            [["-Xpreprocessor", "-fopenmp", "-lomp"], ["-fopenmp"], []]
+            if is_darwin
+            else [["-fopenmp"], []]
+        )
+
+    sh_flags = ["-fPIC", "-shared"] if shared else []
+    if shared and is_darwin:
+        sh_flags.append(f"-Wl,-install_name,@rpath/{target_path.name}")
 
     tid = threading.get_ident()
-    tmp_out = target_path.with_name(f".{target_path.name}.{os.getpid()}.{tid}.tmp")
-    sh_flags = ["-fPIC", "-shared"] if shared else []
-    if shared and sys.platform == "darwin":
-        sh_flags.append(f"-Wl,-install_name,@rpath/{target_path.name}")
-    cmd = [
-        cc,
-        "-std=c99",
-        "-O3",
-        *isa_flags,
-        *(["-fopenmp"] if use_omp else []),
-        *sh_flags,
-        f"-I{CSRC_DIR}",
-        *[str(CSRC_DIR / s) for s in srcs],
-        "-lm",
-        "-o",
-        str(tmp_out),
-    ]
-    subprocess.run(cmd, check=True)
-    tmp_out.chmod(0o755)
-    os.replace(tmp_out, target_path)
-    return target_path
+    tmp_out = target_path.with_name(f".{target_path.name}.{os.getpid()}.{tid}.{os.urandom(4).hex()}.tmp")
+    last_err = ""
+    try:
+        for omp in omp_attempts:
+            cmd = [
+                *cc_cmd,
+                *cflags_env,
+                "-std=c99",
+                "-O3",
+                *isa_flags,
+                *(f for f in omp if not f.startswith("-l")),
+                *sh_flags,
+                f"-I{CSRC_DIR}",
+                *[str(CSRC_DIR / s) for s in srcs],
+                *ldflags_env,
+                *(f for f in omp if f.startswith("-l")),
+                "-lm",
+                "-o",
+                str(tmp_out),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+            if res.returncode == 0 and tmp_out.is_file() and not tmp_out.is_symlink():
+                os.chmod(tmp_out, 0o700 if per_user_cache else 0o755)
+                os.replace(tmp_out, target_path)
+                if digest:
+                    write_artifact_stamp(target_path, digest, per_user_only=per_user_cache)
+                if per_user_cache:
+                    return verify_safe_artifact(
+                        target_path,
+                        require_per_user_mode=True,
+                        require_exec=not shared,
+                        expected_sha256=digest or None,
+                    )
+                return target_path
+            tmp_out.unlink(missing_ok=True)
+            last_err = res.stderr.strip()
+        raise RuntimeError(f"Failed compiling {target_path.name} with {cc_cmd[0]}: {last_err}")
+    finally:
+        tmp_out.unlink(missing_ok=True)
 
 
-def compile_meta_core_lib(out_path: Path | None = None, portable_isa: bool = True) -> Path:
-    fname = native_lib_filename()
+def compile_meta_core_lib(out_path: Path | None = None, portable_isa: bool | None = None) -> Path:
+    eff_portable = use_portable_isa() if portable_isa is None else bool(portable_isa)
+    digest = _meta_artifact_digest(LIB_SOURCES, shared=True, use_omp=True, portable_isa=eff_portable)
+    plat = sys.platform.lower()
+    arch = platform.machine().lower()
+    ext = "dylib" if plat == "darwin" else "so"
+    unhashed = native_lib_filename()
+    hashed = f"libmeta_core_{plat}_{arch}_{digest}.{ext}"
+
+    if out_path is not None:
+        return _compile_into(
+            out_path,
+            list(LIB_SOURCES),
+            shared=True,
+            use_omp=True,
+            portable_isa=eff_portable,
+            digest=digest,
+            per_user_cache=False,
+        )
+
+    explicit_build_dir = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
     newest_src = max(p.stat().st_mtime for p in CSRC_DIR.glob("*.[ch]"))
-    if out_path is not None:
-        return _compile_into(out_path, list(LIB_SOURCES), shared=True, use_omp=True, portable_isa=portable_isa)
+    if not explicit_build_dir:
+        lookup = [hashed, unhashed] if eff_portable else [hashed]
+        pre = find_prebuilt_artifact(
+            lookup,
+            require_exec=False,
+            expected_sha256=digest,
+            min_mtime=newest_src,
+            hashed_names=(hashed,),
+        )
+        if pre is not None:
+            try:
+                probe = load_verified_cdll(pre, require_per_user_mode=False, expected_sha256=digest)
+                if hasattr(probe, "meta_sense_fastq"):
+                    return pre
+            except OSError:
+                pass
 
-    for d in _candidate_cache_dirs():
-        cand = d / fname
-        if cand.is_file() and cand.stat().st_mtime >= newest_src:
-            return cand
-
-    for fb_dir in _fallback_exec_dirs():
+    last_exc: Exception | None = None
+    for idx, fb_dir in enumerate(_fallback_exec_dirs()):
+        target_name = unhashed if explicit_build_dir else hashed
+        cand = fb_dir / target_name
         try:
-            built = _compile_into(fb_dir / fname, list(LIB_SOURCES), shared=True, use_omp=True, portable_isa=portable_isa)
-            ctypes.CDLL(str(built))
-            return built
-        except OSError:
+            _ensure_private_dir(fb_dir)
+            if not explicit_build_dir and (cand.exists() or cand.is_symlink()):
+                verified = verify_safe_artifact(cand, require_per_user_mode=True, require_exec=False, expected_sha256=digest)
+                probe = ctypes.CDLL(str(verified))
+                if hasattr(probe, "meta_sense_fastq"):
+                    return verified
+            built = _compile_into(
+                cand,
+                list(LIB_SOURCES),
+                shared=True,
+                use_omp=True,
+                portable_isa=eff_portable,
+                digest=digest,
+                per_user_cache=True,
+            )
+            probe = ctypes.CDLL(str(built))
+            if hasattr(probe, "meta_sense_fastq"):
+                return built
+        except PermissionError as exc:
+            if idx == 0 and explicit_build_dir:
+                raise
+            last_exc = exc
             continue
-    raise RuntimeError("Unable to compile and dlopen libmeta_core in any executable cache directory (check noexec mounts)")
+        except (OSError, RuntimeError) as exc:
+            last_exc = exc
+            continue
+    raise RuntimeError(
+        f"Unable to compile and dlopen libmeta_core in any executable cache directory (check noexec mounts): {last_exc}"
+    )
 
 
-def compile_meta_depth_stream_bin(out_path: Path | None = None, portable_isa: bool = True) -> Path:
+def compile_meta_depth_stream_bin(out_path: Path | None = None, portable_isa: bool | None = None) -> Path:
+    eff_portable = use_portable_isa() if portable_isa is None else bool(portable_isa)
+    digest = _meta_artifact_digest(STREAM_BIN_SOURCES, shared=False, use_omp=False, portable_isa=eff_portable)
     if out_path is not None:
-        return _compile_into(out_path, list(STREAM_BIN_SOURCES), shared=False, use_omp=False, portable_isa=portable_isa)
+        return _compile_into(
+            out_path,
+            list(STREAM_BIN_SOURCES),
+            shared=False,
+            use_omp=False,
+            portable_isa=eff_portable,
+            digest=digest,
+            per_user_cache=False,
+        )
 
-    found = find_meta_depth_stream_bin()
-    if found is not None:
-        return found
+    explicit_build_dir = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
+    if not explicit_build_dir:
+        found = find_meta_depth_stream_bin(portable_isa=eff_portable)
+        if found is not None:
+            return found
 
-    for fb_dir in _fallback_exec_dirs():
+    hashed_name = "meta_depth_stream" if explicit_build_dir else f"meta_depth_stream_{digest}"
+    last_exc: Exception | None = None
+    for idx, fb_dir in enumerate(_fallback_exec_dirs()):
         try:
-            built = _compile_into(fb_dir / "meta_depth_stream", list(STREAM_BIN_SOURCES), shared=False, use_omp=False, portable_isa=portable_isa)
-            res = subprocess.run([str(built)], capture_output=True)
+            _ensure_private_dir(fb_dir)
+            built = _compile_into(
+                fb_dir / hashed_name,
+                list(STREAM_BIN_SOURCES),
+                shared=False,
+                use_omp=False,
+                portable_isa=eff_portable,
+                digest=digest,
+                per_user_cache=True,
+            )
+            res = subprocess.run([str(built)], capture_output=True, timeout=10)
             if res.returncode in (0, 2):
                 return built
-        except OSError:
+        except PermissionError as exc:
+            if idx == 0 and explicit_build_dir:
+                raise
+            last_exc = exc
             continue
-    raise RuntimeError("Unable to compile executable meta_depth_stream in any writable directory (check noexec mounts)")
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            last_exc = exc
+            continue
+    raise RuntimeError(
+        f"Unable to compile executable meta_depth_stream in any writable directory (check noexec mounts): {last_exc}"
+    )
 
 
 def _bind_signatures(lib: ctypes.CDLL) -> ctypes.CDLL:
@@ -445,24 +585,9 @@ def load_meta_core() -> tuple[ctypes.CDLL, Path]:
     with _LIB_LOCK:
         if _LIB_CACHE is not None and _LIB_PATH_CACHE is not None and _LIB_PATH_CACHE.is_file():
             return _LIB_CACHE, _LIB_PATH_CACHE
-        portable = os.environ.get("FOCALOOP_PORTABLE_ISA", "1") != "0"
+        portable = use_portable_isa()
         so_path = compile_meta_core_lib(portable_isa=portable)
-        try:
-            lib = _bind_signatures(ctypes.CDLL(str(so_path)))
-        except OSError:
-            # Handle pre-existing non-executable cache mount by recompiling into fallback dir
-            for fb_dir in _fallback_exec_dirs():
-                cand = fb_dir / native_lib_filename()
-                if cand != so_path:
-                    try:
-                        built = _compile_into(cand, list(LIB_SOURCES), shared=True, use_omp=True, portable_isa=portable)
-                        lib = _bind_signatures(ctypes.CDLL(str(built)))
-                        so_path = built
-                        break
-                    except OSError:
-                        continue
-            else:
-                raise
+        lib = _bind_signatures(load_verified_cdll(so_path, require_per_user_mode=False))
         _LIB_CACHE = lib
         _LIB_PATH_CACHE = so_path
         return lib, so_path

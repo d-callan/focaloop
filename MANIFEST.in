@@ -1,8 +1,21 @@
 include Makefile
 include README.md
+include DATA_LICENSES.md
 include pyproject.toml
 include LICENSE*
 recursive-include scripts *.py
-recursive-include blueprints *.yml *.md
+recursive-include blueprints *.yml *.xml *.md
+recursive-include blueprints/focaloop_bait/test-data *
+recursive-include blueprints/focaloop_query/test-data *
+recursive-include blueprints/geneloop/test-data *
+recursive-include blueprints/malariavar/test-data *
+recursive-include blueprints/panexpr/test-data *
+recursive-include tools/focaloop *.xml *.yml *.loc.sample
+recursive-include tools/focaloop/test-data *
+recursive-include skills *.md
+recursive-include galaxy *.yml *.xml *.sh *.md
+recursive-include container Dockerfile Apptainer.def environment.yml
+recursive-include packaging *.yaml *.sh
+recursive-include tests *.py
 recursive-include focaloop *.c *.h *.fa *.fasta *.gz *.tsv *.json *.bin *.msync *.hmm*
 global-exclude __pycache__ *.py[cod] *.so *.dylib .DS_Store

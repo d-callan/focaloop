@@ -2,40 +2,37 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 from pathlib import Path
-import platform
 import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
-import uuid
+import threading
 
+from .._native_cache import (
+    _ensure_private_dir,
+    compute_artifact_key,
+    find_prebuilt_artifact,
+    pick_c_compiler,
+    portable_isa_flags,
+    resolve_user_cache_dir,
+    use_portable_isa,
+    verify_safe_artifact,
+    write_artifact_stamp,
+)
 
 CSRC_DIR = Path(__file__).resolve().parent / "csrc"
 ASM_BINS = ("asm_hic_core", "asm_trim_core", "asm_decon_core", "asm_logan_yak_core")
+_ASM_BUILD_LOCK = threading.Lock()
 
 
 def _default_native_cache() -> Path:
-    for env_key in ("FOCALOOP_BUILD_NATIVE_DIR", "FOCALOOP_NATIVE_CACHE", "FOCALOOP_BIN_CACHE", "FOCALOOP_NATIVE_DIR"):
-        raw = os.environ.get(env_key, "").strip()
-        if raw:
-            return Path(raw)
-    prefix_cache = Path(sys.prefix) / "share" / "focaloop" / "native_cache"
-    if prefix_cache.is_dir():
-        return prefix_cache
-    base_tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
-    return Path(base_tmp) / f"focaloop_asm_native_{os.getuid()}"
+    """Resolve verified `0700` per-user runtime cache directory."""
+    return resolve_user_cache_dir("asm_native")
 
 
-def _source_digest(src: Path, flags: list[str]) -> str:
-    h = hashlib.sha256()
-    h.update(src.read_bytes())
-    h.update(b"\0")
-    h.update(" ".join(flags).encode("utf-8"))
-    return h.hexdigest()[:16]
+def _source_digest(src: Path, flags: list[str], name: str = "") -> str:
+    return compute_artifact_key([src] if src.is_file() else (), flags=flags, extra=name or src.stem)
 
 
 def ensure_asm_native_bins(
@@ -44,119 +41,119 @@ def ensure_asm_native_bins(
     extra_cflags: list[str] | None = None,
     cache_dir: str | Path | None = None,
 ) -> dict[str, Path]:
-    """Locate prebuilt BioContainer binaries or atomically compile content-hashed C99 binaries."""
-    cache = Path(cache_dir) if cache_dir is not None else _default_native_cache()
-    prefix_cache = Path(sys.prefix) / "share" / "focaloop" / "native_cache"
-    is_prefix_cache = cache.resolve() == prefix_cache.resolve() if cache.exists() and prefix_cache.exists() else False
-    cache_writable = False
-    if cache.is_dir():
-        cache_writable = os.access(cache, os.W_OK)
-    elif not is_prefix_cache:
-        try:
-            cache.mkdir(parents=True, exist_ok=True)
-            cache_writable = os.access(cache, os.W_OK)
-        except OSError:
-            cache_writable = False
-    out: dict[str, Path] = {}
-
-    raw_cc = os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang") or shutil.which("cc")
-    cc_toks = shlex.split(raw_cc) if raw_cc else []
-    cc_usable = bool(cc_toks and (shutil.which(cc_toks[0]) or Path(cc_toks[0]).is_file()))
-
-    arch = platform.machine().lower()
+    """Locate verified prebuilt binaries or atomically compile content-hashed `0700` C99 binaries."""
     is_darwin = sys.platform == "darwin"
-    portable = os.environ.get("FOCALOOP_PORTABLE_ISA", "1") != "0"
-    isa = ["-msse4.2", "-mpopcnt"] if (portable and arch in ("x86_64", "amd64")) else []
-    cflags = ["-O3", "-std=c99", *isa, *(extra_cflags or [])]
+    portable = use_portable_isa()
+    isa = portable_isa_flags(is_darwin=is_darwin, portable=portable)
+    cflags_env = shlex.split(os.environ.get("CFLAGS", ""))
+    ldflags_env = shlex.split(os.environ.get("LDFLAGS", ""))
+    cflags = ["-O3", "-std=c99", *isa, *cflags_env, *(extra_cflags or [])]
+
+    explicit_build_dir = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
+    out: dict[str, Path] = {}
+    missing: list[tuple[str, Path, str]] = []
 
     for name in ASM_BINS:
-        cand = cache / name
         src = CSRC_DIR / f"{name}.c"
-
-        # BioContainer / Apptainer SIF / conda-prefix prebuilt mode
-        if (
-            not force
-            and not extra_cflags
-            and cand.is_file()
-            and os.access(cand, os.X_OK)
-            and (
-                not cache_writable
-                or (
-                    is_prefix_cache
-                    and (not cc_usable or not src.is_file() or cand.stat().st_mtime >= src.stat().st_mtime)
-                )
-            )
-        ):
-            out[name] = cand
-            continue
-
-        if not cc_usable and not force:
-            if cand.is_file() and os.access(cand, os.X_OK):
-                out[name] = cand
-                continue
-            in_path = shutil.which(name)
-            if in_path:
-                out[name] = Path(in_path)
-                continue
-            raise RuntimeError(f"Cannot locate or compile {name}: no usable C compiler found")
-
-        target_cache = cache
-        if not cache_writable:
-            base_tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
-            target_cache = Path(base_tmp) / f"focaloop_asm_native_{os.getuid()}"
-            target_cache.mkdir(parents=True, exist_ok=True)
-            cand = target_cache / name
-        else:
-            target_cache.mkdir(parents=True, exist_ok=True)
-
-        digest = _source_digest(src, cflags) if src.is_file() else ""
-        stamp = target_cache / f".{name}.sha256"
-        up_to_date = (
-            not force
-            and cand.is_file()
-            and os.access(cand, os.X_OK)
-            and stamp.is_file()
-            and stamp.read_text(encoding="ascii").strip() == digest
-        )
-        if up_to_date:
-            out[name] = cand
-            continue
-
-        if not cc_usable:
-            raise RuntimeError(f"Cannot compile {name}: no C compiler (gcc/clang/cc) found")
-
         use_omp = name == "asm_decon_core"
-        omp_attempts: list[list[str]] = [[]]
-        if use_omp:
-            omp_attempts = [["-Xpreprocessor", "-fopenmp", "-lomp"], ["-fopenmp"], []] if is_darwin else [["-fopenmp"], []]
         libs = ["-lpthread", "-lm"] if name == "asm_hic_core" else ["-lm"]
+        digest = compute_artifact_key(
+            [src] if src.is_file() else (),
+            flags=[*cflags, *(["openmp"] if use_omp else []), *ldflags_env, *libs],
+            extra=name,
+        )
 
-        tmp_bin = target_cache / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-        tmp_stamp = target_cache / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.sha256.tmp"
-        last_err = ""
-        compiled_ok = False
-        for omp in omp_attempts:
-            cmd = [
-                *cc_toks,
-                *cflags,
-                *(f for f in omp if not f.startswith("-l")),
-                str(src),
-                *(f for f in omp if f.startswith("-l")),
-                *libs,
-                "-o",
-                str(tmp_bin),
-            ]
-            res = subprocess.run(cmd, capture_output=True, text=True)
-            if res.returncode == 0 and tmp_bin.is_file():
-                compiled_ok = True
-                break
-            tmp_bin.unlink(missing_ok=True)
-            last_err = res.stderr
-        if not compiled_ok:
-            raise RuntimeError(f"Failed compiling {name}:\n{last_err}")
-        os.chmod(tmp_bin, 0o755)
-        tmp_stamp.write_text(f"{digest}\n", encoding="ascii")
-        os.replace(tmp_bin, cand)
-        os.replace(tmp_stamp, stamp)
-        out[name] = cand
+        if cache_dir is None and not force and not extra_cflags and not explicit_build_dir:
+            hashed_name = f"{name}_{digest}"
+            lookup_names = [hashed_name, name] if portable else [hashed_name]
+            min_mt = src.stat().st_mtime if src.is_file() else None
+            pre = find_prebuilt_artifact(
+                lookup_names,
+                require_exec=True,
+                extra_dirs=(Path(sys.prefix) / "bin",) if portable else (),
+                expected_sha256=digest,
+                min_mtime=min_mt,
+                hashed_names=(hashed_name,),
+            )
+            if pre is not None:
+                out[name] = pre
+                continue
+
+        missing.append((name, src, digest))
+
+    if not missing:
+        return out
+
+    target_cache = (
+        _ensure_private_dir(Path(cache_dir))
+        if cache_dir is not None
+        else resolve_user_cache_dir("asm_native")
+    )
+
+    with _ASM_BUILD_LOCK:
+        cc_toks: list[str] | None = None
+        for name, src, digest in missing:
+            bin_fname = name if (explicit_build_dir and not extra_cflags and cache_dir is None) else f"{name}_{digest}"
+            cand = target_cache / bin_fname
+            if not force and (cand.exists() or cand.is_symlink()):
+                out[name] = verify_safe_artifact(
+                    cand,
+                    require_per_user_mode=True,
+                    require_exec=True,
+                    expected_sha256=digest,
+                )
+                continue
+
+            if not src.is_file():
+                raise FileNotFoundError(f"Missing C source file for {name}: {src}")
+            if cc_toks is None:
+                cc_toks = pick_c_compiler()
+
+            use_omp = name == "asm_decon_core"
+            omp_attempts: list[list[str]] = [[]]
+            if use_omp:
+                omp_attempts = (
+                    [["-Xpreprocessor", "-fopenmp", "-lomp"], ["-fopenmp"], []]
+                    if is_darwin
+                    else [["-fopenmp"], []]
+                )
+            libs = ["-lpthread", "-lm"] if name == "asm_hic_core" else ["-lm"]
+
+            stamp_id = f"{os.getpid()}.{threading.get_ident()}.{os.urandom(4).hex()}"
+            tmp_bin = target_cache / f".{bin_fname}.{stamp_id}.tmp"
+            last_err = ""
+            compiled_ok = False
+            try:
+                for omp in omp_attempts:
+                    cmd = [
+                        *cc_toks,
+                        *cflags,
+                        *(f for f in omp if not f.startswith("-l")),
+                        str(src),
+                        *ldflags_env,
+                        *(f for f in omp if f.startswith("-l")),
+                        *libs,
+                        "-o",
+                        str(tmp_bin),
+                    ]
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+                    if res.returncode == 0 and tmp_bin.is_file() and not tmp_bin.is_symlink():
+                        compiled_ok = True
+                        break
+                    tmp_bin.unlink(missing_ok=True)
+                    last_err = res.stderr.strip()
+                if not compiled_ok:
+                    raise RuntimeError(f"Failed compiling {name}:\n{last_err}")
+                os.chmod(tmp_bin, 0o700)
+                os.replace(tmp_bin, cand)
+                write_artifact_stamp(cand, digest, per_user_only=True)
+                out[name] = verify_safe_artifact(
+                    cand,
+                    require_per_user_mode=True,
+                    require_exec=True,
+                    expected_sha256=digest,
+                )
+            finally:
+                tmp_bin.unlink(missing_ok=True)
+
     return out

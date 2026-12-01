@@ -1,13 +1,13 @@
 <tool id="focaloop_bait" name="Focaloop Stage-0 31-mer bait scanner" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
     <description>screen the first bytes of many runs for a query locus</description>
     <macros>
-        <token name="@TOOL_VERSION@">0.2.0</token>
+        <token name="@TOOL_VERSION@">0.5.0</token>
         <token name="@VERSION_SUFFIX@">0</token>
         <token name="@PROFILE@">25.0</token>
     </macros>
     <requirements>
         <requirement type="package" version="@TOOL_VERSION@">focaloop</requirement>
-        <container type="docker">ghcr.io/galaxyproject/focaloop:@TOOL_VERSION@</container>
+        <container type="docker">ghcr.io/nekrut/focaloop:@TOOL_VERSION@</container>
     </requirements>
     <version_command>focaloop --version</version_command>
     <command detect_errors="exit_code"><![CDATA[
@@ -62,7 +62,7 @@ focaloop bait
 
 Stage-0 pan-repository screen. Reads the first *probe size* KiB of every input, counts reads sharing at
 least two canonical 31-mers with the query, and reports the hit rate with a Wilson 95% lower bound. Runs
-that pass are worth a full focal loop; the rest are dropped after a few hundred KiB.
+that pass are worth a full focal loop, while non-matching runs are dropped after a few hundred KiB.
 
 -----
 

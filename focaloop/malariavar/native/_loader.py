@@ -1,20 +1,39 @@
-"""Auto-compile and load native C shared libraries with portable ISA defaults and hashed per-user cache."""
+"""Auto-compile and load native C shared libraries with portable ISA defaults and verified per-user cache."""
 from __future__ import annotations
 
 import ctypes
 import hashlib
 import os
+from pathlib import Path
 import platform
 import shutil
-import stat
 import subprocess
 import sys
-import tempfile
 import threading
-from pathlib import Path
+
+from ..._native_cache import (
+    _ensure_private_dir,
+    _is_under_container_root,
+    _is_under_sys_prefix,
+    has_artifact_stamp,
+    load_verified_cdll,
+    prebuilt_search_dirs,
+    resolve_user_cache_dir,
+    use_portable_isa,
+    verify_safe_artifact,
+    write_artifact_stamp,
+)
 
 NATIVE_DIR = Path(__file__).resolve().parent
 _BUILD_LOCK = threading.Lock()
+
+_EXPECTED_SYMBOLS: dict[str, str] = {
+    "libpla_sieve": "gl_extract_open_syncmers",
+    "libdothash": "dothash_init",
+    "libisland_pc": "ipc_build_index",
+    "libust": "ust_extract_canon_kmers",
+    "varloop_core": "vl_acc_consume_sam_fd",
+}
 
 
 def _detect_cc() -> str:
@@ -36,7 +55,7 @@ def _detect_cc() -> str:
 
 def _is_portable_isa() -> bool:
     """Default to portable baseline ISA unless FOCALOOP_PORTABLE_ISA is explicitly '0'."""
-    return os.environ.get("FOCALOOP_PORTABLE_ISA", "1").strip() != "0"
+    return use_portable_isa()
 
 
 def _isa_flags(portable: bool) -> list[str]:
@@ -73,9 +92,8 @@ def _compute_build_hash(c_paths: list[Path], hdr_paths: list[Path], flags: list[
     h = hashlib.sha256()
     h.update(b"focaloop-mv-native-v2\0")
     h.update(" ".join(flags).encode("utf-8") + b"\0")
-    loader_path = Path(__file__).resolve()
     seen: set[Path] = set()
-    for p in [*c_paths, *hdr_paths, loader_path]:
+    for p in [*c_paths, *hdr_paths]:
         rp = p.resolve()
         if rp in seen or not rp.is_file():
             continue
@@ -86,33 +104,22 @@ def _compute_build_hash(c_paths: list[Path], hdr_paths: list[Path], flags: list[
 
 
 def _ensure_private_user_cache_dir() -> Path:
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    base = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
-    base.mkdir(parents=True, exist_ok=True)
-    cache_dir = base / f"focaloop_native_{uid}"
-    cache_dir.mkdir(mode=0o700, exist_ok=True)
-    st = os.lstat(cache_dir)
-    if stat.S_ISLNK(st.st_mode):
-        raise RuntimeError(f"Refusing symlinked native cache directory: {cache_dir}")
-    if hasattr(os, "getuid") and st.st_uid != uid:
-        raise RuntimeError(f"Native cache directory {cache_dir} is not owned by current user (uid={uid})")
-    if (st.st_mode & 0o777) != 0o700:
-        os.chmod(cache_dir, 0o700)
-    return cache_dir
+    return resolve_user_cache_dir("")
 
 
 def _prebuilt_search_dirs() -> list[Path]:
-    out: list[Path] = []
-    for raw in (
-        os.environ.get("FOCALOOP_NATIVE_CACHE", ""),
-        str(Path(sys.prefix) / "share" / "focaloop" / "native_cache"),
-        "/opt/focaloop/native_cache",
-    ):
-        if raw:
-            p = Path(raw)
-            if p not in out:
-                out.append(p)
-    return out
+    return prebuilt_search_dirs()
+
+
+def _has_expected_symbol(path: Path, lib_stem: str) -> bool:
+    sym = _EXPECTED_SYMBOLS.get(lib_stem)
+    try:
+        lib = ctypes.CDLL(str(path))
+        if sym and not hasattr(lib, sym):
+            return False
+        return True
+    except OSError:
+        return False
 
 
 def ensure_shared_lib(
@@ -122,7 +129,7 @@ def ensure_shared_lib(
     use_openmp: bool = True,
     extra_cflags: list[str] | None = None,
 ) -> Path:
-    """Compile a shared library if missing from portable prebuilt cache or per-user SHA-256 cache."""
+    """Compile a shared library if missing from verified portable prebuilt cache or per-user `0700` cache."""
     ext = ".dylib" if sys.platform == "darwin" else ".so"
     arch = platform.machine().lower()
     portable = _is_portable_isa()
@@ -138,24 +145,52 @@ def ensure_shared_lib(
     digest = _compute_build_hash(c_paths, hdr_paths, base_flags)
     hashed_fname = f"{lib_stem}_{sys.platform}_{arch}_{digest}{ext}"
 
+    src_mtimes = [p.stat().st_mtime for p in [*c_paths, *hdr_paths] if p.is_file()]
+    min_mtime = max(src_mtimes) if src_mtimes else None
+
     explicit_build_dir = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
     if not explicit_build_dir and portable and not extra_cflags:
         for pre_dir in _prebuilt_search_dirs():
             for cand_name in (hashed_fname, unhashed_fname):
                 cand = pre_dir / cand_name
-                if cand.is_file():
+                try:
+                    if not (cand.exists() or cand.is_symlink()):
+                        continue
+                    verify_safe_artifact(
+                        cand,
+                        require_per_user_mode=False,
+                        require_exec=False,
+                        expected_sha256=digest,
+                    )
+                    if cand_name == unhashed_fname and min_mtime is not None and not has_artifact_stamp(cand):
+                        rparent = cand.resolve().parent
+                        if (
+                            not _is_under_sys_prefix(rparent)
+                            and not _is_under_container_root(rparent)
+                            and os.access(rparent, os.W_OK)
+                            and cand.stat().st_mtime < min_mtime
+                        ):
+                            continue
+                    if not _has_expected_symbol(cand, lib_stem):
+                        continue
                     return cand
+                except (PermissionError, FileNotFoundError, OSError):
+                    continue
 
     with _BUILD_LOCK:
         if explicit_build_dir:
-            out_dir = Path(explicit_build_dir)
-            out_dir.mkdir(parents=True, exist_ok=True)
+            out_dir = _ensure_private_dir(Path(explicit_build_dir))
             lib_path = out_dir / (hashed_fname if extra_cflags else unhashed_fname)
         else:
             out_dir = _ensure_private_user_cache_dir()
             lib_path = out_dir / hashed_fname
-            if lib_path.is_file():
-                return lib_path
+            if lib_path.exists() or lib_path.is_symlink():
+                return verify_safe_artifact(
+                    lib_path,
+                    require_per_user_mode=True,
+                    require_exec=False,
+                    expected_sha256=digest,
+                )
 
         cc = _detect_cc()
         cmd_prefix = [
@@ -174,7 +209,7 @@ def ensure_shared_lib(
 
         omp = _omp_flags(cc) if use_openmp else []
         attempts = [omp, []] if omp else [[]]
-        tmp_out = out_dir / f".{lib_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        tmp_out = out_dir / f".{lib_path.name}.{os.getpid()}.{threading.get_ident()}.{os.urandom(4).hex()}.tmp"
         last_err = ""
         try:
             for omp_try in attempts:
@@ -191,9 +226,16 @@ def ensure_shared_lib(
                     str(tmp_out),
                 ]
                 res = subprocess.run(cmd, capture_output=True, text=True)
-                if res.returncode == 0 and tmp_out.is_file():
+                if res.returncode == 0 and tmp_out.is_file() and not tmp_out.is_symlink():
+                    os.chmod(tmp_out, 0o700)
                     os.replace(tmp_out, lib_path)
-                    return lib_path
+                    write_artifact_stamp(lib_path, digest, per_user_only=True)
+                    return verify_safe_artifact(
+                        lib_path,
+                        require_per_user_mode=True,
+                        require_exec=False,
+                        expected_sha256=digest,
+                    )
                 last_err = res.stderr
         finally:
             tmp_out.unlink(missing_ok=True)
@@ -207,11 +249,11 @@ def load_shared_lib(
     use_openmp: bool = True,
     extra_cflags: list[str] | None = None,
 ) -> ctypes.CDLL:
-    """Ensure shared library is compiled cleanly and open via ctypes."""
+    """Ensure shared library is verified and open via `load_verified_cdll`."""
     path = ensure_shared_lib(
         lib_stem, sources, headers=headers, use_openmp=use_openmp, extra_cflags=extra_cflags
     )
-    return ctypes.CDLL(str(path))
+    return load_verified_cdll(path, require_per_user_mode=False)
 
 
 load_cdll = load_shared_lib

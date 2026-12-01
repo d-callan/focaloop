@@ -11,14 +11,16 @@ from focaloop.galaxy_lint import lint_tool_xml, lint_user_tool, load_and_lint_us
 
 from .conftest import BLUEPRINT_IDS, BLUEPRINTS
 
+ALL_BLUEPRINT_DIRS = (*BLUEPRINT_IDS, "geneloop")
 
-@pytest.mark.parametrize("bid", BLUEPRINT_IDS)
+
+@pytest.mark.parametrize("bid", ALL_BLUEPRINT_DIRS)
 def test_udt_is_strict_galaxy_user_tool(bid: str) -> None:
     path = BLUEPRINTS / bid / "galaxy_udt.yml"
     doc = yaml.safe_load(path.read_text())
     assert doc["class"] == "GalaxyUserTool"
-    assert isinstance(doc["version"], str)
-    assert doc["container"] == "ghcr.io/galaxyproject/focaloop:0.2.0"
+    assert doc["version"] == "0.5.0"
+    assert doc["container"] == "ghcr.io/nekrut/focaloop:0.5.0"
     assert load_and_lint_user_tool(path) == []
     for o in doc["outputs"]:
         assert o.get("from_work_dir") or o.get("discover_datasets")
@@ -27,7 +29,7 @@ def test_udt_is_strict_galaxy_user_tool(bid: str) -> None:
     assert all(ln.rstrip().endswith("\\") for ln in lines[:-1])
 
 
-@pytest.mark.parametrize("bid", BLUEPRINT_IDS)
+@pytest.mark.parametrize("bid", ALL_BLUEPRINT_DIRS)
 def test_udt_official_schema_when_available(bid: str) -> None:
     errs = official_udt_errors(BLUEPRINTS / bid / "galaxy_udt.yml")
     if errs is None:
@@ -53,7 +55,7 @@ def test_udt_linter_rejects_xml_habits() -> None:
         assert needle in errs, needle
 
 
-@pytest.mark.parametrize("bid", BLUEPRINT_IDS)
+@pytest.mark.parametrize("bid", ALL_BLUEPRINT_DIRS)
 def test_tool_xml_structure_and_test_data(bid: str) -> None:
     path = BLUEPRINTS / bid / "galaxy_tool.xml"
     assert lint_tool_xml(path) == []
@@ -61,7 +63,9 @@ def test_tool_xml_structure_and_test_data(bid: str) -> None:
     assert root.find("command").get("detect_errors") == "exit_code"
     reqs = root.find("requirements")
     assert reqs.find("requirement").text == "focaloop"
-    assert reqs.find("container").text.startswith("ghcr.io/galaxyproject/focaloop:")
+    assert reqs.find("container").text == "ghcr.io/nekrut/focaloop:@TOOL_VERSION@"
+    tokens = {t.attrib.get("name"): (t.text or "").strip() for t in root.findall("./macros/token")}
+    assert tokens.get("@TOOL_VERSION@") == "0.5.0"
     refs = xml_test_data_refs(path)
     assert refs
     for ref in refs:
@@ -82,7 +86,7 @@ def test_xml_linter_flags_order_and_orphans(tmp_path) -> None:
     assert "element order" in errs and "'b' not used" in errs and "expect_num_outputs" in errs
 
 
-@pytest.mark.parametrize("bid", BLUEPRINT_IDS)
+@pytest.mark.parametrize("bid", ALL_BLUEPRINT_DIRS)
 def test_blueprint_dir_is_complete(bid: str) -> None:
     d = BLUEPRINTS / bid
     for name in ("blueprint.focaloop.yml", "galaxy_udt.yml", "galaxy_tool.xml"):
@@ -93,7 +97,7 @@ def test_blueprint_dir_is_complete(bid: str) -> None:
 def test_udt_linter_catches_live_galaxy_gotchas() -> None:
     base = yaml.safe_load((BLUEPRINTS / "panexpr" / "galaxy_udt.yml").read_text())
     assert lint_user_tool(base) == []
-    bad = dict(base, container="docker://ghcr.io/galaxyproject/focaloop:0.2.0")
+    bad = dict(base, container="docker://ghcr.io/nekrut/focaloop:0.5.0")
     assert any("explicit_singularity adds docker://" in e for e in lint_user_tool(bad))
     for sub in ("$(pwd)", "$(date +%s)", "$(nproc)"):
         bad = dict(base, shell_command="echo " + sub + " > log.txt && " + base["shell_command"])

@@ -1,13 +1,14 @@
 class: GalaxyUserTool
 id: focaloop-bait
-version: "0.2.0"
+version: "0.5.0"
 name: Focaloop Stage-0 31-mer bait scanner
-description: Screen the first bytes of many FASTQ datasets or SRA/ENA runs for reads sharing canonical 31-mers with a query
-container: ghcr.io/galaxyproject/focaloop:0.2.0
+description: Legacy prototype screening the first bytes of many FASTQ datasets or SRA/ENA runs for reads sharing canonical 31-mers with a query
+container: ghcr.io/nekrut/focaloop:0.5.0
 shell_command: |
   focaloop bait \
   --query-fasta '$(inputs.query.path)' \
   --inputs $(inputs.reads ? inputs.reads.map((d) => "'" + d.path + "'").join(' ') : '') $(inputs.accessions || '') \
+  --run-ids $(inputs.reads ? inputs.reads.map((d) => "'" + (d.basename || d.nameroot || 'read') + "'").join(' ') : '') $(inputs.accessions || '') \
   --probe-bytes $(inputs.probe_kb * 1024) \
   --min-hit-reads $(inputs.min_hit_reads) \
   --state-dir bait_state \
@@ -28,7 +29,7 @@ inputs:
     type: text
     optional: true
     label: SRA/ENA run accessions (optional)
-    help: "Space-separated SRR/ERR/DRR ids, streamed via ENA HTTPS 206 range requests; needs outbound network."
+    help: "Space-separated SRR/ERR/DRR ids streamed via ENA HTTPS 206 range requests (requires outbound network)."
     validators:
       - type: regex
         expression: "^((SRR|ERR|DRR)[0-9]{6,}( (SRR|ERR|DRR)[0-9]{6,})*)?$"
@@ -61,11 +62,11 @@ help:
   content: |
     Stage-0 pan-repository screen: reads the first `probe_kb` KiB of every input, counts reads sharing at
     least two canonical 31-mers with the query, and reports the hit rate with a Wilson 95% lower bound.
-    Runs passing the gate are worth a full focal loop; the rest are skipped after a few hundred KiB.
+    Runs passing the gate are worth a full focal loop, while non-matching runs are skipped after a few hundred KiB.
 
-    **Inputs** -- `query`: locus FASTA; `reads` and/or `accessions`; `probe_kb`; `min_hit_reads`.
+    **Inputs** -- `query`: locus FASTA, `reads` and/or `accessions`, `probe_kb`, and `min_hit_reads`.
     **Outputs** -- `bait_hits`: one row per run (`run_id`, `stream_tier`, `probe_bytes`, `hit_reads`,
-    `hit_rate`, `wilson_ci95_low`, `pass_gate`), passing runs first; `bait_state`: the
+    `hit_rate`, `wilson_ci95_low`, `pass_gate`), passing runs first, plus `bait_state`: the
     `bait_prefilter.parquet` table.
 
     Provide at least one of `reads` or `accessions`. Accession streaming requires the Galaxy job

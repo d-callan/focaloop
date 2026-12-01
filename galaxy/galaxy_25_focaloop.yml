@@ -1,15 +1,15 @@
-# Dedicated Galaxy 25.0+ server for focaloop (garage: /media/anton/hd2/galaxy-focaloop, or cluster).
-# Installed by galaxy/setup_galaxy25.sh as $GALAXY_ROOT/config/galaxy.yml; __GALAXY_ROOT__ and
-# __FOCALOOP_REPO__ are substituted at install time.
+# Dedicated Galaxy 25.0+ server for focaloop 0.5.0 (/srv/galaxy-focaloop or $HOME/galaxy-focaloop).
+# Installed by galaxy/setup_galaxy25.sh as $GALAXY_ROOT/config/galaxy.yml.
+# Placeholders __GALAXY_ROOT__, __ID_SECRET__, and __ADMIN_EMAIL__ are substituted at install time.
 gravity:
   process_manager: supervisor
   galaxy_root: __GALAXY_ROOT__/server
   virtualenv: __GALAXY_ROOT__/server/.venv
   app_server: gunicorn
   gunicorn:
-    # Loopback only. Expose through a TLS reverse proxy (nginx: proxy_pass http://127.0.0.1:8080;
+    # Loopback only. Expose through a TLS reverse proxy (nginx proxy_pass http://127.0.0.1:8080,
     # see https://docs.galaxyproject.org/en/master/admin/nginx.html) or an SSH tunnel
-    # (ssh -L 8080:127.0.0.1:8080 garage). Binding 0.0.0.0 is an explicit, deliberate override.
+    # (ssh -L 8080:127.0.0.1:8080 <host>). Binding 0.0.0.0 is an explicit, deliberate override.
     bind: 127.0.0.1:8080
     workers: 2
     timeout: 300
@@ -25,23 +25,22 @@ galaxy:
   new_file_path: __GALAXY_ROOT__/data/tmp
   job_working_directory: __GALAXY_ROOT__/data/jobs
   tool_data_path: __GALAXY_ROOT__/data/tool-data
-  admin_users: anton@nekrut.org
+  admin_users: __ADMIN_EMAIL__
   # Closed registration: the admin creates accounts (Admin -> Users -> Create), or bootstrap
   # the first admin with GALAXY_CONFIG_OVERRIDE_ALLOW_USER_CREATION=true for one start only.
   allow_user_creation: false
   id_secret: __ID_SECRET__
 
-  # ---- tools: ToolShed-style XML wrappers from this repository ----------------
-  tool_config_file: __GALAXY_ROOT__/config/focaloop_tool_conf.xml,__GALAXY_ROOT__/server/lib/galaxy/config/sample/tool_conf.xml.sample
+  # ---- tools: 8 maintained 0.5.0 XML wrappers from this repository -------------
+  tool_config_file: __GALAXY_ROOT__/config/focaloop_tool_conf.xml
   # ---- unprivileged user-defined tools (class: GalaxyUserTool, Galaxy >= 25.0) --
-  # Lets users holding a role of type user_tool_execute create/run galaxy_udt.yml via
-  # POST /api/unprivileged_tools or Galaxy MCP create_user_tool / run_user_tool
-  # (role assignment: see README_galaxy25_deploy.md).
   enable_beta_tool_formats: true
 
-  # ---- containers: every UDT and every focaloop XML tool runs in Apptainer ----
+  # ---- containers: cached SIFs in $GALAXY_ROOT/images + mulled Apptainer --------
   enable_mulled_containers: true
   container_resolvers:
+    - type: cached_explicit_singularity
+      cache_directory: __GALAXY_ROOT__/images
     - type: explicit_singularity
     - type: cached_mulled_singularity
       cache_directory: __GALAXY_ROOT__/data/containers/singularity/mulled
@@ -59,6 +58,10 @@ galaxy:
     execution:
       default: apptainer_local
       environments:
+        local_env:
+          runner: local
+          singularity_enabled: false
+          require_container: false
         apptainer_local:
           runner: local
           singularity_enabled: true
@@ -74,9 +77,19 @@ galaxy:
               value: "4"
             - name: GALAXY_MEMORY_MB
               value: "16384"
-    # No TPV here: every tool, including user-defined tools (tool_type_user_defined),
-    # lands in the default apptainer_local environment. If TPV is added later it must
-    # add tool_type_user_defined to the destination's scheduling.accept (TPV rejects it by default).
+    tools:
+      # Route Galaxy data-fetch / upload and internal Python metadata jobs to local_env
+      # so History uploads succeed without requiring an explicit tool container.
+      - id: __DATA_FETCH__
+        environment: local_env
+      - id: upload1
+        environment: local_env
+      - id: __SET_METADATA__
+        environment: local_env
+      - id: __EXPORT_HISTORY__
+        environment: local_env
+      - id: __IMPORT_HISTORY__
+        environment: local_env
     limits:
       - type: registered_user_concurrent_jobs
         value: 8

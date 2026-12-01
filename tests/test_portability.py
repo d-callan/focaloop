@@ -14,13 +14,18 @@ FORBIDDEN_PERSONAL_PATHS = re.compile(r"/media/anton|/home/anton|/Users/anton|/d
 
 
 def test_no_hardcoded_personal_paths():
+    self_path = pathlib.Path(__file__).resolve()
     offenders: list[str] = []
-    for sub in ("focaloop", "tools", "container"):
+    for sub in ("focaloop", "tools", "container", "galaxy", "blueprints", "skills", "packaging", "scripts", "tests"):
         base = REPO_ROOT / sub
         if not base.exists():
             continue
         for p in sorted(base.rglob("*")):
-            if not p.is_file() or p.suffix in (".pyc", ".so", ".gz", ".bam", ".cram", ".zst", ".parquet"):
+            if (
+                not p.is_file()
+                or p.resolve() == self_path
+                or p.suffix in (".pyc", ".so", ".gz", ".bam", ".cram", ".zst", ".parquet")
+            ):
                 continue
             try:
                 text = p.read_text(encoding="utf-8")

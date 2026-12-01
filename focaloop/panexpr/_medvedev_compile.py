@@ -14,14 +14,30 @@ import os
 from pathlib import Path
 import platform
 import shutil
-import stat
 import subprocess
 import sys
-import tempfile
 import threading
+
+from .._native_cache import (
+    _effective_tempdir,
+    _ensure_private_dir,
+    compute_artifact_key,
+    load_verified_cdll,
+    prebuilt_search_dirs,
+    use_portable_isa,
+    verify_safe_artifact,
+    write_artifact_stamp,
+)
 
 _LOCK = threading.Lock()
 _LOADED: dict[str, ctypes.CDLL] = {}
+
+_EXPECTED_SYMBOLS: dict[str, str] = {
+    "dothash": "dothash_init",
+    "island_pc": "ipc_build_index",
+    "ust": "ust_extract_canon_kmers",
+    "sam_unordered": "sam_parse_fd",
+}
 
 
 def find_c_compiler() -> str | None:
@@ -40,7 +56,7 @@ def find_c_compiler() -> str | None:
 def _sanitize_isa_flags(flags: list[str] | None) -> list[str]:
     out = [f for f in (flags or []) if not f.startswith("-march=")]
     arch = platform.machine().lower()
-    if os.environ.get("FOCALOOP_PORTABLE_ISA", "1") != "0":
+    if use_portable_isa():
         if sys.platform != "darwin" and arch in ("x86_64", "amd64"):
             out.extend(["-msse4.2", "-mpopcnt"])
     elif flags:
@@ -50,49 +66,26 @@ def _sanitize_isa_flags(flags: list[str] | None) -> list[str]:
 
 def prebuilt_native_dirs() -> tuple[Path, ...]:
     """Return trusted prebuilt native cache directories in lookup priority order."""
-    out: list[Path] = []
-    for raw in (
-        os.environ.get("FOCALOOP_NATIVE_CACHE"),
-        str(Path(sys.prefix) / "share" / "focaloop" / "native_cache"),
-        "/opt/focaloop/native_cache",
-    ):
-        if raw:
-            p = Path(raw)
-            if p not in out:
-                out.append(p)
-    return tuple(out)
+    return tuple(prebuilt_search_dirs())
 
 
-def verify_native_artifact(path: Path, *, require_current_uid: bool) -> bool:
-    """Verify a cached shared library or binary is a non-symlink regular file with safe ownership/mode."""
+def verify_native_artifact(
+    path: Path,
+    *,
+    require_current_uid: bool,
+    expected_sha256: str | None = None,
+) -> bool:
+    """Verify a cached shared library or binary via `_native_cache.verify_safe_artifact`."""
     try:
-        lst = os.lstat(path)
-    except OSError:
+        verify_safe_artifact(
+            path,
+            require_per_user_mode=require_current_uid,
+            require_exec=False,
+            expected_sha256=expected_sha256,
+        )
+        return True
+    except (FileNotFoundError, PermissionError, OSError):
         return False
-    if stat.S_ISLNK(lst.st_mode):
-        if require_current_uid:
-            return False
-        try:
-            st = os.stat(path)
-        except OSError:
-            return False
-    else:
-        st = lst
-    if not stat.S_ISREG(st.st_mode):
-        return False
-    uid = os.getuid()
-    if require_current_uid:
-        if st.st_uid != uid:
-            return False
-        if (st.st_mode & 0o022) != 0:
-            return False
-    else:
-        # Trusted prebuilt/prefix location: allow current user or root, never world-writable
-        if st.st_uid not in (uid, 0):
-            return False
-        if (st.st_mode & 0o002) != 0:
-            return False
-    return True
 
 
 def ensure_user_native_cache_dir(
@@ -102,89 +95,92 @@ def ensure_user_native_cache_dir(
 ) -> tuple[Path, bool]:
     """Return ``(cache_dir, is_build_dir)`` enforcing ``0700`` and ``st_uid == getuid()`` on user caches."""
     if explicit_build_dir:
-        bdir = Path(explicit_build_dir)
-        if os.path.islink(bdir):
-            raise RuntimeError(f"Refusing symlink native build directory {bdir}")
-        bdir.mkdir(parents=True, exist_ok=True)
-        st = os.lstat(bdir)
-        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-            raise RuntimeError(f"Unsafe ownership on native build directory {bdir}")
+        bdir = _ensure_private_dir(Path(explicit_build_dir))
         return bdir, True
 
     if explicit_cache_root:
         root = Path(explicit_cache_root)
         cache_dir = root / f"{subdir_stem}_{os.getuid()}"
     else:
-        base = Path(os.environ.get("XDG_CACHE_HOME") or tempfile.gettempdir())
+        base = Path(os.environ.get("XDG_CACHE_HOME") or _effective_tempdir())
         cache_dir = base / f"{subdir_stem}_{os.getuid()}"
 
-    if os.path.islink(cache_dir):
-        raise RuntimeError(f"Refusing symlink native cache directory {cache_dir}")
-    cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    st = os.lstat(cache_dir)
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
-        raise RuntimeError(f"Native cache path {cache_dir} is not a regular directory")
-    if st.st_uid != os.getuid():
-        raise RuntimeError(
-            f"Refusing native cache directory {cache_dir} owned by uid {st.st_uid} (expected {os.getuid()})"
-        )
-    if (st.st_mode & 0o077) != 0:
-        os.chmod(cache_dir, 0o700)
-        st2 = os.lstat(cache_dir)
-        if (st2.st_mode & 0o077) != 0:
-            raise RuntimeError(f"Could not secure permissions (0700) on native cache directory {cache_dir}")
-    return cache_dir, False
+    verified = _ensure_private_dir(cache_dir)
+    return verified, False
 
 
 def compile_c_lib(name: str, c_path: str | Path, extra_flags: list[str] | None = None) -> ctypes.CDLL:
-    """Compile (if not cached by SHA-256) and load a C99 shared library cleanly."""
+    """Compile (if not cached by SHA-256) and load a verified C99 shared library cleanly."""
     src = Path(c_path)
     src_bytes = src.read_bytes()
-    digest = hashlib.sha256(src_bytes).hexdigest()[:16]
-    key = f"{name}:{digest}"
+    src_digest = hashlib.sha256(src_bytes).hexdigest()[:16]
+    flags = _sanitize_isa_flags(extra_flags)
+    portable = use_portable_isa()
+    rt_digest = (
+        src_digest
+        if (portable and not extra_flags)
+        else compute_artifact_key([src], flags=["-O3", "-fPIC", "-shared", *flags, "-lm"], extra=name)
+    )
+    key = f"{name}:{rt_digest}"
+
     with _LOCK:
         cached = _LOADED.get(key)
         if cached is not None:
             return cached
         ext = ".dylib" if sys.platform == "darwin" else ".so"
-        lib_name = f"lib{name}_{digest}{ext}"
-        for pre_dir in prebuilt_native_dirs():
-            cand = pre_dir / lib_name
-            if verify_native_artifact(cand, require_current_uid=False):
-                lib = ctypes.CDLL(str(cand))
-                _LOADED[key] = lib
-                return lib
+        prebuilt_name = f"lib{name}_{src_digest}{ext}"
+        rt_name = f"lib{name}_{rt_digest}{ext}"
+        expected_sym = _EXPECTED_SYMBOLS.get(name)
+
+        explicit_build = os.environ.get("FOCALOOP_BUILD_NATIVE_DIR", "").strip()
+        if not explicit_build and portable and not extra_flags:
+            for pre_dir in prebuilt_native_dirs():
+                cand = pre_dir / prebuilt_name
+                try:
+                    if not (cand.exists() or cand.is_symlink()):
+                        continue
+                    lib = load_verified_cdll(cand, require_per_user_mode=False, expected_sha256=src_digest)
+                    if expected_sym and not hasattr(lib, expected_sym):
+                        continue
+                    _LOADED[key] = lib
+                    return lib
+                except (FileNotFoundError, PermissionError, OSError):
+                    continue
 
         cache_dir, is_build_dir = ensure_user_native_cache_dir(
-            explicit_build_dir=os.environ.get("FOCALOOP_BUILD_NATIVE_DIR"),
+            explicit_build_dir=explicit_build or None,
             explicit_cache_root=os.environ.get("PANEXPR_CACHE_DIR") or os.environ.get("PANEXPR_C_CACHE"),
             subdir_stem="panexpr_medvedev",
         )
-        out_path = cache_dir / lib_name
-        if out_path.exists() and not verify_native_artifact(out_path, require_current_uid=True):
+        out_path = cache_dir / (prebuilt_name if (is_build_dir and not extra_flags) else rt_name)
+        exp_stamp = src_digest if out_path.name == prebuilt_name else rt_digest
+
+        if (out_path.exists() or out_path.is_symlink()) and not verify_native_artifact(
+            out_path, require_current_uid=True, expected_sha256=exp_stamp
+        ):
             lst = os.lstat(out_path)
             if not stat.S_ISLNK(lst.st_mode) and stat.S_ISREG(lst.st_mode) and lst.st_uid == os.getuid():
                 out_path.unlink(missing_ok=True)
             else:
-                raise RuntimeError(f"Refusing untrusted cached shared library {out_path}")
+                raise PermissionError(f"Refusing untrusted cached shared library {out_path}")
+
         if not out_path.exists():
             cc = find_c_compiler()
             if not cc:
                 raise RuntimeError(f"No C compiler found to build {src.name}")
-            tmp_path = cache_dir / f".lib{name}_{digest}_{os.getpid()}_{threading.get_ident()}{ext}"
-            flags = _sanitize_isa_flags(extra_flags)
+            tmp_path = cache_dir / f".{out_path.name}_{os.getpid()}_{threading.get_ident()}_{os.urandom(4).hex()}"
             cmd = [cc, "-O3", "-fPIC", "-shared", *flags, str(src), "-lm", "-o", str(tmp_path)]
             try:
                 res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=60)
                 if res.returncode != 0:
                     raise RuntimeError(f"Failed compiling {src.name}: {res.stderr.strip()}")
-                os.chmod(tmp_path, 0o755 if is_build_dir else 0o700)
+                os.chmod(tmp_path, 0o700)
                 os.replace(tmp_path, out_path)
+                write_artifact_stamp(out_path, exp_stamp, per_user_only=True)
             except Exception:
                 tmp_path.unlink(missing_ok=True)
                 raise
-        if not verify_native_artifact(out_path, require_current_uid=True):
-            raise RuntimeError(f"Compiled shared library {out_path} failed ownership/permission check")
-        lib = ctypes.CDLL(str(out_path))
+
+        lib = load_verified_cdll(out_path, require_per_user_mode=True, expected_sha256=exp_stamp)
         _LOADED[key] = lib
         return lib

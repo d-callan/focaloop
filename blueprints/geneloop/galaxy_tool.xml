@@ -1,13 +1,13 @@
-<tool id="focaloop_geneloop" name="Focaloop GeneLoop adaptive genome annotation" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
-    <description>5-stage adaptive eukaryotic genome annotation with homology seeding, syncmer depletion filtering, and Good-Turing UCB RNA-seq streaming</description>
+<tool id="focaloop_legacy_geneloop" name="Focaloop GeneLoop adaptive genome annotation (legacy prototype)" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
+    <description>legacy prototype 5-stage eukaryotic genome annotation with homology seeding, syncmer depletion filtering, and Good-Turing UCB RNA-seq streaming</description>
     <macros>
-        <token name="@TOOL_VERSION@">0.3.0</token>
+        <token name="@TOOL_VERSION@">0.5.0</token>
         <token name="@VERSION_SUFFIX@">0</token>
         <token name="@PROFILE@">25.0</token>
     </macros>
     <requirements>
         <requirement type="package" version="@TOOL_VERSION@">focaloop</requirement>
-        <container type="docker">ghcr.io/galaxyproject/focaloop:@TOOL_VERSION@</container>
+        <container type="docker">ghcr.io/nekrut/focaloop:@TOOL_VERSION@</container>
     </requirements>
     <version_command>focaloop --version</version_command>
     <command detect_errors="exit_code"><![CDATA[
@@ -107,8 +107,8 @@ focaloop geneloop
         <param name="long_bams" type="data" format="bam" multiple="true" optional="true" label="Pre-aligned long-read BAMs (optional)"/>
         <param name="logan_mode" type="select" label="Transcriptome contig assembly mode">
             <option value="auto" selected="true">Auto</option>
+            <option value="logan_only">Logan unitigs only</option>
             <option value="off">Off</option>
-            <option value="force">Force</option>
         </param>
         <param name="max_frac_spots" type="float" min="0.01" max="1.0" value="0.35" label="Maximum spot fraction streamed per run"/>
         <param name="p0_stop" type="float" min="0.0001" max="0.25" value="0.005" label="Good-Turing stopping threshold (p0)"/>

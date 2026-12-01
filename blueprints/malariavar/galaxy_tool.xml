@@ -1,13 +1,13 @@
 <tool id="focaloop_malariavar" name="Focaloop MalariaVar Plasmodium variation and drug-resistance loop" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
     <description>focused .crai CRAM range surveillance and host-depleted SRA streaming for WHO DRMs, CNVs, hrp2/3 and F_WS</description>
     <macros>
-        <token name="@TOOL_VERSION@">0.2.0</token>
+        <token name="@TOOL_VERSION@">0.5.0</token>
         <token name="@VERSION_SUFFIX@">0</token>
         <token name="@PROFILE@">25.0</token>
     </macros>
     <requirements>
         <requirement type="package" version="@TOOL_VERSION@">focaloop</requirement>
-        <container type="docker">ghcr.io/galaxyproject/focaloop:@TOOL_VERSION@</container>
+        <container type="docker">ghcr.io/nekrut/focaloop:@TOOL_VERSION@</container>
     </requirements>
     <version_command>focaloop --version</version_command>
     <command detect_errors="exit_code"><![CDATA[
@@ -28,7 +28,7 @@ focaloop malariavar
     ]]></command>
     <inputs>
         <param name="manifest" type="data" format="tabular" label="Isolate manifest (TSV)" help="Columns: sample_id, country_or_group, source_uri_or_srr[, crai_uri_optional, population, sample_type]"/>
-        <param name="ref_fasta" type="data" format="fasta,fasta.gz" optional="true" label="Pf3D7 reference FASTA (optional; uses bundled Pf3D7 if omitted)"/>
+        <param name="ref_fasta" type="data" format="fasta,fasta.gz" optional="true" label="Pf3D7 reference FASTA (optional, uses bundled Pf3D7 if omitted)"/>
         <param name="mode" type="select" label="Surveillance streaming mode">
             <option value="auto" selected="true">Auto-detect per isolate (.cram vs ERR/SRR)</option>
             <option value="focused_cram">Mode A: Focused .crai CRAM HTTP Range surveillance</option>
