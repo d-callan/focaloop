@@ -92,6 +92,9 @@ def render_chromatinloop_report(
     out.parent.mkdir(parents=True, exist_ok=True)
     assay_upper = {"atac": "ATAC-seq", "chip": "ChIP-seq", "cutandrun": "CUT&RUN / CUT&Tag", "hic": "3D Hi-C / Capture Hi-C"}.get(assay, assay.upper())
     stop_pretty = _pretty_stop_reason(summary.get("stop_reason"))
+    aln_str = str(summary.get("aligner") or "unknown")
+    aln_ver = str(summary.get("aligner_version") or "").strip()
+    aln_disp = f"{aln_str} ({aln_ver})" if (aln_ver and aln_ver not in ("none", "unknown")) else aln_str
 
     if assay == "hic":
         tot_p = int(summary.get("total_pairs", 0))
@@ -117,7 +120,7 @@ def render_chromatinloop_report(
 <div class="wrap">
   <div class="hero">
     <h1>Focaloop ChromatinLoop — Zero-BAM 3D Contact Architecture Report</h1>
-    <p>Assay: <strong>{_esc(assay_upper)}</strong> &nbsp;·&nbsp; Chemistry: <code>{_esc(summary.get('chemistry'))}</code> &nbsp;·&nbsp; Aligner: <code>{_esc(summary.get('aligner'))}</code> &nbsp;·&nbsp; Intermediate BAMs: <code>0 B</code></p>
+    <p>Assay: <strong>{_esc(assay_upper)}</strong> · Chemistry: <code>{_esc(summary.get('chemistry'))}</code> · Aligner: <code>{_esc(aln_disp)}</code> · Intermediate BAMs: <code>0 B</code></p>
   </div>
   <div class="kpis">
     <div class="kpi"><div class="label">Valid Dedup Pairs</div><div class="val">{val_p:,}</div><div class="sub">From {tot_p:,} streamed pairs (dup {100.0 * float(summary.get('dup_rate', 0.0)):.1f}%)</div></div>
@@ -144,9 +147,43 @@ def render_chromatinloop_report(
     n_dar = int(summary.get("n_dar_fdr05", 0))
     mean_frip = float(summary.get("mean_frip", 0.0))
     mean_tsse = float(summary.get("mean_tss_enrichment", 0.0))
-    contrast_str = str(summary.get("contrast_pretty") or "Single-group consensus peak profiling")
+    peak_set_kind = str(
+        summary.get("peak_set_kind")
+        or ("single_sample_peaks" if int(summary.get("n_samples", 0)) == 1 else "replicate_consensus_peaks")
+    )
+    is_single_peak_set = peak_set_kind == "single_sample_peaks"
+    peak_kpi_label = "Single-Sample Peaks" if is_single_peak_set else "Consensus Peaks"
+    peak_table_heading = (
+        "Top Single-Sample / Differential Chromatin Peaks"
+        if is_single_peak_set
+        else "Top Consensus / Differential Chromatin Peaks"
+    )
+    contrast_str = str(
+        summary.get("contrast_pretty")
+        or ("Single-sample peak profiling" if is_single_peak_set else "Single-group consensus peak profiling")
+    )
     diff_method = str(summary.get("diff_method") or ("PyDESeq2" if summary.get("contrast") else "None"))
-    diff_sub_html = f"{_esc(diff_method)} FDR &lt; 0.05" if diff_method != "None" else "Single-group cohort"
+    sf_mode = str(summary.get("size_factor_mode") or summary.get("normalization") or "auto")
+    holdout_kind = str(summary.get("holdout_kind") or "technical_split")
+    pct_used = summary.get("effective_archive_pct")
+
+    if diff_method == "descriptive_lfc_no_replicates":
+        dar_val_html = "Descriptive"
+        diff_sub_html = "Descriptive log2FC only (&lt;2 replicates/arm)"
+    elif diff_method != "None":
+        dar_val_html = f"{n_dar:,}"
+        diff_sub_html = f"{_esc(diff_method)} FDR &lt; 0.05 ({_esc(sf_mode)})"
+    else:
+        dar_val_html = "0"
+        diff_sub_html = "Single-group cohort"
+
+    small_n_banner = ""
+    if diff_method == "descriptive_lfc_no_replicates":
+        small_n_banner = (
+            '<div class="section"><h2>Statistical Notice — Descriptive Fold Change Only</h2>'
+            "<p>At least one contrast arm has fewer than 2 biological replicates. "
+            "Inferential p-values and adjusted p-values are set to NaN to prevent false-positive differential calls.</p></div>"
+        )
 
     s_rows_html = []
     for r in sample_rows:
@@ -185,7 +222,7 @@ def render_chromatinloop_report(
             b_rows.append(f"<tr><td><strong>{_esc(idx_lbl)}</strong></td>{tds}</tr>")
         corr_html = f"""
   <div class="section">
-    <h2>Sample Correlation on Consensus Peaks (Spearman r)</h2>
+    <h2>Sample Correlation on Peaks (Spearman r)</h2>
     <table><thead><tr><th>Sample</th>{hdrs}</tr></thead><tbody>{''.join(b_rows)}</tbody></table>
   </div>"""
 
@@ -195,6 +232,11 @@ def render_chromatinloop_report(
         else _svg_wave_frip(summary.get("telemetry", []))
     )
 
+    stream_sub = f"{int(summary.get('waves', 1))} wave(s)"
+    if pct_used is not None:
+        stream_sub += f" · {float(pct_used):.1f}% read"
+    stream_sub += f" · {float(summary.get('wall_seconds', 0.0)):.1f}s"
+
     doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Focaloop ChromatinLoop Report — {_esc(assay_upper)}</title>{_BASE_CSS}</head>
@@ -202,16 +244,16 @@ def render_chromatinloop_report(
 <div class="wrap">
   <div class="hero">
     <h1>Focaloop ChromatinLoop — Adaptive Zero-BAM Chromatin Profiling Report</h1>
-    <p>Assay: <strong>{_esc(assay_upper)}</strong> &nbsp;·&nbsp; Contrast: <strong>{_esc(contrast_str)}</strong> &nbsp;·&nbsp; Aligner: <code>{_esc(summary.get('aligner'))}</code> &nbsp;·&nbsp; Normalization: <code>{_esc(summary.get('normalization'))}</code> &nbsp;·&nbsp; Intermediate BAMs: <code>0 B</code></p>
+    <p>Assay: <strong>{_esc(assay_upper)}</strong> · Contrast: <strong>{_esc(contrast_str)}</strong> · Aligner: <code>{_esc(aln_disp)}</code> · Normalization: <code>{_esc(summary.get('normalization'))}</code> (size-factor mode: <code>{_esc(sf_mode)}</code>) · Holdout: <code>{_esc(holdout_kind)}</code> · Peak set: <code>{_esc(peak_set_kind)}</code></p>
   </div>
   <div class="kpis">
-    <div class="kpi"><div class="label">Consensus Peaks</div><div class="val">{n_cons:,}</div><div class="sub">{'broadPeak domains' if summary.get('broad_domains') else 'narrowPeak summits'} (FDR &le; {float(summary.get('qval', 0.05)):.2g})</div></div>
-    <div class="kpi"><div class="label">Differential Peaks</div><div class="val">{n_dar:,}</div><div class="sub">{diff_sub_html}</div></div>
+    <div class="kpi"><div class="label">{_esc(peak_kpi_label)}</div><div class="val">{n_cons:,}</div><div class="sub">{'broadPeak domains' if summary.get('broad_domains') else 'narrowPeak summits'} (FDR &le; {float(summary.get('qval', 0.05)):.2g})</div></div>
+    <div class="kpi"><div class="label">Differential Peaks</div><div class="val">{dar_val_html}</div><div class="sub">{diff_sub_html}</div></div>
     <div class="kpi"><div class="label">Mean FRiP</div><div class="val">{100.0 * mean_frip:.1f}%</div><div class="sub">{'Mean TSSE: ' + f'{mean_tsse:.2f}' if mean_tsse > 0 else 'In-peak fragment enrichment'}</div></div>
     <div class="kpi"><div class="label">Intermediate BAMs</div><div class="val">0 B</div><div class="sub">Streaming C99 RLE pileup &amp; SplitMix64 dedup</div></div>
-    <div class="kpi"><div class="label">Loop Stopping</div><div class="val val-sm">{_esc(stop_pretty)}</div><div class="sub">{int(summary.get('waves', 1))} wave(s) · {float(summary.get('wall_seconds', 0.0)):.1f}s</div></div>
+    <div class="kpi"><div class="label">Loop Stopping</div><div class="val val-sm">{_esc(stop_pretty)}</div><div class="sub">{stream_sub}</div></div>
   </div>
-
+  {small_n_banner}
   <div class="section">
     <h2>Per-Sample Chromatin Quality &amp; Fragment Telemetry</h2>
     <table>
@@ -229,7 +271,7 @@ def render_chromatinloop_report(
   </div>
   {corr_html}
   <div class="section">
-    <h2>Top Consensus / Differential Chromatin Peaks</h2>
+    <h2>{_esc(peak_table_heading)}</h2>
     <table>
       <thead><tr><th>Peak ID</th><th>Coordinates</th><th>Nearest Gene</th><th class="num">baseMean</th><th class="num">log2FC</th><th class="num">padj</th><th class="num">Mean CPM (A)</th><th class="num">Mean CPM (B)</th></tr></thead>
       <tbody>{''.join(top_html) or '<tr><td colspan="8">No peaks called at current threshold.</td></tr>'}</tbody>

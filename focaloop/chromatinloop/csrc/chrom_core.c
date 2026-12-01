@@ -1062,6 +1062,19 @@ static int cmp_peak_coord(const void *a, const void *b) {
     return 0;
 }
 
+typedef struct {
+    size_t idx;
+    const char *name;
+} ContigNameIdx;
+
+static int cmp_contig_name_idx(const void *a, const void *b) {
+    const ContigNameIdx *ca = (const ContigNameIdx *)a;
+    const ContigNameIdx *cb = (const ContigNameIdx *)b;
+    int c = strcmp(ca->name, cb->name);
+    if (c != 0) return c;
+    return (ca->idx < cb->idx) ? -1 : (ca->idx > cb->idx ? 1 : 0);
+}
+
 /* Build RLE across primary contigs, write normalized bedGraph, call narrowPeak/broadPeak */
 static size_t run_pileup_and_peaks(
     const ContigSet *treat_cs,
@@ -1122,17 +1135,14 @@ static size_t run_pileup_and_peaks(
 
     if (out_bedgraph && out_bedgraph[0]) {
         FILE *fbg = xopen(out_bedgraph, "w");
-        size_t *ord = (size_t *)xmalloc((n_ctg ? n_ctg : 1) * sizeof(size_t));
-        for (size_t i = 0; i < n_ctg; i++) ord[i] = i;
+        ContigNameIdx *ord = (ContigNameIdx *)xmalloc((n_ctg ? n_ctg : 1) * sizeof(ContigNameIdx));
         for (size_t i = 0; i < n_ctg; i++) {
-            for (size_t j = i + 1; j < n_ctg; j++) {
-                if (strcmp(treat_cs->items[ord[i]].name, treat_cs->items[ord[j]].name) > 0) {
-                    size_t tmp = ord[i]; ord[i] = ord[j]; ord[j] = tmp;
-                }
-            }
+            ord[i].idx = i;
+            ord[i].name = treat_cs->items[i].name;
         }
+        if (n_ctg > 1) qsort(ord, n_ctg, sizeof(ContigNameIdx), cmp_contig_name_idx);
         for (size_t oi = 0; oi < n_ctg; oi++) {
-            size_t i = ord[oi];
+            size_t i = ord[oi].idx;
             const ChromContig *tc = &treat_cs->items[i];
             if (tc->is_mt || tc->is_spike) continue;
             for (size_t j = 0; j < t_nrle[i]; j++) {
@@ -1653,6 +1663,10 @@ static void flush_sam_qgroup(
     if (is_pe_group) {
         if (!r1->valid || !r2->valid) return;
         if (r1->cid != r2->cid || r1->is_rev == r2->is_rev) return;
+        const MateAln *mf = (!r1->is_rev) ? r1 : r2;
+        const MateAln *mr = r1->is_rev ? r1 : r2;
+        /* Enforce inward FR orientation (allowing <=15 bp 3' adapter dovetail on ultra-short fragments) */
+        if (mf->start0 > mr->end0 || mf->start0 > mr->start0 + 15) return;
         ChromContig *c = &cs->items[r1->cid];
         if (c->is_mt) {
             st->mt_records += 2;
@@ -1738,6 +1752,22 @@ static void flush_sam_qgroup(
     int64_t rlen = me - ms;
     if (rlen >= 0 && rlen < MAX_FRAG_HIST) st->frag_hist[rlen]++;
     record_fragment_spans(assay_code, 0, c, ms, me, m->is_rev, extsize, tn5_window, need_tss, hold_flag, st);
+}
+
+static int parse_sam_mate_mq(const char *opt_fields) {
+    if (!opt_fields || !opt_fields[0]) return -1;
+    const char *p = opt_fields;
+    while (*p) {
+        if (strncmp(p, "MQ:i:", 5) == 0) {
+            char *endp = NULL;
+            long v = strtol(p + 5, &endp, 10);
+            if (endp != p + 5 && v >= 0 && v <= 255) return (int)v;
+        }
+        const char *tab = strchr(p, '\t');
+        if (!tab) break;
+        p = tab + 1;
+    }
+    return -1;
 }
 
 static int cmd_stream(int argc, char **argv) {
@@ -1844,9 +1874,15 @@ static int cmd_stream(int argc, char **argv) {
     MateAln r1, r2;
     memset(&r1, 0, sizeof(r1));
     memset(&r2, 0, sizeof(r2));
+    int header_so_coord = 0;
+    uint64_t paired_mapped_seen = 0;
+    uint64_t pe_qgroups_matched = 0;
 
     while ((nread = getline(&line, &cap, fin)) > 0) {
         if (line[0] == '@') {
+            if (strncmp(line, "@HD\t", 4) == 0 && strstr(line, "SO:coordinate") != NULL) {
+                header_so_coord = 1;
+            }
             if (strncmp(line, "@SQ\t", 4) == 0) {
                 const char *sn = NULL;
                 size_t sn_len = 0;
@@ -1870,16 +1906,18 @@ static int cmd_stream(int argc, char **argv) {
         }
 
         st.raw_records++;
-        const char *f[9];
-        size_t fl[9];
+        const char *f[11];
+        size_t fl[11];
+        const char *opt_tags = NULL;
         const char *p = line;
         int nf = 0;
-        while (nf < 9) {
+        while (nf < 11) {
             const char *tab = strchr(p, '\t');
             if (!tab) {
                 fl[nf] = strlen(p);
                 while (fl[nf] > 0 && (p[fl[nf] - 1] == '\n' || p[fl[nf] - 1] == '\r')) fl[nf]--;
                 f[nf++] = p;
+                p = NULL;
                 break;
             }
             f[nf] = p;
@@ -1887,6 +1925,7 @@ static int cmd_stream(int argc, char **argv) {
             nf++;
             p = tab + 1;
         }
+        if (nf == 11 && p && *p) opt_tags = p;
         if (nf < 6) continue;
 
         size_t qlen = fl[0];
@@ -1898,6 +1937,7 @@ static int cmd_stream(int argc, char **argv) {
 
         if (!is_paired_rec || coord_bam) {
             if (cur_qlen > 0) {
+                if (r1.valid && r2.valid) pe_qgroups_matched++;
                 flush_sam_qgroup(&r1, &r2, 1, &cs, &ds, &spike_ds, assay_code, cnr_class, extsize, tn5_window, min_frag, max_frag, need_tss, holdout_mod, &st);
                 cur_qlen = 0;
                 memset(&r1, 0, sizeof(r1));
@@ -1905,6 +1945,7 @@ static int cmd_stream(int argc, char **argv) {
             }
         } else if (cur_qlen != qlen || (qlen > 0 && memcmp(cur_qname, f[0], qlen) != 0)) {
             if (cur_qlen > 0) {
+                if (r1.valid && r2.valid) pe_qgroups_matched++;
                 flush_sam_qgroup(&r1, &r2, 1, &cs, &ds, &spike_ds, assay_code, cnr_class, extsize, tn5_window, min_frag, max_frag, need_tss, holdout_mod, &st);
             }
             if (qlen > 0) memcpy(cur_qname, f[0], qlen);
@@ -1944,9 +1985,16 @@ static int cmd_stream(int argc, char **argv) {
             if ((flag & 0x8) != 0 || nf < 9) continue;
             int same_ctg = (fl[6] == 1 && f[6][0] == '=') || (fl[6] == fl[2] && memcmp(f[6], f[2], fl[2]) == 0);
             if (!same_ctg) continue;
+            /* Enforce inward FR orientation (!is_rev on leftmost mate, mate_is_rev) and mate MAPQ tag MQ:i: when present */
+            int mate_is_rev = (flag & 0x20) != 0;
+            if (is_rev || !mate_is_rev) continue;
+            if (opt_tags) {
+                int mate_mq = parse_sam_mate_mq(opt_tags);
+                if (mate_mq >= 0 && mate_mq < min_mapq) continue;
+            }
             int64_t pnext = strtoll(f[7], NULL, 10);
             int64_t tlen = strtoll(f[8], NULL, 10);
-            if (tlen > 0 || (tlen == 0 && pnext == pos1 && (flag & 0x40) != 0)) {
+            if (tlen > 0 || (tlen == 0 && pnext == pos1)) {
                 int64_t frag_len = (tlen > 0) ? tlen : rlen;
                 int64_t span_r = (rlen < frag_len) ? rlen : frag_len;
                 MateAln syn1 = {1, cid, start0, start0 + span_r, mapq, 0};
@@ -1954,6 +2002,7 @@ static int cmd_stream(int argc, char **argv) {
                 flush_sam_qgroup(&syn1, &syn2, 1, &cs, &ds, &spike_ds, assay_code, cnr_class, extsize, tn5_window, min_frag, max_frag, need_tss, holdout_mod, &st);
             }
         } else {
+            paired_mapped_seen++;
             MateAln *dst = (flag & 0x40) ? &r1 : ((flag & 0x80) ? &r2 : (!r1.valid ? &r1 : &r2));
             if (!dst->valid || mapq > dst->mapq) {
                 dst->valid = 1;
@@ -1966,10 +2015,24 @@ static int cmd_stream(int argc, char **argv) {
         }
     }
     if (cur_qlen > 0) {
+        if (r1.valid && r2.valid) pe_qgroups_matched++;
         flush_sam_qgroup(&r1, &r2, 1, &cs, &ds, &spike_ds, assay_code, cnr_class, extsize, tn5_window, min_frag, max_frag, need_tss, holdout_mod, &st);
     }
     free(line);
     if (fin != stdin) fclose(fin);
+
+    if (!coord_bam && pe_qgroups_matched == 0 &&
+        ((header_so_coord && paired_mapped_seen >= 2) || paired_mapped_seen >= 40)) {
+        fprintf(stderr,
+            "chrom_core stream: coordinate-sorted paired alignments detected without --coord-bam "
+            "(0 adjacent mate pairs formed across %" PRIu64 " paired alignments), pass --coord-bam or name-grouped SAM\n",
+            paired_mapped_seen);
+        free(ctrl_cfrags);
+        dedup_free(&ds);
+        dedup_free(&spike_ds);
+        contig_set_free(&cs);
+        return 2;
+    }
 
     /* Resolve SE ChIP auto extsize strictly on spans marked SPAN_SE_PENDING */
     int eff_extsize = extsize;
@@ -2032,8 +2095,18 @@ static int cmd_stream(int argc, char **argv) {
     uint64_t active_frags = excl_hold ? st.discovery_fragments : st.dedup_fragments;
     uint64_t denom_units = (assay_code == 0 || assay_code == 2) ? active_spans : active_frags;
     if (strcmp(norm_mode, "spikein") == 0) {
-        if (spike_scale > 0.0) scale = spike_scale;
-        else scale = 10000.0 / (double)(st.spike_dedup_fragments > 0 ? st.spike_dedup_fragments : 1);
+        if (spike_scale > 0.0) {
+            scale = spike_scale;
+        } else if (st.spike_dedup_fragments > 0) {
+            scale = 10000.0 / (double)st.spike_dedup_fragments;
+        } else {
+            fprintf(stderr, "chrom_core stream: --norm spikein requires >0 deduplicated spike-in fragments (got 0)\n");
+            free(ctrl_cfrags);
+            dedup_free(&ds);
+            dedup_free(&spike_ds);
+            contig_set_free(&cs);
+            return 2;
+        }
     } else if (strcmp(norm_mode, "cpm") == 0 || strcmp(norm_mode, "spmr") == 0) {
         scale = 1000000.0 / (double)(denom_units > 0 ? denom_units : 1);
     }
@@ -2187,6 +2260,9 @@ static int cmd_callpeaks(int argc, char **argv) {
     int broad = 0;
     int nolambda = 0;
     int holdout_mod = 10;
+    const char *norm_mode = "spmr";
+    double spike_scale = 0.0;
+    const char *spike_prefix = "";
     const char *out_bg = "";
     const char *out_peaks = "";
 
@@ -2200,6 +2276,9 @@ static int cmd_callpeaks(int argc, char **argv) {
         else if (strcmp(argv[i], "--extsize") == 0 && i + 1 < argc) extsize = atoi(argv[++i]);
         else if (strcmp(argv[i], "--qval") == 0 && i + 1 < argc) qval = atof(argv[++i]);
         else if (strcmp(argv[i], "--holdout-mod") == 0 && i + 1 < argc) holdout_mod = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--norm") == 0 && i + 1 < argc) norm_mode = argv[++i];
+        else if (strcmp(argv[i], "--spike-scale") == 0 && i + 1 < argc) spike_scale = atof(argv[++i]);
+        else if (strcmp(argv[i], "--spike-prefix") == 0 && i + 1 < argc) spike_prefix = argv[++i];
         else if (strcmp(argv[i], "--broad") == 0) broad = 1;
         else if (strcmp(argv[i], "--nolambda") == 0) nolambda = 1;
         else if (strcmp(argv[i], "--out-bedgraph") == 0 && i + 1 < argc) out_bg = argv[++i];
@@ -2221,7 +2300,7 @@ static int cmd_callpeaks(int argc, char **argv) {
     int n_est_d = 0;
     for (int k = 0; k < nt; k++) {
         int file_est_d = 0;
-        load_cfrag_into(t_files[k], &t_cs, &t_st, NULL, NULL, &file_est_d, NULL, "");
+        load_cfrag_into(t_files[k], &t_cs, &t_st, NULL, NULL, &file_est_d, NULL, spike_prefix);
         if (file_est_d > 0) {
             sum_est_d += (double)file_est_d;
             n_est_d++;
@@ -2234,7 +2313,7 @@ static int cmd_callpeaks(int argc, char **argv) {
     if (nc > 0) {
         contig_set_init(&c_cs);
         for (int k = 0; k < nc; k++) {
-            load_cfrag_into(c_files[k], &c_cs, NULL, NULL, NULL, NULL, NULL, "");
+            load_cfrag_into(c_files[k], &c_cs, NULL, NULL, NULL, NULL, NULL, spike_prefix);
         }
     }
     int assay_code = 1;
@@ -2242,7 +2321,25 @@ static int cmd_callpeaks(int argc, char **argv) {
     else if (strcmp(assay, "cutandrun") == 0) assay_code = 2;
     int excl_hold = (holdout_mod > 1) ? 1 : 0;
     uint64_t active_sp = excl_hold ? t_st.discovery_spans : t_st.emitted_spans;
-    double scale = 1000000.0 / (double)(active_sp > 0 ? active_sp : 1);
+    uint64_t active_fr = excl_hold ? t_st.discovery_fragments : t_st.dedup_fragments;
+    uint64_t denom_units = (assay_code == 0 || assay_code == 2) ? active_sp : active_fr;
+    double scale = 1.0;
+    if (strcmp(norm_mode, "spikein") == 0) {
+        if (spike_scale > 0.0) {
+            scale = spike_scale;
+        } else if (t_st.spike_dedup_fragments > 0) {
+            scale = 10000.0 / (double)t_st.spike_dedup_fragments;
+        } else {
+            fprintf(stderr, "chrom_core callpeaks: --norm spikein requires >0 deduplicated spike-in fragments (got 0)\n");
+            contig_set_free(&t_cs);
+            if (nc > 0) contig_set_free(&c_cs);
+            free(t_files);
+            free(c_files);
+            return 2;
+        }
+    } else if (strcmp(norm_mode, "cpm") == 0 || strcmp(norm_mode, "spmr") == 0) {
+        scale = 1000000.0 / (double)(denom_units > 0 ? denom_units : 1);
+    }
     run_pileup_and_peaks(&t_cs, nc > 0 ? &c_cs : NULL, assay_code, gsize, eff_extsize, qval, broad, nolambda, 1, excl_hold, scale, out_bg, out_peaks, NULL);
 
     contig_set_free(&t_cs);
@@ -2415,11 +2512,22 @@ static int cmd_consensus(int argc, char **argv) {
                     if (max_end0[mid] <= s0) lo = mid + 1;
                     else hi = mid;
                 }
+                uint64_t len_pool = (uint64_t)(e0 - s0);
                 int nrep_hit = 0;
                 for (size_t k = lo; k < c_end[cid] && all_p[k].start0 < e0; k++) {
                     if (all_p[k].end0 > s0 && !seen_rep[all_p[k].rep_id]) {
-                        seen_rep[all_p[k].rep_id] = 1;
-                        nrep_hit++;
+                        uint32_t ov_s = (all_p[k].start0 > s0) ? all_p[k].start0 : s0;
+                        uint32_t ov_e = (all_p[k].end0 < e0) ? all_p[k].end0 : e0;
+                        if (ov_e > ov_s) {
+                            uint64_t ov = (uint64_t)(ov_e - ov_s);
+                            uint64_t len_rep = (uint64_t)(all_p[k].end0 - all_p[k].start0);
+                            uint64_t min_l = (len_pool < len_rep) ? len_pool : len_rep;
+                            /* ENCODE naive overlap: >=50% of the shorter interval */
+                            if (ov * 2ULL >= min_l) {
+                                seen_rep[all_p[k].rep_id] = 1;
+                                nrep_hit++;
+                            }
+                        }
                     }
                 }
                 if (nrep_hit >= min_reps) {
@@ -2478,6 +2586,15 @@ static int cmd_consensus(int argc, char **argv) {
         seen_rep[all_p[i].rep_id] = 1;
         size_t j = i + 1;
         while (j < n_all && all_p[j].cid == cid && (uint64_t)all_p[j].start0 <= (uint64_t)ce0 + (uint64_t)merge_gap) {
+            if (min_reps >= 2 && merge_gap == 0) {
+                uint32_t ov_s = (all_p[j].start0 > cs0) ? all_p[j].start0 : cs0;
+                uint32_t ov_e = (all_p[j].end0 < ce0) ? all_p[j].end0 : ce0;
+                uint64_t ov = (ov_e > ov_s) ? (uint64_t)(ov_e - ov_s) : 0ULL;
+                uint64_t len_c = (uint64_t)(ce0 - cs0);
+                uint64_t len_r = (uint64_t)(all_p[j].end0 - all_p[j].start0);
+                uint64_t min_l = (len_c < len_r) ? len_c : len_r;
+                if (ov * 2ULL < min_l) break;
+            }
             if (all_p[j].end0 > ce0) ce0 = all_p[j].end0;
             if (all_p[j].score_val > max_sc) max_sc = all_p[j].score_val;
             if (all_p[j].sig_val > max_sig) max_sig = all_p[j].sig_val;
@@ -2909,22 +3026,19 @@ static int cmd_avg_wig(int argc, char **argv) {
     fclose(fcs);
 
     size_t n_ctg = cs.count;
-    size_t *ord = (size_t *)xmalloc((n_ctg ? n_ctg : 1) * sizeof(size_t));
-    for (size_t i = 0; i < n_ctg; i++) ord[i] = i;
+    ContigNameIdx *ord = (ContigNameIdx *)xmalloc((n_ctg ? n_ctg : 1) * sizeof(ContigNameIdx));
     for (size_t i = 0; i < n_ctg; i++) {
-        for (size_t j = i + 1; j < n_ctg; j++) {
-            if (strcmp(cs.items[ord[i]].name, cs.items[ord[j]].name) > 0) {
-                size_t tmp = ord[i]; ord[i] = ord[j]; ord[j] = tmp;
-            }
-        }
+        ord[i].idx = i;
+        ord[i].name = cs.items[i].name;
     }
+    if (n_ctg > 1) qsort(ord, n_ctg, sizeof(ContigNameIdx), cmp_contig_name_idx);
 
     /* Partition sorted contigs into <=16M-bin (128 MB) batches so even bin_sz=1 on 3.2 Gb uses <=128 MB */
     const size_t max_batch_bins = 16777216u;
     AvgWigSlice *slices = NULL;
     size_t n_slices = 0, cap_slices = 0;
     for (size_t oi = 0; oi < n_ctg; oi++) {
-        size_t c = ord[oi];
+        size_t c = ord[oi].idx;
         uint32_t clen = cs.items[c].length;
         if (clen == 0) continue;
         size_t tot_b = (size_t)(((uint64_t)clen + (uint64_t)bin_sz - 1ULL) / (uint64_t)bin_sz);
