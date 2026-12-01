@@ -862,7 +862,7 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "--trim-junctions-fq") == 0) {
         int clip5 = 0;
-        const char *motifs = "GATCGATC,GANTANTC,GATCANTC,GANTGATC,GANTCGANTC,GATCGANTC,GANTCGATC";
+        const char *motifs = "GATCGATC,GANTANTC,GATCANTC,GANTGATC,CTNATNAG,GATCTNAG,CTNAGATC,GANTTNAG,CTNAANTC,TTATAA";
         int min_len = 28;
         const char *r1_p = NULL;
         const char *r2_p = NULL;

@@ -19,7 +19,9 @@ Implements the 5-stage `<=220 GiB` closed-loop genome assembly pipeline:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import csv
+import hashlib
 import html
 import json
 import os
@@ -27,13 +29,16 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import time
-from typing import Any, Sequence
+from typing import IO, Any, Sequence
 
 from .archive import materialize_state, pack_state
 from .assemblyloop.chrom_align import run_chrom_to_chrom_alignability
 from .assemblyloop.contig import (
+    _terminate_proc_group,
     allow_toy_fallback,
     fasta_contiguity_stats,
     probe_hifiasm_streaming,
@@ -41,8 +46,13 @@ from .assemblyloop.contig import (
     run_contig_assembly,
     should_skip_purge_dups,
 )
-from .assemblyloop.decon import run_sensor_and_partition_fasta
-from .assemblyloop.hic_loop import WaveStopController, choose_hic_execution_plan, parse_agp_metrics
+from .assemblyloop.decon import run_kraken2_microbial_screen, run_sensor_and_partition_fasta
+from .assemblyloop.hic_loop import (
+    WaveStopController,
+    choose_hic_execution_plan,
+    parse_agp_metrics,
+    resolve_effective_memory_max_gib,
+)
 from .assemblyloop.native import ensure_asm_native_bins
 from .assemblyloop.scout import (
     HIC_ENZYME_PRESETS,
@@ -50,6 +60,7 @@ from .assemblyloop.scout import (
     build_yak_from_logan_unitigs,
     build_yak_from_reads,
     compute_auto_keep_frac,
+    compute_kmer_qv_and_completeness,
     detect_hic_enzyme_preset,
     estimate_genome_from_kmer_hist,
     estimate_genome_size_from_reads,
@@ -57,6 +68,8 @@ from .assemblyloop.scout import (
     sample_fastq_sequences,
 )
 from .assemblyloop.state_ops import (
+    _safe_state_member_path,
+    _validate_state_meta_paths,
     lift_compleasm_table_to_scaffolds,
     lift_contig_bed_to_scaffolds,
     lift_contig_contacts_to_scaffolds,
@@ -75,6 +88,94 @@ from .streamer import ACC_RE, ena_fastq_urls, read_fasta
 
 def _esc(v: Any) -> str:
     return html.escape("" if v is None else str(v))
+
+
+def _probe_one_tool_version(cmd: list[str]) -> str:
+    exe = shutil.which(cmd[0]) if not Path(cmd[0]).is_file() else str(cmd[0])
+    if not exe:
+        return "unavailable"
+    try:
+        res = subprocess.run([exe, *cmd[1:]], capture_output=True, text=True, timeout=3)
+        combined = f"{res.stdout or ''}\n{res.stderr or ''}".strip()
+        for ln in combined.splitlines():
+            s = ln.strip()
+            if s:
+                return s[:120]
+        return f"installed ({Path(exe).name})"
+    except Exception:
+        return f"installed ({Path(exe).name})"
+
+
+def _collect_tool_versions() -> dict[str, str]:
+    from .assemblyloop.chrom_align import _find_fastga_binary
+
+    versions: dict[str, str] = {}
+    hifi_v = _probe_one_tool_version(["hifiasm", "--version"])
+    if hifi_v != "unavailable":
+        hifi_v = f"{hifi_v} ({'streaming-fork' if probe_hifiasm_streaming() else 'standard'})"
+    versions["hifiasm"] = hifi_v
+    versions["yahs"] = _probe_one_tool_version(["yahs", "--version"])
+    versions["minimap2"] = _probe_one_tool_version(["minimap2", "--version"])
+    versions["bwa-mem2"] = _probe_one_tool_version(["bwa-mem2", "version"])
+    versions["strobealign"] = _probe_one_tool_version(["strobealign", "--version"])
+    versions["compleasm"] = _probe_one_tool_version(["compleasm", "--version"])
+    versions["yak"] = _probe_one_tool_version(["yak", "version"])
+    versions["kraken2"] = _probe_one_tool_version(["kraken2", "--version"])
+    fga = _find_fastga_binary()
+    versions["FastGA"] = f"installed ({fga})" if fga is not None else "unavailable"
+    return versions
+
+
+def _fast_file_digest(path: Path) -> str:
+    if is_stream_only_input(path) or not path.is_file():
+        return f"stream:{path}"
+    st = path.stat()
+    h = hashlib.sha256()
+    h.update(f"{st.st_size}:".encode("ascii"))
+    chunk = 65536
+    with open(path, "rb") as fh:
+        if st.st_size <= chunk * 2:
+            h.update(fh.read())
+        else:
+            h.update(fh.read(chunk))
+            fh.seek(max(0, st.st_size - chunk))
+            h.update(fh.read(chunk))
+    return f"{st.st_size}:{h.hexdigest()[:24]}"
+
+
+def _compute_assembly_input_fingerprint(
+    *,
+    lr_list: Sequence[Path],
+    hic_r1: Sequence[str | Path] | None,
+    hic_r2: Sequence[str | Path] | None,
+    paternal_reads: Sequence[str | Path] | None,
+    maternal_reads: Sequence[str | Path] | None,
+    sra_accessions: str | None,
+    paternal_sra: str | None,
+    maternal_sra: str | None,
+    tech: str,
+    eff_mode: str,
+    genome_size_bp: int,
+    budget: str,
+    max_long_cov: float,
+    sample_name: str,
+) -> dict[str, Any]:
+    return {
+        "sample_name": sample_name,
+        "tech": tech,
+        "eff_mode": eff_mode,
+        "genome_size_bp": int(genome_size_bp),
+        "budget": budget,
+        "max_long_cov": float(max_long_cov),
+        "sra_accessions": (sra_accessions or "").strip(),
+        "paternal_sra": (paternal_sra or "").strip(),
+        "maternal_sra": (maternal_sra or "").strip(),
+        "long_reads": [_fast_file_digest(Path(p)) for p in lr_list],
+        "hic_r1": [_fast_file_digest(Path(p)) for p in (hic_r1 or [])],
+        "hic_r2": [_fast_file_digest(Path(p)) for p in (hic_r2 or [])],
+        "paternal_reads": [_fast_file_digest(Path(p)) for p in (paternal_reads or [])],
+        "maternal_reads": [_fast_file_digest(Path(p)) for p in (maternal_reads or [])],
+    }
 
 
 def _parse_acc_list(raw: str | None) -> list[str]:
@@ -153,20 +254,25 @@ def _resolve_compleasm_lineage(requested: str, db_dir: Path, genome_size_bp: int
     return installed[0] if installed else ""
 
 
-def _parse_compleasm_dir(out_d: Path) -> tuple[dict[str, float | int] | None, dict[str, int], Path | None]:
+def _parse_compleasm_dir(out_d: Path) -> tuple[dict[str, float | int | str] | None, dict[str, int], Path | None]:
     if not out_d.is_dir():
         return None, {}, None
     summary_txt = next(out_d.glob("summary.txt"), None)
-    stats: dict[str, float | int] = {}
+    stats: dict[str, float | int | str] = {}
     if summary_txt and summary_txt.is_file():
         for ln in summary_txt.read_text(encoding="utf-8", errors="replace").splitlines():
             for key in ("S", "D", "F", "I", "M"):
                 if ln.startswith(f"{key}:"):
-                    pct_part = ln.split(":", 1)[1].split("%", 1)[0].strip()
+                    rhs = ln.split(":", 1)[1]
+                    parts_pct = rhs.split("%", 1)
                     try:
-                        stats[key] = float(pct_part)
+                        stats[key] = float(parts_pct[0].strip())
                     except ValueError:
                         pass
+                    if len(parts_pct) > 1:
+                        cnt_tok = parts_pct[1].lstrip(", \t").split()
+                        if cnt_tok and cnt_tok[0].isdigit():
+                            stats[f"{key}_count"] = int(cnt_tok[0])
             if ln.startswith("N:"):
                 try:
                     stats["N"] = int(ln.split(":", 1)[1].strip())
@@ -174,13 +280,23 @@ def _parse_compleasm_dir(out_d: Path) -> tuple[dict[str, float | int] | None, di
                     pass
         if "S" in stats and "D" in stats:
             stats["C"] = round(float(stats["S"]) + float(stats["D"]), 2)
+        if "N" in stats and int(stats["N"]) > 0:
+            n_tot = int(stats["N"])
+            for key in ("S", "D", "F", "M"):
+                if key in stats and f"{key}_count" not in stats:
+                    stats[f"{key}_count"] = int(round(float(stats[key]) * n_tot / 100.0))
     per_ctg: dict[str, int] = {}
+    dup_loci: set[str] = set()
     ft = next(out_d.rglob("full_table.tsv"), None)
     if ft and ft.is_file():
         for ln in ft.read_text(encoding="utf-8", errors="replace").splitlines()[1:]:
             p = ln.split("\t")
             if len(p) >= 3 and p[1] in ("Single", "Duplicated"):
                 per_ctg[p[2]] = per_ctg.get(p[2], 0) + 1
+                if p[1] == "Duplicated":
+                    dup_loci.add(p[0])
+        if dup_loci and "D_count" not in stats:
+            stats["D_count"] = len(dup_loci)
     return stats or None, per_ctg, ft
 
 
@@ -190,17 +306,33 @@ def _run_compleasm_if_available(
     threads: int,
     work_dir: Path,
     genome_size_bp: int = 0,
-) -> tuple[dict[str, float | int] | None, dict[str, int], Path | None]:
+) -> tuple[dict[str, float | int | str] | None, dict[str, int], Path | None, str]:
+    if not lineage or lineage.lower() == "none":
+        return None, {}, None, "SKIP_COMPLEASM_DISABLED"
     compleasm = shutil.which("compleasm")
-    if not compleasm or not lineage or lineage.lower() == "none":
-        return None, {}, None
-    db_raw = os.environ.get("FOCALOOP_COMPLEASM_DB") or os.environ.get("COMPLEASM_DB_DIR")
-    if not db_raw or not Path(db_raw).is_dir():
-        return None, {}, None
-    db_dir = Path(db_raw)
+    if not compleasm:
+        return None, {}, None, "SKIP_NO_COMPLEASM_BIN"
+
+    cand_dbs: list[Path] = []
+    for env_k in ("FOCALOOP_COMPLEASM_DB", "COMPLEASM_DB_DIR"):
+        raw = os.environ.get(env_k, "").strip()
+        if raw:
+            cand_dbs.append(Path(raw))
+    cand_dbs.extend([
+        Path("/opt/focaloop/compleasm_db"),
+        Path("/cvmfs/data.galaxyproject.org/byhand/compleasm"),
+    ])
+    db_dir = next((d for d in cand_dbs if d.is_dir()), None)
+    if db_dir is None:
+        return None, {}, None, "SKIP_NO_COMPLEASM_DB"
+
     eff_lineage = _resolve_compleasm_lineage(lineage, db_dir, genome_size_bp)
     if not eff_lineage:
-        return None, {}, None
+        return None, {}, None, "SKIP_NO_COMPLEASM_DB"
+    # Verify lineage directory actually exists so offline runs without the requested lineage report NO_COMPLEASM_DB cleanly
+    if not (db_dir / eff_lineage).is_dir() and not (db_dir / "lineages" / eff_lineage).is_dir():
+        return None, {}, None, "SKIP_NO_COMPLEASM_DB"
+
     out_d = work_dir / f"compleasm_{fasta_path.stem}"
     shutil.rmtree(out_d, ignore_errors=True)
     cmd = [compleasm, "run", "-a", str(fasta_path), "-o", str(out_d), "-t", str(threads), "-l", eff_lineage, "-L", str(db_dir)]
@@ -212,8 +344,15 @@ def _run_compleasm_if_available(
         cmd.extend(["--hmmsearch_execute_path", hmm_bin])
     res = subprocess.run(cmd, capture_output=True, text=True, cwd=str(work_dir))
     if res.returncode != 0:
-        return None, {}, None
-    return _parse_compleasm_dir(out_d)
+        err_snip = (res.stderr or res.stdout or "").strip().splitlines()
+        msg = err_snip[-1][:160] if err_snip else "non-zero exit"
+        print(f"[focaloop-assemblyloop] warning: compleasm failed with rc={res.returncode} ({msg})", file=sys.stderr)
+        return None, {}, None, f"COMPLEASM_FAILED_RC_{res.returncode}"
+    stats, per_ctg, ft = _parse_compleasm_dir(out_d)
+    if stats is None:
+        return None, {}, None, "COMPLEASM_FAILED_EMPTY_SUMMARY"
+    stats["lineage"] = eff_lineage
+    return stats, per_ctg, ft, f"OK({eff_lineage})"
 
 
 def _load_reused_scaf_dir(
@@ -230,6 +369,7 @@ def _load_reused_scaf_dir(
     scaf_contacts_tsv = scaf_dir / f"{label}_scaffolds_contacts.tsv"
     ctg_contacts_tsv = scaf_dir / f"{label}_contacts.tsv"
     hic_stats_p = scaf_dir / f"{label}_hic_stats.json"
+    waves_json_p = scaf_dir / f"{label}_waves.json"
 
     contacts_map: dict[str, float] = {}
     if scaf_contacts_tsv.is_file():
@@ -238,10 +378,24 @@ def _load_reused_scaf_dir(
     elif ctg_contacts_tsv.is_file():
         contacts_map = lift_contig_contacts_to_scaffolds(ctg_contacts_tsv, final_agp)
 
+    if waves_json_p.is_file():
+        saved_w = json.loads(waves_json_p.read_text(encoding="utf-8"))
+        return {
+            "scaffolds_fa": final_fa,
+            "scaffolds_agp": final_agp,
+            "pretext_file": pretext_p if pretext_p.is_file() else None,
+            "contacts_map": contacts_map,
+            "waves": saved_w["waves"],
+            "stop_reason": saved_w["stop_reason"],
+        }
+
     dedup_tot = 0
+    total_in_pairs = 0
     if hic_stats_p.is_file():
         try:
-            dedup_tot = int(json.loads(hic_stats_p.read_text(encoding="utf-8")).get("dedup_pa5_pairs") or 0)
+            st_doc = json.loads(hic_stats_p.read_text(encoding="utf-8"))
+            dedup_tot = int(st_doc.get("dedup_pa5_emitted") or st_doc.get("dedup_pa5_pairs") or 0)
+            total_in_pairs = int(st_doc.get("total_pairs") or 0)
         except Exception:
             pass
 
@@ -251,8 +405,9 @@ def _load_reused_scaf_dir(
     eff_min_waves = min(3, max(1, len(w_agps)))
     ctrl = WaveStopController(rel_aun_tol=rel_aun_tol, consec_waves=2, min_waves=eff_min_waves, exhaustive=exhaustive)
     for idx, wagp in enumerate(w_agps, 1):
+        est_in = int(round(total_in_pairs * idx / float(max(len(w_agps), 1)))) if total_in_pairs > 0 else idx * wave_pairs
         est_pa5 = int(round(dedup_tot * idx / float(max(len(w_agps), 1)))) if dedup_tot > 0 else 0
-        ctrl.record_wave(idx, idx * wave_pairs, est_pa5, parse_agp_metrics(wagp, genome_size_bp))
+        ctrl.record_wave(idx, est_in, est_pa5, parse_agp_metrics(wagp, genome_size_bp))
 
     stop_reason = (
         f"WAVE_AUN_CONVERGED(wave={ctrl.history[-1].wave})"
@@ -319,6 +474,88 @@ def _wrap_contigs_as_scaffolds(
     }
 
 
+def _read_one_fastq_record_bytes(stream: IO[bytes], label: str) -> bytes | None:
+    """Read and validate one 4-line FASTQ record from ``stream``, returning ``None`` on clean EOF."""
+    while True:
+        h = stream.readline()
+        if not h:
+            return None
+        if h in (b"\n", b"\r\n"):
+            continue
+        break
+    s = stream.readline()
+    p = stream.readline()
+    q = stream.readline()
+    if not h.startswith(b"@") or not s or not p.startswith(b"+") or not q:
+        raise RuntimeError(f"Truncated or malformed Hi-C FASTQ record on {label}")
+    if len(s.rstrip(b"\r\n")) != len(q.rstrip(b"\r\n")):
+        raise RuntimeError(f"Hi-C FASTQ sequence/quality length mismatch on {label}")
+    return h + s + p + q
+
+
+def _pump_paired_wave_fifos(
+    r1_stream: IO[bytes],
+    r2_stream: IO[bytes],
+    first_r1: bytes,
+    first_r2: bytes,
+    max_pairs: int,
+    fifo_r1: Path,
+    fifo_r2: Path,
+    result_box: dict[str, Any],
+) -> None:
+    """Stream up to ``max_pairs`` validated FASTQ pairs into ``fifo_r1`` and ``fifo_r2`` for one alignment wave."""
+    pairs_sent = 0
+    hit_eof = False
+    f1_out: IO[bytes] | None = None
+    f2_out: IO[bytes] | None = None
+
+    def _open_f1() -> None:
+        nonlocal f1_out
+        f1_out = open(fifo_r1, "wb", buffering=1 << 18)
+
+    def _open_f2() -> None:
+        nonlocal f2_out
+        f2_out = open(fifo_r2, "wb", buffering=1 << 18)
+
+    try:
+        # Open both FIFOs concurrently in helper threads so reader opening order never deadlocks
+        t1 = threading.Thread(target=_open_f1, daemon=True)
+        t2 = threading.Thread(target=_open_f2, daemon=True)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+        assert f1_out is not None and f2_out is not None
+
+        f1_out.write(first_r1)
+        f2_out.write(first_r2)
+        pairs_sent = 1
+
+        while pairs_sent < max_pairs:
+            rec1 = _read_one_fastq_record_bytes(r1_stream, "Hi-C R1")
+            rec2 = _read_one_fastq_record_bytes(r2_stream, "Hi-C R2")
+            if rec1 is None and rec2 is None:
+                hit_eof = True
+                break
+            if (rec1 is None) != (rec2 is None):
+                raise RuntimeError("Paired Hi-C R1 and R2 streams have mismatched read counts")
+            assert rec1 is not None and rec2 is not None
+            f1_out.write(rec1)
+            f2_out.write(rec2)
+            pairs_sent += 1
+    except Exception as exc:
+        result_box["error"] = exc
+    finally:
+        for fh in (f1_out, f2_out):
+            if fh is not None:
+                try:
+                    fh.close()
+                except Exception:
+                    pass
+        result_box["pairs_sent"] = pairs_sent
+        result_box["hit_eof"] = hit_eof
+
+
 def _scaffold_one_haplotype_waves(
     contigs_fa: Path,
     hic_r1: Sequence[str | Path],
@@ -337,7 +574,7 @@ def _scaffold_one_haplotype_waves(
     exhaustive: bool,
     asm_hic_bin: Path,
 ) -> dict[str, Any]:
-    """Stream Hi-C pairs in waves through `bwa-mem2`/`strobealign` + `asm_hic_core` + `YaHS` + scaffold `PretextMap`."""
+    """Stream and align Hi-C pairs wave-by-wave (`wave_pairs` per wave) so early YaHS convergence stops alignment upstream."""
     work_dir.mkdir(parents=True, exist_ok=True)
     if not hic_r1 or not hic_r2:
         return _wrap_contigs_as_scaffolds(
@@ -398,93 +635,187 @@ def _scaffold_one_haplotype_waves(
     if use_bwa and bwa is not None:
         subprocess.run([bwa, "index", str(local_fa)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    waves_dir = work_dir / "waves"
-    waves_dir.mkdir(parents=True, exist_ok=True)
     contacts_tsv = work_dir / f"{label}_contacts.tsv"
     stats_json = work_dir / f"{label}_hic_stats.json"
     pairs_mq10 = work_dir / f"{label}_mq10.pairs"
-    err_r1 = work_dir / "r1_stream.err"
-    err_r2 = work_dir / "r2_stream.err"
+    pairs_mq10.unlink(missing_ok=True)
+    hic_state_p = work_dir / f"{label}_hic_state.bin"
+    hic_state_p.unlink(missing_ok=True)
+    cum_pa5 = work_dir / "cumulative.pa5"
+    cum_pa5.write_text("", encoding="ascii")
 
-    r1_stream = build_magic_stream_shell_cmd(hic_r1, threads=4)
-    r2_stream = build_magic_stream_shell_cmd(hic_r2, threads=4)
+    r1_stream_cmd = f"set -eo pipefail && {build_magic_stream_shell_cmd(hic_r1, threads=2)}"
+    r2_stream_cmd = f"set -eo pipefail && {build_magic_stream_shell_cmd(hic_r2, threads=2)}"
     enz_arg = f"-e {shlex.quote(yahs_enzymes)}" if yahs_enzymes and yahs_enzymes != "none" else ""
     q_hic = shlex.quote(str(asm_hic_bin))
     q_fa = shlex.quote(str(local_fa))
-    q_er1 = shlex.quote(str(err_r1))
-    q_er2 = shlex.quote(str(err_r2))
+    eff_wave_pairs = max(1, int(wave_pairs))
 
-    if use_bwa and bwa is not None:
-        aln_part = (
-            f"{shlex.quote(bwa)} mem -5SP -t {max(1, threads - 4)} {q_fa} "
-            f"<(set -eo pipefail; ({r1_stream} | {q_hic} --trim-junctions-fq --clip5 5 --motifs none) || {{ echo 1 > {q_er1}; exit 2; }}) "
-            f"<(set -eo pipefail; ({r2_stream} | {q_hic} --trim-junctions-fq --clip5 5 --motifs none) || {{ echo 1 > {q_er2}; exit 2; }})"
-        )
-    else:
-        assert strobe is not None
-        aln_part = (
-            f"{shlex.quote(strobe)} -r 145 --no-progress -t {max(1, threads - 4)} {q_fa} "
-            f"<(set -eo pipefail; {q_hic} --trim-junctions-fq --clip5 5 --motifs {shlex.quote(junction_motifs)} "
-            f"--interleave <(set -eo pipefail; {r1_stream} || {{ echo 1 > {q_er1}; exit 2; }}) "
-            f"<(set -eo pipefail; {r2_stream} || {{ echo 1 > {q_er2}; exit 2; }}) || {{ echo 1 > {q_er1}; exit 2; }})"
-        )
-
-    full_cmd = (
-        f"set -eo pipefail && {aln_part} | {q_hic} --dedup-bits {dedup_bits} --min-mapq 10 "
-        f"--wave-dir {shlex.quote(str(waves_dir))} --wave-pairs {wave_pairs} "
-        f"--out-contacts {shlex.quote(str(contacts_tsv))} "
-        f"--out-stats {shlex.quote(str(stats_json))} "
-        f"--out-pairs-mq10 {shlex.quote(str(pairs_mq10))}"
-    )
-    subprocess.run(["bash", "-c", full_cmd], check=True)
-    if err_r1.is_file() or err_r2.is_file():
-        raise RuntimeError("Corrupt or truncated Hi-C input FASTQ stream detected during alignment")
-
-    for ext in ("0123", "amb", "ann", "bwt.2bit.64", "pac"):
-        Path(f"{local_fa}.{ext}").unlink(missing_ok=True)
-
-    wave_files = sorted(waves_dir.glob("wave_*.pa5"))
-    if not wave_files:
-        raise RuntimeError("Hi-C stream yielded zero read pairs")
-
-    eff_min_waves = min(3, len(wave_files))
-    ctrl = WaveStopController(rel_aun_tol=rel_aun_tol, consec_waves=2, min_waves=eff_min_waves, exhaustive=exhaustive)
+    ctrl = WaveStopController(rel_aun_tol=rel_aun_tol, consec_waves=2, min_waves=3, exhaustive=exhaustive)
     chosen_agp: Path | None = None
     chosen_fa: Path | None = None
-    cum_pa5 = work_dir / "cumulative.pa5"
-    cum_pa5.write_text("")
     cum_pa5_count = 0
+    measured_input_pairs_cum = 0
 
-    for idx, wf in enumerate(wave_files, 1):
-        with open(wf, "rb") as fi, open(cum_pa5, "ab") as fo:
-            shutil.copyfileobj(fi, fo)
-        with open(wf, "rb") as fcnt:
-            wf_lines = sum(1 for _ in fcnt)
-        cum_pa5_count += wf_lines
-        wf.unlink(missing_ok=True)
+    r1_err_f = tempfile.TemporaryFile(dir=str(work_dir))
+    r2_err_f = tempfile.TemporaryFile(dir=str(work_dir))
+    r1_proc: subprocess.Popen[bytes] | None = None
+    r2_proc: subprocess.Popen[bytes] | None = None
 
-        w_prefix = work_dir / f"{label}_w{idx:02d}"
-        is_last = idx == len(wave_files)
-        subprocess.run(
-            f"{shlex.quote(yahs)} --file-type PA5 --no-mem-check {enz_arg} -q 10 --no-contig-ec -o {shlex.quote(str(w_prefix))} {q_fa} {shlex.quote(str(cum_pa5))}",
-            shell=True,
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+    try:
+        r1_proc = subprocess.Popen(
+            ["bash", "-c", r1_stream_cmd], stdout=subprocess.PIPE, stderr=r1_err_f, start_new_session=True
         )
-        for bf in work_dir.glob(f"{label}_w{idx:02d}*.bin"):
-            bf.unlink(missing_ok=True)
-        w_agp = Path(f"{w_prefix}_scaffolds_final.agp")
-        w_fa = Path(f"{w_prefix}_scaffolds_final.fa")
-        wm = ctrl.record_wave(idx, idx * wave_pairs, cum_pa5_count, parse_agp_metrics(w_agp, genome_size_bp))
-        if wm.converged or is_last:
+        r2_proc = subprocess.Popen(
+            ["bash", "-c", r2_stream_cmd], stdout=subprocess.PIPE, stderr=r2_err_f, start_new_session=True
+        )
+        assert r1_proc.stdout is not None and r2_proc.stdout is not None
+
+        wave_idx = 0
+        stopped_early = False
+        while True:
+            first_r1 = _read_one_fastq_record_bytes(r1_proc.stdout, "Hi-C R1")
+            first_r2 = _read_one_fastq_record_bytes(r2_proc.stdout, "Hi-C R2")
+            if first_r1 is None and first_r2 is None:
+                break
+            if (first_r1 is None) != (first_r2 is None):
+                raise RuntimeError("Paired Hi-C R1 and R2 streams have mismatched read counts")
+            assert first_r1 is not None and first_r2 is not None
+
+            wave_idx += 1
+            fifo_dir = Path(tempfile.mkdtemp(prefix=f"w{wave_idx:03d}_fifo_", dir=str(work_dir)))
+            fifo_r1 = fifo_dir / "r1.fifo"
+            fifo_r2 = fifo_dir / "r2.fifo"
+            os.mkfifo(fifo_r1)
+            os.mkfifo(fifo_r2)
+
+            wave_pa5 = work_dir / f"wave_{wave_idx:03d}.pa5"
+            wave_pairs_f = work_dir / f"wave_{wave_idx:03d}.pairs"
+            err_w1 = fifo_dir / "w_r1.err"
+            err_w2 = fifo_dir / "w_r2.err"
+            q_fr1 = shlex.quote(str(fifo_r1))
+            q_fr2 = shlex.quote(str(fifo_r2))
+            q_ew1 = shlex.quote(str(err_w1))
+            q_ew2 = shlex.quote(str(err_w2))
+
+            if use_bwa and bwa is not None:
+                aln_part = (
+                    f"{shlex.quote(bwa)} mem -5SP -t {max(1, threads - 2)} {q_fa} "
+                    f"<(set -eo pipefail; {q_hic} --trim-junctions-fq --clip5 5 --motifs none < {q_fr1} || {{ echo 1 > {q_ew1}; exit 2; }}) "
+                    f"<(set -eo pipefail; {q_hic} --trim-junctions-fq --clip5 5 --motifs none < {q_fr2} || {{ echo 1 > {q_ew2}; exit 2; }})"
+                )
+            else:
+                assert strobe is not None
+                aln_part = (
+                    f"{shlex.quote(strobe)} -r 145 --no-progress -t {max(1, threads - 2)} {q_fa} "
+                    f"<(set -eo pipefail; {q_hic} --trim-junctions-fq --clip5 5 --motifs {shlex.quote(junction_motifs)} "
+                    f"--interleave {q_fr1} {q_fr2} || {{ echo 1 > {q_ew1}; exit 2; }})"
+                )
+
+            in_state_arg = f"--in-state {shlex.quote(str(hic_state_p))}" if hic_state_p.is_file() else ""
+            next_state_p = work_dir / f"{label}_hic_state.next.bin"
+            wave_cmd = (
+                f"set -eo pipefail && {aln_part} | {q_hic} --dedup-bits {dedup_bits} --min-mapq 10 "
+                f"{in_state_arg} --out-state {shlex.quote(str(next_state_p))} "
+                f"--out-pa5 {shlex.quote(str(wave_pa5))} "
+                f"--out-contacts {shlex.quote(str(contacts_tsv))} "
+                f"--out-stats {shlex.quote(str(stats_json))} "
+                f"--out-pairs-mq10 {shlex.quote(str(wave_pairs_f))}"
+            )
+
+            pump_box: dict[str, Any] = {}
+            pump_thr = threading.Thread(
+                target=_pump_paired_wave_fifos,
+                args=(r1_proc.stdout, r2_proc.stdout, first_r1, first_r2, eff_wave_pairs, fifo_r1, fifo_r2, pump_box),
+                daemon=True,
+            )
+            pump_thr.start()
+            try:
+                subprocess.run(["bash", "-c", wave_cmd], check=True)
+            finally:
+                pump_thr.join(timeout=30)
+                err_flag = err_w1.is_file() or err_w2.is_file()
+                shutil.rmtree(fifo_dir, ignore_errors=True)
+
+            if "error" in pump_box:
+                raise pump_box["error"]
+            if err_flag:
+                raise RuntimeError("Corrupt or truncated Hi-C FASTQ stream detected during wave alignment")
+            next_state_p.replace(hic_state_p)
+
+            measured_input_pairs_cum += int(pump_box.get("pairs_sent", 0))
+            if stats_json.is_file():
+                try:
+                    st_d = json.loads(stats_json.read_text(encoding="utf-8"))
+                    measured_input_pairs_cum = int(st_d.get("total_pairs") or measured_input_pairs_cum)
+                except Exception:
+                    pass
+
+            with open(wave_pa5, "rb") as fi, open(cum_pa5, "ab") as fo:
+                shutil.copyfileobj(fi, fo)
+            with open(wave_pa5, "rb") as fcnt:
+                wf_lines = sum(1 for _ in fcnt)
+            cum_pa5_count += wf_lines
+            wave_pa5.unlink(missing_ok=True)
+
+            if wave_pairs_f.is_file():
+                if not pairs_mq10.is_file():
+                    wave_pairs_f.replace(pairs_mq10)
+                else:
+                    with open(wave_pairs_f, "r", encoding="ascii", errors="replace") as fpi, open(
+                        pairs_mq10, "a", encoding="ascii"
+                    ) as fpo:
+                        for pln in fpi:
+                            if not pln.startswith("#"):
+                                fpo.write(pln)
+                    wave_pairs_f.unlink(missing_ok=True)
+
+            w_prefix = work_dir / f"{label}_w{wave_idx:02d}"
+            subprocess.run(
+                f"{shlex.quote(yahs)} --file-type PA5 --no-mem-check {enz_arg} -q 10 --no-contig-ec -o {shlex.quote(str(w_prefix))} {q_fa} {shlex.quote(str(cum_pa5))}",
+                shell=True,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            for bf in work_dir.glob(f"{label}_w{wave_idx:02d}*.bin"):
+                bf.unlink(missing_ok=True)
+            w_agp = Path(f"{w_prefix}_scaffolds_final.agp")
+            w_fa = Path(f"{w_prefix}_scaffolds_final.fa")
+            wm = ctrl.record_wave(
+                wave_idx, measured_input_pairs_cum, cum_pa5_count, parse_agp_metrics(w_agp, genome_size_bp)
+            )
+            if chosen_fa is not None and chosen_fa != w_fa:
+                chosen_fa.unlink(missing_ok=True)
             chosen_agp = w_agp
             chosen_fa = w_fa
-            break
-        w_fa.unlink(missing_ok=True)
 
-    cum_pa5.unlink(missing_ok=True)
-    assert chosen_agp is not None and chosen_fa is not None
+            if wm.converged:
+                stopped_early = True
+                break
+            if pump_box.get("hit_eof"):
+                break
+
+        if not stopped_early:
+            r1_proc.wait(timeout=30)
+            r2_proc.wait(timeout=30)
+            if r1_proc.returncode != 0 or r2_proc.returncode != 0:
+                raise RuntimeError("Corrupt or truncated Hi-C input FASTQ archive detected at stream end")
+    finally:
+        _terminate_proc_group(r1_proc)
+        _terminate_proc_group(r2_proc)
+        for ef in (r1_err_f, r2_err_f):
+            try:
+                ef.close()
+            except Exception:
+                pass
+        hic_state_p.unlink(missing_ok=True)
+        cum_pa5.unlink(missing_ok=True)
+        for ext in ("0123", "amb", "ann", "bwt.2bit.64", "pac"):
+            Path(f"{local_fa}.{ext}").unlink(missing_ok=True)
+
+    if chosen_agp is None or chosen_fa is None or not ctrl.history:
+        raise RuntimeError("Hi-C stream yielded zero read pairs")
 
     final_fa = work_dir / f"{label}_scaffolds_final.fa"
     final_agp = work_dir / f"{label}_scaffolds_final.agp"
@@ -530,12 +861,14 @@ def _scaffold_one_haplotype_waves(
         if ctrl.history and ctrl.history[-1].converged
         else f"ALL_WAVES_CONSUMED(waves={len(ctrl.history)})"
     )
+    waves_list = [w.to_dict() for w in ctrl.history]
+    write_json(work_dir / f"{label}_waves.json", {"waves": waves_list, "stop_reason": stop_reason})
     return {
         "scaffolds_fa": final_fa,
         "scaffolds_agp": final_agp,
         "pretext_file": pretext_out,
         "contacts_map": contacts_map,
-        "waves": [w.to_dict() for w in ctrl.history],
+        "waves": waves_list,
         "stop_reason": stop_reason,
     }
 
@@ -605,6 +938,11 @@ def render_assemblyloop_report(out_html: str | Path, meta: dict[str, Any], *, sy
     waves = meta.get("hap1_waves") or []
     decon = meta.get("decon_counts") or {}
     calign = meta.get("chrom_alignability")
+    comp = meta.get("compleasm")
+    comp_status = meta.get("compleasm_status") or ("OK" if comp else "SKIP_NO_COMPLEASM_DB")
+    kmer_qc = meta.get("kmer_qc")
+    org_count = int(decon.get("ORGANELLE_MITO", 0)) + int(decon.get("ORGANELLE_PLASTID", 0))
+    org_warn = meta.get("organelle_warning") or ""
 
     def _fmt_rel(val: Any) -> str:
         return "-" if val is None else f"{float(val) * 100:.3f}%"
@@ -617,9 +955,51 @@ def render_assemblyloop_report(out_html: str | Path, meta: dict[str, Any], *, sy
         for w in waves
     ) or "<tr><td colspan='9'>Contig-only or resume mode (0 Hi-C waves run)</td></tr>"
 
+    org_banner_html = ""
+    if org_count == 0 and org_warn:
+        org_banner_html = (
+            f"<p class='subtitle'><b>Organelle Note:</b> {_esc(org_warn)}</p>"
+        )
+
+    qc_section_html = ""
+    if comp or kmer_qc:
+        qc_rows = []
+        if comp:
+            qc_rows.append(
+                f"<tr><td>Compleasm BUSCO ({_esc(comp.get('lineage', 'auto'))})</td>"
+                f"<td>C: {float(comp.get('C', 0.0)):.2f}% (S: {float(comp.get('S', 0.0)):.2f}%, "
+                f"D: {float(comp.get('D', 0.0)):.2f}%, F: {float(comp.get('F', 0.0)):.2f}%, "
+                f"M: {float(comp.get('M', 0.0)):.2f}%, N={int(comp.get('N', 0))})</td></tr>"
+            )
+        else:
+            qc_rows.append(f"<tr><td>Compleasm BUSCO</td><td>{_esc(comp_status)}</td></tr>")
+        if kmer_qc:
+            comp_str = (
+                f"{float(kmer_qc['kmer_completeness_pct']):.2f}%"
+                if kmer_qc.get("kmer_completeness_pct") is not None
+                else "n/a"
+            )
+            qc_rows.append(
+                f"<tr><td>Read k-mer Consensus QV ({_esc(kmer_qc.get('method', 'kmer'))})</td>"
+                f"<td>QV {float(kmer_qc['kmer_qv']):.2f} | Solid k-mer completeness: {comp_str}</td></tr>"
+            )
+        qc_section_html = (
+            "<h2>Completeness &amp; Read k-mer Quality</h2>"
+            "<table><thead><tr><th>Metric</th><th>Result</th></tr></thead>"
+            f"<tbody>{''.join(qc_rows)}</tbody></table>"
+        )
+
     ref_section_html = ""
     if calign:
         tiers = calign.get("tier_counts") or {}
+        preset_used = calign.get("minimap2_preset")
+        aligner_disp = (
+            f"{calign['aligner_used']}/{preset_used}"
+            if preset_used and preset_used != "none"
+            else str(calign["aligner_used"])
+        )
+        ref_id_qv = float(calign.get("ref_alignment_identity_qv", calign["empirical_alignment_qv"]))
+        chim_fusion = int(calign.get("interchrom_chimera_or_fusion_count", calign["interchrom_chimera_count"]))
         chr_rows_html = "".join(
             f"<tr>"
             f"<td>{_esc(r['ref_chrom'])}</td>"
@@ -635,18 +1015,19 @@ def render_assemblyloop_report(out_html: str | Path, meta: dict[str, Any], *, sy
             f"</tr>"
             for r in (calign.get("chromosomes") or [])
         )
-        svg_block = f"<div style='margin:16px 0;'>{synteny_svg}</div>" if synteny_svg else ""
+        svg_block = f"<div style='margin:16px 0'>{synteny_svg}</div>" if synteny_svg else ""
         ref_section_html = f"""
   <h2>Chromosome-to-Chromosome Reference Alignability ({_esc(calign.get('ref_label', 'reference'))})</h2>
-  <div class="cards" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0;">
-    <div class="card"><h3>Reference Aligned</h3><div class="big">{float(calign['ref_aligned_pct']):.2f}%</div><div>{int(calign['ref_aligned_bp']):,} / {int(calign['ref_eval_bp']):,} bp ({_esc(calign['aligner_used'])})</div></div>
+  <div class="cards" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0">
+    <div class="card"><h3>Reference Aligned</h3><div class="big">{float(calign['ref_aligned_pct']):.2f}%</div><div>{int(calign['ref_aligned_bp']):,} / {int(calign['ref_eval_bp']):,} bp ({_esc(aligner_disp)})</div></div>
     <div class="card"><h3>NGA50 / LGA50</h3><div class="big">{int(calign['nga50_bp']):,} bp</div><div>NGA90: {int(calign['nga90_bp']):,} bp (LGA50={int(calign['lga50'])})</div></div>
-    <div class="card"><h3>Gap-Compressed Identity</h3><div class="big">{float(calign['gap_compressed_identity_pct']):.3f}%</div><div>Empirical QV: {float(calign['empirical_alignment_qv']):.1f} (BLAST: {float(calign['blast_identity_pct']):.3f}%)</div></div>
-    <div class="card"><h3>1:1 Chromosomes / Purity</h3><div class="big">{tiers.get('1to1_complete', 0)} 1:1</div><div>Chr-scale: {tiers.get('chromosome_scale', 0)} | Purity: {float(calign['scaffold_chr_purity_pct']):.2f}% | Chimeras: {int(calign['interchrom_chimera_count'])}</div></div>
+    <div class="card"><h3>Gap-Compressed Identity</h3><div class="big">{float(calign['gap_compressed_identity_pct']):.3f}%</div><div>Ref Alignment Identity (QV-scale): {ref_id_qv:.1f} (BLAST: {float(calign['blast_identity_pct']):.3f}%)</div></div>
+    <div class="card"><h3>1:1 Chromosomes / Purity</h3><div class="big">{tiers.get('1to1_complete', 0)} 1:1</div><div>Chr-scale: {tiers.get('chromosome_scale', 0)} | Purity: {float(calign['scaffold_chr_purity_pct']):.2f}% | Multi-chr chimera/fusion: {chim_fusion}</div></div>
   </div>
+  <p class="subtitle">Caveat: Ref Alignment Identity (QV-scale) equals -10*log10(1 - gap_compressed_identity) and reflects both biological divergence from the reference genome and assembly consensus error. Multi-chromosome spans (interchrom_chimera_or_fusion_count) reflect either scaffolding chimeras or genuine karyotype fusions relative to the reference.</p>
   {svg_block}
   <table>
-    <thead><tr><th>Reference Chrom</th><th>Length (bp)</th><th>Primary Scaffold</th><th>Ref Covered</th><th>Primary Covered</th><th>Gap-Comp ID</th><th>Chr NGA50 (bp)</th><th>Collinearity rho</th><th>Inversions (&gt;=10 kb)</th><th>Tier</th></tr></thead>
+    <thead><tr><th>Reference Chrom</th><th>Length (bp)</th><th>Primary Scaffold</th><th>Ref Covered</th><th>Primary Covered</th><th>Gap-Comp ID</th><th>Chr NGA50 (bp)</th><th>Collinearity rho</th><th>Inversions (10 kb+)</th><th>Tier</th></tr></thead>
     <tbody>{chr_rows_html}</tbody>
   </table>
 """
@@ -664,14 +1045,14 @@ def render_assemblyloop_report(out_html: str | Path, meta: dict[str, Any], *, sy
   <p class="subtitle">Mode: <b>{_esc(meta['effective_mode'])}</b> | Tech: <b>{_esc(meta['tech'])}</b> |
   Hi-C Preset: <b>{_esc(meta['hic_preset'])}</b> | Stop: <b>{_esc(meta['stop_reason'])}</b> |
   Wall: <b>{meta['wall_seconds']:.1f}s</b></p>
-
-  <div class="cards" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0;">
+  {org_banner_html}
+  <div class="cards" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0">
     <div class="card"><h3>Primary Total</h3><div class="big">{prim['total_bp']:,} bp</div><div>{prim['n_seqs']:,} scaffolds</div></div>
     <div class="card"><h3>Scaffold N50 / auN</h3><div class="big">{prim['n50']:,} bp</div><div>auN: {prim['aun']:,.0f} bp (L50={prim['l50']})</div></div>
     <div class="card"><h3>Haplotig Purge Gate</h3><div class="big">{_esc(meta['purge_gate'])}</div><div>Residual gaps: {prim['n_gaps']:,}</div></div>
-    <div class="card"><h3>Decontamination Gate</h3><div class="big">{decon.get('HOST_RESCUED', 0)} rescued</div><div>Cobionts removed: {decon.get('CONFIRMED_COBIONT', 0)} | Organelles: {decon.get('ORGANELLE_MITO', 0) + decon.get('ORGANELLE_PLASTID', 0)}</div></div>
+    <div class="card"><h3>Decontamination Gate</h3><div class="big">{decon.get('HOST_RESCUED', 0)} rescued</div><div>Cobionts removed: {decon.get('CONFIRMED_COBIONT', 0)} | Organelles: {org_count}</div></div>
   </div>
-
+  {qc_section_html}
   <h2>Progressive Hi-C Scaffolding Waves</h2>
   <table>
     <thead><tr><th>Wave</th><th>Input Pairs</th><th>Dedup PA5 Pairs</th><th>Scaffolds</th><th>N50 (bp)</th><th>auN (bp)</th><th>L50</th><th>|ΔauN|/auN</th><th>Gate</th></tr></thead>
@@ -685,14 +1066,28 @@ def render_assemblyloop_report(out_html: str | Path, meta: dict[str, Any], *, sy
     return out_p
 
 
+def _assert_no_symlinks_in_tree(root_dir: Path) -> None:
+    if root_dir.is_symlink():
+        raise ValueError(f"Symbolic links are forbidden in state bundle root: {root_dir}")
+    for dirpath, dirnames, filenames in os.walk(root_dir, followlinks=False):
+        dp = Path(dirpath)
+        for name in (*dirnames, *filenames):
+            cand = dp / name
+            if cand.is_symlink():
+                raise ValueError(f"Symbolic link forbidden inside state bundle: {cand.name!r}")
+
+
 def _copy_tree_contents(src_dir: Path, dst_dir: Path) -> None:
+    _assert_no_symlinks_in_tree(src_dir)
     dst_dir.mkdir(parents=True, exist_ok=True)
     for item in src_dir.iterdir():
+        if item.is_symlink():
+            raise ValueError(f"Symbolic link forbidden inside state bundle: {item.name!r}")
         dst = dst_dir / item.name
         if item.resolve() == dst.resolve():
             continue
         if item.is_dir():
-            shutil.copytree(item, dst, dirs_exist_ok=True)
+            shutil.copytree(item, dst, symlinks=False, dirs_exist_ok=True)
         elif item.is_file():
             shutil.copy2(item, dst)
 
@@ -738,6 +1133,7 @@ def run_assemblyloop_galaxy(
     ref_aligner: str = "auto",
     out_chrom_align: str | Path | None = None,
     out_cobionts: str | Path | None = None,
+    enable_gap_closing: bool = False,
 ) -> dict[str, Any]:
     """Execute full `focaloop assemblyloop` or multi-haplotype `--resume-state` incremental upgrade."""
     t_start = time.time()
@@ -745,6 +1141,10 @@ def run_assemblyloop_galaxy(
     state_root = Path(state_dir).resolve()
     state_root.mkdir(parents=True, exist_ok=True)
     store = FocaloopStateStore(state_root)
+    eff_memory_max_gib = resolve_effective_memory_max_gib(
+        memory_max_gib, include_host_memtotal=(float(memory_max_gib or 220.0) >= 220.0)
+    )
+    tool_versions = _collect_tool_versions()
 
     hap_dir = Path(out_haplotypes_dir)
     pre_dir = Path(out_pretext_dir)
@@ -760,20 +1160,25 @@ def run_assemblyloop_galaxy(
         work = Path(work_tmp.name)
 
     try:
-        # Handle `--resume-state`: unpack warm state and update BOTH hap1 and hap2 + post-patch AGPs!
+        # Handle `--resume-state`: validate all meta-derived paths strictly inside state_root BEFORE any read/write!
         if resume_state:
             prev_dir, prev_tmp = materialize_state(resume_state)
             try:
+                _assert_no_symlinks_in_tree(prev_dir)
+                prev_meta_file = _safe_state_member_path(prev_dir, STATE_META, STATE_META)
+                prev_meta = json.loads(prev_meta_file.read_text(encoding="utf-8"))
+                _validate_state_meta_paths(prev_dir, prev_meta)
                 _copy_tree_contents(prev_dir, state_root)
-                prev_meta = json.loads((state_root / STATE_META).read_text(encoding="utf-8"))
+                validated = _validate_state_meta_paths(state_root, prev_meta)
+
                 gsize = genome_size_bp or int(prev_meta.get("genome_size_bp") or 0)
-                supp_reads = list(ul_reads or long_reads or [])
+                supp_reads = list(ul_reads or []) or (list(long_reads or []) if enable_gap_closing else [])
                 read_preset = "map-ont" if tech == "ont" else "map-hifi"
 
-                base_fa1 = state_root / (prev_meta.get("primary_fasta_in_state") or "hap1_nuclear.fa")
-                agp1 = state_root / (prev_meta.get("primary_agp") or "hap1.agp")
-                ctg1 = state_root / "hap1_contigs.fa"
-                lowq1 = state_root / "hap1_scaffolds.lowQ.bed"
+                base_fa1 = validated["primary_fasta_in_state"]
+                agp1 = validated["primary_agp"]
+                ctg1 = _safe_state_member_path(state_root, "hap1_contigs.fa", "hap1_contigs.fa")
+                lowq1 = _safe_state_member_path(state_root, "hap1_scaffolds.lowQ.bed", "hap1_scaffolds.lowQ.bed")
                 if supp_reads:
                     zoom1 = close_gaps_with_long_reads(
                         base_fa1,
@@ -793,12 +1198,12 @@ def run_assemblyloop_galaxy(
                     shutil.copy2(base_fa1, out_primary)
                     zoom1 = {"n_gaps_total": 0, "n_baited_reads": 0, "n_gaps_closed": 0, "filled_bp": 0}
 
-                base_fa2 = state_root / (prev_meta.get("hap2_fasta_in_state") or "hap2_nuclear.fa")
-                agp2 = state_root / (prev_meta.get("hap2_agp") or "hap2.agp")
-                ctg2 = state_root / "hap2_contigs.fa"
-                lowq2 = state_root / "hap2_scaffolds.lowQ.bed"
+                base_fa2 = validated["hap2_fasta_in_state"]
+                agp2 = validated["hap2_agp"]
+                ctg2 = _safe_state_member_path(state_root, "hap2_contigs.fa", "hap2_contigs.fa")
+                lowq2 = _safe_state_member_path(state_root, "hap2_scaffolds.lowQ.bed", "hap2_scaffolds.lowQ.bed")
                 is_dip_resume = bool(prev_meta.get("is_diploid")) and base_fa2.is_file()
-                zoom2: dict[str, int] | None = None
+                zoom2: dict[str, Any] | None = None
                 hap2_stats = prev_meta.get("hap2_stats")
 
                 if is_dip_resume:
@@ -827,24 +1232,33 @@ def run_assemblyloop_galaxy(
                 else:
                     shutil.copy2(out_primary, hap_dir / "primary.fasta")
 
-                org_state = state_root / "organelle.fa"
+                alt_state = validated["alternate_fasta_in_state"]
+                if alt_state.is_file() and alt_state.stat().st_size > 0:
+                    shutil.copy2(alt_state, hap_dir / "alternate.fasta")
+                purged_state = validated["purged_haplotigs_in_state"]
+                if purged_state.is_file() and purged_state.stat().st_size > 0:
+                    shutil.copy2(purged_state, hap_dir / "purged_haplotigs.fasta")
+
+                org_state = validated["organelle_fasta_in_state"]
                 if org_state.is_file():
                     shutil.copy2(org_state, out_organelle)
                 else:
-                    Path(out_organelle).write_text("")
+                    Path(out_organelle).write_text("", encoding="utf-8")
 
                 if out_cobionts:
                     out_cob_p = Path(out_cobionts)
                     out_cob_p.parent.mkdir(parents=True, exist_ok=True)
                     with open(out_cob_p, "w", encoding="utf-8") as fcob:
-                        for csrc in (state_root / "hap1_cobionts.fa", state_root / "hap2_cobionts.fa"):
+                        for cname in ("hap1_cobionts.fa", "hap2_cobionts.fa"):
+                            csrc = _safe_state_member_path(state_root, cname, cname)
                             if csrc.is_file():
                                 fcob.write(csrc.read_text(encoding="utf-8"))
 
-                saved_pre_dir = state_root / "pretext"
+                saved_pre_dir = _safe_state_member_path(state_root, "pretext", "pretext")
                 if saved_pre_dir.is_dir():
                     for pf in saved_pre_dir.glob("*.pretext"):
-                        shutil.copy2(pf, pre_dir / pf.name)
+                        if not pf.is_symlink():
+                            shutil.copy2(pf, pre_dir / pf.name)
                 elif allow_toy_fallback():
                     (pre_dir / "hap1.pretext").write_bytes(b"PRETEXT_STUB\n")
 
@@ -862,17 +1276,26 @@ def run_assemblyloop_galaxy(
                     ref_aligner=ref_aligner,
                     out_chrom_align=out_chrom_align,
                 )
-                closed_tot = zoom1["n_gaps_closed"] + (zoom2["n_gaps_closed"] if zoom2 else 0)
-                gaps_tot = zoom1["n_gaps_total"] + (zoom2["n_gaps_total"] if zoom2 else 0)
+                kmer_qc_res = compute_kmer_qv_and_completeness(
+                    out_primary,
+                    supp_reads,
+                    hap2_fasta=base_fa2 if is_dip_resume else None,
+                    threads=threads,
+                ) or prev_meta.get("kmer_qc")
+                closed_tot = int(zoom1["n_gaps_closed"]) + (int(zoom2["n_gaps_closed"]) if zoom2 else 0)
+                gaps_tot = int(zoom1["n_gaps_total"]) + (int(zoom2["n_gaps_total"]) if zoom2 else 0)
                 meta = {
                     **prev_meta,
                     "version": "0.5.0",
                     "effective_mode": "resume_gapfill",
+                    "memory_max_gib": eff_memory_max_gib,
                     "stop_reason": f"RESIDUAL_ZOOM_CLOSED({closed_tot}/{gaps_tot})",
                     "primary_stats": prim_stats,
                     "hap2_stats": hap2_stats,
                     "zoom_summary": zoom1,
                     "hap2_zoom_summary": zoom2,
+                    "kmer_qc": kmer_qc_res,
+                    "tool_versions": tool_versions,
                     "wall_seconds": round(time.time() - t_start, 2),
                 }
                 if calign_res is not None:
@@ -953,13 +1376,45 @@ def run_assemblyloop_galaxy(
             yahs_enz = HIC_ENZYME_PRESETS[det_preset]["yahs_enzymes"]
             junc_motifs = HIC_ENZYME_PRESETS[det_preset]["junctions"]
 
-        # Stage 1 + Stage 3 checkpoint reuse when `work` already holds completed contigs & wave scaffolds
+        # Stage 1 + Stage 3 checkpoint reuse ONLY when `work` holds completed contigs/scaffolds AND matching input fingerprint!
+        cur_fp = _compute_assembly_input_fingerprint(
+            lr_list=lr_list,
+            hic_r1=hic_r1,
+            hic_r2=hic_r2,
+            paternal_reads=paternal_reads,
+            maternal_reads=maternal_reads,
+            sra_accessions=sra_accessions,
+            paternal_sra=paternal_sra,
+            maternal_sra=maternal_sra,
+            tech=tech,
+            eff_mode=eff_mode,
+            genome_size_bp=genome_size_bp,
+            budget=budget,
+            max_long_cov=max_long_cov,
+            sample_name=sample_name,
+        )
+        fp_file = work / "input_fingerprint.json"
+        fp_matches = False
+        if work_tmp is None and fp_file.is_file():
+            try:
+                fp_matches = json.loads(fp_file.read_text(encoding="utf-8")) == cur_fp
+            except Exception:
+                fp_matches = False
+
         reused_ok = (
             work_tmp is None
+            and fp_matches
             and (work / "contigs" / f"{sample_name}.hap1.p_ctg.fa").is_file()
             and (work / "scaf_hap1" / f"{sample_name}_hap1_scaffolds_final.fa").is_file()
             and (work / "scaf_hap1" / f"{sample_name}_hap1_scaffolds_final.agp").is_file()
         )
+        if work_tmp is None and not reused_ok:
+            for stale_sub in ("contigs", "scaf_hap1", "scaf_hap2"):
+                shutil.rmtree(work / stale_sub, ignore_errors=True)
+
+        purged_haplotigs_path: Path | None = None
+        comp_status = "SKIP_NO_COMPLEASM_DB"
+
         if reused_ok:
             used_hifiasm_streaming = probe_hifiasm_streaming()
             total_raw_bp = 0
@@ -973,7 +1428,13 @@ def run_assemblyloop_galaxy(
             keep_frac = round(min(1.0, total_kept_bp / float(max(total_raw_bp, 1))), 6) if total_raw_bp > 0 else 1.0
             purged_cand = work / "contigs" / f"{sample_name}.hap1.purged.fa"
             hap1_fa_p = purged_cand if purged_cand.is_file() else (work / "contigs" / f"{sample_name}.hap1.p_ctg.fa")
-            ctg_out = {"hap1_fa": hap1_fa_p}
+            ctg_out: dict[str, Path] = {"hap1_fa": hap1_fa_p}
+            alt_cand = work / "contigs" / f"{sample_name}.alt.a_ctg.fa"
+            if alt_cand.is_file() and alt_cand.stat().st_size > 0:
+                ctg_out["alt_fa"] = alt_cand
+            purged_seqs_cand = work / "contigs" / f"{sample_name}.hap1.purged.purged_haplotigs.fa"
+            if purged_seqs_cand.is_file() and purged_seqs_cand.stat().st_size > 0:
+                purged_haplotigs_path = purged_seqs_cand
             for bed_c in sorted((work / "contigs").glob(f"{sample_name}*hap1*.lowQ.bed")) + sorted((work / "contigs").glob(f"{sample_name}*.p_ctg.lowQ.bed")):
                 ctg_out["hap1_lowq_bed"] = bed_c
                 break
@@ -988,8 +1449,13 @@ def run_assemblyloop_galaxy(
             comp_stats, comp_per_ctg1, comp_ft1 = _parse_compleasm_dir(work / f"compleasm_{hap1_fa_p.stem}")
             if comp_stats is None:
                 comp_stats, comp_per_ctg1, comp_ft1 = _parse_compleasm_dir(work / f"compleasm_{sample_name}.hap1.p_ctg")
+            if comp_stats is not None:
+                comp_status = f"OK({comp_stats.get('lineage', compleasm_lineage)})"
             skip_purge, purge_reason = should_skip_purge_dups(
-                float(comp_stats["D"]) if comp_stats and "D" in comp_stats else None
+                float(comp_stats["D"]) if comp_stats and "D" in comp_stats else None,
+                compleasm_dup_count=int(comp_stats["D_count"]) if comp_stats and "D_count" in comp_stats else None,
+                compleasm_total_loci=int(comp_stats["N"]) if comp_stats and "N" in comp_stats else None,
+                compleasm_status=comp_status,
             )
             if purged_cand.is_file():
                 purge_reason = f"{purge_reason}->PURGED"
@@ -999,7 +1465,7 @@ def run_assemblyloop_galaxy(
             if is_dip:
                 _, comp_per_ctg2, comp_ft2 = _parse_compleasm_dir(work / f"compleasm_{ctg_out['hap2_fa'].stem}")
             plan = choose_hic_execution_plan(
-                int(eff_gsize), is_diploid=is_dip, memory_max_gib=memory_max_gib, threads=threads, preferred_aligner=aligner
+                int(eff_gsize), is_diploid=is_dip, memory_max_gib=eff_memory_max_gib, threads=threads, preferred_aligner=aligner
             )
             hap_results = {
                 "hap1": _load_reused_scaf_dir(
@@ -1145,18 +1611,24 @@ def run_assemblyloop_galaxy(
                     cf.unlink(missing_ok=True)
 
             eff_gsize = int(genome_size_bp or pre_gsize or fasta_contiguity_stats(ctg_out["hap1_fa"])["total_bp"])
-            comp_stats, comp_per_ctg1, comp_ft1 = _run_compleasm_if_available(
+            comp_stats, comp_per_ctg1, comp_ft1, comp_status = _run_compleasm_if_available(
                 ctg_out["hap1_fa"], compleasm_lineage, threads, work, genome_size_bp=eff_gsize
             )
             skip_purge, purge_reason = should_skip_purge_dups(
-                float(comp_stats["D"]) if comp_stats and "D" in comp_stats else None
+                float(comp_stats["D"]) if comp_stats and "D" in comp_stats else None,
+                compleasm_dup_count=int(comp_stats["D_count"]) if comp_stats and "D_count" in comp_stats else None,
+                compleasm_total_loci=int(comp_stats["N"]) if comp_stats and "N" in comp_stats else None,
+                compleasm_status=comp_status,
             )
             if not skip_purge and eff_mode in ("primary_alt", "haploid", "hic_diploid", "trio_diploid"):
                 purged_fa = work / "contigs" / f"{sample_name}.hap1.purged.fa"
                 purge_res = purge_redundant_haplotigs(ctg_out["hap1_fa"], purged_fa, threads=threads)
-                if purge_res["purged_contigs"] > 0:
+                if int(purge_res["purged_contigs"]) > 0:
                     ctg_out["hap1_fa"] = purged_fa
-                    comp_stats, comp_per_ctg1, comp_ft1 = _run_compleasm_if_available(
+                    p_fa_cand = Path(str(purge_res.get("purged_fasta") or purged_fa.with_suffix(".purged_haplotigs.fa")))
+                    if p_fa_cand.is_file() and p_fa_cand.stat().st_size > 0:
+                        purged_haplotigs_path = p_fa_cand
+                    comp_stats, comp_per_ctg1, comp_ft1, comp_status = _run_compleasm_if_available(
                         ctg_out["hap1_fa"], compleasm_lineage, threads, work, genome_size_bp=eff_gsize
                     )
                 purge_reason = f"{purge_reason}->PURGED({purge_res['purged_contigs']}_ctgs,{purge_res['purged_bp']}_bp)"
@@ -1165,18 +1637,19 @@ def run_assemblyloop_galaxy(
             comp_per_ctg2 = {}
             comp_ft2 = None
             if is_dip:
-                _, comp_per_ctg2, comp_ft2 = _run_compleasm_if_available(
+                _, comp_per_ctg2, comp_ft2, _ = _run_compleasm_if_available(
                     ctg_out["hap2_fa"], compleasm_lineage, threads, work, genome_size_bp=eff_gsize
                 )
 
-            # Stage 3: Wave-stopped Hi-C scaffolding (with scaffold-projected Pretext & scaffold-lifted contacts)
+            # Stage 3: Wave-stopped Hi-C scaffolding (respecting GALAXY_MEMORY_MB + dual_concurrent vs sequential topology)
             plan = choose_hic_execution_plan(
-                int(eff_gsize), is_diploid=is_dip, memory_max_gib=memory_max_gib, threads=threads, preferred_aligner=aligner
+                int(eff_gsize), is_diploid=is_dip, memory_max_gib=eff_memory_max_gib, threads=threads, preferred_aligner=aligner
             )
 
-            hap_results = {}
-            for hkey, fa_key in [("hap1", "hap1_fa")] + ([("hap2", "hap2_fa")] if is_dip else []):
-                hap_results[hkey] = _scaffold_one_haplotype_waves(
+            hap_jobs = [("hap1", "hap1_fa")] + ([("hap2", "hap2_fa")] if is_dip else [])
+
+            def _run_one_hap(hkey: str, fa_key: str) -> dict[str, Any]:
+                return _scaffold_one_haplotype_waves(
                     ctg_out[fa_key],
                     hic_r1 if (has_hic and hic_r1 and hic_r2) else [],
                     hic_r2 if (has_hic and hic_r1 and hic_r2) else [],
@@ -1186,7 +1659,7 @@ def run_assemblyloop_galaxy(
                     yahs_enzymes=yahs_enz,
                     junction_motifs=junc_motifs,
                     genome_size_bp=int(eff_gsize),
-                    threads=threads,
+                    threads=plan.threads_per_index,
                     dedup_bits=plan.dedup_bits,
                     wave_pairs=wave_pairs,
                     rel_aun_tol=aun_stop_tol,
@@ -1194,15 +1667,28 @@ def run_assemblyloop_galaxy(
                     asm_hic_bin=bins["asm_hic_core"],
                 )
 
-        # Stage 2: 4-signal decontamination & organelle routing (using scaffold-lifted contacts & Compleasm!)
+            hap_results = {}
+            if is_dip and has_hic and plan.topology == "dual_concurrent":
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futs = {hkey: pool.submit(_run_one_hap, hkey, fa_key) for hkey, fa_key in hap_jobs}
+                    for hkey, fut in futs.items():
+                        hap_results[hkey] = fut.result()
+            else:
+                for hkey, fa_key in hap_jobs:
+                    hap_results[hkey] = _run_one_hap(hkey, fa_key)
+
+            write_json(fp_file, cur_fp)
+
+        # Stage 2: 4-signal decontamination & organelle routing (using scaffold-lifted contacts, Compleasm, & Kraken2!)
         sketch_default = Path(__file__).resolve().parent / "assemblyloop" / "data" / "hallmark_microbial_organelle.syncmers.bin"
         decon_counts: dict[str, int] = {}
         final_hap_fastas: dict[str, Path] = {}
-        zoom_summaries: dict[str, dict[str, int]] = {}
+        zoom_summaries: dict[str, dict[str, Any]] = {}
         org_collected = work / "all_organelles.fa"
-        org_collected.write_text("")
+        org_collected.write_text("", encoding="utf-8")
         saved_pre_dir = state_root / "pretext"
         saved_pre_dir.mkdir(parents=True, exist_ok=True)
+        kraken2_status = "SKIP_NO_KRAKEN2_DB"
 
         for hkey, hres in hap_results.items():
             fa_key = "hap1_fa" if hkey == "hap1" else "hap2_fa"
@@ -1227,10 +1713,19 @@ def run_assemblyloop_galaxy(
                 lifted_lowq = state_root / f"{hkey}_scaffolds.lowQ.bed"
                 lift_contig_bed_to_scaffolds(raw_lowq, scaf_agp, lifted_lowq)
 
+            krak_hits, k2_st = run_kraken2_microbial_screen(
+                hres["scaffolds_fa"], threads=threads, work_dir=work / f"kraken2_{hkey}"
+            )
+            if hkey == "hap1":
+                kraken2_status = k2_st
+
             nuc_fa = work / f"{hkey}_nuclear.fa"
             org_fa = work / f"{hkey}_organelle.fa"
             cob_fa = state_root / f"{hkey}_cobionts.fa"
             aud_tsv = state_root / ("decon_audit.tsv" if hkey == "hap1" else f"{hkey}_decon_audit.tsv")
+            adap_tsv = state_root / f"{hkey}_adapters.tsv"
+            nuc_agp = state_root / f"{hkey}.agp"
+
             decs = run_sensor_and_partition_fasta(
                 hres["scaffolds_fa"],
                 nuc_fa,
@@ -1240,21 +1735,24 @@ def run_assemblyloop_galaxy(
                 sketch_bin=sketch_default if sketch_default.is_file() else None,
                 trans_macro_per_kb_map=hres["contacts_map"],
                 compleasm_map=scaf_compleasm,
+                kraken2_microbial_set=krak_hits,
+                out_adaptor_tsv=adap_tsv,
+                in_agp=scaf_agp,
+                out_agp=nuc_agp,
             )
             if hkey == "hap1":
                 for d in decs:
                     decon_counts[d.verdict] = decon_counts.get(d.verdict, 0) + 1
             if org_fa.is_file() and org_fa.stat().st_size > 0 and org_collected.stat().st_size == 0:
                 shutil.copy2(org_fa, org_collected)
+                if hkey != "hap1":
+                    for d in decs:
+                        if d.verdict in ("ORGANELLE_MITO", "ORGANELLE_PLASTID"):
+                            decon_counts[d.verdict] = decon_counts.get(d.verdict, 0) + 1
 
-            # Filter nuclear AGP to scaffolds retained in `nuc_fa` so AGP and nuclear FASTA match 1-to-1
-            nuc_ids = {sid for sid, _, _ in read_fasta(nuc_fa)}
-            nuc_agp = state_root / f"{hkey}.agp"
-            write_agp_rows([r for r in parse_agp_rows(scaf_agp) if str(r["object"]) in nuc_ids], nuc_agp)
-
-            # Stage 4: Optional UL-ONT / Reserve-HiFi Residual-Span BaitPrefilter Gap Closer (updates nuc_agp + state_ctg_fa)
+            # Stage 4: Opt-in Whole-Assembly Consensus Gap Closer (runs ONLY when --enable-gap-closing or --ul-reads is supplied!)
             has_agp_gaps = any(r["part_type"] in ("N", "U") for r in parse_agp_rows(nuc_agp))
-            zoom_inputs = list(ul_reads or []) or ([str(p) for p in lr_list] if (keep_frac < 1.0 and has_agp_gaps) else [])
+            zoom_inputs = list(ul_reads or []) or ([str(p) for p in lr_list] if (enable_gap_closing and has_agp_gaps) else [])
             if zoom_inputs:
                 zoomed_fa = work / f"{hkey}_zoomed.fa"
                 zoom_summaries[hkey] = close_gaps_with_long_reads(
@@ -1287,7 +1785,7 @@ def run_assemblyloop_galaxy(
                 shutil.copy2(hres["pretext_file"], pre_dir / f"{hkey}.pretext")
                 shutil.copy2(hres["pretext_file"], saved_pre_dir / f"{hkey}.pretext")
 
-        # Populate the 7 hybrid outputs
+        # Populate primary, diploid/alternate/purged haplotype deliverables, organelle, and cobiont FASTAs
         shutil.copy2(final_hap_fastas["hap1"], out_primary)
         if is_dip and "hap2" in final_hap_fastas:
             shutil.copy2(final_hap_fastas["hap1"], hap_dir / "hap1.fasta")
@@ -1295,8 +1793,28 @@ def run_assemblyloop_galaxy(
         else:
             shutil.copy2(final_hap_fastas["hap1"], hap_dir / "primary.fasta")
 
+        alt_in_state: str | None = None
+        if "alt_fa" in ctg_out and ctg_out["alt_fa"].is_file() and ctg_out["alt_fa"].stat().st_size > 0:
+            shutil.copy2(ctg_out["alt_fa"], hap_dir / "alternate.fasta")
+            shutil.copy2(ctg_out["alt_fa"], state_root / "alternate.fa")
+            alt_in_state = "alternate.fa"
+
+        purged_in_state: str | None = None
+        if purged_haplotigs_path is not None and purged_haplotigs_path.is_file() and purged_haplotigs_path.stat().st_size > 0:
+            shutil.copy2(purged_haplotigs_path, hap_dir / "purged_haplotigs.fasta")
+            shutil.copy2(purged_haplotigs_path, state_root / "purged_haplotigs.fa")
+            purged_in_state = "purged_haplotigs.fa"
+
         shutil.copy2(org_collected, out_organelle)
         shutil.copy2(org_collected, state_root / "organelle.fa")
+        n_organelles = int(decon_counts.get("ORGANELLE_MITO", 0)) + int(decon_counts.get("ORGANELLE_PLASTID", 0))
+        organelle_status = f"FOUND({n_organelles})" if n_organelles > 0 else "WARN_NO_ORGANELLE_FOUND"
+        organelle_warning = (
+            ""
+            if n_organelles > 0
+            else "Zero mitochondrial or plastid contigs were detected in the assembly (organelle.fa is empty)"
+        )
+
         if out_cobionts:
             out_cob_p = Path(out_cobionts)
             out_cob_p.parent.mkdir(parents=True, exist_ok=True)
@@ -1307,6 +1825,12 @@ def run_assemblyloop_galaxy(
 
         prim_stats = fasta_contiguity_stats(out_primary, int(eff_gsize))
         hap2_stats = fasta_contiguity_stats(final_hap_fastas["hap2"], int(eff_gsize)) if "hap2" in final_hap_fastas else None
+        kmer_qc_res = compute_kmer_qv_and_completeness(
+            out_primary,
+            lr_list,
+            hap2_fasta=final_hap_fastas.get("hap2"),
+            threads=threads,
+        )
         calign_res, calign_svg = _maybe_run_ref_alignability(
             asm_fasta=out_primary,
             state_root=state_root,
@@ -1329,20 +1853,35 @@ def run_assemblyloop_galaxy(
             "effective_mode": eff_mode,
             "is_diploid": bool(is_dip and "hap2" in final_hap_fastas),
             "hic_preset": det_preset,
-            "hic_plan": {"aligner": plan.aligner, "topology": plan.topology, "est_peak_ram_gib": plan.est_peak_ram_gib},
+            "memory_max_gib": eff_memory_max_gib,
+            "hic_plan": {
+                "aligner": plan.aligner,
+                "topology": plan.topology,
+                "est_peak_ram_gib": plan.est_peak_ram_gib,
+                "memory_max_gib": plan.memory_max_gib,
+                "threads_per_index": plan.threads_per_index,
+            },
             "genome_size_bp": int(eff_gsize),
             "raw_long_bp": total_raw_bp,
             "kept_long_bp": total_kept_bp,
             "smrtbell_chimeras_discarded": total_chimeras,
             "keep_frac": keep_frac,
             "hifiasm_streaming": bool(used_hifiasm_streaming),
+            "enable_gap_closing": bool(enable_gap_closing or bool(ul_reads)),
             "purge_skipped": skip_purge,
             "purge_gate": purge_reason,
+            "compleasm_status": comp_status,
+            "kraken2_status": kraken2_status,
+            "organelle_status": organelle_status,
+            "organelle_warning": organelle_warning,
             "stop_reason": hap_results["hap1"]["stop_reason"],
             "primary_agp": "hap1.agp",
             "primary_fasta_in_state": "hap1_nuclear.fa",
             "hap2_agp": "hap2.agp" if is_dip else None,
             "hap2_fasta_in_state": "hap2_nuclear.fa" if is_dip else None,
+            "organelle_fasta_in_state": "organelle.fa",
+            "alternate_fasta_in_state": alt_in_state,
+            "purged_haplotigs_in_state": purged_in_state,
             "decon_audit": "decon_audit.tsv",
             "decon_counts": decon_counts,
             "primary_stats": prim_stats,
@@ -1350,6 +1889,8 @@ def run_assemblyloop_galaxy(
             "hap1_waves": hap_results["hap1"]["waves"],
             "hap2_waves": hap_results["hap2"]["waves"] if "hap2" in hap_results else None,
             "compleasm": comp_stats,
+            "kmer_qc": kmer_qc_res,
+            "tool_versions": tool_versions,
             "zoom_summary": zoom_summaries["hap1"],
             "hap2_zoom_summary": zoom_summaries.get("hap2"),
             "chrom_alignability": calign_res,
@@ -1371,13 +1912,18 @@ def _write_summary_tsv(out_tsv: str | Path, meta: dict[str, Any]) -> Path:
     p.parent.mkdir(parents=True, exist_ok=True)
     prim = meta["primary_stats"]
     decon = meta.get("decon_counts") or {}
-    rows = [
+    org_count = int(decon.get("ORGANELLE_MITO", 0)) + int(decon.get("ORGANELLE_PLASTID", 0))
+    org_status = meta.get("organelle_status") or (f"FOUND({org_count})" if org_count > 0 else "WARN_NO_ORGANELLE_FOUND")
+    rows: list[tuple[str, Any]] = [
         ("sample_name", meta.get("sample_name", "assembly")),
         ("effective_mode", meta["effective_mode"]),
         ("tech", meta["tech"]),
         ("hic_preset", meta["hic_preset"]),
+        ("memory_max_gib", meta.get("memory_max_gib", 220.0)),
         ("stop_reason", meta["stop_reason"]),
         ("purge_gate", meta["purge_gate"]),
+        ("compleasm_status", meta.get("compleasm_status", "SKIP_NO_COMPLEASM_DB")),
+        ("organelle_status", org_status),
         ("primary_scaffolds", prim["n_seqs"]),
         ("primary_total_bp", prim["total_bp"]),
         ("primary_n50_bp", prim["n50"]),
@@ -1389,9 +1935,30 @@ def _write_summary_tsv(out_tsv: str | Path, meta: dict[str, Any]) -> Path:
         ("smrtbell_chimeras_discarded", meta.get("smrtbell_chimeras_discarded", 0)),
         ("decon_host_rescued", decon.get("HOST_RESCUED", 0)),
         ("decon_confirmed_cobionts", decon.get("CONFIRMED_COBIONT", 0)),
-        ("decon_organelles", decon.get("ORGANELLE_MITO", 0) + decon.get("ORGANELLE_PLASTID", 0)),
+        ("decon_organelles", org_count),
         ("wall_seconds", meta["wall_seconds"]),
     ]
+    comp = meta.get("compleasm")
+    if comp:
+        rows.extend([
+            ("compleasm_lineage", comp.get("lineage", "auto")),
+            ("compleasm_complete_pct", comp.get("C", 0.0)),
+            ("compleasm_single_pct", comp.get("S", 0.0)),
+            ("compleasm_duplicated_pct", comp.get("D", 0.0)),
+            ("compleasm_fragmented_pct", comp.get("F", 0.0)),
+            ("compleasm_missing_pct", comp.get("M", 0.0)),
+            ("compleasm_total_loci", comp.get("N", 0)),
+        ])
+    kmer_qc = meta.get("kmer_qc")
+    if kmer_qc:
+        rows.extend([
+            ("kmer_qv_method", kmer_qc.get("method", "kmer")),
+            ("kmer_qv", kmer_qc.get("kmer_qv", 0.0)),
+        ])
+        if kmer_qc.get("kmer_completeness_pct") is not None:
+            rows.append(("kmer_completeness_pct", kmer_qc["kmer_completeness_pct"]))
+        if kmer_qc.get("kmer_dual_completeness_pct") is not None:
+            rows.append(("kmer_dual_completeness_pct", kmer_qc["kmer_dual_completeness_pct"]))
     if meta.get("hap2_stats"):
         h2 = meta["hap2_stats"]
         rows.extend([
@@ -1405,6 +1972,7 @@ def _write_summary_tsv(out_tsv: str | Path, meta: dict[str, Any]) -> Path:
         tiers = calign.get("tier_counts") or {}
         rows.extend([
             ("ref_aligner_used", calign["aligner_used"]),
+            ("ref_minimap2_preset", calign.get("minimap2_preset", "none")),
             ("ref_aligned_bp", calign["ref_aligned_bp"]),
             ("ref_aligned_pct", calign["ref_aligned_pct"]),
             ("asm_aligned_pct", calign["asm_aligned_pct"]),
@@ -1413,8 +1981,10 @@ def _write_summary_tsv(out_tsv: str | Path, meta: dict[str, Any]) -> Path:
             ("primary_lga50", calign["lga50"]),
             ("gap_compressed_identity_pct", calign["gap_compressed_identity_pct"]),
             ("blast_identity_pct", calign["blast_identity_pct"]),
+            ("ref_alignment_identity_qv", calign.get("ref_alignment_identity_qv", calign["empirical_alignment_qv"])),
             ("empirical_alignment_qv", calign["empirical_alignment_qv"]),
             ("scaffold_chr_purity_pct", calign["scaffold_chr_purity_pct"]),
+            ("interchrom_chimera_or_fusion_count", calign.get("interchrom_chimera_or_fusion_count", calign["interchrom_chimera_count"])),
             ("interchrom_chimera_count", calign["interchrom_chimera_count"]),
             ("chroms_1to1_complete", tiers.get("1to1_complete", 0)),
             ("chroms_chromosome_scale", tiers.get("chromosome_scale", 0)),

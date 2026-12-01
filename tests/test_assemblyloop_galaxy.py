@@ -20,6 +20,7 @@ from focaloop.assemblyloop.hic_loop import WaveStopController, choose_hic_execut
 from focaloop.assemblyloop.scout import compute_auto_keep_frac, detect_hic_enzyme_preset, estimate_genome_from_kmer_hist
 from focaloop.assemblyloop.state_ops import rebuild_fasta_from_agp, write_agp_rows
 from focaloop.assemblyloop.zoom import close_gaps_with_long_reads
+from focaloop.streamer import read_fasta
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -83,14 +84,14 @@ def test_cli_assemblyloop_e2e_resume_and_warm_query(tmp_path: Path, monkeypatch:
     rng = random.Random(77)
     chr_seq = "".join(rng.choices("ACGT", k=6000))
     gap_seq = "".join(rng.choices("ACGT", k=400))
-    left_part = chr_seq[:2800]
-    right_part = chr_seq[3200:]
+    left_part = chr_seq[:2900]
+    right_part = chr_seq[3300:]
 
-    # Tile reads across left_part and right_part (leaving a 400-bp gap between them)
+    # Tile reads across left_part (2900 bp -> scaffold_1) and right_part (2700 bp -> scaffold_2), leaving a 400-bp gap
     reads_fq = tmp_path / "reads.fastq"
     with open(reads_fq, "w") as f:
         for idx, sub in enumerate([
-            left_part[:1600], left_part[1000:],
+            left_part[:1700], left_part[1000:],
             right_part[:1600], right_part[1000:],
         ]):
             f.write(f"@r{idx}\n{sub}\n+\n{'I'*len(sub)}\n")
@@ -122,10 +123,12 @@ def test_cli_assemblyloop_e2e_resume_and_warm_query(tmp_path: Path, monkeypatch:
     assert prim_fa.is_file() and (hap_dir / "primary.fasta").is_file()
     assert state_arc.is_file() and "Focaloop AssemblyLoop Report" in rep_html.read_text()
 
-    # Incremental `--resume-state` gap-closing upgrade
+    # Incremental `--resume-state` gap-closing upgrade (>= 3 concordant spanning reads)
     ul_fq = tmp_path / "ul_bridge.fastq"
-    bridge = left_part[-800:] + gap_seq + right_part[:800]
-    ul_fq.write_text(f"@ul1\n{bridge}\n+\n{'I'*len(bridge)}\n")
+    with open(ul_fq, "w") as ful:
+        for k in range(4):
+            bridge = left_part[-(750 + k * 25) :] + gap_seq + right_part[: (750 + k * 25)]
+            ful.write(f"@ul{k}\n{bridge}\n+\n{'I'*len(bridge)}\n")
     joined_state = tmp_path / "joined.focaloop.tar.zst"
 
     q_tbl = tmp_path / "query.tsv"
@@ -141,6 +144,8 @@ def test_cli_assemblyloop_e2e_resume_and_warm_query(tmp_path: Path, monkeypatch:
     assert rc_q == 0
     verdict = json.loads(q_verd.read_text())
     assert verdict["new_bytes"] == 0 and verdict["mode"] == "agp:join"
+    assert verdict["verdict"]["confirmed"] is None
+    assert verdict["verdict"]["discovery_pvalue"] is None
 
     # Resume from joined_state to close the 200-N join gap using ul_fq!
     res_prim = tmp_path / "resumed_primary.fa"
@@ -160,6 +165,8 @@ def test_cli_assemblyloop_e2e_resume_and_warm_query(tmp_path: Path, monkeypatch:
     ])
     assert rc_r == 0
     assert res_prim.is_file()
+    resumed_seq = read_fasta(res_prim)[0][1]
+    assert "N" not in resumed_seq and resumed_seq == (left_part + gap_seq + right_part)
 
 
 def test_assemblyloop_galaxy_xml_passes_strict_linter() -> None:

@@ -16,8 +16,10 @@ Supports:
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import time
 from typing import Any, Mapping
@@ -32,6 +34,59 @@ from ..streamer import read_fasta
 from .contig import fasta_contiguity_stats
 from .hic_loop import parse_agp_metrics
 from .native import ensure_asm_native_bins
+
+_SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _safe_state_member_path(state_dir: Path, raw_name: str | None, default_name: str) -> Path:
+    """Resolve a state-bundle member strictly inside ``state_dir``, rejecting traversal, absolute paths, and symlinks."""
+    root = Path(state_dir).resolve()
+    if raw_name is None or (isinstance(raw_name, str) and raw_name == ""):
+        rel = default_name
+    elif not isinstance(raw_name, str):
+        raise ValueError(f"Invalid state bundle member path {raw_name!r}: expected relative filename string")
+    else:
+        rel = raw_name
+
+    if "\x00" in rel or "\\" in rel or rel.startswith(("/", "~")) or ":" in rel or Path(rel).is_absolute():
+        raise ValueError(f"Unsafe state bundle member path {rel!r}: absolute or non-POSIX paths are forbidden")
+
+    segs = rel.split("/")
+    if not segs or len(segs) > 2 or any(s in ("", ".", "..") or not _SAFE_SEGMENT_RE.match(s) for s in segs):
+        raise ValueError(
+            f"Unsafe state bundle member path {rel!r}: path traversal and multi-level paths are forbidden"
+        )
+
+    cur = root
+    for seg in segs:
+        cur = cur / seg
+        if cur.is_symlink():
+            raise ValueError(f"Unsafe state bundle member path {rel!r}: symbolic links are forbidden")
+
+    resolved = cur.resolve()
+    if resolved == root or not resolved.is_relative_to(root):
+        raise ValueError(f"Unsafe state bundle member path {rel!r}: resolved path escapes state directory")
+    return resolved
+
+
+def _validate_state_meta_paths(state_dir: Path, meta: Mapping[str, Any]) -> dict[str, Path]:
+    """Validate all meta-derived paths in a state bundle up front before any file read or write."""
+    specs = (
+        ("primary_fasta_in_state", "hap1_nuclear.fa"),
+        ("primary_agp", "hap1.agp"),
+        ("hap2_fasta_in_state", "hap2_nuclear.fa"),
+        ("hap2_agp", "hap2.agp"),
+        ("decon_audit", "decon_audit.tsv"),
+        ("hap2_decon_audit", "hap2_decon_audit.tsv"),
+        ("organelle_fasta_in_state", "organelle.fa"),
+        ("alternate_fasta_in_state", "alternate.fa"),
+        ("purged_haplotigs_in_state", "purged_haplotigs.fa"),
+    )
+    resolved_map: dict[str, Path] = {}
+    for key, default_name in specs:
+        raw_val = meta.get(key)
+        resolved_map[key] = _safe_state_member_path(state_dir, raw_val, default_name)
+    return resolved_map
 
 
 def parse_agp_rows(agp_path: str | Path) -> list[dict[str, Any]]:
@@ -330,6 +385,46 @@ def project_pairs_to_scaffolds(
     return out_map
 
 
+def trim_agp_scaffold_intervals(
+    rows: list[dict[str, Any]],
+    keep_spans_0based: Mapping[str, tuple[int, int]],
+) -> list[dict[str, Any]]:
+    """Trim terminal coordinates of AGP rows according to 0-based ``(keep_beg0, keep_end0)`` scaffold slices."""
+    if not keep_spans_0based:
+        return [dict(r) for r in rows]
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        scaf = str(r["object"])
+        if scaf not in keep_spans_0based:
+            out.append(dict(r))
+            continue
+        kb0, ke0 = keep_spans_0based[scaf]
+        if ke0 <= kb0:
+            continue
+        kb1, ke1 = kb0 + 1, ke0
+        obeg, oend = int(r["object_beg"]), int(r["object_end"])
+        ov_beg = max(obeg, kb1)
+        ov_end = min(oend, ke1)
+        if ov_beg > ov_end:
+            continue
+        cut_l = ov_beg - obeg
+        cut_r = oend - ov_end
+        nr = dict(r)
+        if nr["part_type"] in ("N", "U"):
+            nr["gap_length"] = ov_end - ov_beg + 1
+        else:
+            cbeg, cend = int(nr["component_beg"]), int(nr["component_end"])
+            if nr.get("orientation", "+") == "-":
+                nr["component_cend_tmp"] = cend - cut_l
+                nr["component_beg"] = cbeg + cut_r
+                nr["component_end"] = nr.pop("component_cend_tmp")
+            else:
+                nr["component_beg"] = cbeg + cut_l
+                nr["component_end"] = cend - cut_r
+        out.append(nr)
+    return out
+
+
 def apply_agp_edit(rows: list[dict[str, Any]], action: str, args: list[str]) -> tuple[list[dict[str, Any]], str]:
     """Apply zero-byte AGP curation edit (`break`, `invert`, `join`) in memory."""
     if action == "break":
@@ -357,13 +452,19 @@ def apply_agp_edit(rows: list[dict[str, Any]], action: str, args: list[str]) -> 
     if action == "invert":
         if len(args) < 2:
             raise ValueError("agp:invert requires <scaffold>:<part_number>")
+        if len(args) >= 3 and args[2] not in ("+", "-"):
+            raise ValueError(f"Invalid orientation {args[2]!r} for agp:invert (expected '+' or '-')")
         target_obj, part_no = args[0], int(args[1])
+        explicit_orient = args[2] if len(args) >= 3 else None
         new_rows = []
         found = False
         for r in rows:
             nr = dict(r)
             if nr["object"] == target_obj and int(nr["part_number"]) == part_no and nr["part_type"] not in ("N", "U"):
-                nr["orientation"] = "-" if nr.get("orientation", "+") == "+" else "+"
+                cur_or = str(nr.get("orientation", "+"))
+                if cur_or not in ("+", "-"):
+                    raise ValueError(f"Invalid component orientation {cur_or!r} in AGP for {target_obj!r} part {part_no}")
+                nr["orientation"] = explicit_orient if explicit_orient is not None else ("-" if cur_or == "+" else "+")
                 found = True
             new_rows.append(nr)
         if not found:
@@ -373,18 +474,43 @@ def apply_agp_edit(rows: list[dict[str, Any]], action: str, args: list[str]) -> 
     if action == "join":
         if len(args) < 2:
             raise ValueError("agp:join requires <scaffold_a>:<scaffold_b>[:+|-]")
+        if len(args) > 3:
+            raise ValueError(f"Too many arguments for agp:join: {args!r}")
         obj_a, obj_b = args[0], args[1]
+        if obj_a == obj_b:
+            raise ValueError(f"Self-join rejected: cannot join scaffold {obj_a!r} with itself")
         orient_b = args[2] if len(args) >= 3 else "+"
+        if orient_b not in ("+", "-"):
+            raise ValueError(f"Invalid orientation {orient_b!r} for agp:join (expected '+' or '-')")
         parts_a = [dict(r) for r in rows if r["object"] == obj_a]
         parts_b = [dict(r) for r in rows if r["object"] == obj_b]
         if not parts_a or not parts_b:
             raise ValueError(f"Both {obj_a!r} and {obj_b!r} must exist in AGP")
+        merged_name = f"{obj_a}_{obj_b}"
+        existing_objs = {str(r["object"]) for r in rows}
+        if merged_name in existing_objs:
+            raise ValueError(f"Duplicate join rejected: merged scaffold {merged_name!r} already exists in AGP")
+        for ra in parts_a:
+            if ra["part_type"] in ("N", "U"):
+                continue
+            for rb in parts_b:
+                if rb["part_type"] in ("N", "U"):
+                    continue
+                if str(ra["component_id"]) == str(rb["component_id"]):
+                    ab, ae = int(ra["component_beg"]), int(ra["component_end"])
+                    bb, be = int(rb["component_beg"]), int(rb["component_end"])
+                    if max(ab, bb) <= min(ae, be):
+                        raise ValueError(
+                            f"Duplicate join rejected: {obj_a!r} and {obj_b!r} share component {ra['component_id']!r}"
+                        )
         if orient_b == "-":
             parts_b = list(reversed(parts_b))
             for r in parts_b:
                 if r["part_type"] not in ("N", "U"):
-                    r["orientation"] = "-" if r.get("orientation", "+") == "+" else "+"
-        merged_name = f"{obj_a}_{obj_b}"
+                    cur_or = str(r.get("orientation", "+"))
+                    if cur_or not in ("+", "-"):
+                        raise ValueError(f"Invalid component orientation {cur_or!r} in AGP for {obj_b!r}")
+                    r["orientation"] = "-" if cur_or == "+" else "+"
         gap_rec = {
             "object": merged_name, "object_beg": 1, "object_end": 200, "part_number": 0,
             "part_type": "N", "gap_length": 200, "gap_type": "scaffold",
@@ -435,11 +561,14 @@ def _sync_decon_fasta_move(
     target_scaf: str,
     to_cobiont: bool,
 ) -> None:
-    nuc_fa = state_dir / ((meta.get("primary_fasta_in_state") or "hap1_nuclear.fa") if hkey == "hap1" else f"{hkey}_nuclear.fa")
-    cob_fa = state_dir / f"{hkey}_cobionts.fa"
-    agp_p = state_dir / ((meta.get("primary_agp") or "hap1.agp") if hkey == "hap1" else f"{hkey}.agp")
-    all_agp_p = state_dir / f"{hkey}_all.agp"
-    ctg_fa = state_dir / f"{hkey}_contigs.fa"
+    if hkey not in ("hap1", "hap2"):
+        raise ValueError(f"Unsupported haplotype key {hkey!r}")
+    validated = _validate_state_meta_paths(state_dir, meta)
+    nuc_fa = validated["primary_fasta_in_state"] if hkey == "hap1" else validated["hap2_fasta_in_state"]
+    cob_fa = _safe_state_member_path(state_dir, f"{hkey}_cobionts.fa", f"{hkey}_cobionts.fa")
+    agp_p = validated["primary_agp"] if hkey == "hap1" else validated["hap2_agp"]
+    all_agp_p = _safe_state_member_path(state_dir, f"{hkey}_all.agp", f"{hkey}_all.agp")
+    ctg_fa = _safe_state_member_path(state_dir, f"{hkey}_contigs.fa", f"{hkey}_contigs.fa")
 
     nuc_recs = [(sid, seq) for sid, seq, _ in read_fasta(nuc_fa)] if nuc_fa.is_file() and nuc_fa.stat().st_size > 0 else []
     cob_recs = [(sid, seq) for sid, seq, _ in read_fasta(cob_fa)] if cob_fa.is_file() and cob_fa.stat().st_size > 0 else []
@@ -458,8 +587,9 @@ def _sync_decon_fasta_move(
         if not moved and all_agp_p.is_file() and ctg_fa.is_file():
             sub_rows = [r for r in parse_agp_rows(all_agp_p) if str(r["object"]) == target_scaf]
             if sub_rows:
-                tmp_agp = state_dir / f".rescue_{target_scaf}.agp"
-                tmp_fa = state_dir / f".rescue_{target_scaf}.fa"
+                tag = hashlib.sha256(target_scaf.encode("utf-8", errors="replace")).hexdigest()[:12]
+                tmp_agp = _safe_state_member_path(state_dir, f".rescue_{tag}.agp", f".rescue_{tag}.agp")
+                tmp_fa = _safe_state_member_path(state_dir, f".rescue_{tag}.fa", f".rescue_{tag}.fa")
                 write_agp_rows(sub_rows, tmp_agp)
                 rebuild_fasta_from_agp(ctg_fa, tmp_agp, tmp_fa)
                 moved = [(sid, seq) for sid, seq, _ in read_fasta(tmp_fa)]
@@ -493,15 +623,19 @@ def run_assemblyloop_warm_query(
 ) -> dict[str, Any]:
     """Execute zero-network-byte warm inspection or stateful AGP/decon curation on an AssemblyLoop bundle."""
     t0 = time.time()
+    validated = _validate_state_meta_paths(state_dir, meta)
+    agp1_path = validated["primary_agp"]
+    agp2_path = validated["hap2_agp"]
+    decon1_path = validated["decon_audit"]
+    decon2_path = validated["hap2_decon_audit"]
+    nuc1_path = validated["primary_fasta_in_state"]
+    nuc2_path = validated["hap2_fasta_in_state"]
+
     store = FocaloopStateStore(state_dir)
     ledger = HypothesisLedger.from_store(store, alpha_budget=alpha_budget)
     gsize = int(meta.get("genome_size_bp") or 0)
 
     domain, subcmd, rest, norm_contrast = _normalize_assemblyloop_query(contrast, mode=mode)
-    agp1_path = state_dir / (meta.get("primary_agp") or "hap1.agp")
-    agp2_path = state_dir / (meta.get("hap2_agp") or "hap2.agp")
-    decon1_path = state_dir / (meta.get("decon_audit") or "decon_audit.tsv")
-    decon2_path = state_dir / "hap2_decon_audit.tsv"
 
     detail = norm_contrast
     state_mutated = False
@@ -561,14 +695,12 @@ def run_assemblyloop_warm_query(
         if subcmd in ("break", "invert", "join"):
             rows, detail = apply_agp_edit(rows, subcmd, rest)
             write_agp_rows(rows, active_agp)
-            all_agp = state_dir / f"{active_hkey}_all.agp"
+            all_agp = _safe_state_member_path(state_dir, f"{active_hkey}_all.agp", f"{active_hkey}_all.agp")
             if all_agp.is_file():
                 all_rows, _ = apply_agp_edit(parse_agp_rows(all_agp), subcmd, rest)
                 write_agp_rows(all_rows, all_agp)
-            ctg_fa = state_dir / f"{active_hkey}_contigs.fa"
-            nuc_fa = state_dir / (
-                meta.get("primary_fasta_in_state", "hap1_nuclear.fa") if active_hkey == "hap1" else f"{active_hkey}_nuclear.fa"
-            )
+            ctg_fa = _safe_state_member_path(state_dir, f"{active_hkey}_contigs.fa", f"{active_hkey}_contigs.fa")
+            nuc_fa = nuc1_path if active_hkey == "hap1" else nuc2_path
             if ctg_fa.is_file():
                 rebuild_fasta_from_agp(ctg_fa, active_agp, nuc_fa)
             state_mutated = True
@@ -586,17 +718,28 @@ def run_assemblyloop_warm_query(
         )
 
     if state_mutated:
-        nuc1 = state_dir / (meta.get("primary_fasta_in_state") or "hap1_nuclear.fa")
-        if nuc1.is_file():
-            meta["primary_stats"] = fasta_contiguity_stats(nuc1, gsize)
-        nuc2 = state_dir / (meta.get("hap2_fasta_in_state") or "hap2_nuclear.fa")
-        if nuc2.is_file():
-            meta["hap2_stats"] = fasta_contiguity_stats(nuc2, gsize)
-        write_json(state_dir / STATE_META, meta)
+        if nuc1_path.is_file():
+            meta["primary_stats"] = fasta_contiguity_stats(nuc1_path, gsize)
+        if nuc2_path.is_file():
+            meta["hap2_stats"] = fasta_contiguity_stats(nuc2_path, gsize)
+        state_meta_p = _safe_state_member_path(state_dir, STATE_META, STATE_META)
+        write_json(state_meta_p, meta)
 
     qid = f"q{(ledger._query_index + 1):04d}"
     spec = hypothesis or detail
-    verdict = ledger.evaluate_query(qid, actor, spec, est, 1e-6, est, 1e-6, store=store)
+    verdict = ledger.evaluate_query(
+        qid,
+        actor,
+        spec,
+        est,
+        None,
+        None,
+        None,
+        store=store,
+        holdout_available=False,
+        allow_reward=False,
+        holdout_kind="non_inferential",
+    )
     Path(out_table).parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(out_table, sep="\t", index=False)
 
@@ -630,9 +773,8 @@ def run_assemblyloop_warm_query(
 
         out_fa_p = Path(out_fasta)
         out_fa_p.parent.mkdir(parents=True, exist_ok=True)
-        nuc_src = state_dir / (meta.get("primary_fasta_in_state") or "hap1_nuclear.fa")
-        if nuc_src.is_file():
-            _shutil.copy2(nuc_src, out_fa_p)
+        if nuc1_path.is_file():
+            _shutil.copy2(nuc1_path, out_fa_p)
         else:
             out_fa_p.write_text("", encoding="utf-8")
 

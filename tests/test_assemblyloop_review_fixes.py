@@ -144,10 +144,10 @@ def test_c99_binaries_pass_asan_ubsan_stress_and_strict_io_checks(tmp_path: Path
     # 3. asm_hic_core: IUPAC 'N' junction split + dynamic DedupTable rehashing (>70% load) + --lift-agp
     hic = bins["asm_hic_core"]
     fq_junc = tmp_path / "junc.fq"
-    r_seq = ("ACGT" * 12) + "CTTAGCTTAG" + ("TGCA" * 12)  # 48 + 10 + 48 = 106 bp; cut at 48 + 5 = 53 bp
+    r_seq = ("ACGT" * 12) + "CTTATTAG" + ("TGCA" * 12)  # 48 + 8 + 48 = 104 bp; cut at 48 + 4 = 52 bp
     fq_junc.write_text(f"@j1\n{r_seq}\n+\n{'I' * len(r_seq)}\n")
     j_res = subprocess.run(
-        [str(hic), "--trim-junctions-fq", "--clip5", "0", "--motifs", "CTNAGCTNAG,GANTCGANTC", "--min-len", "28"],
+        [str(hic), "--trim-junctions-fq", "--clip5", "0", "--motifs", "CTNATNAG,GANTANTC", "--min-len", "28"],
         input=fq_junc.read_text(),
         text=True,
         capture_output=True,
@@ -155,7 +155,7 @@ def test_c99_binaries_pass_asan_ubsan_stress_and_strict_io_checks(tmp_path: Path
         check=True,
     )
     j_lines = j_res.stdout.splitlines()
-    assert len(j_lines[1]) == 53 and len(j_lines[3]) == 53
+    assert len(j_lines[1]) == 52 and len(j_lines[3]) == 52
 
     # Truncated FASTQ on stdin fails non-zero
     j_bad = subprocess.run([str(hic), "--trim-junctions-fq"], input="@j1\nACGT\n", text=True, capture_output=True, env=san_env)
@@ -290,16 +290,16 @@ def test_calibrated_hic_chemistry_autodetection() -> None:
         hind[i] = hind[i][:70] + "AAGCTAGCTT" + hind[i][80:]
     assert detect_hic_enzyme_preset(hind)[0] == "hindiii"
 
-    # 4. Arima v1 (GATC + GANTC)
+    # 4. Arima v1 (GATC + HinfI fill-in GANTANTC)
     arima1 = list(dpnii)
     for i in range(500, 900):
-        arima1[i] = arima1[i][:65] + "GAATCGACTC" + arima1[i][75:]
+        arima1[i] = arima1[i][:65] + "GAATACTC" + arima1[i][73:]
     assert detect_hic_enzyme_preset(arima1)[0] == "arima_v1"
 
-    # 5. Arima v2 (GATC + GANTC + CTNAG)
+    # 5. Arima v2 (GATC + HinfI GANTANTC + DdeI CTNATNAG)
     arima2 = list(arima1)
     for i in range(950, 1350):
-        arima2[i] = arima2[i][:65] + "CTTAGCTTAG" + arima2[i][75:]
+        arima2[i] = arima2[i][:65] + "CTTATTAG" + arima2[i][73:]
     assert detect_hic_enzyme_preset(arima2)[0] == "arima_v2"
 
 
@@ -366,8 +366,11 @@ def test_diploid_resume_updates_both_haplotypes_post_patch_agp_and_protects_acgt
     )
     ul_reads = tmp_path / "ul.fa"
     ul_reads.write_text(
-        f">b1\n{c1a[-600:] + fill1 + c1b[:600]}\n"
-        f">b2\n{c2a[-600:] + fill2 + c2b[:600]}\n"
+        "".join(
+            f">b1_{k}\n{c1a[-(550 + k * 20):] + fill1 + c1b[:(550 + k * 20)]}\n"
+            f">b2_{k}\n{c2a[-(550 + k * 20):] + fill2 + c2b[:(550 + k * 20)]}\n"
+            for k in range(4)
+        )
     )
     safe_out = tmp_path / "safe_out.fa"
     res_safe = close_gaps_with_long_reads(pure_acgt_fa, [ul_reads], safe_out, agp_path=stale_agp)
@@ -656,7 +659,7 @@ def test_organelle_guard_linear_gz_reader_and_executable_purge_dups(tmp_path: Pa
             "sync_total": 100, "sync_prok": 12, "sync_mito": 0, "sync_plastid": 0,
         },
         {
-            "contig": "unknown_circ", "length_bp": 15000, "gc_frac": 0.42, "cpg_oe": 0.9,
+            "contig": "unknown_circ", "length_bp": 42000, "gc_frac": 0.61, "cpg_oe": 0.9,
             "circular_overlap_bp": 120, "telomere_ends": 0,
             "sync_total": 100, "sync_prok": 0, "sync_mito": 0, "sync_plastid": 0,
         },

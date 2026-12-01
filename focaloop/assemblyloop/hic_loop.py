@@ -8,8 +8,10 @@ separate while teeing `25M`-pair waves into `asm_hic_core` + `YaHS`.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import os
 from pathlib import Path
-from typing import Any, Sequence
+import re
+from typing import Any, Mapping, Sequence
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,128 @@ class HicExecutionPlan:
     est_peak_ram_gib: float
     threads_per_index: int
     dedup_bits: int
+    memory_max_gib: float = 220.0
+
+
+def _parse_mem_env_bytes(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    s = raw.strip()
+    if not s:
+        return None
+    mult = 1 << 20
+    if s[-1] in ("K", "k"):
+        mult = 1 << 10
+        s = s[:-1]
+    elif s[-1] in ("M", "m"):
+        mult = 1 << 20
+        s = s[:-1]
+    elif s[-1] in ("G", "g"):
+        mult = 1 << 30
+        s = s[:-1]
+    elif s[-1] in ("T", "t"):
+        mult = 1 << 40
+        s = s[:-1]
+    try:
+        val = int(float(s) * mult)
+        return val if val > 0 else None
+    except ValueError:
+        return None
+
+
+def _read_finite_cgroup_bytes(path: Path) -> int | None:
+    try:
+        txt = path.read_text(encoding="ascii", errors="replace").strip()
+    except OSError:
+        return None
+    if txt.isdigit():
+        iv = int(txt)
+        # Ignore unlimited kernel sentinel values (>= 1 PiB)
+        if 0 < iv < (1 << 50):
+            return iv
+    return None
+
+
+def resolve_effective_memory_max_gib(
+    requested_gib: float = 220.0,
+    *,
+    include_host_memtotal: bool = False,
+    env: Mapping[str, str] | None = None,
+    cgroup_root: str | Path = "/sys/fs/cgroup",
+    proc_cgroup: str | Path = "/proc/self/cgroup",
+    meminfo_path: str | Path = "/proc/meminfo",
+) -> float:
+    """Clamp ``requested_gib`` to ``GALAXY_MEMORY_MB``, Slurm allocation, and finite cgroup ``memory.max`` limits."""
+    eff_env = os.environ if env is None else env
+    req = float(requested_gib) if requested_gib and float(requested_gib) > 0.0 else 220.0
+    alloc_caps_gib: list[float] = []
+
+    raw_bytes = eff_env.get("FOCALOOP_RAM_BYTES", "").strip()
+    if raw_bytes.isdigit() and int(raw_bytes) > 0:
+        alloc_caps_gib.append(int(raw_bytes) / float(1 << 30))
+
+    for mb_var in ("GALAXY_MEMORY_MB", "FOCALOOP_MEMORY_MB", "SLURM_MEM_PER_NODE"):
+        parsed_b = _parse_mem_env_bytes(eff_env.get(mb_var))
+        if parsed_b is not None:
+            alloc_caps_gib.append(parsed_b / float(1 << 30))
+
+    per_cpu_b = _parse_mem_env_bytes(eff_env.get("SLURM_MEM_PER_CPU"))
+    if per_cpu_b is not None:
+        cpus = 1
+        for cpu_var in ("SLURM_CPUS_PER_TASK", "GALAXY_SLOTS", "SLURM_JOB_CPUS_PER_NODE"):
+            m_cpu = re.match(r"^(\d+)", eff_env.get(cpu_var, "").strip())
+            if m_cpu and int(m_cpu.group(1)) > 0:
+                cpus = int(m_cpu.group(1))
+                break
+        alloc_caps_gib.append((per_cpu_b * cpus) / float(1 << 30))
+
+    cg_root = Path(cgroup_root)
+    for root_f in (cg_root / "memory.max", cg_root / "memory.high", cg_root / "memory" / "memory.limit_in_bytes"):
+        lim = _read_finite_cgroup_bytes(root_f)
+        if lim is not None:
+            alloc_caps_gib.append(lim / float(1 << 30))
+
+    try:
+        cg_lines = Path(proc_cgroup).read_text(encoding="ascii", errors="replace").splitlines()
+    except OSError:
+        cg_lines = []
+
+    seen_dirs: set[Path] = set()
+    for ln in cg_lines:
+        parts = ln.split(":", 2)
+        if len(parts) < 3:
+            continue
+        subsys, rel = parts[1], parts[2].strip()
+        if subsys and "memory" not in subsys.split(","):
+            continue
+        roots = [cg_root] + ([cg_root / "memory"] if (cg_root / "memory").is_dir() else [])
+        for base in roots:
+            cur = (base / rel.lstrip("/")) if rel not in ("", "/") else base
+            while True:
+                if cur not in seen_dirs:
+                    seen_dirs.add(cur)
+                    for fname in ("memory.max", "memory.high", "memory.limit_in_bytes"):
+                        lim = _read_finite_cgroup_bytes(cur / fname)
+                        if lim is not None:
+                            alloc_caps_gib.append(lim / float(1 << 30))
+                if cur == base or cur.parent == cur:
+                    break
+                cur = cur.parent
+
+    if alloc_caps_gib:
+        return round(max(1.0, min(req, *alloc_caps_gib)), 4)
+
+    if include_host_memtotal:
+        try:
+            for ln in Path(meminfo_path).read_text(encoding="ascii", errors="replace").splitlines():
+                if ln.startswith("MemTotal:"):
+                    kb = int(ln.split()[1])
+                    if kb > 0:
+                        return round(max(1.0, min(req, (kb * 1024) / float(1 << 30))), 4)
+        except (OSError, ValueError, IndexError):
+            pass
+
+    return round(max(1.0, req), 4)
 
 
 @dataclass
@@ -50,6 +174,7 @@ def choose_hic_execution_plan(
     preferred_aligner: str = "auto",
 ) -> HicExecutionPlan:
     """Select RAM-safe aligner + dual-concurrent vs. sequential diploid topology (`<= memory_max_gib`)."""
+    eff_mem_gib = resolve_effective_memory_max_gib(memory_max_gib)
     g_gib = max(0.05, genome_size_bp / float(1024**3))
     # Empirical index + buffer footprints:
     #   bwa-mem2: ~28x haploid genome size + ~4 GiB worker buffers
@@ -59,32 +184,32 @@ def choose_hic_execution_plan(
     strobe_one = 5.5 * g_gib + 5.0
     dedup_bits = 28 if genome_size_bp >= 400_000_000 else 26
 
-    headroom_cap = memory_max_gib * 0.85  # Keep >=15% safety margin below MemoryMax
+    headroom_cap = eff_mem_gib * 0.85  # Keep >=15% safety margin below MemoryMax
 
     if not is_diploid:
         if preferred_aligner in ("auto", "bwa_mem2_5sp") and bwa_one <= headroom_cap:
-            return HicExecutionPlan("bwa_mem2_5sp", "single_haploid", round(bwa_one, 2), max(1, threads), dedup_bits)
-        return HicExecutionPlan("strobealign_sp", "single_haploid", round(strobe_one, 2), max(1, threads), dedup_bits)
+            return HicExecutionPlan("bwa_mem2_5sp", "single_haploid", round(bwa_one, 2), max(1, threads), dedup_bits, eff_mem_gib)
+        return HicExecutionPlan("strobealign_sp", "single_haploid", round(strobe_one, 2), max(1, threads), dedup_bits, eff_mem_gib)
 
     # Diploid: prefer dual_concurrent (single-stream tee -> zero double I/O) when 2 indexes fit safely
     if preferred_aligner in ("auto", "bwa_mem2_5sp") and (2.0 * bwa_one) <= headroom_cap:
         return HicExecutionPlan(
-            "bwa_mem2_5sp", "dual_concurrent", round(2.0 * bwa_one, 2), max(1, threads // 2), dedup_bits
+            "bwa_mem2_5sp", "dual_concurrent", round(2.0 * bwa_one, 2), max(1, threads // 2), dedup_bits, eff_mem_gib
         )
     if preferred_aligner == "strobealign_sp" and (2.0 * strobe_one) <= headroom_cap:
         return HicExecutionPlan(
-            "strobealign_sp", "dual_concurrent", round(2.0 * strobe_one, 2), max(1, threads // 2), dedup_bits
+            "strobealign_sp", "dual_concurrent", round(2.0 * strobe_one, 2), max(1, threads // 2), dedup_bits, eff_mem_gib
         )
     if preferred_aligner in ("auto", "bwa_mem2_5sp") and bwa_one <= headroom_cap:
         return HicExecutionPlan(
-            "bwa_mem2_5sp", "sequential_diploid", round(bwa_one, 2), max(1, threads), dedup_bits
+            "bwa_mem2_5sp", "sequential_diploid", round(bwa_one, 2), max(1, threads), dedup_bits, eff_mem_gib
         )
     if (2.0 * strobe_one) <= headroom_cap:
         return HicExecutionPlan(
-            "strobealign_sp", "dual_concurrent", round(2.0 * strobe_one, 2), max(1, threads // 2), dedup_bits
+            "strobealign_sp", "dual_concurrent", round(2.0 * strobe_one, 2), max(1, threads // 2), dedup_bits, eff_mem_gib
         )
     return HicExecutionPlan(
-        "strobealign_sp", "sequential_diploid", round(strobe_one, 2), max(1, threads), dedup_bits
+        "strobealign_sp", "sequential_diploid", round(strobe_one, 2), max(1, threads), dedup_bits, eff_mem_gib
     )
 
 
