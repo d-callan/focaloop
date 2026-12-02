@@ -3584,7 +3584,7 @@ def run_variationloop_galaxy(
         other_indexed = [it for it in other_indexed if not _is_cram_slice_job(it)]
 
         if cram_slice_indexed:
-            cram_workers = min(4, max(1, threads // 2), len(cram_slice_indexed))
+            cram_workers = min(8, max(1, threads), len(cram_slice_indexed))
             regs_use_cram = bed_regions or [(cn, 0, ln) for cn, ln in ctg_lens.items()]
 
             def _run_cram_slice_item(item: tuple[int, dict[str, Any], Path]) -> tuple[int, dict[str, Any], Path, str, Path]:

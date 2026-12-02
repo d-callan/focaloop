@@ -831,25 +831,51 @@ def main() -> int:
         arm_env["TMPDIR"] = str(arm_tmp)
 
         ref_fa = str(ref_fa_p)
-        sh_p = bd / "run_crai_bcftools.sh"
-        lines = ["#!/usr/bin/env bash", "set -euo pipefail"]
+        jobs_tsv = bd / "jobs.tsv"
+        jlines: list[str] = []
         vcfs: list[str] = []
         for _, r in sub.iterrows():
             sid = str(r["Sample"])
             curl = str(r["cram_url"])
             crai_p = str(crai_dir / f"{sid}.cram.crai")
-            svcf = bd / f"{sid}.vcf.gz"
-            sbam = bd / f"{sid}.slice.bam"
-            lines.append(f"samtools view -b -T '{ref_fa}' -X '{curl}' '{crai_p}' -M -L '{panel_bed}' -o '{sbam}'")
-            lines.append(f"samtools index '{sbam}'")
-            lines.append(
-                f"bcftools mpileup -f '{ref_fa}' -R '{panel_bed}' -Ou '{sbam}' "
-                f"| bcftools call -mv --ploidy {ploidy} -Oz -o '{svcf}'"
+            jlines.append(f"{sid}\t{curl}\t{crai_p}")
+            vcfs.append(str(bd / f"{sid}.vcf.gz"))
+        jobs_tsv.write_text("\n".join(jlines) + "\n", encoding="utf-8")
+        worker_sh = bd / "one_iso.sh"
+        worker_sh.write_text(
+            "\n".join(
+                [
+                    "#!/usr/bin/env bash",
+                    "set -euo pipefail",
+                    "sid=\"$1\"",
+                    "curl_u=\"$2\"",
+                    "crai_p=\"$3\"",
+                    f"sbam='{bd}'/\"${{sid}}.slice.bam\"",
+                    f"svcf='{bd}'/\"${{sid}}.vcf.gz\"",
+                    "for att in 1 2 3 4; do",
+                    "  rm -f \"$sbam\" \"${sbam}.bai\"",
+                    f"  if samtools view -b -T '{ref_fa}' -X \"$curl_u\" \"$crai_p\" -M -L '{panel_bed}' -o \"$sbam\" && samtools index \"$sbam\"; then",
+                    "    break",
+                    "  fi",
+                    "  [ \"$att\" -lt 4 ] || exit 1",
+                    "done",
+                    f"bcftools mpileup -f '{ref_fa}' -R '{panel_bed}' -Ou \"$sbam\" | bcftools call -mv --ploidy {ploidy} -Oz -o \"$svcf\"",
+                    "bcftools index -t \"$svcf\"",
+                ]
             )
-            lines.append(f"bcftools index -t '{svcf}'")
-            vcfs.append(str(svcf))
+            + "\n",
+            encoding="utf-8",
+        )
+        worker_sh.chmod(0o755)
+        par_jobs = min(12, max(1, int(args.threads)))
+        sh_p = bd / "run_crai_bcftools.sh"
         merged_vcf = bd / f"merged_p{ploidy}.vcf.gz"
-        lines.append(f"bcftools merge -0 -Oz -o '{merged_vcf}' " + " ".join(f"'{v}'" for v in vcfs))
+        lines = [
+            "#!/usr/bin/env bash",
+            "set -euo pipefail",
+            f"tr '\\t\\n' '\\0\\0' < '{jobs_tsv}' | xargs -0 -n 3 -P {par_jobs} '{worker_sh}'",
+            f"bcftools merge -0 -Oz -o '{merged_vcf}' " + " ".join(f"'{v}'" for v in vcfs),
+        ]
         sh_p.write_text("\n".join(lines) + "\n", encoding="utf-8")
         sh_p.chmod(0o755)
         t_res = _timed_cmd(["bash", str(sh_p)], arm_env, [bd], repo, mount_roots, container_image=args.container_image)

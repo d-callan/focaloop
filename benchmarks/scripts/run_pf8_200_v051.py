@@ -422,7 +422,7 @@ def main() -> int:
         )
         worker_sh.chmod(0o755)
         run_bcf_sh = bcf_cr_d / "run_crai_200.sh"
-        par_jobs = min(4, max(1, args.threads // 2))
+        par_jobs = min(12, max(1, args.threads))
         run_bcf_sh.write_text(
             "\n".join(
                 [
