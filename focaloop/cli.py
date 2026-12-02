@@ -157,6 +157,10 @@ def cmd_malariavar(a: argparse.Namespace) -> int:
             threads=a.threads,
             streams=a.streams,
             sample_timeout_s=a.sample_timeout,
+            disallow_local_manifest_paths=a.disallow_local_manifest_paths,
+            allow_local_manifest_paths=(
+                False if a.disallow_local_manifest_paths else (True if a.allow_local_manifest_paths else None)
+            ),
         )
     except Exception as exc:
         _err(str(exc))
@@ -289,6 +293,9 @@ def cmd_variationloop(a: argparse.Namespace) -> int:
             snv_min_qual=a.snv_min_qual,
             indel_min_qual=a.indel_min_qual,
             dedup_bits=a.dedup_bits,
+            allow_local_manifest_paths=(
+                False if a.disallow_local_manifest_paths else (True if a.allow_local_manifest_paths else None)
+            ),
             reference_label=a.reference_label,
             surveillance_panel=a.surveillance_panel,
             max_byte_fraction=a.max_byte_fraction,
@@ -880,6 +887,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     mv = sub.add_parser("malariavar", help="production parasite variation and drug-resistance loop")
     mv.add_argument("--manifest", required=True, help="TSV/CSV isolate manifest")
+    mv.add_argument("--disallow-local-manifest-paths", action="store_true", help="reject local filesystem paths in manifest rows")
+    mv.add_argument("--allow-local-manifest-paths", action="store_true", help="allow local filesystem paths in manifest rows on CLI")
     mv.add_argument("--ref-fasta", help="optional reference FASTA(.gz)")
     mv.add_argument("--mode", choices=("auto", "focused_cram", "wgs_stream"), default="auto")
     mv.add_argument("--target-depth", type=float, default=24.0, help="target median core depth for wgs_stream stop gate")
@@ -961,6 +970,8 @@ def build_parser() -> argparse.ArgumentParser:
     vl = sub.add_parser("variationloop", help="organism-agnostic variant calling from FASTQ, BAM, indexed CRAM, or Logan unitigs")
     vl.add_argument("--analysis-mode", choices=("auto", "focused_cram", "wgs_stream", "diploid_wgs", "logan_unitigs"), default="auto")
     vl.add_argument("--manifest", help="TSV/CSV sample manifest or optional group metadata sheet")
+    vl.add_argument("--disallow-local-manifest-paths", action="store_true", help="reject local filesystem paths in manifest rows")
+    vl.add_argument("--allow-local-manifest-paths", action="store_true", help="allow local filesystem paths in manifest rows on CLI")
     vl.add_argument("--sra-accessions", help="optional newline/comma/space-separated public SRA/ENA run accessions for direct Logan/streaming calling")
     vl.add_argument("--logan-mode", choices=("auto", "logan_only", "off"), default="auto", help="use pre-assembled Logan unitigs for public SRA/ENA runs when available")
     vl.add_argument("--logan-min-ka", default="adapt", help="Logan unitig k-mer abundance floor ('adapt' or numeric threshold)")

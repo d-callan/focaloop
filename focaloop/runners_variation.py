@@ -3563,6 +3563,89 @@ def run_variationloop_galaxy(
                     cov_files_by_idx[idx_j] = (None, cov_tsv)
             used_engines.add("logan_unitigs")
 
+        def _is_cram_slice_job(item: tuple[int, dict[str, Any], Path]) -> bool:
+            if analysis_mode not in ("auto", "focused_cram"):
+                return False
+            _idx_j, jb, _sv = item
+            s_clean = jb["src"].split("?", 1)[0].lower()
+            is_cram = s_clean.endswith(".cram") or (
+                _job_allows_local(jb) and not jb["src"].startswith(("http://", "https://")) and Path(jb["src"]).is_file() and _detect_aln_format(Path(jb["src"])) == "cram"
+            )
+            if not is_cram:
+                return False
+            crai_s = jb["crai"] or (
+                jb["src"] + ".crai"
+                if (jb["src"].startswith(("http://", "https://")) or (_job_allows_local(jb) and Path(jb["src"] + ".crai").is_file()))
+                else ""
+            )
+            return bool(crai_s)
+
+        cram_slice_indexed = [it for it in other_indexed if _is_cram_slice_job(it)]
+        other_indexed = [it for it in other_indexed if not _is_cram_slice_job(it)]
+
+        if cram_slice_indexed:
+            cram_workers = min(4, max(1, threads // 2), len(cram_slice_indexed))
+            regs_use_cram = bed_regions or [(cn, 0, ln) for cn, ln in ctg_lens.items()]
+
+            def _run_cram_slice_item(item: tuple[int, dict[str, Any], Path]) -> tuple[int, dict[str, Any], Path, str, Path]:
+                idx_j, job, s_vcf_gz = item
+                sid = job["sample"]
+                src = job["src"]
+                allow_loc = _job_allows_local(job)
+                cov_npz = cov_dir / f"{idx_j:04d}.cov.npz"
+                crai_src = job["crai"] or (src + ".crai")
+                is_rem_cram = src.startswith(("http://", "https://"))
+                crai_local: Path | None = None
+                bytes_dl_c = 0
+                try:
+                    if is_rem_cram:
+                        cram_ref = src
+                    else:
+                        cram_ref = str(_stage_local_aln(Path(src), work_dir / "aln_links", f"{idx_j:04d}_{sid}", "cram"))
+                    crai_dst = work_dir / "crai" / f"{idx_j:04d}_{sid}.cram.crai"
+                    crai_local = _fetch_crai_file(crai_src, crai_dst, allow_local=allow_loc)
+                    if crai_src.startswith(("http://", "https://", "ftp://")) and crai_local.is_file():
+                        bytes_dl_c += crai_local.stat().st_size
+                    tel = VG.run_varloop_crai_focused(
+                        g, eff_ref, cram_ref, crai_local, regs_use_cram, s_vcf_gz,
+                        params=dp_params, sample=sid, pad_bp=int(cram_pad_bp), zoom_assisted=bool(enable_reassembly),
+                        clip_regions=bed_regions or None,
+                        callable_npz_out=cov_npz,
+                        callable_min_dp=min_callable_dp,
+                        ref_header=ref_hdr_str,
+                        mapper_header="crai_focused",
+                        cmd_header=cmd_hdr_str,
+                    )
+                    sliced_b = int(tel.get("crai_sliced_bytes") or 0)
+                    if is_rem_cram:
+                        bytes_dl_c += sliced_b
+                    tel["sample"] = sid
+                    tel["calling_engine"] = "focused_cram"
+                    tel.setdefault("stop_reason", "crai_sliced")
+                    tel.setdefault("waves_executed", 1)
+                    cwf = tel.get("crai_wire_fraction")
+                    tel.setdefault("pct_archive_streamed", round(100.0 * float(cwf), 2) if cwf is not None else 100.0)
+                    tel["bytes_downloaded"] = int(bytes_dl_c)
+                    tel["bytes_processed"] = int(sliced_b)
+                finally:
+                    if crai_local is not None:
+                        crai_local.unlink(missing_ok=True)
+                with log_lock:
+                    _log(f"  [{idx_j}/{len(jobs)}] {sid}: {tel.get('n_variants', 0)} variants ({tel.get('total_wall_s', tel.get('wall_s', 0)):.2f}s)")
+                return idx_j, tel, s_vcf_gz, sid, cov_npz
+
+            if cram_workers > 1:
+                with ThreadPoolExecutor(max_workers=cram_workers) as ex_c:
+                    for idx_j, tel, s_vcf_gz, sid, cov_npz in ex_c.map(_run_cram_slice_item, cram_slice_indexed):
+                        results_by_idx[idx_j] = (tel, s_vcf_gz, sid)
+                        cov_files_by_idx[idx_j] = (cov_npz, None)
+            else:
+                for item_c in cram_slice_indexed:
+                    idx_j, tel, s_vcf_gz, sid, cov_npz = _run_cram_slice_item(item_c)
+                    results_by_idx[idx_j] = (tel, s_vcf_gz, sid)
+                    cov_files_by_idx[idx_j] = (cov_npz, None)
+            used_engines.add("focused_cram")
+
         for idx_j, job, s_vcf_gz in other_indexed:
             sid = job["sample"]
             src = job["src"]

@@ -465,8 +465,9 @@ def _bootstrap_de_concordance(cand_tsv: Path, full_tsv: Path, seed: int = 42, n_
 def _stream_fastq_slice(url: str, dst_gz: Path, max_reads: int) -> int:
     if dst_gz.is_file() and dst_gz.stat().st_size > 50_000:
         proc = subprocess.run(["pigz", "-dc", "-p", "4", str(dst_gz)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        n_cached = proc.stdout.count(b"\n") // 4 if proc.returncode == 0 else 0
-        if n_cached >= max_reads // 2:
+        n_lines = proc.stdout.count(b"\n") if proc.returncode == 0 else -1
+        n_cached = n_lines // 4 if n_lines >= 0 else 0
+        if n_lines >= 0 and n_lines % 4 == 0 and n_cached >= int(0.95 * max_reads):
             return n_cached
     dst_gz.parent.mkdir(parents=True, exist_ok=True)
     tmp_gz = dst_gz.with_suffix(".tmp.gz")
@@ -476,12 +477,13 @@ def _stream_fastq_slice(url: str, dst_gz: Path, max_reads: int) -> int:
     for attempt in range(6):
         u = urls[attempt % 2]
         tmp_gz.unlink(missing_ok=True)
-        cmd = f"curl -sSL --http1.1 --retry 5 --retry-all-errors '{u}' | gzip -dc 2>/dev/null | head -n {max_lines} | pigz -p 4 -1 > '{tmp_gz}'"
+        cmd = f"curl -sSL --http1.1 '{u}' | gzip -dc 2>/dev/null | head -n {max_lines} | pigz -p 4 -1 > '{tmp_gz}'"
         subprocess.run(["bash", "-c", cmd], check=False)
         if tmp_gz.is_file() and tmp_gz.stat().st_size > 10_000:
             proc = subprocess.run(["pigz", "-dc", "-p", "4", str(tmp_gz)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            n_r = proc.stdout.count(b"\n") // 4 if proc.returncode == 0 else 0
-            if n_r >= 100_000:
+            n_lines = proc.stdout.count(b"\n") if proc.returncode == 0 else -1
+            n_r = n_lines // 4 if n_lines >= 0 else 0
+            if n_lines >= 0 and n_lines % 4 == 0 and (n_r == max_reads or n_r >= int(0.95 * max_reads)):
                 tmp_gz.replace(dst_gz)
                 return n_r
         time.sleep(2 * (attempt + 1))

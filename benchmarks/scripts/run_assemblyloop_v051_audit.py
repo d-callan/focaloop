@@ -262,8 +262,20 @@ def main() -> int:
     assert t_asm["intermediate_bam_bytes"] == 0, f"Unexpected intermediate BAM bytes: {t_asm}"
 
     st_meta = json.loads((asm_out / "state" / "focaloop_state.json").read_text(encoding="utf-8"))
+    summary_kv: dict[str, Any] = {}
+    sum_tsv = asm_out / "summary.tsv"
+    if sum_tsv.is_file():
+        for ln in sum_tsv.read_text(encoding="utf-8").splitlines()[1:]:
+            if "\t" in ln:
+                k_s, v_s = ln.split("\t", 1)
+                summary_kv[k_s.strip()] = v_s.strip()
+    state_summary: dict[str, Any] = dict(st_meta.get("summary") or {})
+    state_summary.update(summary_kv)
+    for k_top in ("raw_long_bp", "kept_long_bp", "keep_frac", "primary_stats", "kmer_qc", "stop_reason", "purge_gate", "decon_counts"):
+        if k_top in st_meta and st_meta[k_top] is not None:
+            state_summary[k_top] = st_meta[k_top]
     ref_bp = _fasta_total_bp(args.ref_fasta.resolve())
-    raw_bp = int(st_meta.get("summary", {}).get("raw_long_bp", 0) or 0)
+    raw_bp = int(st_meta.get("raw_long_bp") or st_meta.get("summary", {}).get("raw_long_bp", 0) or 0)
     fold_cov = round(raw_bp / float(max(1, ref_bp)), 2) if raw_bp > 0 else None
 
     # ChromAlign FastGA + minimap2
@@ -340,7 +352,7 @@ def main() -> int:
         "raw_long_bp": raw_bp,
         "computed_fold_coverage": fold_cov,
         "telemetry": t_asm,
-        "state_summary": st_meta.get("summary", {}),
+        "state_summary": state_summary,
         "compleasm": {"lineage": args.compleasm_lineage, **comp_summary},
         "chrom_align": cal_res,
     }

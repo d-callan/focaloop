@@ -382,13 +382,13 @@ static inline size_t meta_extract_minimizers_k31(
 static inline size_t meta_qname_stem_len(const char *name) {
     if (!name) return 0;
     size_t n = strlen(name);
-    if (n >= 3 && (name[n - 3] == '_' || name[n - 3] == '.') &&
+    if (n >= 4 && (name[n - 3] == '_' || name[n - 3] == '.' || name[n - 3] == '-') &&
         (name[n - 2] == 'R' || name[n - 2] == 'r') &&
         (name[n - 1] == '1' || name[n - 1] == '2')) {
         return n - 3;
     }
-    if (n >= 2 && (name[n - 2] == '/' || name[n - 2] == '.' || name[n - 2] == '_') &&
-        (name[n - 1] == '1' || name[n - 1] == '2')) {
+    if (n >= 3 && (name[n - 2] == '/' || name[n - 2] == '.' || name[n - 2] == '_' || name[n - 2] == '-') &&
+        (name[n - 1] == '0' || name[n - 1] == '1' || name[n - 1] == '2')) {
         return n - 2;
     }
     return n;

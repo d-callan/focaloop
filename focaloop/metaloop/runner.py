@@ -310,7 +310,9 @@ def _qname_stem(header_line: str) -> str:
     if s.startswith(("@", ">")):
         s = s[1:]
     tok = s.split(None, 1)[0] if s else ""
-    if len(tok) > 2 and tok[-2] in ("/", ".") and tok[-1] in ("1", "2"):
+    if len(tok) > 3 and tok[-3] in ("_", ".", "-") and tok[-2] in ("R", "r") and tok[-1] in ("1", "2"):
+        tok = tok[:-3]
+    elif len(tok) > 2 and tok[-2] in ("/", ".", "_", "-") and tok[-1] in ("0", "1", "2"):
         tok = tok[:-2]
     return tok
 
@@ -406,6 +408,8 @@ class _SampleWaveStreamState:
                 self._raw2, self._txt2 = _open_chunked_text_fastq(sample.r2)
             else:
                 self._raw2, self._txt2 = None, None
+        self._pb1: str = ""
+        self._pb2: str = ""
 
     @property
     def bytes_consumed(self) -> int:
@@ -443,37 +447,75 @@ class _SampleWaveStreamState:
             else None
         )
         try:
+            def _next_fastx(txt_io: io.TextIOBase, pb_attr: str, fname: str) -> tuple[str, str, str, str] | None:
+                pb = getattr(self, pb_attr, "")
+                while True:
+                    hdr = pb if pb else txt_io.readline()
+                    pb = ""
+                    if not hdr:
+                        setattr(self, pb_attr, "")
+                        return None
+                    if hdr.strip() == "":
+                        continue
+                    break
+                if hdr.startswith("@"):
+                    s_ln = txt_io.readline()
+                    p_ln = txt_io.readline()
+                    q_ln = txt_io.readline()
+                    if not s_ln or not p_ln or not q_ln or not p_ln.startswith("+"):
+                        raise RuntimeError(f"Truncated or malformed FASTQ record in {fname}")
+                    seq_s = s_ln.rstrip("\r\n")
+                    qual_s = q_ln.rstrip("\r\n")
+                    if not seq_s or len(seq_s) != len(qual_s):
+                        raise RuntimeError(f"Truncated or malformed FASTQ record in {fname}")
+                    setattr(self, pb_attr, "")
+                    return (hdr.rstrip("\r\n") + "\n", seq_s + "\n", "+\n", qual_s + "\n")
+                if hdr.startswith(">"):
+                    seq_parts: list[str] = []
+                    nxt = ""
+                    while True:
+                        ln = txt_io.readline()
+                        if not ln:
+                            break
+                        if ln.startswith(">"):
+                            nxt = ln
+                            break
+                        st_ln = ln.strip()
+                        if st_ln:
+                            seq_parts.append(st_ln)
+                    setattr(self, pb_attr, nxt)
+                    seq_s = "".join(seq_parts)
+                    if not seq_s:
+                        raise RuntimeError(f"Truncated or empty FASTA record in {fname}")
+                    fq_hdr = "@" + hdr[1:].rstrip("\r\n") + "\n"
+                    return (fq_hdr, seq_s + "\n", "+\n", ("I" * len(seq_s)) + "\n")
+                raise RuntimeError(f"Truncated or malformed FASTQ/FASTA record in {fname}")
+
             while drain_all or self._raw1.bytes_read < target_b1 or self.total_records == 0:
-                h1 = self._txt1.readline()
-                h2 = self._txt2.readline() if self._txt2 is not None else ""
-                if self.paired and bool(h1) != bool(h2):
+                rec1 = _next_fastx(self._txt1, "_pb1", self.sample.r1.name)
+                rec2 = (
+                    _next_fastx(self._txt2, "_pb2", self.sample.r2.name if self.sample.r2 else "")
+                    if self._txt2 is not None
+                    else None
+                )
+                if self.paired and (rec1 is None) != (rec2 is None):
                     raise RuntimeError(
                         f"Paired FASTQ mate EOF mismatch on sample {self.sample.sample_id!r} "
                         f"({self.sample.r1.name} vs {self.sample.r2.name if self.sample.r2 else ''})"
                     )
-                if not h1:
+                if rec1 is None:
                     self.eof = True
                     break
-                s1 = self._txt1.readline()
-                p1 = self._txt1.readline()
-                q1 = self._txt1.readline()
-                if not s1 or not p1 or not q1 or not h1.startswith("@"):
-                    raise RuntimeError(f"Truncated or malformed FASTQ record in {self.sample.r1.name}")
-                if self._txt2 is not None:
-                    s2 = self._txt2.readline()
-                    p2 = self._txt2.readline()
-                    q2 = self._txt2.readline()
-                    if not s2 or not p2 or not q2 or not h2.startswith("@"):
-                        raise RuntimeError(
-                            f"Truncated or malformed R2 FASTQ record in {self.sample.r2.name if self.sample.r2 else ''}"
-                        )
+                h1, s1, p1, q1 = rec1
+                if rec2 is not None:
+                    h2, s2, p2, q2 = rec2
                     if _qname_stem(h1) != _qname_stem(h2):
                         raise RuntimeError(
                             f"Paired FASTQ QNAME mismatch on sample {self.sample.sample_id!r}: "
                             f"{_qname_stem(h1)!r} vs {_qname_stem(h2)!r}"
                         )
                 else:
-                    s2 = p2 = q2 = ""
+                    h2 = s2 = p2 = q2 = ""
 
                 rec_idx = self.n_disc + self.n_hold
                 to_hold = False

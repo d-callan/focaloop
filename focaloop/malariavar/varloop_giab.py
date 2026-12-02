@@ -25,7 +25,7 @@ import resource
 import shutil
 import subprocess
 import time
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 from scipy.special import gammaln, logsumexp
@@ -1472,6 +1472,14 @@ def _expand_repeat_bounds(ctg_seq_u8: np.ndarray, s0: int, e0: int, max_period: 
     return s0, e0, False
 
 
+_FORK_ASM_WIN_CTX: Any = None
+
+
+def _fork_eval_asm_window_slice(bounds: tuple[int, int]) -> list[tuple]:
+    assert _FORK_ASM_WIN_CTX is not None
+    return _FORK_ASM_WIN_CTX(bounds[0], bounds[1])
+
+
 def reassemble_active_regions_contig(
     g: G.Genome,
     acc: PagedContigAccumulator,
@@ -1480,6 +1488,7 @@ def reassemble_active_regions_contig(
     pileup_calls: list[dict],
     raw_indels: list[tuple[int, str, str, int]],
     p: DiploidParams,
+    asm_workers: int = 1,
 ) -> list[dict]:
     """Run multi-k Simple Omnitig + C semi-global diploid pair genotyping over complex/soft-clipped windows."""
     if not p.enable_reassembly:
@@ -1560,404 +1569,448 @@ def reassemble_active_regions_contig(
     call_is_ind = np.array(["indel" in str(c.get("source", "")) for c in pileup_calls], dtype=bool) if pileup_calls else np.zeros(0, dtype=bool)
     new_calls: list[dict] = []
 
+    import bisect
+    import multiprocessing as mp
+
+    raw_ind_sorted = sorted((x for x in raw_indels if x[3] >= p.indel_min_alt), key=lambda x: x[0])
+    raw_ind_a0 = [x[0] for x in raw_ind_sorted]
     flank = p.active_flank_bp
-    for w_idx, (s0, e0, in_zoom_win) in enumerate(active_wins):
-        u_s0, u_e0, is_str = _expand_repeat_bounds(ctg_seq_u8, s0, e0)
-        lo = max(0, min(s0, u_s0) - flank)
-        hi = min(L_ctg, max(e0, u_e0) + flank)
-        if hi - lo < 65 or hi - lo > 360:
-            lo = max(0, s0 - flank)
-            hi = min(L_ctg, e0 + flank)
-            u_s0, u_e0, is_str = s0, e0, False
-            if hi - lo < 65 or hi - lo > 320:
+
+    def _eval_window_slice(w_lo: int, w_hi: int) -> list[tuple]:
+        out_slice: list[tuple] = []
+        for w_idx in range(w_lo, w_hi):
+            s0, e0, in_zoom_win = active_wins[w_idx]
+            u_s0, u_e0, is_str = _expand_repeat_bounds(ctg_seq_u8, s0, e0)
+            lo = max(0, min(s0, u_s0) - flank)
+            hi = min(L_ctg, max(e0, u_e0) + flank)
+            if hi - lo < 65 or hi - lo > 360:
+                lo = max(0, s0 - flank)
+                hi = min(L_ctg, e0 + flank)
+                u_s0, u_e0, is_str = s0, e0, False
+                if hi - lo < 65 or hi - lo > 320:
+                    continue
+            ref_win = g.bases(cstart + lo, cstart + hi)
+            if "N" in ref_win:
                 continue
-        ref_win = g.bases(cstart + lo, cstart + hi)
-        if "N" in ref_win:
-            continue
 
-        lookback = max(220, int(math.ceil(acc_mean_L)) + 70) if acc_mean_L > 0 else 220
-        i_lo = int(np.searchsorted(r_pos0, lo - lookback, side="left"))
-        i_hi = int(np.searchsorted(r_pos0, hi + 20, side="right"))
-        if i_hi <= i_lo:
-            continue
+            lookback = max(220, int(math.ceil(acc_mean_L)) + 70) if acc_mean_L > 0 else 220
+            i_lo = int(np.searchsorted(r_pos0, lo - lookback, side="left"))
+            i_hi = int(np.searchsorted(r_pos0, hi + 20, side="right"))
+            if i_hi <= i_lo:
+                continue
 
-        # Filter to reads whose projected span overlaps [u_s0 - 8, u_e0 + 8]
-        sel_all: list[int] = []
-        n_cap_rep_span = 0
-        for ri in range(i_lo, i_hi):
-            p_r, rsp, lc, tc, rln, _ = meta6[ri]
-            if (p_r - lc) < (u_e0 + 8) and (p_r + rsp + tc) > (u_s0 - 8) and rln >= 35:
-                sel_all.append(ri)
-                if (p_r - lc) <= (u_s0 - 8) and (p_r + rsp + tc) >= (u_e0 + 8):
-                    n_cap_rep_span += 1
-        n_sel_raw = len(sel_all)
-        if n_sel_raw < 2:
-            continue
-        if n_sel_raw > 120:
-            # Uniform subsample if ultra-deep spike
-            step = max(1, n_sel_raw // 120)
-            sel = sel_all[::step][:120]
-        else:
-            sel = sel_all
+            # Filter to reads whose projected span overlaps [u_s0 - 8, u_e0 + 8]
+            sel_all: list[int] = []
+            n_cap_rep_span = 0
+            for ri in range(i_lo, i_hi):
+                p_r, rsp, lc, tc, rln, _ = meta6[ri]
+                if (p_r - lc) < (u_e0 + 8) and (p_r + rsp + tc) > (u_s0 - 8) and rln >= 35:
+                    sel_all.append(ri)
+                    if (p_r - lc) <= (u_s0 - 8) and (p_r + rsp + tc) >= (u_e0 + 8):
+                        n_cap_rep_span += 1
+            n_sel_raw = len(sel_all)
+            if n_sel_raw < 2:
+                continue
+            if n_sel_raw > 120:
+                # Uniform subsample if ultra-deep spike
+                step = max(1, n_sel_raw // 120)
+                sel = sel_all[::step][:120]
+            else:
+                sel = sel_all
 
-        reads_seq = []
-        reads_qual = []
-        r_offs = np.empty(len(sel), dtype=np.int64)
-        r_lens = np.empty(len(sel), dtype=np.int32)
-        r_span_s = np.empty(len(sel), dtype=np.int32)
-        r_span_e = np.empty(len(sel), dtype=np.int32)
-        for k_i, ri in enumerate(sel):
-            p_r = int(meta6[ri, 0])
-            rsp = int(meta6[ri, 1])
-            lc = int(meta6[ri, 2])
-            tc = int(meta6[ri, 3])
-            rln = int(meta6[ri, 4])
-            soff = int(meta6[ri, 5])
-            r_offs[k_i] = soff
-            r_lens[k_i] = rln
-            r_span_s[k_i] = p_r - lc
-            r_span_e[k_i] = p_r + rsp + tc
-            reads_seq.append(pool[soff: soff + rln].tobytes().decode("ascii", errors="replace"))
-            reads_qual.append(pool[soff + rln: soff + 2 * rln])
+            reads_seq = []
+            reads_qual = []
+            r_offs = np.empty(len(sel), dtype=np.int64)
+            r_lens = np.empty(len(sel), dtype=np.int32)
+            r_span_s = np.empty(len(sel), dtype=np.int32)
+            r_span_e = np.empty(len(sel), dtype=np.int32)
+            for k_i, ri in enumerate(sel):
+                p_r = int(meta6[ri, 0])
+                rsp = int(meta6[ri, 1])
+                lc = int(meta6[ri, 2])
+                tc = int(meta6[ri, 3])
+                rln = int(meta6[ri, 4])
+                soff = int(meta6[ri, 5])
+                r_offs[k_i] = soff
+                r_lens[k_i] = rln
+                r_span_s[k_i] = p_r - lc
+                r_span_e[k_i] = p_r + rsp + tc
+                reads_seq.append(pool[soff: soff + rln].tobytes().decode("ascii", errors="replace"))
+                reads_qual.append(pool[soff + rln: soff + 2 * rln])
 
-        obs_L = acc_mean_L if acc_mean_L >= 35.0 else (float(np.median(r_lens)) if len(r_lens) else 150.0)
-        # Query uncaptured depth across ALL 16-bp bins covering [u_s0, u_e0)
-        q_pts = np.unique(np.clip(
-            np.append(np.arange(u_s0, max(u_s0 + 1, u_e0), 8, dtype=np.int32), max(u_s0, u_e0 - 1)),
-            lo_clamp, hi_clamp,
-        ))
-        _, _, u_bins = acc.query_positions(ctg_id, q_pts)
-        raw_uncap = int(u_bins.min()) if len(u_bins) else 0
-        if raw_uncap == 0 and (u_s0 < 48 or u_e0 > L_ctg - 48):
-            raw_uncap = max(0, int(dp_mids[w_idx]) - n_sel_raw)
-
-        # Subsample scaling factor only when `sel` was actually subsampled below `n_sel_raw`
-        subsampled = len(sel) < n_sel_raw
-        if subsampled:
-            est_cap_pop = (
-                max(float(n_sel_raw), float(int(dp_mids[w_idx]) - raw_uncap), 1.0)
-                if n_sel_raw >= 200
-                else float(n_sel_raw)
-            )
-            cap_scale = min(1.0, float(n_sel_raw) / est_cap_pop)
-            sub_frac = (float(len(sel)) / float(n_sel_raw)) * cap_scale
-            inv_sub = 1.0 / max(sub_frac, 1e-6)
-        else:
-            cap_scale = 1.0
-            sub_frac = 1.0
-            inv_sub = 1.0
-
-        w_span_bp = max(1, u_e0 - u_s0)
-        span_frac = max(0.05, min(1.0, (obs_L - float(w_span_bp - 1)) / max(obs_L, 1.0)))
-
-        if is_str and not in_zoom_win:
-            # At STR/tandem-repeat windows, exclude partial-flank overhang reads that did not span
-            # the full repeat + both anchors while preserving Poisson depth slack for true 0/1 REF homologs.
-            q_flk = np.clip(
-                np.array([max(0, u_s0 - 20), min(max(0, L_ctg - 1), u_e0 + 20)], dtype=np.int32),
-                0, max(0, L_ctg - 1),
-            )
-            dp_flk_arr, _, _ = acc.query_positions(ctg_id, q_flk)
-            dp_flank = max(int(dp_flk_arr.max()), int(dp_mids[w_idx]))
-            full_rep_prob = max(0.10, min(1.0, (obs_L - float(w_span_bp + 6)) / max(obs_L, 1.0)))
-            expected_full_span = int(round(
-                float(dp_flank) * full_rep_prob + 1.25 * math.sqrt(max(float(dp_flank), 1.0))
+            obs_L = acc_mean_L if acc_mean_L >= 35.0 else (float(np.median(r_lens)) if len(r_lens) else 150.0)
+            # Query uncaptured depth across ALL 16-bp bins covering [u_s0, u_e0)
+            q_pts = np.unique(np.clip(
+                np.append(np.arange(u_s0, max(u_s0 + 1, u_e0), 8, dtype=np.int32), max(u_s0, u_e0 - 1)),
+                lo_clamp, hi_clamp,
             ))
-            est_cap_rep_pop = int(round(float(n_cap_rep_span) / max(cap_scale, 1e-6)))
-            max_true_uncap_str = max(0, expected_full_span - est_cap_rep_pop)
-            n_uncap_full = min(int(round(float(raw_uncap) * span_frac)), max_true_uncap_str)
-        else:
-            n_uncap_full = int(round(float(raw_uncap) * span_frac))
+            _, _, u_bins = acc.query_positions(ctg_id, q_pts)
+            raw_uncap = int(u_bins.min()) if len(u_bins) else 0
+            if raw_uncap == 0 and (u_s0 < 48 or u_e0 > L_ctg - 48):
+                raw_uncap = max(0, int(dp_mids[w_idx]) - n_sel_raw)
 
-        n_uncap = 0 if in_zoom_win else int(round(float(n_uncap_full) * sub_frac))
-        cand_haps = OZ.discover_candidate_haplotypes(
-            ref_win, reads_seq, quals=reads_qual, uncap_ref_depth=n_uncap,
-            k_list=(31, 55), min_weight=1.8, max_candidates=7,
-        )
-        # Inject pileup indel candidates overlapping [u_s0, u_e0] so k-mer dropouts never lose recall
-        for a0, r_s, a_s, cnt_i in raw_indels:
-            if len(cand_haps) >= 12:
-                break
-            if u_s0 - 4 <= a0 and (a0 + len(r_s)) <= hi and a0 >= lo and cnt_i >= p.indel_min_alt:
-                off_w = a0 - lo
-                if ref_win[off_w: off_w + len(r_s)] == r_s:
-                    h_ind = ref_win[:off_w] + a_s + ref_win[off_w + len(r_s):]
-                    if h_ind not in cand_haps:
-                        cand_haps.append(h_ind)
-
-        if len(cand_haps) <= 1:
-            continue
-
-        # Pad every candidate haplotype with flanking reference >= obs_L + 20 so all reads align end-to-end
-        pad_bp_hap = max(165, int(math.ceil(obs_L)) + 20)
-        pad_lo = max(0, lo - pad_bp_hap)
-        pad_hi = min(L_ctg, hi + pad_bp_hap)
-        left_pad = g.bases(cstart + pad_lo, cstart + lo)
-        right_pad = g.bases(cstart + hi, cstart + pad_hi)
-        padded_haps = [left_pad + h + right_pad for h in cand_haps]
-
-        ll_mat = score_reads_against_padded_haps(pool, r_offs, r_lens, padded_haps)
-        # Per-read outlier floor (-18 nats below that read's best haplotype) prevents 1 chimeric read from dominating
-        row_best = ll_mat.max(axis=1, keepdims=True)
-        ll_mat = np.maximum(ll_mat, row_best - 18.0)
-
-        n_h = len(cand_haps)
-        # Calibrated residual STR slippage/overhang escape rate (~1% = -4.6 nats) after full-span STR adjustment.
-        pure_indel_ll = -4.6 if is_str else -8.5
-        pure_ll = np.full(n_h, pure_indel_ll, dtype=np.float64)
-        pure_ll[0] = -0.15
-        for h_i in range(1, n_h):
-            ch_seq = cand_haps[h_i]
-            if len(ch_seq) == len(ref_win):
-                n_mm = sum(1 for a_c, b_c in zip(ch_seq, ref_win) if a_c != b_c)
-                if n_mm <= 1:
-                    pure_ll[h_i] = -0.15
-
-        def _scale_counts_to_dp(counts_seq: Sequence[int], target_dp: int) -> tuple[int, ...]:
-            raw_c = [max(0, int(x)) for x in counts_seq]
-            tot_c = sum(raw_c)
-            if tot_c <= 0 or target_dp <= 0:
-                return tuple(raw_c)
-            exact = [float(c_k) * float(target_dp) / float(tot_c) for c_k in raw_c]
-            floored = [int(math.floor(v)) for v in exact]
-            rem = int(target_dp) - sum(floored)
-            if rem > 0:
-                order_rem = sorted(range(len(raw_c)), key=lambda i_k: (exact[i_k] - floored[i_k], raw_c[i_k]), reverse=True)
-                for i_k in order_rem[:rem]:
-                    floored[i_k] += 1
-            return tuple(floored)
-
-        row_best_1d = row_best[:, 0]
-        if str(p.ploidy).strip().lower() == "haploid":
-            eff_asm_wsaf = max(0.15, min(0.99, float(p.haploid_min_wsaf)))
-            best_per_r = np.argmax(ll_mat, axis=1)
-            non_tie_any = (row_best_1d - ll_mat[:, 0] > 0.25) | ((ll_mat[:, 0] - ll_mat[:, 1:].max(axis=1)) > 0.25)
-            win_sub_denom = max(int(non_tie_any.sum()) + n_uncap, 1)
-            ll_ref_only = float(ll_mat[:, 0].sum() + n_uncap * pure_ll[0])
-            # Track per-allele read indices and supporting haplotype indices in `sel`
-            allele_reads: dict[tuple[int, str, str], set[int]] = {}
-            allele_haps: dict[tuple[int, str, str], set[int]] = {}
-            allele_qual: dict[tuple[int, str, str], float] = {}
-            for h_i in range(1, n_h):
-                r_idxs = np.where((best_per_r == h_i) & ((ll_mat[:, h_i] - ll_mat[:, 0]) > 0.25))[0]
-                sup_h = int(len(r_idxs))
-                if sup_h < 2:
-                    continue
-                w_hat_single = float(np.clip(sup_h / float(win_sub_denom), 0.01, 0.999))
-                lw_alt = math.log(w_hat_single)
-                lw_ref = math.log(max(1.0 - w_hat_single, 1e-9))
-                ll_mix = float(
-                    np.logaddexp(ll_mat[:, 0] + lw_ref, ll_mat[:, h_i] + lw_alt).sum()
-                    + n_uncap * float(np.logaddexp(pure_ll[0] + lw_ref, pure_ll[h_i] + lw_alt))
+            # Subsample scaling factor only when `sel` was actually subsampled below `n_sel_raw`
+            subsampled = len(sel) < n_sel_raw
+            if subsampled:
+                est_cap_pop = (
+                    max(float(n_sel_raw), float(int(dp_mids[w_idx]) - raw_uncap), 1.0)
+                    if n_sel_raw >= 200
+                    else float(n_sel_raw)
                 )
-                q_h = min(999.0, max(0.0, 10.0 * max(0.0, ll_mix - ll_ref_only) / LN10))
-                if q_h < p.active_min_qual:
-                    continue
-                for p0_d, r_s, a_s in OZ.decompose_haplotype_diffs(ref_win, cand_haps[h_i], lo, ctg_seq_u8):
-                    key_d = (p0_d, r_s, a_s)
-                    s_set = allele_reads.setdefault(key_d, set())
-                    s_set.update(int(x) for x in r_idxs)
-                    allele_haps.setdefault(key_d, set()).add(int(h_i))
-                    allele_qual[key_d] = max(allele_qual.get(key_d, 0.0), q_h)
+                cap_scale = min(1.0, float(n_sel_raw) / est_cap_pop)
+                sub_frac = (float(len(sel)) / float(n_sel_raw)) * cap_scale
+                inv_sub = 1.0 / max(sub_frac, 1e-6)
+            else:
+                cap_scale = 1.0
+                sub_frac = 1.0
+                inv_sub = 1.0
 
-            asm_records = []
-            for (p0_d, r_s, a_s), alt_idx_set in allele_reads.items():
-                q_best = allele_qual[(p0_d, r_s, a_s)]
-                a_end_d = p0_d + len(r_s)
-                h_list_d = sorted(allele_haps[(p0_d, r_s, a_s)])
-                alt_best_vec = ll_mat[:, h_list_d].max(axis=1)
-                inf_mask_d = (row_best_1d - ll_mat[:, 0] > 0.25) | (ll_mat[:, 0] - alt_best_vec > 0.25)
-                span_mask = (r_span_s <= p0_d - 3) & (r_span_e >= a_end_d + 3) & inf_mask_d
-                alt_span_sub = sum(1 for k_i in alt_idx_set if bool(span_mask[k_i]))
-                if alt_span_sub < 2 and len(alt_idx_set) >= 2:
-                    # Fallback for soft-clip-only or large-insertion breakpoint support (excluding uninformative ties)
-                    alt_span_sub = sum(1 for k_i in alt_idx_set if bool(inf_mask_d[k_i]))
-                    if alt_span_sub < 2:
-                        continue
-                    cap_span_sub = int(inf_mask_d.sum())
-                    ref_cap_sub = int(((best_per_r == 0) & inf_mask_d).sum())
-                else:
-                    cap_span_sub = int(span_mask.sum())
-                    ref_cap_sub = int(((best_per_r == 0) & span_mask).sum())
+            w_span_bp = max(1, u_e0 - u_s0)
+            span_frac = max(0.05, min(1.0, (obs_L - float(w_span_bp - 1)) / max(obs_L, 1.0)))
 
-                if in_zoom_win:
-                    uncap_a_sub = 0
-                elif is_str:
-                    uncap_a_sub = n_uncap
-                else:
-                    q_a = np.array([min(hi_clamp, max(lo_clamp, p0_d))], dtype=np.int32)
-                    _, _, u_a_arr = acc.query_positions(ctg_id, q_a)
-                    u_a_raw = int(u_a_arr[0]) if len(u_a_arr) else raw_uncap
-                    if u_a_raw == 0 and (p0_d < 48 or a_end_d > L_ctg - 48):
-                        u_a_raw = raw_uncap
-                    a_span_frac = max(0.05, min(1.0, (obs_L - float(max(1, len(r_s)) - 1)) / max(obs_L, 1.0)))
-                    uncap_a_sub = int(round(float(u_a_raw) * a_span_frac * sub_frac))
-
-                other_cap_sub = max(0, cap_span_sub - alt_span_sub - ref_cap_sub)
-                denom_sub = max(ref_cap_sub + uncap_a_sub + alt_span_sub + other_cap_sub, alt_span_sub, 1)
-                w_tot = float(np.clip(alt_span_sub / float(denom_sub), 0.01, 0.9999))
-                if w_tot < eff_asm_wsaf:
-                    continue
-                gq_h = min(99, max(0, int(round(q_best))))
-                if subsampled:
-                    dp_target_a = max(int(dp_mids[w_idx]), int(round(float(denom_sub) * inv_sub)), 2)
-                    ref_ad, alt_ad, other_ad = _scale_counts_to_dp(
-                        (ref_cap_sub + uncap_a_sub, alt_span_sub, other_cap_sub), dp_target_a
-                    )
-                    if alt_ad < 2:
-                        alt_ad = 2
-                        if ref_ad > 0:
-                            ref_ad = max(0, dp_target_a - alt_ad - other_ad)
-                    dp_full_a = ref_ad + alt_ad + other_ad
-                else:
-                    alt_ad = max(2, int(alt_span_sub))
-                    ref_ad = max(0, int(ref_cap_sub + uncap_a_sub))
-                    other_ad = max(0, int(other_cap_sub))
-                    dp_full_a = ref_ad + alt_ad + other_ad
-                asm_records.append(dict(
-                    ctg_id=ctg_id, chrom=ctg_name, pos0=p0_d, pos=p0_d + 1,
-                    ref=r_s, alt=a_s, gt="1", qual=round(q_best, 2), gq=gq_h,
-                    dp=dp_full_a, ad=(ref_ad, alt_ad),
-                    wsaf=(round(w_tot, 4),), filter="PASS", hap_side=0, source="omnitig_asm_wsaf",
+            if is_str and not in_zoom_win:
+                # At STR/tandem-repeat windows, exclude partial-flank overhang reads that did not span
+                # the full repeat + both anchors while preserving Poisson depth slack for true 0/1 REF homologs.
+                q_flk = np.clip(
+                    np.array([max(0, u_s0 - 20), min(max(0, L_ctg - 1), u_e0 + 20)], dtype=np.int32),
+                    0, max(0, L_ctg - 1),
+                )
+                dp_flk_arr, _, _ = acc.query_positions(ctg_id, q_flk)
+                dp_flank = max(int(dp_flk_arr.max()), int(dp_mids[w_idx]))
+                full_rep_prob = max(0.10, min(1.0, (obs_L - float(w_span_bp + 6)) / max(obs_L, 1.0)))
+                expected_full_span = int(round(
+                    float(dp_flank) * full_rep_prob + 1.25 * math.sqrt(max(float(dp_flank), 1.0))
                 ))
+                est_cap_rep_pop = int(round(float(n_cap_rep_span) / max(cap_scale, 1e-6)))
+                max_true_uncap_str = max(0, expected_full_span - est_cap_rep_pop)
+                n_uncap_full = min(int(round(float(raw_uncap) * span_frac)), max_true_uncap_str)
+            else:
+                n_uncap_full = int(round(float(raw_uncap) * span_frac))
+
+            n_uncap = 0 if in_zoom_win else int(round(float(n_uncap_full) * sub_frac))
+            cand_haps = OZ.discover_candidate_haplotypes(
+                ref_win, reads_seq, quals=reads_qual, uncap_ref_depth=n_uncap,
+                k_list=(31, 55), min_weight=1.8, max_candidates=7,
+            )
+            # Inject pileup indel candidates overlapping [u_s0, u_e0] via O(log N) binary search
+            ri_start = bisect.bisect_left(raw_ind_a0, max(lo, u_s0 - 4))
+            for ri_k in range(ri_start, len(raw_ind_sorted)):
+                if len(cand_haps) >= 12:
+                    break
+                a0, r_s, a_s, _cnt_i = raw_ind_sorted[ri_k]
+                if a0 >= hi:
+                    break
+                if (a0 + len(r_s)) <= hi:
+                    off_w = a0 - lo
+                    if ref_win[off_w: off_w + len(r_s)] == r_s:
+                        h_ind = ref_win[:off_w] + a_s + ref_win[off_w + len(r_s):]
+                        if h_ind not in cand_haps:
+                            cand_haps.append(h_ind)
+
+            if len(cand_haps) <= 1:
+                continue
+
+            # Pad every candidate haplotype with flanking reference >= obs_L + 20 so all reads align end-to-end
+            pad_bp_hap = max(165, int(math.ceil(obs_L)) + 20)
+            pad_lo = max(0, lo - pad_bp_hap)
+            pad_hi = min(L_ctg, hi + pad_bp_hap)
+            left_pad = g.bases(cstart + pad_lo, cstart + lo)
+            right_pad = g.bases(cstart + hi, cstart + pad_hi)
+            padded_haps = [left_pad + h + right_pad for h in cand_haps]
+
+            ll_mat = score_reads_against_padded_haps(pool, r_offs, r_lens, padded_haps)
+            # Per-read outlier floor (-18 nats below that read's best haplotype) prevents 1 chimeric read from dominating
+            row_best = ll_mat.max(axis=1, keepdims=True)
+            ll_mat = np.maximum(ll_mat, row_best - 18.0)
+
+            n_h = len(cand_haps)
+            # Calibrated residual STR slippage/overhang escape rate (~1% = -4.6 nats) after full-span STR adjustment.
+            pure_indel_ll = -4.6 if is_str else -8.5
+            pure_ll = np.full(n_h, pure_indel_ll, dtype=np.float64)
+            pure_ll[0] = -0.15
+            for h_i in range(1, n_h):
+                ch_seq = cand_haps[h_i]
+                if len(ch_seq) == len(ref_win):
+                    n_mm = sum(1 for a_c, b_c in zip(ch_seq, ref_win) if a_c != b_c)
+                    if n_mm <= 1:
+                        pure_ll[h_i] = -0.15
+
+            def _scale_counts_to_dp(counts_seq: Sequence[int], target_dp: int) -> tuple[int, ...]:
+                raw_c = [max(0, int(x)) for x in counts_seq]
+                tot_c = sum(raw_c)
+                if tot_c <= 0 or target_dp <= 0:
+                    return tuple(raw_c)
+                exact = [float(c_k) * float(target_dp) / float(tot_c) for c_k in raw_c]
+                floored = [int(math.floor(v)) for v in exact]
+                rem = int(target_dp) - sum(floored)
+                if rem > 0:
+                    order_rem = sorted(range(len(raw_c)), key=lambda i_k: (exact[i_k] - floored[i_k], raw_c[i_k]), reverse=True)
+                    for i_k in order_rem[:rem]:
+                        floored[i_k] += 1
+                return tuple(floored)
+
+            row_best_1d = row_best[:, 0]
+            if str(p.ploidy).strip().lower() == "haploid":
+                eff_asm_wsaf = max(0.15, min(0.99, float(p.haploid_min_wsaf)))
+                best_per_r = np.argmax(ll_mat, axis=1)
+                non_tie_any = (row_best_1d - ll_mat[:, 0] > 0.25) | ((ll_mat[:, 0] - ll_mat[:, 1:].max(axis=1)) > 0.25)
+                win_sub_denom = max(int(non_tie_any.sum()) + n_uncap, 1)
+                ll_ref_only = float(ll_mat[:, 0].sum() + n_uncap * pure_ll[0])
+                # Track per-allele read indices and supporting haplotype indices in `sel`
+                allele_reads: dict[tuple[int, str, str], set[int]] = {}
+                allele_haps: dict[tuple[int, str, str], set[int]] = {}
+                allele_qual: dict[tuple[int, str, str], float] = {}
+                for h_i in range(1, n_h):
+                    r_idxs = np.where((best_per_r == h_i) & ((ll_mat[:, h_i] - ll_mat[:, 0]) > 0.25))[0]
+                    sup_h = int(len(r_idxs))
+                    if sup_h < 2:
+                        continue
+                    w_hat_single = float(np.clip(sup_h / float(win_sub_denom), 0.01, 0.999))
+                    lw_alt = math.log(w_hat_single)
+                    lw_ref = math.log(max(1.0 - w_hat_single, 1e-9))
+                    ll_mix = float(
+                        np.logaddexp(ll_mat[:, 0] + lw_ref, ll_mat[:, h_i] + lw_alt).sum()
+                        + n_uncap * float(np.logaddexp(pure_ll[0] + lw_ref, pure_ll[h_i] + lw_alt))
+                    )
+                    q_h = min(999.0, max(0.0, 10.0 * max(0.0, ll_mix - ll_ref_only) / LN10))
+                    if q_h < p.active_min_qual:
+                        continue
+                    for p0_d, r_s, a_s in OZ.decompose_haplotype_diffs(ref_win, cand_haps[h_i], lo, ctg_seq_u8):
+                        key_d = (p0_d, r_s, a_s)
+                        s_set = allele_reads.setdefault(key_d, set())
+                        s_set.update(int(x) for x in r_idxs)
+                        allele_haps.setdefault(key_d, set()).add(int(h_i))
+                        allele_qual[key_d] = max(allele_qual.get(key_d, 0.0), q_h)
+
+                asm_records = []
+                for (p0_d, r_s, a_s), alt_idx_set in allele_reads.items():
+                    q_best = allele_qual[(p0_d, r_s, a_s)]
+                    a_end_d = p0_d + len(r_s)
+                    h_list_d = sorted(allele_haps[(p0_d, r_s, a_s)])
+                    alt_best_vec = ll_mat[:, h_list_d].max(axis=1)
+                    inf_mask_d = (row_best_1d - ll_mat[:, 0] > 0.25) | (ll_mat[:, 0] - alt_best_vec > 0.25)
+                    span_mask = (r_span_s <= p0_d - 3) & (r_span_e >= a_end_d + 3) & inf_mask_d
+                    alt_span_sub = sum(1 for k_i in alt_idx_set if bool(span_mask[k_i]))
+                    if alt_span_sub < 2 and len(alt_idx_set) >= 2:
+                        # Fallback for soft-clip-only or large-insertion breakpoint support (excluding uninformative ties)
+                        alt_span_sub = sum(1 for k_i in alt_idx_set if bool(inf_mask_d[k_i]))
+                        if alt_span_sub < 2:
+                            continue
+                        cap_span_sub = int(inf_mask_d.sum())
+                        ref_cap_sub = int(((best_per_r == 0) & inf_mask_d).sum())
+                    else:
+                        cap_span_sub = int(span_mask.sum())
+                        ref_cap_sub = int(((best_per_r == 0) & span_mask).sum())
+
+                    if in_zoom_win:
+                        uncap_a_sub = 0
+                    elif is_str:
+                        uncap_a_sub = n_uncap
+                    else:
+                        q_a = np.array([min(hi_clamp, max(lo_clamp, p0_d))], dtype=np.int32)
+                        _, _, u_a_arr = acc.query_positions(ctg_id, q_a)
+                        u_a_raw = int(u_a_arr[0]) if len(u_a_arr) else raw_uncap
+                        if u_a_raw == 0 and (p0_d < 48 or a_end_d > L_ctg - 48):
+                            u_a_raw = raw_uncap
+                        a_span_frac = max(0.05, min(1.0, (obs_L - float(max(1, len(r_s)) - 1)) / max(obs_L, 1.0)))
+                        uncap_a_sub = int(round(float(u_a_raw) * a_span_frac * sub_frac))
+
+                    other_cap_sub = max(0, cap_span_sub - alt_span_sub - ref_cap_sub)
+                    denom_sub = max(ref_cap_sub + uncap_a_sub + alt_span_sub + other_cap_sub, alt_span_sub, 1)
+                    w_tot = float(np.clip(alt_span_sub / float(denom_sub), 0.01, 0.9999))
+                    if w_tot < eff_asm_wsaf:
+                        continue
+                    gq_h = min(99, max(0, int(round(q_best))))
+                    if subsampled:
+                        dp_target_a = max(int(dp_mids[w_idx]), int(round(float(denom_sub) * inv_sub)), 2)
+                        ref_ad, alt_ad, other_ad = _scale_counts_to_dp(
+                            (ref_cap_sub + uncap_a_sub, alt_span_sub, other_cap_sub), dp_target_a
+                        )
+                        if alt_ad < 2:
+                            alt_ad = 2
+                            if ref_ad > 0:
+                                ref_ad = max(0, dp_target_a - alt_ad - other_ad)
+                        dp_full_a = ref_ad + alt_ad + other_ad
+                    else:
+                        alt_ad = max(2, int(alt_span_sub))
+                        ref_ad = max(0, int(ref_cap_sub + uncap_a_sub))
+                        other_ad = max(0, int(other_cap_sub))
+                        dp_full_a = ref_ad + alt_ad + other_ad
+                    asm_records.append(dict(
+                        ctg_id=ctg_id, chrom=ctg_name, pos0=p0_d, pos=p0_d + 1,
+                        ref=r_s, alt=a_s, gt="1", qual=round(q_best, 2), gq=gq_h,
+                        dp=dp_full_a, ad=(ref_ad, alt_ad),
+                        wsaf=(round(w_tot, 4),), filter="PASS", hap_side=0, source="omnitig_asm_wsaf",
+                    ))
+                if not asm_records:
+                    continue
+            else:
+                pairs: list[tuple[int, int]] = []
+                pair_posts: list[float] = []
+                ln2 = math.log(2.0)
+                for h1 in range(n_h):
+                    for h2 in range(h1, n_h):
+                        if h1 == h2:
+                            ll_cap = float(ll_mat[:, h1].sum())
+                            ll_uncap = float(n_uncap * pure_ll[h1])
+                        else:
+                            ll_cap = float(np.logaddexp(ll_mat[:, h1] - ln2, ll_mat[:, h2] - ln2).sum())
+                            ll_uncap = float(n_uncap * np.logaddexp(pure_ll[h1] - ln2, pure_ll[h2] - ln2))
+                        if h1 == 0 and h2 == 0:
+                            prior = 0.0
+                        elif h1 == 0:
+                            prior = math.log(p.indel_prior_het)
+                        elif h1 == h2:
+                            prior = math.log(p.indel_prior_hom)
+                        else:
+                            prior = math.log(p.indel_prior_12)
+                        pairs.append((h1, h2))
+                        pair_posts.append(ll_cap + ll_uncap + prior)
+
+                posts_arr = np.array(pair_posts, dtype=np.float64)
+                lz = float(logsumexp(posts_arr))
+                qual = min(999.0, max(0.0, -10.0 * (posts_arr[0] - lz) / LN10))
+                best_idx = int(np.argmax(posts_arr))
+                h1_b, h2_b = pairs[best_idx]
+                s_posts = np.sort(posts_arr)
+                gq = min(99, max(0, int(round(10.0 * (s_posts[-1] - s_posts[-2]) / LN10))))
+
+                if h1_b == 0 and h2_b == 0:
+                    if in_zoom_win and gq >= 25:
+                        out_slice.append((w_idx, u_s0, u_e0, is_str, in_zoom_win, True, [], set()))
+                    continue
+
+                # Score read support strictly across the winning diploid haplotypes (excluding uninformative overhang ties)
+                if h1_b == 0 or h1_b == h2_b:
+                    ll_0_v = ll_mat[:, 0]
+                    ll_2_v = ll_mat[:, h2_b]
+                    cap_ref = int(((ll_0_v - ll_2_v) > 0.25).sum())
+                    sup_1 = int(((ll_2_v - ll_0_v) > 0.25).sum())
+                    sup_0 = n_uncap + cap_ref
+                    sup_a = sup_1 if h1_b == h2_b else 0
+
+                    if h1_b == 0 and h2_b > 0:
+                        tot_ad_sub = sup_0 + sup_1
+                        af_sub = float(sup_1) / float(max(tot_ad_sub, 1))
+                        if (
+                            (tot_ad_sub >= 10 and af_sub >= 0.88 and cap_ref <= max(1, int(0.06 * sup_1)))
+                            or (is_str and sup_1 >= 10 and cap_ref == 0 and n_uncap <= max(2, int(0.15 * sup_1)) and af_sub >= 0.85)
+                        ):
+                            h1_b = h2_b
+                            sup_a = sup_1
+                            if is_str and cap_ref == 0:
+                                sup_0 = 0
+
+                    if qual < p.active_min_qual or sup_1 < 2:
+                        continue
+
+                    if subsampled:
+                        tot_sub_d = max(sup_0 + sup_1, 1)
+                        dp_target_d = max(int(dp_mids[w_idx]), int(round(float(tot_sub_d) * inv_sub)), 2)
+                        sup_0_ad, sup_1_ad = _scale_counts_to_dp((sup_0, sup_1), dp_target_d)
+                        if sup_1_ad < 2:
+                            sup_1_ad = 2
+                            sup_0_ad = max(0, dp_target_d - sup_1_ad)
+                        dp_est = sup_0_ad + sup_1_ad
+                    else:
+                        sup_0_ad = int(sup_0)
+                        sup_1_ad = int(sup_1)
+                        dp_est = sup_0_ad + sup_1_ad
+                    sup_a_ad = sup_1_ad if h1_b == h2_b else 0
+                else:
+                    sub3 = np.column_stack([ll_mat[:, 0], ll_mat[:, h1_b], ll_mat[:, h2_b]])
+                    inf3 = (sub3.max(axis=1) - sub3.min(axis=1)) > 0.25
+                    arg3 = np.argmax(sub3, axis=1)
+                    cap_ref = int(((arg3 == 0) & inf3).sum())
+                    sup_a = int(((arg3 == 1) & inf3).sum())
+                    sup_1 = int(((arg3 == 2) & inf3).sum())
+                    sup_0 = n_uncap + cap_ref
+
+                    if qual < p.active_min_qual or (sup_a + sup_1) < 2:
+                        continue
+
+                    if subsampled:
+                        tot_sub_d = max(sup_0 + sup_a + sup_1, 1)
+                        dp_target_d = max(int(dp_mids[w_idx]), int(round(float(tot_sub_d) * inv_sub)), 2)
+                        sup_0_ad, sup_a_ad, sup_1_ad = _scale_counts_to_dp((sup_0, sup_a, sup_1), dp_target_d)
+                        dp_est = sup_0_ad + sup_a_ad + sup_1_ad
+                    else:
+                        sup_0_ad = int(sup_0)
+                        sup_a_ad = int(sup_a)
+                        sup_1_ad = int(sup_1)
+                        dp_est = sup_0_ad + sup_a_ad + sup_1_ad
+
+                ad_est = (sup_0_ad, sup_a_ad, sup_1_ad)
+                asm_records = _format_diploid_pair_calls(
+                    ctg_id, ctg_name, ctg_seq_u8, ref_win, lo,
+                    cand_haps[h1_b], cand_haps[h2_b], qual, gq, dp_est, ad_est,
+                )
+
+            deferred_asm_snvs: set[tuple[int, str]] = set()
+            if not in_zoom_win and asm_records:
+                # Outside explicit zoom regions, single-SNV reads (NM==1, indel==0) are uncaptured (#30, #31).
+                # Keep indels, complex records, MNPs, and close SNV clusters (<=45 bp) from reassembly; leave isolated SNVs to full pileup!
+                snv_positions = sorted(
+                    r["pos0"] for r in asm_records
+                    if len(r["ref"]) == 1 and all(len(a) == 1 for a in str(r["alt"]).split(","))
+                )
+                clustered_snv_pos: set[int] = set()
+                for idx_sp in range(len(snv_positions)):
+                    if (idx_sp > 0 and snv_positions[idx_sp] - snv_positions[idx_sp - 1] <= 45) or (
+                        idx_sp + 1 < len(snv_positions) and snv_positions[idx_sp + 1] - snv_positions[idx_sp] <= 45
+                    ):
+                        clustered_snv_pos.add(snv_positions[idx_sp])
+                kept_asm_records = []
+                for r in asm_records:
+                    is_iso_snv = (
+                        len(r["ref"]) == 1
+                        and all(len(a) == 1 for a in str(r["alt"]).split(","))
+                        and r["pos0"] not in clustered_snv_pos
+                    )
+                    if is_iso_snv:
+                        for a_def in str(r["alt"]).split(","):
+                            deferred_asm_snvs.add((int(r["pos0"]), a_def))
+                    else:
+                        kept_asm_records.append(r)
+                asm_records = kept_asm_records
+
             if not asm_records:
                 continue
-        else:
-            pairs: list[tuple[int, int]] = []
-            pair_posts: list[float] = []
-            ln2 = math.log(2.0)
-            for h1 in range(n_h):
-                for h2 in range(h1, n_h):
-                    if h1 == h2:
-                        ll_cap = float(ll_mat[:, h1].sum())
-                        ll_uncap = float(n_uncap * pure_ll[h1])
-                    else:
-                        ll_cap = float(np.logaddexp(ll_mat[:, h1] - ln2, ll_mat[:, h2] - ln2).sum())
-                        ll_uncap = float(n_uncap * np.logaddexp(pure_ll[h1] - ln2, pure_ll[h2] - ln2))
-                    if h1 == 0 and h2 == 0:
-                        prior = 0.0
-                    elif h1 == 0:
-                        prior = math.log(p.indel_prior_het)
-                    elif h1 == h2:
-                        prior = math.log(p.indel_prior_hom)
-                    else:
-                        prior = math.log(p.indel_prior_12)
-                    pairs.append((h1, h2))
-                    pair_posts.append(ll_cap + ll_uncap + prior)
 
-            posts_arr = np.array(pair_posts, dtype=np.float64)
-            lz = float(logsumexp(posts_arr))
-            qual = min(999.0, max(0.0, -10.0 * (posts_arr[0] - lz) / LN10))
-            best_idx = int(np.argmax(posts_arr))
-            h1_b, h2_b = pairs[best_idx]
-            s_posts = np.sort(posts_arr)
-            gq = min(99, max(0, int(round(10.0 * (s_posts[-1] - s_posts[-2]) / LN10))))
+            out_slice.append((w_idx, u_s0, u_e0, is_str, in_zoom_win, False, asm_records, deferred_asm_snvs))
+        return out_slice
 
-            if h1_b == 0 and h2_b == 0:
-                if in_zoom_win and gq >= 25 and len(call_pos):
-                    ov = (call_pos < u_e0) & (call_end > u_s0)
-                    for ci_drop in np.where(ov)[0]:
-                        if pileup_calls[ci_drop]["qual"] < 60.0:
-                            drop_mask[ci_drop] = True
-                continue
+    n_wins_tot = len(active_wins)
+    eff_asm_w = max(1, min(int(asm_workers), 16, n_wins_tot // 32)) if n_wins_tot >= 64 else 1
+    can_fork_wins = (
+        eff_asm_w > 1
+        and 'fork' in mp.get_all_start_methods()
+        and not mp.current_process().daemon
+    )
+    if can_fork_wins:
+        OZ.decompose_haplotype_diffs('ACGTACGT', 'ACGTTACGT', 0)
+        step_w = (n_wins_tot + eff_asm_w - 1) // eff_asm_w
+        slices = [(k_s, min(n_wins_tot, k_s + step_w)) for k_s in range(0, n_wins_tot, step_w)]
+        global _FORK_ASM_WIN_CTX
+        _FORK_ASM_WIN_CTX = _eval_window_slice
+        try:
+            from concurrent.futures import ProcessPoolExecutor
+            ctx_w = mp.get_context('fork')
+            with ProcessPoolExecutor(max_workers=len(slices), mp_context=ctx_w) as ex_w:
+                win_outcomes = [it_w for sub_l in ex_w.map(_fork_eval_asm_window_slice, slices) for it_w in sub_l]
+        finally:
+            _FORK_ASM_WIN_CTX = None
+    else:
+        win_outcomes = _eval_window_slice(0, n_wins_tot)
 
-            # Score read support strictly across the winning diploid haplotypes (excluding uninformative overhang ties)
-            if h1_b == 0 or h1_b == h2_b:
-                ll_0_v = ll_mat[:, 0]
-                ll_2_v = ll_mat[:, h2_b]
-                cap_ref = int(((ll_0_v - ll_2_v) > 0.25).sum())
-                sup_1 = int(((ll_2_v - ll_0_v) > 0.25).sum())
-                sup_0 = n_uncap + cap_ref
-                sup_a = sup_1 if h1_b == h2_b else 0
-
-                if h1_b == 0 and h2_b > 0:
-                    tot_ad_sub = sup_0 + sup_1
-                    af_sub = float(sup_1) / float(max(tot_ad_sub, 1))
-                    if (
-                        (tot_ad_sub >= 10 and af_sub >= 0.88 and cap_ref <= max(1, int(0.06 * sup_1)))
-                        or (is_str and sup_1 >= 10 and cap_ref == 0 and n_uncap <= max(2, int(0.15 * sup_1)) and af_sub >= 0.85)
-                    ):
-                        h1_b = h2_b
-                        sup_a = sup_1
-                        if is_str and cap_ref == 0:
-                            sup_0 = 0
-
-                if qual < p.active_min_qual or sup_1 < 2:
-                    continue
-
-                if subsampled:
-                    tot_sub_d = max(sup_0 + sup_1, 1)
-                    dp_target_d = max(int(dp_mids[w_idx]), int(round(float(tot_sub_d) * inv_sub)), 2)
-                    sup_0_ad, sup_1_ad = _scale_counts_to_dp((sup_0, sup_1), dp_target_d)
-                    if sup_1_ad < 2:
-                        sup_1_ad = 2
-                        sup_0_ad = max(0, dp_target_d - sup_1_ad)
-                    dp_est = sup_0_ad + sup_1_ad
-                else:
-                    sup_0_ad = int(sup_0)
-                    sup_1_ad = int(sup_1)
-                    dp_est = sup_0_ad + sup_1_ad
-                sup_a_ad = sup_1_ad if h1_b == h2_b else 0
-            else:
-                sub3 = np.column_stack([ll_mat[:, 0], ll_mat[:, h1_b], ll_mat[:, h2_b]])
-                inf3 = (sub3.max(axis=1) - sub3.min(axis=1)) > 0.25
-                arg3 = np.argmax(sub3, axis=1)
-                cap_ref = int(((arg3 == 0) & inf3).sum())
-                sup_a = int(((arg3 == 1) & inf3).sum())
-                sup_1 = int(((arg3 == 2) & inf3).sum())
-                sup_0 = n_uncap + cap_ref
-
-                if qual < p.active_min_qual or (sup_a + sup_1) < 2:
-                    continue
-
-                if subsampled:
-                    tot_sub_d = max(sup_0 + sup_a + sup_1, 1)
-                    dp_target_d = max(int(dp_mids[w_idx]), int(round(float(tot_sub_d) * inv_sub)), 2)
-                    sup_0_ad, sup_a_ad, sup_1_ad = _scale_counts_to_dp((sup_0, sup_a, sup_1), dp_target_d)
-                    dp_est = sup_0_ad + sup_a_ad + sup_1_ad
-                else:
-                    sup_0_ad = int(sup_0)
-                    sup_a_ad = int(sup_a)
-                    sup_1_ad = int(sup_1)
-                    dp_est = sup_0_ad + sup_a_ad + sup_1_ad
-
-            ad_est = (sup_0_ad, sup_a_ad, sup_1_ad)
-            asm_records = _format_diploid_pair_calls(
-                ctg_id, ctg_name, ctg_seq_u8, ref_win, lo,
-                cand_haps[h1_b], cand_haps[h2_b], qual, gq, dp_est, ad_est,
-            )
-
-        deferred_asm_snvs: set[tuple[int, str]] = set()
-        if not in_zoom_win and asm_records:
-            # Outside explicit zoom regions, single-SNV reads (NM==1, indel==0) are uncaptured (#30, #31).
-            # Keep indels, complex records, MNPs, and close SNV clusters (<=45 bp) from reassembly; leave isolated SNVs to full pileup!
-            snv_positions = sorted(
-                r["pos0"] for r in asm_records
-                if len(r["ref"]) == 1 and all(len(a) == 1 for a in str(r["alt"]).split(","))
-            )
-            clustered_snv_pos: set[int] = set()
-            for idx_sp in range(len(snv_positions)):
-                if (idx_sp > 0 and snv_positions[idx_sp] - snv_positions[idx_sp - 1] <= 45) or (
-                    idx_sp + 1 < len(snv_positions) and snv_positions[idx_sp + 1] - snv_positions[idx_sp] <= 45
-                ):
-                    clustered_snv_pos.add(snv_positions[idx_sp])
-            kept_asm_records = []
-            for r in asm_records:
-                is_iso_snv = (
-                    len(r["ref"]) == 1
-                    and all(len(a) == 1 for a in str(r["alt"]).split(","))
-                    and r["pos0"] not in clustered_snv_pos
-                )
-                if is_iso_snv:
-                    for a_def in str(r["alt"]).split(","):
-                        deferred_asm_snvs.add((int(r["pos0"]), a_def))
-                else:
-                    kept_asm_records.append(r)
-            asm_records = kept_asm_records
-
-        if not asm_records:
+    for w_idx, u_s0, u_e0, is_str, in_zoom_win, is_ref_hom_drop, asm_records, deferred_asm_snvs in win_outcomes:
+        if is_ref_hom_drop:
+            if len(call_pos):
+                ov = (call_pos < u_e0) & (call_end > u_s0)
+                for ci_drop in np.where(ov)[0]:
+                    if pileup_calls[ci_drop]['qual'] < 60.0:
+                        drop_mask[ci_drop] = True
             continue
-
         if in_zoom_win:
             rep_lo = min(u_s0, min(r["pos0"] for r in asm_records))
             rep_hi = max(u_e0, max(r["pos0"] + len(r["ref"]) for r in asm_records))
@@ -2036,10 +2089,10 @@ def reassemble_active_regions_contig(
                     else:
                         # In haploid mode, drop shifted duplicate of the same indel length while keeping co-infecting STRs (#32)
                         r_dlens = {len(a) - len(str(r["ref"])) for a in str(r["alt"]).split(",")}
-                        for ci_p, pc in enumerate(pileup_calls):
-                            if call_is_ind[ci_p] and pc["pos0"] < r_hi + 14 and (pc["pos0"] + len(pc["ref"])) > r_lo - 14:
-                                if (len(pc["alt"]) - len(pc["ref"])) in r_dlens:
-                                    drop_mask[ci_p] = True
+                        for ci_p in np.where(call_is_ind & (call_pos < r_hi + 14) & (call_end > r_lo - 14))[0]:
+                            pc = pileup_calls[int(ci_p)]
+                            if (len(pc["alt"]) - len(pc["ref"])) in r_dlens:
+                                drop_mask[int(ci_p)] = True
                 else:
                     # Only drop adjacent pileup SNVs outside [eff_lo, eff_hi) when r is NOT a het complex event with kept trans SNVs
                     drop_mask |= (~call_is_ind) & (call_pos < r_lo) & (call_end > r_lo - 1)
@@ -2265,6 +2318,7 @@ def call_contig_diploid_batch(
     return_pileup_also: bool = False,
     weights: np.ndarray | None = None,
     free_after: bool = True,
+    asm_threads: int = 1,
 ) -> tuple[dict[int, list[dict]], dict[int, list[dict]]]:
     """Call diploid variants across `contig_ids` sequentially (`call_workers=1`) or via <=4 zero-COW fork workers."""
     import multiprocessing as mp
@@ -2280,12 +2334,15 @@ def call_contig_diploid_batch(
 
     use_fork = eff_w > 1 and "fork" in mp.get_all_start_methods()
     if not use_fork:
+        sub_asm_w = max(1, min(int(asm_threads), 16))
         for cid in cids:
             if return_pileup_also:
-                recs, pil_recs = call_contig_diploid(g, acc, cid, p, free_after=free_after, return_pileup_also=True)
+                recs, pil_recs = call_contig_diploid(
+                    g, acc, cid, p, free_after=free_after, return_pileup_also=True, asm_workers=sub_asm_w
+                )
                 pileup_by_ctg[cid] = pil_recs
             else:
-                recs = call_contig_diploid(g, acc, cid, p, free_after=free_after)
+                recs = call_contig_diploid(g, acc, cid, p, free_after=free_after, asm_workers=sub_asm_w)
             calls_by_ctg[cid] = recs
         return calls_by_ctg, pileup_by_ctg
 
@@ -2325,6 +2382,7 @@ def call_contig_diploid(
     p: DiploidParams,
     free_after: bool = True,
     return_pileup_also: bool = False,
+    asm_workers: int = 1,
 ):
     """Complete diploid calling pipeline (SNVs + Indels + Multi-k Omnitig Reassembly) for one contig."""
     cand = acc.contig_candidates(ctg_id, min_alt=p.cand_min_alt, min_clip=p.active_min_clip)
@@ -2333,7 +2391,7 @@ def call_contig_diploid(
     combined = snvs + indels
     pileup_resolved = resolve_diploid_overlaps(combined, ploidy=p.ploidy) if return_pileup_also else None
     if p.enable_reassembly and (len(combined) > 0 or len(raw_ind) > 0 or (len(cand["clipc"]) > 0 and cand["clipc"].max() >= p.active_min_clip)):
-        combined = reassemble_active_regions_contig(g, acc, ctg_id, cand, combined, raw_ind, p)
+        combined = reassemble_active_regions_contig(g, acc, ctg_id, cand, combined, raw_ind, p, asm_workers=asm_workers)
     resolved = resolve_diploid_overlaps(combined, ploidy=p.ploidy)
     if free_after:
         acc.free_contig(ctg_id)
@@ -2927,6 +2985,7 @@ def run_varloop_fastq(
                             return_pileup_also=want_both,
                             weights=summ["ccount"],
                             free_after=False,
+                            asm_threads=max(1, int(map_threads)),
                         )
                         if eff_clip is not None:
                             cur_calls = _clip_calls_to_regions(cur_calls, eff_clip, cidx)
@@ -3079,6 +3138,7 @@ def run_varloop_fastq(
                 return_pileup_also=want_both,
                 weights=summ["ccount"],
                 free_after=True,
+                asm_threads=max(1, int(map_threads)),
             )
             if eff_clip is not None:
                 calls_by_ctg = _clip_calls_to_regions(calls_by_ctg, eff_clip, cidx)
@@ -3398,8 +3458,8 @@ def _fetch_remote_range_chunked(
     while pos < end_i:
         sub_end = min(end_i, pos + max_chunk)
         want = sub_end - pos
+        got_sub = 0
         for attempt in range(tries):
-            got_sub = 0
             try:
                 r = ST._request_ssrf_safe(
                     ss,
@@ -3750,8 +3810,21 @@ def run_varloop_crai_focused(
                                             _write_stdin(blk)
                                             rem -= len(blk)
                             else:
-                                for a, b in byte_ranges:
-                                    _fetch_remote_range_chunked(str(cram_path_or_url), a, b, _write_stdin)
+                                tot_rem_b = sum(b - a for a, b in byte_ranges)
+                                if len(byte_ranges) > 1 and tot_rem_b <= (64 << 20):
+                                    from concurrent.futures import ThreadPoolExecutor
+
+                                    def _fetch_one_range(ab: tuple[int, int]) -> bytes:
+                                        buf = bytearray()
+                                        _fetch_remote_range_chunked(str(cram_path_or_url), ab[0], ab[1], buf.extend)
+                                        return bytes(buf)
+
+                                    with ThreadPoolExecutor(max_workers=min(6, len(byte_ranges))) as rpool:
+                                        for rbytes in rpool.map(_fetch_one_range, byte_ranges):
+                                            _write_stdin(rbytes)
+                                else:
+                                    for a, b in byte_ranges:
+                                        _fetch_remote_range_chunked(str(cram_path_or_url), a, b, _write_stdin)
                             _write_stdin(C_CRAM_EOF)
                         except BaseException as exc:
                             feeder_exc.append(exc)
@@ -3994,6 +4067,7 @@ def run_varloop_bam_cram(
                 call_workers=eff_call_workers,
                 return_pileup_also=False,
                 weights=summ["ccount"],
+                asm_threads=max(1, int(threads)),
             )
             eff_clip = clip_regions if clip_regions is not None else target_regions
             if eff_clip is not None:

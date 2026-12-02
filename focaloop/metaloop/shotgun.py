@@ -862,7 +862,7 @@ def profile_shotgun_taxonomy(
         for cname, n_hit_m in clade_hit_markers.items():
             m_list = clade_markers.get(cname, [])
             total_m = max(1, len(m_list))
-            min_req_m = max(min(3, total_m), int(math.ceil(float(min_marker_breadth) * total_m)))
+            min_req_m = min(total_m, max(3, min(10, int(math.ceil(float(min_marker_breadth) * total_m)))))
             if n_hit_m < min_req_m:
                 continue
             med_ani = float(np.median(np.asarray(clade_ani_vals[cname], dtype=float)))

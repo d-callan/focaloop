@@ -376,8 +376,76 @@ def main() -> int:
             mroots,
             args.container_image,
         )
+        assert t_vl_cr["intermediate_bam_bytes"] == 0, f"Unexpected BAM bytes in focused_cram: {t_vl_cr}"
         vl_cr_acc = _score_pf8_sentinels(_parse_vcf_alt_calls(vl_cr_d / "cohort.vcf.gz"), sub_cr_df)
         results["arms"]["variationloop_focused_cram"] = {**t_vl_cr, "n_isolates": int(len(sub_cr_df)), "accuracy": vl_cr_acc}
+
+        bcf_cr_d = work / "crai_bcftools_200"
+        shutil.rmtree(bcf_cr_d, ignore_errors=True)
+        bcf_cr_d.mkdir(parents=True, exist_ok=True)
+        jobs_tsv = bcf_cr_d / "jobs.tsv"
+        jlines = []
+        vcfs_cr = []
+        for _, r in sub_cr_df.iterrows():
+            sid = str(r["Sample"])
+            curl = str(r["cram_url"])
+            crai_p = crai_root / f"{sid}.cram.crai"
+            jlines.append(f"{sid}\t{curl}\t{crai_p}")
+            vcfs_cr.append(str(bcf_cr_d / f"{sid}.vcf.gz"))
+        jobs_tsv.write_text("\n".join(jlines) + "\n", encoding="utf-8")
+        worker_sh = bcf_cr_d / "one_iso.sh"
+        worker_sh.write_text(
+            "\n".join(
+                [
+                    "#!/usr/bin/env bash",
+                    "set -euo pipefail",
+                    "sid=\"$1\"",
+                    "curl_u=\"$2\"",
+                    "crai_p=\"$3\"",
+                    f"ref='{args.pf3d7_fasta.resolve()}'",
+                    f"bed='{args.panel_bed.resolve()}'",
+                    f"sbam='{bcf_cr_d}'/\"${{sid}}.slice.bam\"",
+                    f"svcf='{bcf_cr_d}'/\"${{sid}}.vcf.gz\"",
+                    "for att in 1 2 3 4; do",
+                    "  rm -f \"$sbam\" \"${sbam}.bai\"",
+                    "  if samtools view -b -T \"$ref\" -X \"$curl_u\" \"$crai_p\" -M -L \"$bed\" -o \"$sbam\" && samtools index \"$sbam\"; then",
+                    "    break",
+                    "  fi",
+                    "  [ \"$att\" -lt 4 ] || exit 1",
+                    "done",
+                    "bcftools mpileup -f \"$ref\" -R \"$bed\" -Ou \"$sbam\" | bcftools call -mv --ploidy 1 -Oz -o \"$svcf\"",
+                    "bcftools index -t \"$svcf\"",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        worker_sh.chmod(0o755)
+        run_bcf_sh = bcf_cr_d / "run_crai_200.sh"
+        par_jobs = min(4, max(1, args.threads // 2))
+        run_bcf_sh.write_text(
+            "\n".join(
+                [
+                    "#!/usr/bin/env bash",
+                    "set -euo pipefail",
+                    f"tr '\\t\\n' '\\0\\0' < '{jobs_tsv}' | xargs -0 -n 3 -P {par_jobs} '{worker_sh}'",
+                    f"bcftools merge -0 -Oz -o '{bcf_cr_d}/merged.vcf.gz' " + " ".join(f"'{v}'" for v in vcfs_cr),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        run_bcf_sh.chmod(0o755)
+        t_bcf_cr = _timed_exec(["bash", str(run_bcf_sh)], env, [bcf_cr_d], repo, mroots, args.container_image)
+        slice_bam_b = max(sum(p.stat().st_size for p in bcf_cr_d.glob("*.bam*")), int(t_bcf_cr["intermediate_bam_bytes"]))
+        t_bcf_cr["intermediate_bam_bytes"] = slice_bam_b
+        bcf_cr_acc = _score_pf8_sentinels(_parse_vcf_alt_calls(bcf_cr_d / "merged.vcf.gz"), sub_cr_df)
+        results["arms"]["like_for_like_crai_bcftools_ploidy1"] = {
+            **t_bcf_cr,
+            "n_isolates": int(len(sub_cr_df)),
+            "sliced_bam_bytes": slice_bam_b,
+            "accuracy": bcf_cr_acc,
+        }
 
     write_benchmark_json(args.out_json.resolve(), results, repo)
     print(f"[done] Wrote {args.out_json.name}", flush=True)

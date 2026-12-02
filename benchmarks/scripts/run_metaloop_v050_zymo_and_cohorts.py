@@ -248,8 +248,9 @@ def _build_provenance(
 def _stream_fastq_slice(url: str, dst_gz: Path, max_reads: int) -> int:
     if dst_gz.is_file() and dst_gz.stat().st_size > 10_000:
         with gzip.open(dst_gz, "rt", encoding="utf-8", errors="replace") as fh:
-            n_cached = sum(1 for _ in fh) // 4
-        if n_cached >= int(0.8 * max_reads):
+            n_lines = sum(1 for _ in fh)
+        n_cached = n_lines // 4
+        if n_lines % 4 == 0 and n_cached >= int(0.95 * max_reads):
             return n_cached
     dst_gz.parent.mkdir(parents=True, exist_ok=True)
     tmp_gz = dst_gz.with_suffix(".tmp.gz")
@@ -259,16 +260,17 @@ def _stream_fastq_slice(url: str, dst_gz: Path, max_reads: int) -> int:
     for attempt in range(6):
         u = urls_to_try[attempt % len(urls_to_try)]
         tmp_gz.unlink(missing_ok=True)
-        cmd = f"curl -sL --http1.1 --retry 3 '{u}' 2>/dev/null | gzip -dc 2>/dev/null | head -n {max_lines} | pigz -p 4 -1 > '{tmp_gz}'"
+        cmd = f"curl -sL --http1.1 '{u}' 2>/dev/null | gzip -dc 2>/dev/null | head -n {max_lines} | pigz -p 4 -1 > '{tmp_gz}'"
         subprocess.run(["bash", "-c", cmd], check=False)
         if tmp_gz.is_file() and tmp_gz.stat().st_size > 1000:
             with gzip.open(tmp_gz, "rt", encoding="utf-8", errors="replace") as fh:
-                n_reads = sum(1 for _ in fh) // 4
-            if n_reads >= 1000:
+                n_lines = sum(1 for _ in fh)
+            n_reads = n_lines // 4
+            if n_lines % 4 == 0 and (n_reads == max_reads or n_reads >= int(0.95 * max_reads)):
                 tmp_gz.replace(dst_gz)
                 return n_reads
         time.sleep(2 * (attempt + 1))
-    raise RuntimeError(f"Failed streaming sufficient reads ({n_reads}) from {url}")
+    raise RuntimeError(f"Failed streaming complete {max_reads}-read slice (got {n_reads}) from {url}")
 
 
 def _download_and_concat_ref_zip(url: str, work_dir: Path, name: str) -> Path:

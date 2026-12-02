@@ -751,7 +751,7 @@ def main() -> int:
     for _, r in sub.iterrows():
         sid = str(r["Sample"])
         curl = str(r["cram_url"])
-        crai_u = f"{curl}.crai"
+        crai_u = str(crai_dir / f"{sid}.cram.crai")
         grp = "AF_W" if str(r["Population"]) == "AF-W" else "AS_SE"
         man_lines.append(f"{sid}\t{curl}\t{crai_u}\t{grp}")
     manifest_tsv.write_text("\n".join(man_lines) + "\n", encoding="utf-8")
@@ -781,6 +781,7 @@ def main() -> int:
             str(panel_bed),
             "--manifest",
             str(manifest_tsv),
+            "--allow-local-manifest-paths",
             "--threads",
             str(args.threads),
             "--adaptive-stop" if adaptive else "--no-adaptive-stop",
