@@ -267,33 +267,168 @@ def test_chromatinloop_cutandrun_spikein_dat_sniff_and_3d_hic_cooler(tmp_path):
         assert "2000" in h5m["resolutions"]
 
 
+def test_chromatinloop_sample_sheet_auto_contrast_custom_column_and_covariates(tmp_path):
+    ds = _build_synthetic_chromatin_cohort(tmp_path / "synth_sheet")
+
+    # 1. Sample sheet with `element_identifier` + custom grouping column `genotype` (WT first so auto-baseline flips to KO:WT) + integer `batch`
+    sheet_2grp = tmp_path / "attached_sheet.tsv"
+    sheet_2grp.write_text(
+        "element_identifier\tgenotype\tbatch\n"
+        "ctrl1\tWT\t1\n"
+        "ctrl2\tWT\t2\n"
+        "ctrl3\tWT\t1\n"
+        "trt1\tKO\t1\n"
+        "trt2\tKO\t2\n"
+        "trt3\tKO\t2\n",
+        encoding="utf-8",
+    )
+    de_auto = tmp_path / "de_auto.tsv"
+    st_auto = tmp_path / "st_auto"
+    meta_auto = run_chromatinloop_galaxy(
+        assay="atac",
+        ref_fasta=ds["ref_fa"],
+        ref_gtf=ds["gtf"],
+        manifest_path=sheet_2grp,
+        disallow_local_manifest_paths=True,
+        reads_r1=[
+            str(ds["ctrl1_r1"]), str(ds["ctrl2_r1"]), str(ds["ctrl3_r1"]),
+            str(ds["trt1_r1"]), str(ds["trt2_r1"]), str(ds["trt3_r1"]),
+        ],
+        reads_r2=[
+            str(ds["ctrl1_r2"]), str(ds["ctrl2_r2"]), str(ds["ctrl3_r2"]),
+            str(ds["trt1_r2"]), str(ds["trt2_r2"]), str(ds["trt3_r2"]),
+        ],
+        read_ids=["ctrl1", "ctrl2", "ctrl3", "trt1", "trt2", "trt3"],
+        contrast="auto",
+        covariates="batch",
+        min_mapq=10,
+        threads=2,
+        state_dir=st_auto,
+        out_de=de_auto,
+        out_report=tmp_path / "rep_auto.html",
+    )
+    assert meta_auto["summary"]["contrast"] == "genotype:KO:WT"
+    assert meta_auto["design"] == "~C(batch) + genotype"
+    saved_meta = pd.read_parquet(st_auto / "sample_metadata.parquet")
+    assert "genotype" in saved_meta.columns and "condition" in saved_meta.columns
+    assert set(saved_meta["condition"]) == {"KO", "WT"}
+    de_df = pd.read_csv(de_auto, sep="\t")
+    prom = de_df[de_df["nearest_gene"] == "PROM_OPEN"]
+    assert not prom.empty and float(prom["log2FoldChange"].iloc[0]) > 1.5
+
+    # 2. Single-level sample sheet under contrast="auto" gracefully runs single-group peak calling (contrast="")
+    sheet_1grp = tmp_path / "single_grp_sheet.tsv"
+    sheet_1grp.write_text(
+        "element_identifier\ttreatment\n"
+        "trt1\tuntreated\n"
+        "trt2\tuntreated\n",
+        encoding="utf-8",
+    )
+    meta_1grp = run_chromatinloop_galaxy(
+        assay="atac",
+        ref_fasta=ds["ref_fa"],
+        manifest_path=sheet_1grp,
+        disallow_local_manifest_paths=True,
+        reads_r1=[str(ds["trt1_r1"]), str(ds["trt2_r1"])],
+        reads_r2=[str(ds["trt1_r2"]), str(ds["trt2_r2"])],
+        read_ids=["trt1", "trt2"],
+        contrast="auto",
+        min_mapq=10,
+        threads=2,
+        state_dir=tmp_path / "st_1grp",
+        out_report=tmp_path / "rep_1grp.html",
+    )
+    assert meta_1grp["summary"]["contrast"] == ""
+    assert meta_1grp["summary"]["n_consensus_peaks"] >= 1
+
+    # 3. >= 3 levels under contrast="auto" raises a clear ValueError telling user to select specific Test and Control groups
+    sheet_3grp = tmp_path / "three_grp_sheet.tsv"
+    sheet_3grp.write_text(
+        "element_identifier\tgenotype\n"
+        "ctrl1\tWT\n"
+        "trt1\thet\n"
+        "trt2\tKO\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Select specific Test and Control groups"):
+        run_chromatinloop_galaxy(
+            assay="atac",
+            ref_fasta=ds["ref_fa"],
+            manifest_path=sheet_3grp,
+            disallow_local_manifest_paths=True,
+            reads_r1=[str(ds["ctrl1_r1"]), str(ds["trt1_r1"]), str(ds["trt2_r1"])],
+            reads_r2=[str(ds["ctrl1_r2"]), str(ds["trt1_r2"]), str(ds["trt2_r2"])],
+            read_ids=["ctrl1", "trt1", "trt2"],
+            contrast="auto",
+            state_dir=tmp_path / "st_3grp",
+            out_report=tmp_path / "rep_3grp.html",
+        )
+
+
 def test_galaxy_tool_util_lint_and_zero_semicolon_xml():
     import os
+    import re
     import tempfile
 
     if not os.access(os.path.expanduser("~"), os.W_OK):
         os.environ.setdefault("XDG_CACHE_HOME", tempfile.gettempdir())
-    from galaxy.tool_util.lint import lint_tool_source_with
-    from galaxy.tool_util.lint import LintContext
+    from galaxy.tool_util.lint import LintContext, lint_tool_source_with
     from galaxy.tool_util.parser import get_tool_source
 
     chrom_xml = REPO_ROOT / "tools" / "focaloop" / "chromatinloop.xml"
     raw_text = chrom_xml.read_text(encoding="utf-8")
     assert "\x3b" not in raw_text, "chromatinloop.xml must contain zero semicolons across the entire file"
+    assert "sieve" not in raw_text.lower(), "chromatinloop.xml must contain zero 'sieve' / 'sieving'"
 
-    for fname in ("chromatinloop.xml", "focaloop_query.xml"):
-        p = REPO_ROOT / "tools" / "focaloop" / fname
-        ts = get_tool_source(str(p))
-        ctx = LintContext("all")
-        lint_tool_source_with(ctx, ts)
-        assert not ctx.error_messages, f"{fname} galaxy-tool-util lint errors: {ctx.error_messages}"
-        # Verify test-data files referenced in <tests> exist and stay under 1 MB
-        root = ET.parse(p).getroot()
-        for t in root.findall(".//tests/test"):
-            for param_el in t.iter("param"):
-                val = param_el.get("value") or ""
-                if "/" in val or val.endswith((".zst", ".fa", ".gtf", ".gz")):
-                    for item in val.split(","):
-                        td_file = REPO_ROOT / "tools" / "focaloop" / "test-data" / item.strip()
-                        assert td_file.is_file(), f"Missing test-data file {td_file}"
-                        assert td_file.stat().st_size < 1_000_000
+    ts = get_tool_source(str(chrom_xml))
+    ctx = LintContext("all")
+    lint_tool_source_with(ctx, ts)
+    assert not ctx.error_messages, f"chromatinloop.xml lint errors: {ctx.error_messages}"
+    assert not ctx.warn_messages, f"chromatinloop.xml lint warnings: {ctx.warn_messages}"
+
+    xsd_env = os.environ.get("GALAXY_XSD_PATH", "").strip()
+    if xsd_env and Path(xsd_env).is_file():
+        import lxml.etree as etree
+
+        schema = etree.XMLSchema(etree.parse(xsd_env))
+        assert schema.validate(ts.xml_tree), f"chromatinloop.xml failed galaxy.xsd: {schema.error_log}"
+
+    root = ET.parse(chrom_xml).getroot()
+    cmd_text = root.findtext("command") or ""
+    cf_text = "\n".join((c.text or "") for c in root.findall("./configfiles/configfile"))
+    combined_refs = cmd_text + "\n" + cf_text
+
+    # Zero orphaned params
+    for p_el in root.findall(".//inputs//param"):
+        pname = p_el.get("name") or (p_el.get("argument") or "").strip().lstrip("-").replace("-", "_")
+        assert re.search(rf"\b{re.escape(pname)}\b", combined_refs), f"Orphaned param {pname!r} in chromatinloop.xml"
+
+    # Consumer-grade UX invariants: 1 collapsed advanced_options section, radio steps, lean collection pickers
+    sections = root.findall("./inputs/section")
+    assert [s.get("name") for s in sections] == ["advanced_options"]
+    assert sections[0].get("expanded") == "false"
+
+    assay_p = root.find("./inputs/param[@argument='--assay']")
+    assert assay_p is not None and assay_p.get("display") == "radio"
+    cached_when = root.find("./inputs/conditional[@name='ref_source']/when[@value='cached']")
+    assert cached_when is not None and [el.get("name") for el in list(cached_when)] == ["cached_fasta"]
+
+    two_cond_when = root.find("./inputs/conditional[@name='input_source']/when[@value='two_conditions']")
+    assert two_cond_when is not None and [el.get("name") for el in list(two_cond_when)] == ["group_a_reads", "group_b_reads"]
+    single_grp_when = root.find("./inputs/conditional[@name='input_source']/when[@value='single_group']")
+    assert single_grp_when is not None and [el.get("name") for el in list(single_grp_when)] == ["single_reads"]
+
+    assert "--assay 'hic'" in cmd_text and "precomputed_pairs" in cmd_text
+    help_txt = root.findtext("help") or ""
+    assert "12.5%" not in help_txt and "continuous covariates" not in help_txt.lower()
+    for req_phrase in ("25%", "50%", "75%", "100%", "~C(batch) + condition", "never independent biological confirmation"):
+        assert req_phrase in help_txt
+
+    for t in root.findall(".//tests/test"):
+        for param_el in t.iter("param"):
+            val = param_el.get("value") or ""
+            if "/" in val or val.endswith((".zst", ".fa", ".gtf", ".gz")):
+                for item in val.split(","):
+                    td_file = REPO_ROOT / "tools" / "focaloop" / "test-data" / item.strip()
+                    assert td_file.is_file(), f"Missing test-data file {td_file}"
+                    assert td_file.stat().st_size < 1_000_000

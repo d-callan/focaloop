@@ -453,19 +453,69 @@ def test_galaxy_xml_udt_test_data_and_strict_no_sieve() -> None:
     assert load_and_lint_user_tool(udt_path) == []
     assert lint_tool_xml(bp_xml) == []
 
-    # 2. Main tools/focaloop/geneloop.xml structural & IUC checks
+    # 2. Main tools/focaloop/geneloop.xml structural, consumer-grade UX, & IUC checks
     tool_xml = REPO_ROOT / "tools" / "focaloop" / "geneloop.xml"
     root = ET.parse(tool_xml).getroot()
     assert root.get("profile") == "@PROFILE@"
     cmd = root.find("command")
     assert cmd is not None and cmd.get("detect_errors") == "exit_code"
-    assert "@THREADS@" in (cmd.text or "")
+    cmd_text = cmd.text or ""
+    assert "@THREADS@" in cmd_text
+
+    # Screen 1 has 3 crisp radio steps + 1 collapsed Advanced options section below the fold
+    top_children = list(root.find("inputs"))
+    assert [el.attrib.get("name") for el in top_children] == [
+        "genome_source",
+        "organism_group",
+        "rna_source",
+        "advanced_options",
+    ]
+    assert root.find("./inputs/conditional[@name='genome_source']/param[@name='source']").attrib.get("display") == "radio"
+    assert root.find("./inputs/conditional[@name='organism_group']/param[@name='group']").attrib.get("display") == "radio"
+    assert root.find(".//when[@value='mammalia']/param[@name='masking_state']").attrib.get("display") == "radio"
+    rna_src_p = root.find("./inputs/conditional[@name='rna_source']/param[@name='source_type']")
+    assert rna_src_p is not None and rna_src_p.attrib.get("display") == "radio"
+    assert [o.attrib["value"] for o in rna_src_p.findall("option")] == [
+        "reads_collection",
+        "history_long",
+        "history_bams",
+        "public_sra",
+        "none",
+    ]
+    rc_params = root.findall("./inputs/conditional[@name='rna_source']/when[@value='reads_collection']/param")
+    assert len(rc_params) == 1 and rc_params[0].attrib.get("name") == "reads_collection"
+    assert rc_params[0].attrib.get("collection_type") == "list:paired,list"
+
+    sections = root.findall("./inputs/section")
+    assert len(sections) == 1 and sections[0].attrib.get("name") == "advanced_options" and sections[0].attrib.get("expanded") == "false"
+    prot_src_p = root.find("./inputs/section[@name='advanced_options']/conditional[@name='protein_source']/param[@name='source_type']")
+    assert prot_src_p is not None and prot_src_p.attrib.get("display") == "radio"
+    assert [o.attrib["value"] for o in prot_src_p.findall("option")] == ["ncbi", "orthodb", "history", "none"]
+    assert prot_src_p.find("./option[@selected='true']").attrib["value"] == "ncbi"
+    assert root.find(".//conditional[@name='protein_source']/when[@value='ncbi']/param[@name='max_species']").attrib["value"] == "3"
+
+    # Secondary output toggles default to false -> 4 essential History outputs by default, 6 when toggled on
+    for toggle_name in ("include_gtf", "include_summary_tsv"):
+        tp = root.find(f"./inputs/section[@name='advanced_options']/param[@name='{toggle_name}']")
+        assert tp is not None and tp.attrib.get("checked") == "false"
+    assert "wrk/unused_transcripts.gtf" in cmd_text and "wrk/unused_summary.tsv" in cmd_text
+
+    # Zero orphaned params and zero semicolons in user-facing text
+    for prm in root.findall(".//inputs//param"):
+        pname = prm.attrib.get("name") or prm.attrib["argument"].lstrip("-").replace("-", "_")
+        assert pname in cmd_text, f"Orphaned param {pname!r} in geneloop.xml"
+    for el in root.iter():
+        for attr in ("label", "help", "title", "message"):
+            assert ";" not in el.attrib.get(attr, ""), f"Semicolon in geneloop.xml {el.tag}@{attr}"
+        if el.tag in ("description", "option", "help") and el.text:
+            assert ";" not in el.text, f"Semicolon in geneloop.xml <{el.tag}>"
+
     tests_el = root.find("tests")
     assert tests_el is not None
     tests = tests_el.findall("test")
-    assert len(tests) >= 2
-    for t in tests:
-        assert t.get("expect_num_outputs") == "6"
+    assert len(tests) >= 3
+    expected_counts = [t.get("expect_num_outputs") for t in tests]
+    assert "4" in expected_counts and "6" in expected_counts
 
     # 3. Test data files exist and stay well under 1 MB total
     total_bytes = sum(p.stat().st_size for p in TEST_DATA.iterdir() if p.is_file())
@@ -486,3 +536,82 @@ def test_galaxy_xml_udt_test_data_and_strict_no_sieve() -> None:
             if '<not_has_text text="sieve"/>' not in ln
         ).lower()
         assert "sieve" not in filtered, f"Forbidden word 'sieve' found in {uf}"
+
+    # 5. Render Cheetah <command> for both paired-end (4-output default) and single-end (6-output full)
+    CheetahTemplate = pytest.importorskip("Cheetah.Template").Template
+
+    class _MockCollMeta:
+        def __init__(self, ctype: str):
+            self.collection_type = ctype
+
+    class _MockPair:
+        def __init__(self, eid: str, fwd: str, rev: str):
+            self.element_identifier = eid
+            self.forward = fwd
+            self.reverse = rev
+
+    class _MockSingle:
+        def __init__(self, eid: str, path: str):
+            self.element_identifier = eid
+            self._path = path
+
+        def __str__(self) -> str:
+            return self._path
+
+    class _MockReadsColl(list):
+        def __init__(self, ctype: str, items: list):
+            super().__init__(items)
+            self.collection = _MockCollMeta(ctype)
+
+    base_ctx = {
+        "genome_source": {"source": "history", "genome": "/tmp/genome.fa"},
+        "organism_group": {"group": "mammalia", "masking_state": "mammalia_softmasking_v2"},
+        "rna_source": {
+            "source_type": "reads_collection",
+            "reads_collection": _MockReadsColl("list:paired", [_MockPair("rep1", "/tmp/r1.fq.gz", "/tmp/r2.fq.gz")]),
+        },
+        "advanced_options": {
+            "include_gtf": "false",
+            "include_summary_tsv": "false",
+            "protein_source": {"source_type": "ncbi", "protein_query": "", "max_species": 3},
+            "supp_long_reads": None,
+            "logan_mode": "auto",
+            "mode": "auto",
+            "structural_ncrna": "auto",
+            "zoom": "--zoom",
+            "orphan_orf_scout": "",
+            "long_stranded": "0",
+            "streaming_budget": {"preset": "auto"},
+            "exclude_genus": "",
+            "tiberius_weights": None,
+        },
+        "annotation_gff3": "/tmp/out.gff3",
+        "proteins_faa": "/tmp/out.faa",
+        "transcripts_gtf": "/tmp/out.gtf",
+        "summary_tsv": "/tmp/out.tsv",
+        "geneloop_report": "/tmp/out.html",
+        "geneloop_state": "/tmp/out.tar.zst",
+    }
+    rendered_pe = str(CheetahTemplate(cmd_text.replace("@THREADS@", "--threads 4"), searchList=[base_ctx]))
+    assert "--short-reads-1" in rendered_pe and "--short-reads-2" in rendered_pe
+    assert "--protein-source 'ncbi'" in rendered_pe and "--protein-max-species 3" in rendered_pe
+    assert "--out-gtf 'wrk/unused_transcripts.gtf'" in rendered_pe
+    assert "--out-summary 'wrk/unused_summary.tsv'" in rendered_pe
+
+    se_ctx = {
+        **base_ctx,
+        "rna_source": {
+            "source_type": "reads_collection",
+            "reads_collection": _MockReadsColl("list", [_MockSingle("-se_rep1", "/tmp/se1.fq.gz")]),
+        },
+        "advanced_options": {
+            **base_ctx["advanced_options"],
+            "include_gtf": "true",
+            "include_summary_tsv": "true",
+        },
+    }
+    rendered_se = str(CheetahTemplate(cmd_text.replace("@THREADS@", "--threads 4"), searchList=[se_ctx]))
+    assert "--short-reads-1" in rendered_se and "--short-reads-2" not in rendered_se
+    assert "'se_rep1'" in rendered_se
+    assert "--out-gtf '/tmp/out.gtf'" in rendered_se
+    assert "--out-summary '/tmp/out.tsv'" in rendered_se

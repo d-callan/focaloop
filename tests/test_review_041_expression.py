@@ -557,17 +557,19 @@ def test_manifest_run_ids_history_matching_and_dash_sanitization(tmp_path: Path)
     with pytest.raises(ValueError, match="Length mismatch"):
         resolve_expression_manifest(sheet_dash, reads=[str(f1), str(f2)], read_ids=["only_one"])
 
-    # L94 + L1 XML validator checks
+    # L94 + L1 XML validator checks (additive --covariates + leading-dash guard on --primary-label)
     root = ET.parse(EXPR_XML).getroot()
-    design_param = root.find(".//param[@argument='--design']")
-    assert design_param is not None
-    design_re = re.compile((design_param.find("validator[@type='regex']").text or "").strip())
-    assert design_re.match("~condition")
-    assert design_re.match("~ batch + C(plate_id) + age + condition")
-    assert not design_re.match("~ batch * condition")
-    assert not design_re.match("~ batch:condition")
+    cov_params = root.findall(".//param[@argument='--covariates']")
+    assert len(cov_params) >= 1
+    for cov_param in cov_params:
+        cov_re = re.compile((cov_param.find("validator[@type='regex']").text or "").strip())
+        assert cov_re.match("")
+        assert cov_re.match("batch")
+        assert cov_re.match("batch, C(plate_id), age")
+        assert not cov_re.match("batch * condition")
+        assert not cov_re.match("batch:condition")
 
-    pl_param = root.find(".//param[@argument='--primary-label']")
+    pl_param = root.find(".//section[@name='advanced_options']/param[@argument='--primary-label']")
     assert pl_param is not None
     pl_re = re.compile((pl_param.find("validator[@type='regex']").text or "").strip())
     assert pl_re.match("primary_1")
@@ -996,6 +998,43 @@ def test_logan_zero_mapping_fallback_ram_gating_and_no_psi(tmp_path: Path, monke
     # L16: minimap2 fallback retains secondary alignments for paralog/ortholog EM
     mm_cmd = _aligner_cmd("minimap2", "/usr/bin/minimap2", Path("t.fna"), 4)
     assert "--secondary=yes" in mm_cmd and "-p" in mm_cmd and "0.95" in mm_cmd
+
+    if not any(shutil.which(x) for x in ("bwa-mem2", "bwa", "minimap2")):
+        shim_dir = tmp_path / "mappy_shim"
+        shim_dir.mkdir(parents=True, exist_ok=True)
+        mm_shim = shim_dir / "minimap2"
+        mm_shim.write_text(
+            f"#!{sys.executable}\n"
+            "import sys, mappy\n"
+            "if '--version' in sys.argv:\n"
+            "    print('2.28-mappy-shim'); sys.exit(0)\n"
+            "ref_fa = sys.argv[-2]\n"
+            "aln = mappy.Aligner(ref_fa, preset='sr', k=15, w=5, best_n=20)\n"
+            "sys.stdout.write('@HD\\tVN:1.6\\n')\n"
+            "for nm in aln.seq_names:\n"
+            "    sys.stdout.write(f'@SQ\\tSN:{nm}\\tLN:{len(aln.seq(nm))}\\n')\n"
+            "qname, seq_parts = None, []\n"
+            "def _emit(qn, sq):\n"
+            "    if not qn or not sq: return\n"
+            "    hits = list(aln.map(sq))\n"
+            "    if not hits:\n"
+            "        sys.stdout.write(f'{qn}\\t4\\t*\\t0\\t0\\t*\\t*\\t0\\t0\\t{sq}\\t*\\n'); return\n"
+            "    for hi, h in enumerate(hits):\n"
+            "        flg = (16 if h.strand < 0 else 0) | (256 if hi > 0 else 0)\n"
+            "        sys.stdout.write(f'{qn}\\t{flg}\\t{h.ctg}\\t{h.r_st + 1}\\t{h.mapq}\\t{h.cigar_str}\\t*\\t0\\t0\\t{sq if hi == 0 else \"*\"}\\t*\\tNM:i:{h.NM}\\n')\n"
+            "for ln in sys.stdin:\n"
+            "    s = ln.strip()\n"
+            "    if not s: continue\n"
+            "    if s.startswith('>'):\n"
+            "        _emit(qname, ''.join(seq_parts))\n"
+            "        qname, seq_parts = s[1:].split()[0], []\n"
+            "    else:\n"
+            "        seq_parts.append(s)\n"
+            "_emit(qname, ''.join(seq_parts))\n",
+            encoding="utf-8",
+        )
+        mm_shim.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{shim_dir}:{os.environ.get('PATH', '')}")
 
     # #17: RAM-aware aligner selection skips bwa-mem2 (~25 B/bp + 256 MiB) when cgroup RAM is 450 MiB on 15 Mb catalog
     if shutil.which("bwa") and shutil.which("bwa-mem2"):

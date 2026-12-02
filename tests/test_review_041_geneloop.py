@@ -1496,6 +1496,9 @@ def test_lesser_L54_L55_L56_L58_L59_L60_L62_L64_L89_L94_L96(
         )
 
     xml_path = REPO_ROOT / "tools" / "focaloop" / "geneloop.xml"
-    cmd_txt = ET.parse(xml_path).getroot().find("command").text or ""
+    gl_root = ET.parse(xml_path).getroot()
+    cmd_txt = gl_root.find("command").text or ""
     assert cmd_txt.index("Select at least one pre-aligned short-read or long-read BAM dataset.") < cmd_txt.index("focaloop geneloop")
     assert 'lstrip("-")' in cmd_txt
+    assert "$advanced_options.orphan_orf_scout" in cmd_txt
+    assert gl_root.find("./inputs/section[@name='advanced_options']/param[@argument='--orphan-orf-scout']") is not None

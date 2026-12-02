@@ -55,11 +55,11 @@ def _meta(state_dir: Path) -> dict[str, Any]:
 
 
 def run_query(
-    state_ref: str | Path,
-    contrast: str,
-    actor: str,
-    out_table: str | Path,
-    out_verdict: str | Path,
+    state_ref: str | Path | None = None,
+    contrast: str = "",
+    actor: str = "human",
+    out_table: str | Path = "",
+    out_verdict: str | Path = "",
     hypothesis: str | None = None,
     mode: str = "auto",
     out_state_archive: str | Path | None = None,
@@ -70,11 +70,16 @@ def run_query(
     subset: str | None = None,
     out_fasta: str | Path | None = None,
     subject_col: str | None = None,
+    covariates: str = "",
+    state_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     t0 = time.time()
-    ref_p = Path(state_ref)
+    eff_state_ref = state_ref if state_ref is not None else state_dir
+    if eff_state_ref is None:
+        raise ValueError("state_ref is required for run_query")
+    ref_p = Path(eff_state_ref)
     input_sha = _hash_file(ref_p)[1] if ref_p.is_file() else ""
-    state_dir, tmp = materialize_state(state_ref)
+    state_dir, tmp = materialize_state(eff_state_ref)
     try:
         meta = _meta(state_dir)
         eng = meta.get("engine")
@@ -118,6 +123,7 @@ def run_query(
                 out_verdict=out_verdict,
                 hypothesis=hypothesis,
                 design_override=design,
+                covariates=covariates,
                 subset=subset,
                 mode=mode,
                 n_perm=n_perm,
@@ -129,7 +135,19 @@ def run_query(
             )
 
         store = FocaloopStateStore(state_dir)
-        field, (a, b) = parse_contrast(contrast)
+        from .galaxy_runners import _parse_auto_contrast_hint, _resolve_auto_query_contrast
+
+        auto_hint = _parse_auto_contrast_hint(contrast)
+        if auto_hint is not None:
+            s_df_bp = pd.DataFrame(meta.get("samples") or [])
+            is_fst_bp = mode == "fst" or (mode == "auto" and store.exists("allele_counts"))
+            field, a, b = _resolve_auto_query_contrast(
+                s_df_bp,
+                auto_hint,
+                prefer_fst_cols=is_fst_bp,
+            )
+        else:
+            field, (a, b) = parse_contrast(contrast)
         level = {s["sample"]: str(s.get(field, "")) for s in meta["samples"]}
         sample_batch = {str(s["sample"]): str(s.get("batch", "") or "") for s in meta["samples"]}
         missing = [x for x in (a, b) if x not in level.values()]

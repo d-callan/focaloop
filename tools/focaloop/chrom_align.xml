@@ -15,9 +15,22 @@
     <version_command>focaloop --version</version_command>
     <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
+#set $override_lbl = str($advanced_options.sample_label).strip()
+#if $override_lbl
+    #set $eff_lbl = $override_lbl.replace("'", "_").lstrip("-") or "assembly"
+#else
+    #set $raw_lbl = str($asm_fasta.element_identifier).strip().rsplit("/", 1)[-1]
+    #for $suf in (".fasta.gz", ".fasta", ".fa.gz", ".fa", ".fna.gz", ".fna")
+        #if $raw_lbl.lower().endswith($suf)
+            #set $raw_lbl = $raw_lbl[:-len($suf)]
+            #break
+        #end if
+    #end for
+    #set $eff_lbl = "".join([$c if ($c.isascii() and ($c.isalnum() or $c in "_.-")) else "_" for $c in $raw_lbl]).strip("_.-") or "assembly"
+#end if
 focaloop chrom-align
     --asm-fasta '$asm_fasta'
-    --sample-label '${(str($sample_label).strip() or str($asm_fasta.element_identifier).replace("'", "_").lstrip("-") or "assembly")}'
+    --sample-label '$eff_lbl'
     #if str($ref_source.source) == "cached"
         --ref-fasta '$ref_source.cached_fasta.fields.path'
         --ref-dbkey '${str($ref_source.cached_fasta.fields.dbkey).replace("'", "_").lstrip("-")}'
@@ -28,31 +41,30 @@ focaloop chrom-align
     #else
         --ref-ncbi-accession '${str($ref_source.ref_ncbi_accession).strip()}'
     #end if
-    --aligner '$alignment_options.aligner'
-    --min-ref-chr-bp $alignment_options.min_ref_chr_bp
+    --aligner '$advanced_options.aligner'
+    --min-ref-chr-bp $advanced_options.min_ref_chr_bp
     @THREADS@
     --out-tsv '$chrom_align_tsv'
-    --out-json '$summary_json'
+    #if str($advanced_options.include_summary_json) == "true"
+        --out-json '$summary_json'
+    #end if
     --out-svg '$synteny_svg'
     --out-report '$chrom_align_report'
     ]]></command>
     <inputs>
-        <param argument="--asm-fasta" type="data" format="fasta,fasta.gz" label="Query genome assembly (FASTA)" help="De novo or curated genome assembly FASTA to evaluate against a reference genome."/>
-        <param argument="--sample-label" type="text" value="" optional="true" label="Query assembly display label (optional)" help="Leave empty to use the Galaxy dataset identifier automatically.">
-            <validator type="regex" message="Use letters, digits, spaces, underscores, dots, or hyphens only">^[A-Za-z0-9 _.-]*$</validator>
-        </param>
+        <param argument="--asm-fasta" type="data" format="fasta,fasta.gz" label="Assembly to evaluate (FASTA)" help="De novo or curated genome assembly FASTA to evaluate against a reference genome."/>
 
         <conditional name="ref_source">
-            <param name="source" type="select" label="Reference genome source" help="Choose a reference genome pre-cached on this Galaxy server, a FASTA dataset from your History, or an NCBI RefSeq or GenBank assembly accession to download automatically.">
-                <option value="cached" selected="true">Built-in Galaxy genome (CVMFS cache)</option>
-                <option value="history">Reference genome from your Galaxy History (FASTA)</option>
-                <option value="ncbi">Fetch automatically by NCBI assembly accession</option>
+            <param name="source" type="select" display="radio" label="Reference genome" help="Choose a built-in server genome, a FASTA dataset from your History, or an NCBI RefSeq or GenBank assembly accession to download automatically.">
+                <option value="cached" selected="true">Built-in genome</option>
+                <option value="history">Custom FASTA from History</option>
+                <option value="ncbi">NCBI assembly accession</option>
             </param>
             <when value="cached">
-                <param name="cached_fasta" type="select" label="Built-in reference genome" help="Select an indexed reference genome available on this Galaxy server.">
+                <param name="cached_fasta" type="select" label="Genome" help="Select an indexed reference genome available on this Galaxy server.">
                     <options from_data_table="all_fasta">
                         <filter type="sort_by" column="2"/>
-                        <validator type="no_options" message="No built-in genomes are cached on this Galaxy server. Switch Reference genome source to History or NCBI accession."/>
+                        <validator type="no_options" message="No built-in genomes are cached on this Galaxy server. Switch Reference genome to Custom FASTA from History or NCBI assembly accession."/>
                     </options>
                 </param>
             </when>
@@ -66,7 +78,11 @@ focaloop chrom-align
             </when>
         </conditional>
 
-        <section name="alignment_options" title="Synteny aligner and chromosome filter options" expanded="false">
+        <section name="advanced_options" title="Advanced options" expanded="false" help="Summary JSON output, custom assembly label, synteny aligner, and minimum chromosome length">
+            <param name="include_summary_json" type="boolean" truevalue="true" falsevalue="false" checked="false" label="Output summary metrics (JSON)" help="Emit machine-readable whole-assembly and per-chromosome metrics in JSON format."/>
+            <param argument="--sample-label" type="text" value="" optional="true" label="Custom assembly label override (optional)" help="Leave empty to derive a clean label automatically from your assembly dataset name.">
+                <validator type="regex" message="Use letters, digits, spaces, underscores, dots, or hyphens only">^[A-Za-z0-9 _.-]*$</validator>
+            </param>
             <param argument="--aligner" type="select" label="Whole-genome synteny aligner" help="Automatic uses FastGA when installed and falls back cleanly to minimap2 on tiny or high-divergence sequences.">
                 <option value="auto" selected="true">Automatic (FastGA with minimap2 fallback)</option>
                 <option value="fastga">FastGA (-pafx)</option>
@@ -78,17 +94,22 @@ focaloop chrom-align
     <outputs>
         <data name="chrom_align_tsv" format="tabular" label="${tool.name} on ${on_string}: Chromosome alignability (TSV)"/>
         <data name="synteny_svg" format="svg" label="${tool.name} on ${on_string}: Oxford synteny dotplot (SVG)"/>
-        <data name="summary_json" format="json" label="${tool.name} on ${on_string}: Alignability summary metrics (JSON)"/>
+        <data name="summary_json" format="json" label="${tool.name} on ${on_string}: Alignability summary metrics (JSON)">
+            <filter>advanced_options['include_summary_json']</filter>
+        </data>
         <data name="chrom_align_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
     </outputs>
     <tests>
         <test expect_num_outputs="4">
             <param name="asm_fasta" value="assemblyloop/query_asm.fasta" ftype="fasta"/>
-            <param name="sample_label" value="diverged_asm"/>
             <conditional name="ref_source">
                 <param name="source" value="history"/>
                 <param name="ref_fasta" value="assemblyloop/ref.fasta" ftype="fasta"/>
             </conditional>
+            <section name="advanced_options">
+                <param name="include_summary_json" value="true"/>
+                <param name="sample_label" value="diverged_asm"/>
+            </section>
             <output name="chrom_align_tsv">
                 <assert_contents>
                     <has_text text="ref_chrom&#9;ref_length_bp&#9;primary_asm_scaffold"/>
@@ -116,11 +137,35 @@ focaloop chrom-align
                 </assert_contents>
             </output>
         </test>
+        <test expect_num_outputs="3">
+            <param name="asm_fasta" value="assemblyloop/query_asm.fasta" ftype="fasta"/>
+            <conditional name="ref_source">
+                <param name="source" value="history"/>
+                <param name="ref_fasta" value="assemblyloop/ref.fasta" ftype="fasta"/>
+            </conditional>
+            <output name="chrom_align_tsv">
+                <assert_contents>
+                    <has_text text="ref_chrom&#9;ref_length_bp&#9;primary_asm_scaffold"/>
+                    <has_n_lines n="2"/>
+                </assert_contents>
+            </output>
+            <output name="synteny_svg">
+                <assert_contents>
+                    <has_text text="&lt;svg"/>
+                </assert_contents>
+            </output>
+            <output name="chrom_align_report">
+                <assert_contents>
+                    <has_text text="Focaloop ChromAlign Report"/>
+                    <has_text text="query_asm"/>
+                </assert_contents>
+            </output>
+        </test>
     </tests>
     <help format="markdown"><![CDATA[
 **What this tool does**
 
-**Focaloop ChromAlign** evaluates any genome assembly FASTA against a chromosome-scale or draft reference genome (from CVMFS cache, Galaxy History, or an automatic NCBI `GCF_` / `GCA_` download) using `FastGA` with automatic `minimap2` fallback.
+**Focaloop ChromAlign** evaluates any genome assembly FASTA against a chromosome-scale or draft reference genome (from built-in server cache, Galaxy History, or an automatic NCBI `GCF_` / `GCA_` download) using `FastGA` with automatic `minimap2` fallback.
 
 -----
 
@@ -128,7 +173,7 @@ focaloop chrom-align
 
 1. **Per-chromosome alignability table (`TSV`):** Reports reference length, primary matching scaffold, dominant orientation, interval-union reference coverage, scaffold reference coverage, gap-compressed and BLAST sequence identity, per-chromosome `NGA50`, Spearman syntenic collinearity (`rho`), intra-scaffold inversions (`>= 10 kb`), and chromosome completion tier (`1to1_complete`, `chromosome_scale`, `fragmented`, or `unaligned`).
 2. **Vector Oxford synteny dotplot (`SVG`):** Publication-ready chromosome-by-scaffold synteny plot distinguishing forward and inverted alignments.
-3. **Summary JSON and HTML report:** Whole-assembly `NGA50` / `NGA90` / `LGA50`, reference alignment identity (`QV`-scale, derived from alignment divergence relative to the chosen reference rather than reference-free k-mer consensus QV), scaffold chromosomal purity, inter-chromosomal chimera count, and interactive summary table.
+3. **Interactive HTML report and optional Summary JSON:** Whole-assembly `NGA50` / `NGA90` / `LGA50`, reference alignment identity (`QV`-scale, derived from alignment divergence relative to the chosen reference rather than reference-free k-mer consensus QV), scaffold chromosomal purity, inter-chromosomal chimera count, and interactive summary table (enable `Output summary metrics (JSON)` in **Advanced options** when a standalone JSON dataset is needed).
     ]]></help>
     <expand macro="citations">
         <citation type="doi">10.1093/bioadv/vbaf238</citation>

@@ -1,5 +1,5 @@
 <tool id="focaloop_variationloop" name="Focaloop VariationLoop" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="@PROFILE@">
-    <description>call genomic variants (SNVs and indels) across cohorts or single samples from paired FASTQ collections, BAM, indexed CRAM, or Logan unitigs</description>
+    <description>call genomic variants (SNVs and indels) across cohorts or single samples from FASTQ collections, BAM, indexed CRAM, or Logan unitigs</description>
     <macros>
         <import>macros.xml</import>
     </macros>
@@ -16,12 +16,18 @@
     <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 #if str($input_source.source_type) == "history_bam"
-    #set $crai_overrides = list($input_source.crai) if $input_source.crai else []
-    #if len($crai_overrides) > 0 and len($crai_overrides) != len($input_source.bam)
-        echo "Explicit index override (--crai) count (${len($crai_overrides)}) must match aligned BAM or CRAM dataset count (${len($input_source.bam)})." >&2 && exit 1 &&
+    #set $crai_overrides = list($advanced_options.crai_overrides) if $advanced_options.crai_overrides else []
+    #if len($crai_overrides) > 0 and len($crai_overrides) != len($input_source.bams)
+        echo "Explicit alignment index override count (${len($crai_overrides)}) must match aligned BAM or CRAM dataset count (${len($input_source.bams)})." >&2 && exit 1 &&
+    #end if
+#elif str($input_source.source_type) == "public_sra" and str($input_source.sra_input.mode) == "two_groups"
+    #set $ga_chk = str($input_source.sra_input.group_a_name).strip() or "pop_A"
+    #set $gb_chk = str($input_source.sra_input.group_b_name).strip() or "pop_B"
+    #if $ga_chk == $gb_chk
+        echo "Population Group A name and Population Group B name must be distinct." >&2 && exit 1 &&
     #end if
 #end if
-FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
+FOCALOOP_DEDUP_MODE='$advanced_options.dedup' focaloop variationloop
     --analysis-mode 'auto'
     #if str($ref_source.source) == "cached"
         --ref-fasta '$ref_source.cached_fasta.fields.path'
@@ -33,34 +39,64 @@ FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
         --ncbi-accession '${str($ref_source.ncbi_accession).strip()}'
         --reference-label '${str($ref_source.ncbi_accession).strip()}'
     #end if
-    #if str($input_source.source_type) == "history_paired_list"
-        --reads-r1
-        #for $pair in $input_source.paired_reads
-            '$pair.forward'
-        #end for
-        --reads-r2
-        #for $pair in $input_source.paired_reads
-            '$pair.reverse'
-        #end for
-        --read-ids
-        #for $pair in $input_source.paired_reads
-            '${(str($pair.element_identifier).replace("'", "_").lstrip("-") or "sample")}'
-        #end for
-        #if $input_source.group_sheet
-            --manifest '$input_source.group_sheet'
+    #if str($input_source.source_type) == "fastq_collection"
+        #if $input_source.reads_collection.collection.collection_type.endswith("paired")
+            --reads-r1
+            #for $pair in $input_source.reads_collection
+                '$pair.forward'
+            #end for
+            --reads-r2
+            #for $pair in $input_source.reads_collection
+                '$pair.reverse'
+            #end for
+        #else
+            --reads
+            #for $r in $input_source.reads_collection
+                '$r'
+            #end for
         #end if
+        --read-ids
+        #for $el in $input_source.reads_collection
+            '${(str($el.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #end for
+        #if getattr($input_source.reads_collection.collection, 'column_definitions', None)
+            --manifest '$attached_var_sheet_tsv'
+        #end if
+        --logan-mode 'off'
+    #elif str($input_source.source_type) == "fastq_with_sheet"
+        #if $input_source.reads_collection.collection.collection_type.endswith("paired")
+            --reads-r1
+            #for $pair in $input_source.reads_collection
+                '$pair.forward'
+            #end for
+            --reads-r2
+            #for $pair in $input_source.reads_collection
+                '$pair.reverse'
+            #end for
+        #else
+            --reads
+            #for $r in $input_source.reads_collection
+                '$r'
+            #end for
+        #end if
+        --read-ids
+        #for $el in $input_source.reads_collection
+            '${(str($el.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #end for
+        --manifest '$input_source.group_sheet'
+        --disallow-local-manifest-paths
         --logan-mode 'off'
     #elif str($input_source.source_type) == "history_bam"
         --bam
-        #for $b in $input_source.bam
+        #for $b in $input_source.bams
             '$b'
         #end for
         --bam-ids
-        #for $b in $input_source.bam
-            '${(str($b.element_identifier).replace("'", "_").lstrip("-") or "sample")}'
+        #for $b in $input_source.bams
+            '${(str($b.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
         #end for
         --crai
-        #for $idx, $b in enumerate($input_source.bam)
+        #for $idx, $b in enumerate($input_source.bams)
             #if $idx < len($crai_overrides) and $crai_overrides[$idx]
                 '$crai_overrides[$idx]'
             #elif $b.is_of_type("cram") and str($b.metadata.cram_index) not in ("", "None")
@@ -71,36 +107,41 @@ FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
                 ''
             #end if
         #end for
-        #if $input_source.group_sheet
-            --manifest '$input_source.group_sheet'
+        #if $advanced_options.bam_group_sheet
+            --manifest '$advanced_options.bam_group_sheet'
+            --disallow-local-manifest-paths
         #end if
         --logan-mode 'off'
     #else
-        #if str($input_source.sra_input.mode) == "manifest"
-            --manifest '$input_source.sra_input.manifest'
-        #else
+        #if str($input_source.sra_input.mode) == "accessions"
+            --sra-accessions '${str($input_source.sra_input.sra_accessions).replace("__cn__", " ").replace("__cr__", " ").replace("__tt__", " ").replace("\n", " ").replace("\r", " ").strip()}'
+        #elif str($input_source.sra_input.mode) == "two_groups"
             --manifest '$inline_var_manifest_tsv'
+            --disallow-local-manifest-paths
+        #else
+            --manifest '$input_source.sra_input.manifest'
+            --disallow-local-manifest-paths
         #end if
-        --logan-mode '$input_source.logan_mode'
+        --logan-mode '$advanced_options.logan_mode'
     #end if
-    --ploidy '$calling_model.ploidy'
-    --min-wsaf $calling_model.min_wsaf
-    #if $targets_bed
-        --targets-bed '$targets_bed'
+    --ploidy '$ploidy'
+    --min-wsaf $advanced_options.min_wsaf
+    #if $advanced_options.targets_bed
+        --targets-bed '$advanced_options.targets_bed'
     #end if
-    --host-depletion-mode '$streaming_options.host_depletion_mode'
-    --logan-min-ka '$streaming_options.logan_min_ka'
-    --cram-pad-bp $streaming_options.cram_pad_bp
-    --subsample-fraction $streaming_options.subsample_fraction
-    --max-byte-fraction $streaming_options.max_byte_fraction
-    $streaming_options.adaptive_stop
-    --mapper '$streaming_options.mapper'
-    $calling_options.reassembly
-    --min-mapq $calling_options.min_mapq
-    --min-bq $calling_options.min_bq
-    --snv-min-qual $calling_options.snv_min_qual
-    --indel-min-qual $calling_options.indel_min_qual
-    #if str($calling_options.dedup) == "off"
+    --host-depletion-mode '$advanced_options.host_depletion_mode'
+    --logan-min-ka '$advanced_options.logan_min_ka'
+    --cram-pad-bp $advanced_options.cram_pad_bp
+    --subsample-fraction $advanced_options.subsample_fraction
+    --max-byte-fraction $advanced_options.max_byte_fraction
+    $advanced_options.adaptive_stop
+    --mapper '$advanced_options.mapper'
+    $advanced_options.reassembly
+    --min-mapq $advanced_options.min_mapq
+    --min-bq $advanced_options.min_bq
+    --snv-min-qual $advanced_options.snv_min_qual
+    --indel-min-qual $advanced_options.indel_min_qual
+    #if str($advanced_options.dedup) == "off"
         --dedup-bits 0
     #end if
     @THREADS@
@@ -111,53 +152,76 @@ FOCALOOP_DEDUP_MODE='$calling_options.dedup' focaloop variationloop
     --out-report '$variationloop_report'
     ]]></command>
     <configfiles>
-        <configfile name="inline_var_manifest_tsv"><![CDATA[#if str($input_source.source_type) == "public_sra" and str($input_source.sra_input.mode) == "accessions"
+        <configfile name="attached_var_sheet_tsv"><![CDATA[#if str($input_source.source_type) == "fastq_collection" and getattr($input_source.reads_collection.collection, 'column_definitions', None)
+#set $col_defs = $input_source.reads_collection.collection.column_definitions
+#set $raw_headers = [str(cd['name']).replace('\t', '_').strip() for cd in $col_defs]
+#set $headers = [('sheet_sample_id' if h.lower() in ('sample_id', 'sample') else h) for h in $raw_headers]
+#set $grp_names = ('country_or_group', 'population', 'group', 'condition')
+#set $matched_grp_hdrs = [h for h in $headers if h.lower() in $grp_names]
+#set $has_grp_col = len($matched_grp_hdrs) > 0
+#set $tab = '\t'
+#if $has_grp_col
+sample_id${tab}${$tab.join($headers)}
+#else
+sample_id${tab}${$tab.join($headers)}${tab}group
+#end if
+#for $key in $input_source.reads_collection.keys()
+#set $row_vals = $input_source.reads_collection.sample_sheet_row($key) or []
+#set $raw_cells = [('' if $v is None else ('TRUE' if $v is True else ('FALSE' if $v is False else str($v).replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').strip()))) for $v in $row_vals]
+#set $cells = [(($c or 'cohort') if $h.lower() in $grp_names else $c) for $h, $c in zip($headers, $raw_cells)]
+#set $clean_key = (str($key).replace('\t', '_').replace('\n', '_').replace('\r', '_').strip().lstrip('-') or 'sample')
+#if $has_grp_col
+${clean_key}${tab}${$tab.join($cells)}
+#else
+#set $nonempty_cells = [$c for $c in $cells if $c]
+#set $fallback_grp = $nonempty_cells[0] if len($nonempty_cells) > 0 else 'cohort'
+${clean_key}${tab}${$tab.join($cells)}${tab}${fallback_grp}
+#end if
+#end for
+#end if]]></configfile>
+        <configfile name="inline_var_manifest_tsv"><![CDATA[#if str($input_source.source_type) == "public_sra" and str($input_source.sra_input.mode) == "two_groups"
 sample_id	group	source
+#set $ga_name = str($input_source.sra_input.group_a_name).strip() or "pop_A"
+#set $gb_name = str($input_source.sra_input.group_b_name).strip() or "pop_B"
 #set $seen_accs = set()
-#set $raw_accs = str($input_source.sra_input.sra_accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
-#for $acc in $raw_accs.split()
+#set $raw_a = str($input_source.sra_input.group_a_accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
+#for $acc in $raw_a.split()
 #set $a = $acc.strip().upper()
 #if $a and $a not in $seen_accs
 #silent $seen_accs.add($a)
-${a}	cohort	${a}
+${a}	${ga_name}	${a}
 #end if
 #end for
-#elif str($input_source.source_type) == "public_sra" and str($input_source.sra_input.mode) == "inline_groups"
-sample_id	group	source
-#for $grp in $input_source.sra_input.sample_groups
-#set $gname = str($grp.group_name).strip()
-#set $seen_grp = set()
-#set $raw_accs = str($grp.accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
-#for $acc in $raw_accs.split()
+#set $raw_b = str($input_source.sra_input.group_b_accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
+#for $acc in $raw_b.split()
 #set $a = $acc.strip().upper()
-#if $a and $a not in $seen_grp
-#silent $seen_grp.add($a)
-${a}	${gname}	${a}
+#if $a and $a not in $seen_accs
+#silent $seen_accs.add($a)
+${a}	${gb_name}	${a}
 #end if
-#end for
 #end for
 #end if]]></configfile>
     </configfiles>
     <inputs>
         <conditional name="ref_source">
-            <param name="source" type="select" label="Reference genome source" help="Choose a reference genome pre-cached on this Galaxy server, a FASTA dataset from your History, or an NCBI assembly accession to download automatically.">
-                <option value="cached" selected="true">Built-in Galaxy genome (CVMFS cache)</option>
-                <option value="history">Reference genome from your Galaxy History (FASTA)</option>
-                <option value="ncbi">Fetch automatically by NCBI assembly accession</option>
+            <param name="source" type="select" display="radio" label="Reference genome" help="Pick a built-in Galaxy genome, select a FASTA file from your History, or enter an NCBI assembly accession to download automatically.">
+                <option value="cached" selected="true">Built-in genome</option>
+                <option value="history">Custom FASTA from History</option>
+                <option value="ncbi">NCBI assembly accession</option>
             </param>
             <when value="cached">
-                <param name="cached_fasta" type="select" label="Built-in reference genome" help="Select a reference genome pre-cached on this Galaxy server.">
+                <param name="cached_fasta" type="select" label="Genome" help="Select a reference genome pre-cached on this Galaxy server.">
                     <options from_data_table="all_fasta">
                         <filter type="sort_by" column="2"/>
-                        <validator type="no_options" message="No built-in genomes are cached on this Galaxy server. Switch Reference genome source to History or NCBI accession."/>
+                        <validator type="no_options" message="No built-in genomes are cached on this Galaxy server. Switch Reference genome to Custom FASTA from History or NCBI assembly accession."/>
                     </options>
                 </param>
             </when>
             <when value="history">
-                <param argument="--ref-fasta" type="data" format="fasta,fasta.gz" label="Reference genome (FASTA)" help="Reference genome assembly matching your reads or alignment files (uncompressed or gzip-compressed)."/>
+                <param argument="--ref-fasta" type="data" format="fasta,fasta.gz" label="Reference genome (FASTA)" help="Reference genome assembly matching your reads or alignment files (uncompressed or .gz)."/>
             </when>
             <when value="ncbi">
-                <param argument="--ncbi-accession" type="text" value="" label="NCBI assembly accession" help="RefSeq (GCF_ prefix) or GenBank (GCA_ prefix) assembly accession. The genomic FASTA is downloaded automatically.">
+                <param argument="--ncbi-accession" type="text" value="" label="NCBI assembly accession" help="Enter a RefSeq (GCF_ prefix) or GenBank (GCA_ prefix) assembly accession. The genomic FASTA is downloaded automatically.">
                     <validator type="empty_field" message="Enter an NCBI assembly accession starting with GCF_ or GCA_."/>
                     <validator type="regex" message="Enter a valid NCBI RefSeq (GCF_) or GenBank (GCA_) assembly accession with 9 digits and optional version.">^ *GC[AF]_[0-9]{9}(\.[0-9]+)? *$</validator>
                 </param>
@@ -165,29 +229,31 @@ ${a}	${gname}	${a}
         </conditional>
 
         <conditional name="input_source">
-            <param name="source_type" type="select" label="Sequencing input source" help="Call variants across a paired-end FASTQ collection (one or more samples), aligned BAM/CRAM file(s), or public SRA/ENA runs and remote cohort manifests. Sample names in VCF headers and reports are derived automatically from your Galaxy collection/dataset names, run accessions, or manifest.">
-                <option value="history_paired_list" selected="true">Galaxy History paired-end FASTQ collection (list:paired)</option>
-                <option value="history_bam">Galaxy History aligned BAM or CRAM file(s)</option>
-                <option value="public_sra">Public SRA/ENA run accessions or remote cohort manifest (Logan unitigs or raw streaming)</option>
+            <param name="source_type" type="select" display="radio" label="Sequencing input" help="Call variants from a FASTQ collection (with automatic Galaxy sample-sheet metadata extraction), a FASTQ collection plus a History group sheet, aligned BAM or CRAM datasets, or public SRA/ENA accessions.">
+                <option value="fastq_collection" selected="true">FASTQ collection (single sample or cohort)</option>
+                <option value="fastq_with_sheet">FASTQ collection + group sheet table</option>
+                <option value="history_bam">Aligned BAM or CRAM files</option>
+                <option value="public_sra">Public SRA / ENA accessions</option>
             </param>
-            <when value="history_paired_list">
-                <param name="paired_reads" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Paired-end FASTQ collection (list:paired)" help="Galaxy list-of-pairs collection containing one or more samples. Each pair's element identifier becomes its sample name in the VCF (merged across all samples for cohorts), summary table, HTML report, and saved state bundle."/>
-                <param name="group_sheet" type="data" format="tabular,tsv,csv" optional="true" label="Population or group metadata sheet (TSV or CSV, optional)" help="Optional table with sample_id and group (or population) columns matching collection element identifiers. Leave empty if you do not need group labels for downstream Focaloop Query comparisons."/>
+            <when value="fastq_collection">
+                <param name="reads_collection" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="FASTQ collection" help="Select a paired-end (list:paired or sample_sheet:paired) or list collection of one or more samples. Collection element identifiers become sample names automatically, and attached Galaxy sample-sheet metadata columns are saved in the state bundle automatically."/>
+            </when>
+            <when value="fastq_with_sheet">
+                <param name="reads_collection" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="FASTQ collection" help="Select a paired-end (list:paired) or list collection containing your cohort samples."/>
+                <param name="group_sheet" type="data" format="tabular,tsv,csv" label="Population or group sheet (TSV or CSV)" help="Table with sample_id and group (or population or condition) columns matching your collection element identifiers for downstream Focaloop Query comparisons."/>
             </when>
             <when value="history_bam">
-                <param argument="--bam" type="data" format="bam,cram" multiple="true" label="Aligned reads (one or more BAM or CRAM datasets)" help="Coordinate-sorted BAM or CRAM file(s) aligned to the selected reference genome (accepts a single dataset, multiple datasets, or a list collection). Dataset names become sample names automatically. Indexed CRAM inputs automatically use compressed-block region slicing."/>
-                <param argument="--crai" type="data" format="data" multiple="true" optional="true" label="Explicit alignment index override (.crai or .bai, optional)" help="Leave empty to use the index Galaxy already tracks for each BAM or CRAM dataset. Supply one .crai/.bai file for a single unindexed dataset, or a matching list/collection of index files in the exact same order as your BAM/CRAM datasets."/>
-                <param name="group_sheet" type="data" format="tabular,tsv,csv" optional="true" label="Population or group metadata sheet (TSV or CSV, optional)" help="Optional table with sample_id and group (or population) columns matching BAM/CRAM dataset names for downstream Focaloop Query group comparisons."/>
+                <param name="bams" argument="--bam" type="data" format="bam,cram" multiple="true" label="Aligned BAM or CRAM dataset(s)" help="Coordinate-sorted BAM or CRAM file(s) aligned to your reference genome (single dataset, multiple datasets, or list collection). Dataset names become sample names automatically, and indexed CRAM inputs slice target regions automatically."/>
             </when>
             <when value="public_sra">
                 <conditional name="sra_input">
-                    <param name="mode" type="select" label="How to specify public runs or remote files" help="Paste a flat list of public SRA/ENA accessions, organize accessions into population or condition groups inline for downstream Focaloop Query comparisons, or upload a cohort TSV/CSV manifest (supports remote CRAM+CRAI and FASTQ URLs).">
-                        <option value="accessions" selected="true">Flat list of public SRA/ENA run accession(s)</option>
-                        <option value="inline_groups">Enter population or condition groups and run accessions directly (inline builder)</option>
-                        <option value="manifest">Cohort manifest from Galaxy History (TSV or CSV)</option>
+                    <param name="mode" type="select" display="radio" label="How to provide public runs" help="Paste run accessions directly, paste two population groups for downstream Focaloop Query Fst comparisons, or select a cohort manifest table from your History.">
+                        <option value="accessions" selected="true">Paste run accessions</option>
+                        <option value="two_groups">Paste two population groups</option>
+                        <option value="manifest">Cohort manifest table from History</option>
                     </param>
                     <when value="accessions">
-                        <param argument="--sra-accessions" type="text" area="true" value="" label="Public SRA/ENA run accession(s)" help="Enter one or more public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas. Each run accession becomes its sample name automatically.">
+                        <param argument="--sra-accessions" type="text" area="true" value="" label="Public SRA / ENA run accessions" help="Paste one or more public SRA or ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas. Each run accession becomes its sample name automatically.">
                             <sanitizer invalid_char="">
                                 <valid initial="string.ascii_letters,string.digits,string.whitespace">
                                     <add value=","/>
@@ -195,60 +261,67 @@ ${a}	${gname}	${a}
                                     <add value="-"/>
                                 </valid>
                             </sanitizer>
-                            <validator type="empty_field" message="Enter at least one public SRA/ENA run accession (SRR, ERR, or DRR prefix)."/>
-                            <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
+                            <validator type="empty_field" message="Enter at least one public SRA or ENA run accession (SRR, ERR, or DRR prefix)."/>
+                            <validator type="regex" message="Enter public SRA or ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
                         </param>
                     </when>
-                    <when value="inline_groups">
-                        <repeat name="sample_groups" title="Sample group or population" min="1" default="2" help="Define one or more sample groups (for example, resistant and sensitive, or site populations) and list the public SRA/ENA run accessions belonging to each group. Group labels are saved in the cohort state bundle for downstream Focaloop Query Fst and allele-frequency comparisons.">
-                            <param name="group_name" type="text" value="" label="Group or population name" help="Short group label (letters, digits, underscores, dots, or hyphens only, for example resistant or sensitive).">
-                                <validator type="empty_field" message="Enter a group or population name."/>
-                                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only.">^[A-Za-z0-9_.-]+$</validator>
-                            </param>
-                            <param name="accessions" type="text" area="true" value="" label="Public SRA/ENA run accessions" help="Enter one or more public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">
-                                <sanitizer invalid_char="">
-                                    <valid initial="string.ascii_letters,string.digits,string.whitespace">
-                                        <add value=","/>
-                                        <add value="_"/>
-                                        <add value="-"/>
-                                    </valid>
-                                </sanitizer>
-                                <validator type="empty_field" message="Enter at least one public SRA/ENA run accession for this group."/>
-                                <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
-                            </param>
-                        </repeat>
+                    <when value="two_groups">
+                        <param name="group_a_accessions" type="text" area="true" value="" label="Population Group A run accessions" help="Paste one or more public SRA or ENA run accessions (SRR, ERR, or DRR prefix) for your first population, separated by newlines, spaces, or commas.">
+                            <sanitizer invalid_char="">
+                                <valid initial="string.ascii_letters,string.digits,string.whitespace">
+                                    <add value=","/>
+                                    <add value="_"/>
+                                    <add value="-"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="empty_field" message="Enter at least one public SRA or ENA run accession for Group A."/>
+                            <validator type="regex" message="Enter public SRA or ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
+                        </param>
+                        <param name="group_b_accessions" type="text" area="true" value="" label="Population Group B run accessions" help="Paste one or more public SRA or ENA run accessions (SRR, ERR, or DRR prefix) for your second population, separated by newlines, spaces, or commas.">
+                            <sanitizer invalid_char="">
+                                <valid initial="string.ascii_letters,string.digits,string.whitespace">
+                                    <add value=","/>
+                                    <add value="_"/>
+                                    <add value="-"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="empty_field" message="Enter at least one public SRA or ENA run accession for Group B."/>
+                            <validator type="regex" message="Enter public SRA or ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
+                        </param>
+                        <param name="group_a_name" type="text" value="pop_A" label="Population Group A name" help="Short population or condition label saved in the state bundle (for example resistant or site_A).">
+                            <validator type="empty_field" message="Enter a name for Population Group A."/>
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only.">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                        <param name="group_b_name" type="text" value="pop_B" label="Population Group B name" help="Short population or condition label saved in the state bundle (for example sensitive or site_B).">
+                            <validator type="empty_field" message="Enter a name for Population Group B."/>
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only.">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
                     </when>
                     <when value="manifest">
-                        <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Cohort manifest (TSV or CSV)" help="Table with sample_id, condition (or group), and run_or_url (or source: public SRA/ENA run accession, remote CRAM URL, or remote FASTQ URL), plus optional crai_uri (for remote CRAMs) or mate2_url (for remote paired FASTQs)."/>
+                        <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Cohort manifest (TSV or CSV)" help="Table with sample_id, group (or condition), and source (public SRA/ENA run accession, remote CRAM URL, or remote FASTQ URL), plus optional crai_uri or mate2_url."/>
                     </when>
                 </conditional>
-                <param argument="--logan-mode" type="select" label="Pre-assembled Logan unitig streaming" help="When public SRA/ENA run accessions are available in the public Logan archive, VariationLoop can stream compact pre-assembled unitig graphs (~10-20x smaller than raw reads) and call variants directly.">
-                    <option value="auto" selected="true">Automatic (use Logan unitigs when available, fall back to raw reads otherwise)</option>
-                    <option value="logan_only">Logan unitigs only (require pre-assembled Logan graphs for all runs)</option>
-                    <option value="off">Off (align raw reads or CRAM files only)</option>
-                </param>
             </when>
         </conditional>
 
-        <conditional name="calling_model">
-            <param argument="--ploidy" type="select" label="Calling model (organism ploidy)" help="Choose Haploid or mixed-clone (WSAF) for haploid organisms and polyclonal infections (such as haploid parasites, bacteria, viruses, or fungi) to call continuous within-sample allele fractions (GT=1 with per-sample FORMAT/WSAF) without imposing a 50/50 diploid genotype assumption. Choose Diploid for diploid organisms (such as human, vertebrates, or diploid eukaryotes) to emit standard 0/1, 1/1, and 1/2 genotypes alongside FORMAT/WSAF.">
-                <option value="diploid" selected="true">Diploid (0/1, 1/1, 1/2 genotypes - human, vertebrates, diploid eukaryotes)</option>
-                <option value="haploid">Haploid or mixed-clone mixture (continuous WSAF, no diploid genotypes - haploid parasites, bacteria, viruses, fungi)</option>
+        <param argument="--ploidy" type="select" display="radio" label="Organism ploidy" help="Choose Diploid for human, vertebrate, or diploid eukaryotic genomes (0/1, 1/1, and 1/2 genotypes). Choose Haploid or mixed-clone for microbes, parasites, viruses, and fungi to call continuous within-sample allele fractions (GT=1 with FORMAT/WSAF).">
+            <option value="diploid" selected="true">Diploid (0/1 and 1/1 genotypes — human, vertebrates, diploid eukaryotes)</option>
+            <option value="haploid">Haploid or mixed-clone (continuous allele fractions — microbes, parasites, viruses, fungi)</option>
+        </param>
+
+        <section name="advanced_options" title="Advanced options" expanded="false" help="Target BED regions, allele-fraction threshold, CRAM index override, Logan/streaming settings, and quality filters">
+            <param argument="--targets-bed" type="data" format="bed" optional="true" label="Target regions (BED, optional)" help="Optional 0-based BED intervals restricting variant calling, compressed CRAM region slicing, local haplotype reassembly, and host or off-target read pre-filtering to genes or panels of interest."/>
+            <param argument="--min-wsaf" type="float" min="0.05" max="0.95" value="0.25" label="Minimum within-sample allele fraction (WSAF)" help="Minimum alternate allele fraction required in haploid or mixed-clone calling and Logan unitig calling (default 0.25). Lower to 0.10-0.15 to detect minor clones in polyclonal samples, or raise to 0.50 for major-allele-only calls."/>
+            <param name="crai_overrides" argument="--crai" type="data" format="data" multiple="true" optional="true" label="Explicit alignment index override (.crai or .bai, optional)" help="Used only with Aligned BAM or CRAM files. Leave empty to use the index Galaxy already tracks, or supply matching .crai or .bai files in the exact same order as your BAM or CRAM datasets."/>
+            <param name="bam_group_sheet" type="data" format="tabular,tsv,csv" optional="true" label="Population or group sheet for BAM or CRAM files (TSV or CSV, optional)" help="Optional table with sample_id and group (or population or condition) columns matching BAM or CRAM dataset names for downstream Focaloop Query comparisons."/>
+            <param argument="--logan-mode" type="select" label="Pre-assembled Logan unitig streaming (public SRA/ENA runs)" help="When public SRA/ENA run accessions are available in the public Logan archive, VariationLoop streams compact pre-assembled unitig graphs (~10-20x smaller than raw reads) and calls variants directly.">
+                <option value="auto" selected="true">Automatic (use Logan unitigs when available, fall back to raw reads otherwise)</option>
+                <option value="logan_only">Logan unitigs only (require pre-assembled Logan graphs for all runs)</option>
+                <option value="off">Off (align raw reads or CRAM files only)</option>
             </param>
-            <when value="diploid">
-                <param argument="--min-wsaf" type="float" min="0.05" max="0.95" value="0.25" label="Minimum within-sample allele fraction (Logan unitig mode)" help="Minimum weighted alternate allele fraction required when calling variants from Logan unitigs under Diploid mode (default 0.25)."/>
-            </when>
-            <when value="haploid">
-                <param argument="--min-wsaf" type="float" min="0.05" max="0.95" value="0.25" label="Minimum within-sample allele fraction (WSAF)" help="Minimum continuous alternate allele fraction required to report a variant in haploid or mixed-clone samples (default 0.25 balances precision and clonal sensitivity). Lower to 0.10-0.15 to detect minor clones in polyclonal infections, or raise to 0.50 for major-allele-only calls."/>
-            </when>
-        </conditional>
-
-        <param argument="--targets-bed" type="data" format="bed" optional="true" label="Target regions (BED, optional)" help="Optional 0-based BED intervals restricting variant calling, compressed CRAM region slicing, local haplotype reassembly, and host/off-target read pre-filtering to genes or panels of interest. Recommended for large genomes (&gt; 45 Mb) when slicing CRAMs or filtering target reads."/>
-
-        <section name="streaming_options" title="Pre-filtering, streaming, and aligner options" expanded="false">
-            <param argument="--host-depletion-mode" type="select" label="Host and off-target read/unitig pre-filtering" help="Drops off-target or host reads/unitigs using a fast k-mer table built from your reference or BED targets before alignment (up to 50 Mb for Logan 15-mer filtering and 45 Mb for raw FASTQ 31-mer filtering).">
+            <param argument="--host-depletion-mode" type="select" label="Host and off-target read or unitig pre-filtering" help="Drops off-target or host reads and unitigs using a fast k-mer table built from your reference or BED targets before alignment (up to 50 Mb for Logan 15-mer filtering and 45 Mb for raw FASTQ 31-mer filtering).">
                 <option value="auto" selected="true">Automatic (on for Logan unitigs up to 50 Mb and BED-targeted FASTQ up to 45 Mb, off for whole-genome FASTQ)</option>
-                <option value="on">Always on (require target/reference span within k-mer memory limit)</option>
+                <option value="on">Always on (require target or reference span within k-mer memory limit)</option>
                 <option value="off">Off (align all reads or unitigs directly)</option>
             </param>
             <param argument="--logan-min-ka" type="select" label="Logan unitig k-mer abundance cutoff" help="Depth-adaptive mode calibrates the minimum unitig k-mer abundance (ka) automatically from each sample's coverage depth to balance sensitivity and error rejection (applies to Logan unitig runs only).">
@@ -259,8 +332,8 @@ ${a}	${gname}	${a}
             </param>
             <param argument="--cram-pad-bp" type="integer" min="0" max="50000" value="1000" label="Flanking padding around BED targets for CRAM slicing (bp)" help="Extra bases included on both sides of each BED interval when selecting compressed CRAM containers (applies to indexed CRAM inputs only)."/>
             <param argument="--subsample-fraction" type="float" min="0.01" max="1.0" value="1.0" label="Read subsampling fraction (raw FASTQ only, 1.0 = all reads)" help="Deterministically retains this fraction of paired FASTQ reads before alignment (ignored for BAM/CRAM and Logan unitig inputs). Leave at 1.0 to analyze every read."/>
-            <param argument="--max-byte-fraction" type="float" min="0.01" max="1.0" value="1.0" label="Maximum fraction of each input stream to read (1.0 = up to 100% stream cap)" help="Upper cap on the fraction of each sequencing stream available across calling waves (0.01 to 1.0, default 1.0). When adaptive wave stopping is enabled, calling may stop below this cap once genotypes converge. Turn off adaptive wave stopping below for an unstopped 100% baseline pass."/>
-            <param argument="--adaptive-stop" type="boolean" truevalue="--adaptive-stop" falsevalue="--no-adaptive-stop" checked="true" label="Enable adaptive wave stopping" help="Halts raw FASTQ streaming waves early once genotype concordance across cumulative waves saturates. Turn off to process 100% of the configured stream budget without early wave stopping."/>
+            <param argument="--max-byte-fraction" type="float" min="0.01" max="1.0" value="1.0" label="Maximum fraction of each input stream to read (1.0 = up to 100% stream cap)" help="Upper cap on the fraction of each sequencing stream available across calling waves (0.01 to 1.0, default 1.0). When adaptive wave stopping is enabled, calling may stop below this cap once genotypes converge."/>
+            <param argument="--adaptive-stop" type="boolean" truevalue="--adaptive-stop" falsevalue="--no-adaptive-stop" checked="true" label="Enable adaptive wave stopping" help="Halts raw FASTQ streaming waves early once genotype concordance across cumulative waves saturates. Turn off to process 100% of the configured stream cap without early wave stopping."/>
             <param argument="--mapper" type="select" label="Read and unitig aligner" help="Auto selects the fastest working aligner installed on the server (BWA-MEM2 preferred for Logan unitigs, strobealign/minimap2/BWA-MEM2 for raw FASTQ).">
                 <option value="auto" selected="true">Auto (recommended)</option>
                 <option value="strobealign">strobealign</option>
@@ -268,9 +341,6 @@ ${a}	${gname}	${a}
                 <option value="bwa-mem2">BWA-MEM2</option>
                 <option value="bwa">BWA</option>
             </param>
-        </section>
-
-        <section name="calling_options" title="Variant calling and quality filters" expanded="false">
             <param argument="--reassembly" type="boolean" truevalue="--reassembly" falsevalue="--no-reassembly" checked="true" label="Enable local haplotype reassembly" help="Reassembles active regions around indels, soft-clipped alignments, and clustered variants to improve indel and complex variant accuracy."/>
             <param argument="--min-mapq" type="integer" min="0" max="60" value="20" label="Minimum mapping quality (MAPQ)" help="Reads with mapping quality below this cutoff are ignored during variant calling."/>
             <param argument="--min-bq" type="integer" min="0" max="45" value="13" label="Minimum base quality (Phred)" help="Individual read bases with Phred quality below this cutoff are excluded from allele counts."/>
@@ -297,8 +367,8 @@ ${a}	${gname}	${a}
                 <param name="ref_fasta" value="variationloop/ref_chr20_mini.fa" ftype="fasta"/>
             </conditional>
             <conditional name="input_source">
-                <param name="source_type" value="history_paired_list"/>
-                <param name="paired_reads">
+                <param name="source_type" value="fastq_collection"/>
+                <param name="reads_collection">
                     <collection type="list:paired">
                         <element name="isolate_A">
                             <collection type="paired">
@@ -315,7 +385,9 @@ ${a}	${gname}	${a}
                     </collection>
                 </param>
             </conditional>
-            <param name="targets_bed" value="variationloop/targets.bed" ftype="bed"/>
+            <section name="advanced_options">
+                <param name="targets_bed" value="variationloop/targets.bed" ftype="bed"/>
+            </section>
             <output name="variants_vcf">
                 <assert_contents>
                     <has_text text="#CHROM"/>
@@ -358,8 +430,8 @@ ${a}	${gname}	${a}
                 <param name="ref_fasta" value="variationloop/ref_chr20_mini.fa" ftype="fasta"/>
             </conditional>
             <conditional name="input_source">
-                <param name="source_type" value="history_paired_list"/>
-                <param name="paired_reads">
+                <param name="source_type" value="fastq_collection"/>
+                <param name="reads_collection">
                     <collection type="list:paired">
                         <element name="sample_1">
                             <collection type="paired">
@@ -370,8 +442,8 @@ ${a}	${gname}	${a}
                     </collection>
                 </param>
             </conditional>
-            <param name="targets_bed" value="variationloop/targets.bed" ftype="bed"/>
-            <section name="streaming_options">
+            <section name="advanced_options">
+                <param name="targets_bed" value="variationloop/targets.bed" ftype="bed"/>
                 <param name="host_depletion_mode" value="on"/>
             </section>
             <output name="variants_vcf">
@@ -410,11 +482,11 @@ ${a}	${gname}	${a}
             </conditional>
             <conditional name="input_source">
                 <param name="source_type" value="history_bam"/>
-                <param name="bam" value="variationloop/sample.cram" ftype="cram"/>
-                <param name="crai" value="variationloop/sample.cram.crai" ftype="data"/>
+                <param name="bams" value="variationloop/sample.cram" ftype="cram"/>
             </conditional>
-            <param name="targets_bed" value="variationloop/targets.bed" ftype="bed"/>
-            <section name="streaming_options">
+            <section name="advanced_options">
+                <param name="targets_bed" value="variationloop/targets.bed" ftype="bed"/>
+                <param name="crai_overrides" value="variationloop/sample.cram.crai" ftype="data"/>
                 <param name="cram_pad_bp" value="500"/>
             </section>
             <output name="variants_vcf">
@@ -443,6 +515,7 @@ ${a}	${gname}	${a}
                 </assert_contents>
             </output>
         </test>
+
         <!-- Test 4: Haploid / mixed-clone WSAF calling mode (GT=1 + per-sample FORMAT/WSAF, no diploid 0/1) -->
         <test expect_num_outputs="4">
             <conditional name="ref_source">
@@ -450,8 +523,8 @@ ${a}	${gname}	${a}
                 <param name="ref_fasta" value="variationloop/ref_chr20_mini.fa" ftype="fasta"/>
             </conditional>
             <conditional name="input_source">
-                <param name="source_type" value="history_paired_list"/>
-                <param name="paired_reads">
+                <param name="source_type" value="fastq_collection"/>
+                <param name="reads_collection">
                     <collection type="list:paired">
                         <element name="clone_mix_1">
                             <collection type="paired">
@@ -462,11 +535,11 @@ ${a}	${gname}	${a}
                     </collection>
                 </param>
             </conditional>
-            <conditional name="calling_model">
-                <param name="ploidy" value="haploid"/>
+            <param name="ploidy" value="haploid"/>
+            <section name="advanced_options">
+                <param name="targets_bed" value="variationloop/targets.bed" ftype="bed"/>
                 <param name="min_wsaf" value="0.25"/>
-            </conditional>
-            <param name="targets_bed" value="variationloop/targets.bed" ftype="bed"/>
+            </section>
             <output name="variants_vcf">
                 <assert_contents>
                     <has_text text="ID=WSAF"/>
@@ -496,49 +569,50 @@ ${a}	${gname}	${a}
     <help format="markdown"><![CDATA[
 **What this tool does**
 
-**Focaloop VariationLoop** calls single-nucleotide variants (SNVs) and insertions/deletions (indels) for any organism from Galaxy paired-end FASTQ collections (`list:paired`), aligned BAM/CRAM datasets, or public SRA/ENA runs (using pre-assembled Logan unitigs when available). It handles both single samples and multi-sample cohorts natively, combining streaming alignment, optional host/off-target k-mer pre-filtering, compressed-block CRAM region slicing, local haplotype reassembly, and a compact `.focaloop.tar.zst` state bundle for instant downstream queries in **Focaloop Query**.
+**Focaloop VariationLoop** calls single-nucleotide variants (SNVs) and insertions/deletions (indels) for any organism from Galaxy FASTQ collections, aligned BAM/CRAM datasets, or public SRA/ENA runs (using pre-assembled Logan unitigs when available). It handles both single samples and multi-sample cohorts natively, combining streaming alignment, optional host/off-target k-mer pre-filtering, compressed-block CRAM region slicing, local haplotype reassembly, and a compact `.focaloop.tar.zst` state bundle for instant downstream queries in **Focaloop Query**.
 
 -----
 
 **How it works**
 
-1. **Automatic route selection:** Inspects your inputs and picks the most efficient engine automatically — pre-assembled Logan k=31 unitig streaming for available public SRA/ENA accessions, compressed-block `.crai` container slicing for indexed CRAM inputs, optional k-mer host/off-target pre-filtering for targeted or microbial/pathogen FASTQs, or direct diploid streaming alignment.
+1. **Automatic route selection:** Inspects your inputs and picks the most efficient engine automatically — pre-assembled Logan k=31 unitig streaming for available public SRA/ENA accessions, compressed-block `.crai` container slicing for indexed CRAM inputs, optional k-mer host/off-target pre-filtering for targeted or microbial/pathogen FASTQs, or direct streaming alignment.
 2. **Streaming alignment and duplicate filtering:** Maps paired reads (or unitigs) with the fastest working aligner on the server, deduplicates reads in-stream, and accumulates base and indel evidence in a low-memory paged pileup structure.
 3. **Local haplotype reassembly and calling:** Reassembles active windows around candidate indels, soft-clips, and clustered variants before emitting a VCF v4.2 file (automatically merged across all samples in multi-sample cohorts) and a flat variant summary table.
-4. **Reusable cohort state bundle:** Saves per-sample variant calls, group labels, and streaming telemetry into a `.focaloop.tar.zst` archive that **Focaloop Query** can analyze immediately (for example, allele-frequency and Fst contrasts between populations) without re-reading sequencing data.
+4. **Reusable cohort state bundle:** Saves per-sample variant calls, population/group labels, and streaming telemetry into a `.focaloop.tar.zst` archive that **Focaloop Query** can analyze immediately (for example, allele-frequency and Fst contrasts between populations) without re-reading sequencing data.
 
 -----
 
 **Choosing an input source**
 
-| Your data | Sequencing input source to choose | Sample names & output behavior |
+| Your data | Sequencing input to choose | Sample names & output behavior |
 | --- | --- | --- |
-| One or more paired-end samples in your History | **Paired-end FASTQ collection (list:paired)** | Element identifiers become sample names automatically. Runs one job and writes a single VCF (merged multi-sample VCF for cohorts) + cohort state bundle |
-| One or more aligned BAM or CRAM datasets | **Aligned BAM or CRAM file(s)** | Dataset names become sample names automatically. Indexed CRAM files automatically slice only the compressed containers overlapping your BED targets |
-| Public SRA/ENA runs or remote CRAM/FASTQ URLs | **Public SRA/ENA run accessions or remote cohort manifest** | Enter a flat accession list, organize accessions into population/condition groups inline, or upload a TSV/CSV manifest. Streams compact Logan unitigs automatically when available |
+| One or more samples in a Galaxy collection (including native `sample_sheet` collections) | **FASTQ collection (single sample or cohort)** | Element identifiers become sample names automatically. Any attached Galaxy sample-sheet metadata columns are saved automatically into the cohort state bundle |
+| FASTQ collection + separate population TSV/CSV in History | **FASTQ collection + group sheet table** | Pairs your FASTQ collection with a History group sheet (`sample_id` and `group`) for downstream **Focaloop Query** contrasts |
+| One or more aligned BAM or CRAM datasets | **Aligned BAM or CRAM files** | Dataset names become sample names automatically. Indexed CRAM files automatically slice only the compressed containers overlapping your BED targets |
+| Public SRA/ENA runs or remote CRAM/FASTQ URLs | **Public SRA / ENA accessions** | Paste run accessions directly, paste two population groups (`pop_A` vs. `pop_B`), or select a History TSV/CSV manifest. Streams compact Logan unitigs automatically when available |
 
 -----
 
 **Inputs and manifest format**
 
-Choose your reference genome using one of three sources:
+Choose your reference genome using one of three radio options:
 
-- **Built-in Galaxy genome (CVMFS cache, default):** Pick from genomes pre-cached on this Galaxy server.
-- **Reference genome from your Galaxy History (FASTA):** Select a FASTA or gzip-compressed FASTA from your History.
-- **Fetch automatically by NCBI assembly accession:** Enter a RefSeq (`GCF_` prefix) or GenBank (`GCA_` prefix) assembly accession to download the genome FASTA automatically.
+- **Built-in genome (default):** Pick a genome pre-cached on this Galaxy server.
+- **Custom FASTA from History:** Select a FASTA or gzip-compressed FASTA from your History.
+- **NCBI assembly accession:** Enter a RefSeq (`GCF_` prefix) or GenBank (`GCA_` prefix) assembly accession to download the genome FASTA automatically.
 
-**How sample names work**
+**How sample names and group labels work**
 
 You never need to type a manual sample name. VariationLoop derives clean, VCF-compatible sample names automatically:
 
-- From each pair's **element identifier** in a `list:paired` collection
-- From the **dataset name** of each BAM/CRAM file (automatically stripping `.bam` and `.cram` suffixes)
-- From the **run accession** when using the flat accession list or inline group builder
-- From the **`sample_id`** column when supplying a cohort TSV/CSV manifest
+- From each element identifier in a `list:paired`, `sample_sheet:paired`, `list`, or `sample_sheet` collection (and if your collection has attached Galaxy sample-sheet columns, population/group metadata is extracted automatically with zero TSV upload)
+- From the dataset name of each BAM/CRAM file (automatically stripping `.bam` and `.cram` suffixes)
+- From the run accession when pasting public SRA/ENA accessions or two population groups
+- From the `sample_id` column when supplying a cohort TSV/CSV manifest
 
-**Optional population or group metadata sheet (for `list:paired` or BAM/CRAM cohorts)**
+**Population or group sheet format (for `FASTQ collection + group sheet table` or BAM/CRAM cohorts)**
 
-To run population or group comparisons later in **Focaloop Query**, optionally attach a two-column TSV or CSV matching your collection/dataset names:
+To attach population or condition labels from a History table for downstream **Focaloop Query** comparisons, provide a two-column TSV or CSV matching your collection or dataset names:
 
 ```
 sample_id	group
@@ -548,9 +622,9 @@ isolate_C	sensitive
 isolate_D	sensitive
 ```
 
-**Cohort manifest format (for remote URLs or custom cohort metadata)**
+**Cohort manifest format (for remote URLs or custom public cohorts)**
 
-When choosing **Cohort manifest from Galaxy History (TSV or CSV)** under public/remote inputs, provide a tab- or comma-separated file with a header row:
+When choosing **Cohort manifest table from History** under **Public SRA / ENA accessions**, provide a tab- or comma-separated file with a header row:
 
 | Column | Required | Description |
 | --- | --- | --- |
@@ -572,8 +646,8 @@ sample_2	site_B	https://example.org/alignments/sample_2.cram	https://example.org
 
 **Key parameters**
 
-- **Calling model (`--ploidy`) and minimum WSAF (`--min-wsaf`):** Choose **Haploid or mixed-clone mixture** for haploid pathogens, microbes, and viruses (haploid parasites, bacteria, viruses, fungi). Calls continuous within-sample allele fractions (`WSAF`, default floor `0.25`) using a sequencing-error likelihood ratio with no 50/50 diploid assumption, emitting haploid `GT=1` and per-sample `FORMAT/WSAF` (preserved across merged multi-sample VCFs and used directly for continuous Hudson Fst in **Focaloop Query**). Lower `--min-wsaf` to `0.10-0.15` to detect minor clones in polyclonal infections, or raise to `0.50` for major-allele-only calls. Choose **Diploid** for human, vertebrate, or diploid eukaryotic genomes (`0/1`, `1/1`, `1/2` alongside `FORMAT/WSAF`).
-- **Target regions (`--targets-bed`, optional):** 0-based BED file (`chrom`, `start`, `end`). Restricts variant calling, local haplotype reassembly, compressed CRAM block slicing, and k-mer pre-filtering to your regions of interest.
+- **Organism ploidy (`--ploidy`) and minimum WSAF (`--min-wsaf`):** Choose **Diploid** for human, vertebrate, or diploid eukaryotic genomes (`0/1`, `1/1`, `1/2` alongside `FORMAT/WSAF`). Choose **Haploid or mixed-clone** for microbes, parasites, viruses, and fungi to call continuous within-sample allele fractions (`WSAF`, default floor `0.25` in **Advanced options**) with haploid `GT=1` and per-sample `FORMAT/WSAF` (preserved across merged multi-sample VCFs and used directly for continuous Hudson Fst in **Focaloop Query**). Lower `--min-wsaf` to `0.10-0.15` to detect minor clones in polyclonal infections, or raise to `0.50` for major-allele-only calls.
+- **Target regions (`--targets-bed`, optional in Advanced options):** 0-based BED file (`chrom`, `start`, `end`). Restricts variant calling, local haplotype reassembly, compressed CRAM block slicing, and k-mer pre-filtering to your regions of interest.
 - **Pre-assembled Logan unitig streaming (`--logan-mode`):** Enabled in **Automatic** mode for public SRA/ENA accessions. Uses compact pre-assembled unitig graphs (~10-20x smaller than raw reads) when available in Logan and falls back seamlessly to raw reads otherwise.
 - **Host and off-target pre-filtering (`--host-depletion-mode`):** Under **Automatic**, builds a fast 15-mer filter for Logan unitigs (up to 50 Mb target/reference) and a 31-mer filter for BED-targeted FASTQs (up to 45 Mb), while skipping pre-filtering on whole-genome FASTQ runs.
 - **Local haplotype reassembly (`--reassembly`):** Enabled by default. Reassembles active regions around indels and clustered variants before calling.
@@ -593,8 +667,8 @@ sample_2	site_B	https://example.org/alignments/sample_2.cram	https://example.org
 
 **Tips and troubleshooting**
 
-- **Single sample in a `list:paired` collection:** Use Galaxy's **Build List of Dataset Pairs** action to wrap one or more R1/R2 sample pairs into a `list:paired` collection before running VariationLoop.
-- **Target pre-filter memory cap exceeded:** The 31-mer raw-FASTQ pre-filter supports target spans up to 45 Mb. For large whole genomes, either provide a BED file covering your genes/panels of interest or leave **Host and off-target pre-filtering** on **Automatic** or **Off**.
+- **Single sample or cohort collection:** Wrap one or more R1/R2 sample pairs into a `list:paired` (or `sample_sheet:paired`) collection in Galaxy before running VariationLoop.
+- **Target pre-filter memory cap exceeded:** The 31-mer raw-FASTQ pre-filter supports target spans up to 45 Mb. For large whole genomes, either provide a BED file in **Advanced options** covering your genes/panels of interest or leave **Host and off-target read or unitig pre-filtering** on **Automatic** or **Off**.
 - **Logan unitigs unavailable for a newly deposited run:** Keep **Pre-assembled Logan unitig streaming** on **Automatic** so VariationLoop streams raw reads cleanly for any run not yet indexed in Logan.
 - **Reference contig naming:** Ensure contig names in your optional BED file and BAM/CRAM header match the selected reference genome (for example, `chr1` vs. `1`).
 - **Scope note on viral amplicon and functional annotation workflows:** VariationLoop calls reference-aligned SNVs, indels, and continuous haploid or mixed-clone `FORMAT/WSAF` allele fractions (`>= 0.05`), whereas tiled amplicon primer-scheme clipping, consensus genome FASTA generation, viral clade typing, and `SnpEff` protein-effect annotation require dedicated downstream tools.

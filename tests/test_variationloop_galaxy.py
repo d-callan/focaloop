@@ -310,13 +310,49 @@ def test_variationloop_xml_iuc_standards_and_no_sieve() -> None:
         param_names.add(pname)
         assert pname in template_text, f"Orphaned param {pname!r} not referenced in <command> or <configfiles>"
     assert "sample_name" not in param_names, "Manual sample_name box should not appear in unified variationloop.xml"
-    src_opts = [o.attrib["value"] for o in root.findall(".//conditional[@name='input_source']/param[@name='source_type']/option")]
-    assert src_opts == ["history_paired_list", "history_bam", "public_sra"], f"Unexpected input_source options: {src_opts}"
+    src_param = root.find(".//conditional[@name='input_source']/param[@name='source_type']")
+    assert src_param is not None and src_param.attrib.get("display") == "radio"
+    src_opts = [o.attrib["value"] for o in src_param.findall("option")]
+    assert src_opts == ["fastq_collection", "fastq_with_sheet", "history_bam", "public_sra"], f"Unexpected input_source options: {src_opts}"
+
+    # Screen 1 UX invariants: 3 crisp radio steps + 1 collapsed Advanced options section below the fold
+    top_children = list(root.find("inputs"))
+    assert [el.attrib.get("name") or el.attrib.get("argument") for el in top_children] == [
+        "ref_source",
+        "input_source",
+        "--ploidy",
+        "advanced_options",
+    ]
+    assert root.find("./inputs/conditional[@name='ref_source']/param[@name='source']").attrib.get("display") == "radio"
+    assert root.find("./inputs/param[@argument='--ploidy']").attrib.get("display") == "radio"
+    sections = root.findall("./inputs/section")
+    assert len(sections) == 1 and sections[0].attrib.get("name") == "advanced_options" and sections[0].attrib.get("expanded") == "false"
+
+    # Single collection picker in fastq_collection (supports list:paired, sample_sheet:paired, list, sample_sheet)
+    fq_coll_params = root.findall("./inputs/conditional[@name='input_source']/when[@value='fastq_collection']/param")
+    assert len(fq_coll_params) == 1
+    assert fq_coll_params[0].attrib.get("name") == "reads_collection"
+    assert fq_coll_params[0].attrib.get("collection_type") == "list:paired,list"
+
+    # Single BAM/CRAM picker on Screen 1 in history_bam; crai_overrides and bam_group_sheet in advanced_options
+    bam_screen1_params = root.findall("./inputs/conditional[@name='input_source']/when[@value='history_bam']/param")
+    assert len(bam_screen1_params) == 1 and bam_screen1_params[0].attrib.get("name") == "bams"
+    crai_p = root.find("./inputs/section[@name='advanced_options']/param[@name='crai_overrides']")
+    assert crai_p is not None and crai_p.attrib.get("argument") == "--crai" and crai_p.attrib.get("multiple") == "true"
+    assert "$crai_overrides[$idx]" in cmd_text and "$advanced_options.crai_overrides" in cmd_text
+    assert root.find("./inputs/section[@name='advanced_options']/param[@name='bam_group_sheet']") is not None
+
+    # Public SRA radio modes: accessions, two_groups, manifest
+    sra_mode_p = root.find(".//conditional[@name='sra_input']/param[@name='mode']")
+    assert sra_mode_p is not None and sra_mode_p.attrib.get("display") == "radio"
+    assert [o.attrib["value"] for o in sra_mode_p.findall("option")] == ["accessions", "two_groups", "manifest"]
 
     # Zero semicolons in user-facing XML text
     for el in root.iter():
         for attr in ("label", "help", "title", "message"):
             assert ";" not in el.attrib.get(attr, ""), f"Semicolon in {el.tag}@{attr}"
+        if el.tag in ("description", "option", "help") and el.text:
+            assert ";" not in el.text, f"Semicolon in <{el.tag}>"
 
     # Test-data files exist and < 1 MB; every <test> has expect_num_outputs and no pipe syntax
     tests_el = root.find("tests")
@@ -809,3 +845,87 @@ def test_logan_streaming_curl_flags_and_broken_pipe_no_deadlock(
         assert "--connect-timeout" in cmd
         assert "--speed-limit" in cmd
         assert "--speed-time" in cmd
+
+
+def test_variationloop_attached_sample_sheet_and_two_groups_configfiles(tmp_path: Path) -> None:
+    """Verify Cheetah configfiles extract Galaxy sample_sheet columns and inline two_groups SRA manifests cleanly."""
+    CheetahTemplate = pytest.importorskip("Cheetah.Template").Template
+    root = ET.parse(TOOL_XML).getroot()
+    attached_cf = root.find("./configfiles/configfile[@name='attached_var_sheet_tsv']").text or ""
+    inline_cf = root.find("./configfiles/configfile[@name='inline_var_manifest_tsv']").text or ""
+
+    class _MockCollectionMeta:
+        def __init__(self, col_defs, col_type="sample_sheet:paired"):
+            self.column_definitions = col_defs
+            self.collection_type = col_type
+
+    class _MockSampleSheetCollection:
+        def __init__(self, col_defs, rows):
+            self.collection = _MockCollectionMeta(col_defs)
+            self._rows = rows
+
+        def keys(self):
+            return list(self._rows.keys())
+
+        def sample_sheet_row(self, key):
+            return self._rows[key]
+
+    # 1. Native sample_sheet:paired with custom column name ('site') emits fallback 'group' column + preserves 'site'
+    mock_coll_site = _MockSampleSheetCollection(
+        [{"name": "site"}],
+        {"isolate_A": ["Ghana"], "isolate_B": ["Mali"]},
+    )
+    rendered_site = str(
+        CheetahTemplate(
+            attached_cf,
+            searchList=[{"input_source": {"source_type": "fastq_collection", "reads_collection": mock_coll_site}}],
+        )
+    ).strip()
+    sheet_site_p = tmp_path / "attached_site.tsv"
+    sheet_site_p.write_text(rendered_site + "\n", encoding="utf-8")
+    meta_site = run_variationloop_galaxy(
+        analysis_mode="auto",
+        reads_r1=[TEST_DATA_DIR / "sample_R1.fastq.gz", TEST_DATA_DIR / "sample_b_R1.fastq.gz"],
+        reads_r2=[TEST_DATA_DIR / "sample_R2.fastq.gz", TEST_DATA_DIR / "sample_b_R2.fastq.gz"],
+        read_ids=["isolate_A", "isolate_B"],
+        manifest_path=sheet_site_p,
+        ref_fasta=TEST_DATA_DIR / "ref_chr20_mini.fa",
+        targets_bed=TEST_DATA_DIR / "targets.bed",
+        threads=2,
+        state_dir=tmp_path / "st_site",
+        out_variants=tmp_path / "site.tsv",
+        out_vcf=tmp_path / "site.vcf",
+        out_report=tmp_path / "site.html",
+    )
+    assert {s["sample"]: (s["group"], s.get("site")) for s in meta_site["samples"]} == {
+        "isolate_A": ("Ghana", "Ghana"),
+        "isolate_B": ("Mali", "Mali"),
+    }
+
+    # 2. Inline two_groups SRA manifest renders clean two-population TSV
+    rendered_2g = str(
+        CheetahTemplate(
+            inline_cf,
+            searchList=[
+                {
+                    "input_source": {
+                        "source_type": "public_sra",
+                        "sra_input": {
+                            "mode": "two_groups",
+                            "group_a_name": "resistant",
+                            "group_b_name": "sensitive",
+                            "group_a_accessions": "ERR100001, ERR100002",
+                            "group_b_accessions": "ERR100003\nERR100004",
+                        },
+                    }
+                }
+            ],
+        )
+    ).strip()
+    assert rendered_2g.splitlines() == [
+        "sample_id\tgroup\tsource",
+        "ERR100001\tresistant\tERR100001",
+        "ERR100002\tresistant\tERR100002",
+        "ERR100003\tsensitive\tERR100003",
+        "ERR100004\tsensitive\tERR100004",
+    ]

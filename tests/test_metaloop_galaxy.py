@@ -501,3 +501,147 @@ def test_collection_outputs_sra_list_multimarker_and_na_metadata(tmp_path: Path,
     xml_raw = (REPO_ROOT / "tools" / "focaloop" / "metaloop.xml").read_text(encoding="utf-8")
     xml_clean = re.sub(r"&(lt|gt|amp|quot|apos);", "", xml_raw)
     assert ";" not in xml_clean
+    assert "sieve" not in xml_raw.lower()
+
+
+def test_metaloop_element_identifier_auto_contrast_covariates_and_galaxy_ux_lint(tmp_path: Path) -> None:
+    """Verify element_identifier metadata, contrast='auto' / '<col>:auto', covariates->formula/batch_col, and metaloop.xml XSD/lint."""
+    import tempfile
+    import xml.etree.ElementTree as ET
+    from galaxy.tool_util.lint import LintContext, lint_tool_source_with
+    from galaxy.tool_util.parser import get_tool_source
+
+    if not os.access(os.path.expanduser("~"), os.W_OK):
+        os.environ.setdefault("XDG_CACHE_HOME", tempfile.gettempdir())
+
+    # 1. Non-leading `element_identifier` column + `status` (healthy vs IBD, healthy first -> IBD:healthy) + integer `batch` covariate
+    sids = ["h1", "h2", "h3", "ibd1", "ibd2", "ibd3"]
+    r1s, r2s = [], []
+    for sid in sids:
+        src1 = TD_META / ("amp_ctrl1_R1.fastq.gz" if sid.startswith("h") else "amp_trt1_R1.fastq.gz")
+        src2 = TD_META / ("amp_ctrl1_R2.fastq.gz" if sid.startswith("h") else "amp_trt1_R2.fastq.gz")
+        d1 = tmp_path / f"{sid}_1.fq.gz"
+        d2 = tmp_path / f"{sid}_2.fq.gz"
+        shutil.copy2(src1, d1)
+        shutil.copy2(src2, d2)
+        r1s.append(str(d1))
+        r2s.append(str(d2))
+
+    sheet_tsv = tmp_path / "sheet_elem_id.tsv"
+    sheet_tsv.write_text(
+        "status\telement_identifier\tbatch\n"
+        "healthy\th1\t1\n"
+        "healthy\th2\t2\n"
+        "healthy\th3\t1\n"
+        "IBD\tibd1\t1\n"
+        "IBD\tibd2\t2\n"
+        "IBD\tibd3\t2\n",
+        encoding="utf-8",
+    )
+    st_dir = tmp_path / "st_auto_meta"
+    out_assoc = tmp_path / "assoc_auto.tsv"
+    res = run_metaloop_galaxy(
+        mode="amplicon",
+        reads_r1=r1s,
+        reads_r2=r2s,
+        read_ids=sids,
+        manifest_path=sheet_tsv,
+        disallow_local_manifest_paths=True,
+        contrast="auto",
+        covariates="batch",
+        out_assoc=out_assoc,
+        out_report=tmp_path / "rep_auto_meta.html",
+        state_dir=st_dir,
+        threads=2,
+    )
+    assert res["modality"] == "amplicon"
+    assert (st_dir / "mmuphin_batch_adjusted.tsv").is_file()
+    q_verdict = res["extra"].get("initial_query_verdict") or {}
+    assert "status:IBD:healthy" in str(q_verdict.get("hypothesis_spec", ""))
+    assoc_df = pd.read_csv(out_assoc, sep="\t")
+    assert "IBD" in set(assoc_df["value"].astype(str))
+    assert "healthy" not in set(assoc_df["value"].astype(str))  # healthy placed in baseline denominator!
+
+    # 2. Single-level metadata under contrast="auto" leaves contrast="" cleanly without error
+    sheet_1lvl = tmp_path / "sheet_1lvl.tsv"
+    sheet_1lvl.write_text(
+        "element_identifier\tcondition\n"
+        "h1\thealthy\n"
+        "h2\thealthy\n",
+        encoding="utf-8",
+    )
+    res_1lvl = run_metaloop_galaxy(
+        mode="shotgun",
+        reads=[str(TD_META / "shotgun_donor.fastq.gz"), str(TD_META / "shotgun_post.fastq.gz")],
+        read_ids=["h1", "h2"],
+        manifest_path=sheet_1lvl,
+        disallow_local_manifest_paths=True,
+        contrast="auto",
+        out_report=tmp_path / "rep_1lvl.html",
+        state_dir=tmp_path / "st_1lvl",
+        threads=2,
+    )
+    assert res_1lvl["modality"] == "shotgun"
+    assert res_1lvl["extra"].get("initial_query_verdict") is None
+
+    # 3. Validate metaloop.xml XSD, 0 lint errors/warnings, 0 orphaned params, 1 advanced_options section, 5 data tables, help phrases
+    meta_xml = REPO_ROOT / "tools" / "focaloop" / "metaloop.xml"
+    ts = get_tool_source(str(meta_xml))
+    ctx = LintContext("all")
+    lint_tool_source_with(ctx, ts)
+    assert not ctx.error_messages, f"metaloop.xml lint errors: {ctx.error_messages}"
+    assert not ctx.warn_messages, f"metaloop.xml lint warnings: {ctx.warn_messages}"
+
+    xsd_env = os.environ.get("GALAXY_XSD_PATH", "").strip()
+    if xsd_env and Path(xsd_env).is_file():
+        import lxml.etree as etree
+
+        schema = etree.XMLSchema(etree.parse(xsd_env))
+        assert schema.validate(ts.xml_tree), f"metaloop.xml failed galaxy.xsd: {schema.error_log}"
+
+    root = ET.parse(meta_xml).getroot()
+    cmd_text = root.findtext("command") or ""
+    cf_text = "\n".join((c.text or "") for c in root.findall("./configfiles/configfile"))
+    combined_refs = cmd_text + "\n" + cf_text
+    for p_el in root.findall(".//inputs//param"):
+        pname = p_el.get("name") or (p_el.get("argument") or "").strip().lstrip("-").replace("-", "_")
+        assert re.search(rf"\b{re.escape(pname)}\b", combined_refs), f"Orphaned param {pname!r} in metaloop.xml"
+
+    sections = root.findall("./inputs/section")
+    assert [s.get("name") for s in sections] == ["advanced_options"]
+    assert sections[0].get("expanded") == "false"
+
+    mode_p = root.find("./inputs/param[@argument='--mode']")
+    assert mode_p is not None and mode_p.get("display") == "radio"
+    sel_modes = [o.attrib["value"] for o in mode_p.findall("option") if o.attrib.get("selected") == "true"]
+    assert sel_modes == ["shotgun"]
+
+    sc_when = root.find("./inputs/conditional[@name='input_source']/when[@value='single_collection']")
+    assert sc_when is not None and [el.get("name") for el in list(sc_when)] == ["reads_collection"]
+    tc_when = root.find("./inputs/conditional[@name='input_source']/when[@value='two_conditions']")
+    assert tc_when is not None and [el.get("name") for el in list(tc_when)] == ["group_a_reads", "group_b_reads"]
+
+    dt_used = {opt.attrib["from_data_table"] for opt in root.findall(".//section[@name='advanced_options']//options[@from_data_table]")}
+    assert dt_used == {
+        "all_fasta",
+        "kraken2_databases",
+        "sylph_databases",
+        "dada2_taxonomy",
+        "amrfinderplus_versioned_database",
+    }
+    tax_def = root.find(".//conditional[@name='taxonomy_source']/param[@name='source']/option[@selected='true']")
+    assert tax_def is not None and tax_def.attrib.get("value") == "auto"
+
+    hd_disc = root.find("./outputs/collection[@name='host_depleted_reads']/discover_datasets")
+    assert hd_disc is not None and hd_disc.attrib.get("pattern") == r"(?P<designation>.+)\.fastqsanger\.gz$"
+
+    help_txt = root.findtext("help") or ""
+    for req_phrase in (
+        "weighted k-NN bootstrap",
+        "error-model-guided",
+        "4,052",
+        "MaAsLin3-like",
+        "NCBI RefSeq",
+        "marker-gene category counts",
+    ):
+        assert req_phrase in help_txt

@@ -701,11 +701,14 @@ def test_organelle_guard_linear_gz_reader_and_executable_purge_dups(tmp_path: Pa
 
 def test_galaxy_xml_hygiene_zero_codenames_and_zero_prose_semicolons() -> None:
     """Item #9: zero internal codenames (`HD-01`, `VGP0`-`VGP9`, `Trap #1`) and zero prose semicolons in XMLs."""
-    for xml_name in ("assemblyloop.xml", "focaloop_query.xml"):
+    for xml_name in ("assemblyloop.xml", "chrom_align.xml", "focaloop_query.xml"):
         xml_path = REPO_ROOT / "tools" / "focaloop" / xml_name
         raw = xml_path.read_text(encoding="utf-8")
         for forbidden in ("HD-01", "VGP0", "VGP1", "VGP2", "VGP9", "Trap #1"):
             assert forbidden not in raw, f"{forbidden} leaked into {xml_name}"
+        if xml_name in ("assemblyloop.xml", "chrom_align.xml"):
+            assert "sieve" not in raw.lower(), f"sieve leaked into {xml_name}"
+            assert "sieving" not in raw.lower(), f"sieving leaked into {xml_name}"
 
         root = ET.parse(xml_path).getroot()
         help_txt = (root.findtext("help") or "")
@@ -714,6 +717,8 @@ def test_galaxy_xml_hygiene_zero_codenames_and_zero_prose_semicolons() -> None:
             for attr in ("label", "help", "message", "title"):
                 val = elem.get(attr) or ""
                 assert ";" not in val, f"Semicolon found in {elem.tag}@{attr} of {xml_name}: {val!r}"
+            if elem.tag in ("description", "option", "help") and elem.text:
+                assert ";" not in elem.text, f"Semicolon found in <{elem.tag}> of {xml_name}"
 
 
 def test_fracminhash_k21_sketch_and_fast_smrtbell_under_asan(tmp_path: Path) -> None:

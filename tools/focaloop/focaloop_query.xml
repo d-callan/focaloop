@@ -16,59 +16,78 @@
     <version_command>focaloop --version</version_command>
     <command detect_errors="exit_code"><![CDATA[
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
+#set $exp_ovr = str($advanced_options.expert_directive_override or "").strip()
+#if str($query_type.mode) == "contrast"
+    #set $eff_mode = "contrast"
+    #if str($query_type.comparison.cmp_mode) == "auto"
+        #set $built_contrast = "auto"
+    #else
+        #set $built_contrast = str($query_type.comparison.factor_name).strip() + ":" + str($query_type.comparison.group_a).strip() + ":" + str($query_type.comparison.group_b).strip()
+    #end if
+#elif str($query_type.mode) == "fst"
+    #set $eff_mode = "fst"
+    #if str($query_type.comparison.cmp_mode) == "auto"
+        #set $built_contrast = "auto"
+    #else
+        #set $built_contrast = str($query_type.comparison.group_column).strip() + "=" + str($query_type.comparison.group_a).strip() + ":" + str($query_type.comparison.group_b).strip()
+    #end if
+#elif str($query_type.mode) == "meta_assoc"
+    #set $eff_mode = str($query_type.metaloop_submode)
+    #if str($query_type.comparison.cmp_mode) == "auto"
+        #set $built_contrast = "auto"
+    #else
+        #set $built_contrast = str($query_type.comparison.factor_name).strip() + ":" + str($query_type.comparison.group_a).strip() + ":" + str($query_type.comparison.group_b).strip()
+    #end if
+#elif str($query_type.mode) == "curate"
+    #set $eff_mode = "curate"
+    #if str($query_type.agp_op.action) == "summary"
+        #set $built_contrast = "agp:summary"
+    #elif str($query_type.agp_op.action) == "break"
+        #set $built_contrast = "agp:break:" + str($query_type.agp_op.scaffold_id).strip() + ":" + str($query_type.agp_op.part_num)
+    #elif str($query_type.agp_op.action) == "invert"
+        #set $built_contrast = "agp:invert:" + str($query_type.agp_op.scaffold_id).strip() + ":" + str($query_type.agp_op.part_num)
+    #else
+        #set $built_contrast = "agp:join:" + str($query_type.agp_op.scaffold_a).strip() + ":" + str($query_type.agp_op.scaffold_b).strip() + ":" + str($query_type.agp_op.orientation)
+    #end if
+#elif str($query_type.mode) == "decon"
+    #set $eff_mode = "decon"
+    #if str($query_type.decon_op.action) == "all"
+        #set $built_contrast = "decon:all"
+    #elif str($query_type.decon_op.action) == "promote_cobiont"
+        #set $built_contrast = "decon:promote_cobiont:" + str($query_type.decon_op.scaffold_id).strip()
+    #else
+        #set $built_contrast = "decon:rescue_host:" + str($query_type.decon_op.scaffold_id).strip()
+    #end if
+#else
+    #set $eff_mode = "gaps"
+    #set $built_contrast = "gaps:all"
+#end if
+#set $final_contrast = $exp_ovr if $exp_ovr else $built_contrast
 focaloop query
     --state '$state'
-    #if str($query_type.mode) == "contrast"
-        --mode contrast
-        --contrast '${query_type.factor_name}:${query_type.group_a}:${query_type.group_b}'
-        #if str($query_type.subset).strip()
-            --subset '$query_type.subset'
-        #end if
-        #if str($query_type.hypothesis).strip()
-            --hypothesis '$query_type.hypothesis'
-        #end if
-        #if str($query_type.design).strip()
-            --design '$query_type.design'
-        #end if
-    #elif str($query_type.mode) == "fst"
-        --mode fst
-        --contrast '${query_type.group_column}=${query_type.group_a}:${query_type.group_b}'
-        #if str($query_type.subset).strip()
-            --subset '$query_type.subset'
-        #end if
-        #if str($query_type.hypothesis).strip()
-            --hypothesis '$query_type.hypothesis'
-        #end if
-    #elif str($query_type.mode) == "meta_assoc"
-        --mode '$query_type.metaloop_submode'
-        --contrast '${query_type.factor_name}:${query_type.group_a}:${query_type.group_b}'
-        #if str($query_type.subset).strip()
-            --subset '$query_type.subset'
-        #end if
-        #if str($query_type.hypothesis).strip()
-            --hypothesis '$query_type.hypothesis'
-        #end if
-        #if str($query_type.design).strip()
-            --design '$query_type.design'
-        #end if
-        #if str($query_type.subject_col).strip()
-            --subject-col '${str($query_type.subject_col).strip()}'
-        #end if
-    #elif str($query_type.mode) == "curate"
-        --mode curate
-        --contrast '${str($query_type.agp_spec).strip() or "agp:summary"}'
+    --mode '$eff_mode'
+    --contrast '$final_contrast'
+    #if str($query_type.mode) in ("curate", "decon")
         --out-fasta '$curated_fasta'
-    #elif str($query_type.mode) == "decon"
-        --mode decon
-        --contrast '${str($query_type.decon_spec).strip() or "decon:all"}'
-        --out-fasta '$curated_fasta'
-    #else
-        --mode gaps
-        --contrast 'gaps:all'
+    #end if
+    #if $advanced_options.covariates and str($advanced_options.covariates).strip()
+        --covariates '${str($advanced_options.covariates).strip()}'
+    #end if
+    #if $advanced_options.subset and str($advanced_options.subset).strip()
+        --subset '${str($advanced_options.subset).strip()}'
+    #end if
+    #if $advanced_options.hypothesis and str($advanced_options.hypothesis).strip()
+        --hypothesis '${str($advanced_options.hypothesis).strip()}'
+    #end if
+    #if $advanced_options.subject_col and str($advanced_options.subject_col).strip()
+        --subject-col '${str($advanced_options.subject_col).strip()}'
+    #end if
+    #if $advanced_options.design and str($advanced_options.design).strip()
+        --design '${str($advanced_options.design).strip()}'
     #end if
     --actor 'human'
-    --alpha-budget $validation_options.alpha_budget
-    --n-perm $validation_options.n_perm
+    --alpha-budget $advanced_options.alpha_budget
+    --n-perm $advanced_options.n_perm
     --out-table '$query_table'
     --out-verdict '$verdict'
     --out-report '$query_report'
@@ -78,108 +97,173 @@ focaloop query
         <param argument="--state" type="data" format="data" label="Saved Focaloop state bundle (.focaloop.tar.zst)" help="State archive produced by Focaloop ExpressionLoop, Focaloop ChromatinLoop (1D multi-group cohort), Focaloop VariationLoop (multi-group cohort), Focaloop MetaLoop, Focaloop AssemblyLoop, or a previous Focaloop Query run. GeneLoop and 3D Hi-C state bundles cannot be queried here."/>
 
         <conditional name="query_type">
-            <param argument="--mode" type="select" label="Query or curation mode" help="Choose differential contrast testing for ExpressionLoop or 1D ChromatinLoop, population Fst comparison for VariationLoop, microbiome association or diversity testing for MetaLoop, or scaffold AGP curation, decontamination audit, or residual-gap inspection for AssemblyLoop.">
-                <option value="contrast" selected="true">Differential expression or chromatin accessibility contrast (ExpressionLoop or ChromatinLoop state)</option>
-                <option value="fst">Population allele-frequency and Fst comparison (VariationLoop state)</option>
-                <option value="meta_assoc">Microbiome association, diversity, or strain sharing (MetaLoop state)</option>
-                <option value="curate">Assembly scaffold AGP inspection and curation (AssemblyLoop state)</option>
-                <option value="decon">Assembly decontamination audit and host rescue (AssemblyLoop state)</option>
-                <option value="gaps">Assembly unresolved gap and tangle spans (AssemblyLoop state)</option>
+            <param argument="--mode" type="select" display="radio" label="Query or curation mode" help="Choose differential contrast testing for ExpressionLoop or 1D ChromatinLoop, population Fst for VariationLoop, microbiome follow-up for MetaLoop, or scaffold AGP curation, decontamination audit, or gap inspection for AssemblyLoop.">
+                <option value="contrast" selected="true">Differential contrast (ExpressionLoop or ChromatinLoop)</option>
+                <option value="fst">Population Fst (VariationLoop)</option>
+                <option value="meta_assoc">Microbiome follow-up (MetaLoop)</option>
+                <option value="curate">Scaffold AGP curation (AssemblyLoop)</option>
+                <option value="decon">Decontamination audit (AssemblyLoop)</option>
+                <option value="gaps">Unresolved gaps (AssemblyLoop)</option>
             </param>
             <when value="contrast">
-                <param name="factor_name" type="text" value="condition" label="Grouping column in sample metadata" help="Name of the metadata column containing the groups you want to compare (for example condition or treatment).">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="group_a" type="text" value="treated" label="Test group (numerator)" help="Group level for the numerator. Positive log2 fold changes mean higher expression or chromatin signal in this group.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="group_b" type="text" value="control" label="Reference group (denominator)" help="Baseline group level for the denominator.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param argument="--subset" type="text" value="" label="Filter samples to a subset before fitting (optional)" help="Optional space-separated metadata filters such as plate_id=plate1 or drug=cip timepoint=60m,120m. Automatically drops any constant design covariate inside the subset.">
-                    <validator type="regex" message="Use space-separated column=val1,val2 clauses (letters, digits, underscores, dots, hyphens, commas, equals)">^($|[A-Za-z0-9_.-]+=[A-Za-z0-9_,.-]+(\s+[A-Za-z0-9_.-]+=[A-Za-z0-9_,.-]+)*)$</validator>
-                </param>
-                <param argument="--hypothesis" type="text" value="" label="Specific gene ID or consensus peak ID to validate on held-out reads (optional)" help="Leave blank to validate the top-ranked gene or chromatin peak automatically. Results for all features are always written to the output table.">
-                    <validator type="regex" message="Use letters, digits, underscores, colons, dots, hyphens, or equals signs only">^[A-Za-z0-9_:.=-]*$</validator>
-                </param>
-                <param argument="--design" type="text" value="" label="Override statistical model formula (optional)" help="Leave blank to reuse the original model formula, or supply a new additive formula such as ~batch + condition or ~C(batch) + condition.">
-                    <expand macro="design_sanitizer"/>
-                    <validator type="regex" message="Formula must start with ~ followed by additive column names joined by + (for example ~condition, ~batch + condition, or ~C(batch) + condition)">^($|~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*)$</validator>
-                </param>
+                <conditional name="comparison">
+                    <param name="cmp_mode" type="select" display="radio" label="Comparison groups" help="Auto-detect compares the 2 groups in your saved state metadata automatically (placing control, WT, or normal in the denominator), or choose specific groups for 3+ group cohorts.">
+                        <option value="auto" selected="true">Auto-detect 2 groups from state metadata</option>
+                        <option value="custom">Choose specific column and groups</option>
+                    </param>
+                    <when value="auto"/>
+                    <when value="custom">
+                        <param name="factor_name" type="text" value="condition" label="Grouping column in sample metadata" help="Name of the metadata column containing the groups you want to compare (for example condition or treatment).">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                        <param name="group_a" type="text" value="treated" label="Test group (numerator)" help="Group level for the numerator. Positive log2 fold changes mean higher expression or chromatin signal in this group.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                        <param name="group_b" type="text" value="control" label="Control group (denominator)" help="Baseline group level for the denominator.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                    </when>
+                </conditional>
             </when>
             <when value="fst">
-                <param name="group_column" type="text" value="group" label="Grouping column in sample metadata" help="Metadata column defining the sub-cohorts to compare (for example group, condition, site, or population).">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="group_a" type="text" value="group_a" label="First group (Group A)" help="One group label (or comma-separated labels) for the first population.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, commas, or hyphens only">^[A-Za-z0-9_,.-]+$</validator>
-                </param>
-                <param name="group_b" type="text" value="group_b" label="Second group (Group B)" help="One group label (or comma-separated labels) for the second population.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, commas, or hyphens only">^[A-Za-z0-9_,.-]+$</validator>
-                </param>
-                <param argument="--subset" type="text" value="" label="Filter samples to a subset (optional)" help="Optional space-separated metadata filters such as year=2020 or site=north,east to restrict the Fst comparison to a sub-cohort.">
-                    <validator type="regex" message="Use space-separated column=val1,val2 clauses (letters, digits, underscores, dots, hyphens, commas, equals)">^($|[A-Za-z0-9_]+=[A-Za-z0-9_,.-]+(\s+[A-Za-z0-9_]+=[A-Za-z0-9_,.-]+)*)$</validator>
-                </param>
-                <param argument="--hypothesis" type="text" value="" label="Specific chromosome or genomic interval to focus on (optional)" help="Optional chromosome name (for example chr1) or interval (chr1:1000-5000) to restrict the comparison. Leave blank for all called sites.">
-                    <validator type="regex" message="Use letters, digits, underscores, colons, dots, hyphens, or equals signs only">^[A-Za-z0-9_:.=-]*$</validator>
-                </param>
+                <conditional name="comparison">
+                    <param name="cmp_mode" type="select" display="radio" label="Populations to compare" help="Auto-detect compares the 2 populations in your saved state metadata automatically, or choose a specific column and population labels.">
+                        <option value="auto" selected="true">Auto-detect 2 populations from state metadata</option>
+                        <option value="custom">Choose specific column and populations</option>
+                    </param>
+                    <when value="auto"/>
+                    <when value="custom">
+                        <param name="group_column" type="text" value="group" label="Grouping column in sample metadata" help="Metadata column defining the sub-cohorts to compare (for example group, condition, site, or population).">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                        <param name="group_a" type="text" value="group_a" label="First population (Group A)" help="One group label (or comma-separated labels) for the first population.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, commas, or hyphens only">^[A-Za-z0-9_,.-]+$</validator>
+                        </param>
+                        <param name="group_b" type="text" value="group_b" label="Second population (Group B)" help="One group label (or comma-separated labels) for the second population.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, commas, or hyphens only">^[A-Za-z0-9_,.-]+$</validator>
+                        </param>
+                    </when>
+                </conditional>
             </when>
             <when value="meta_assoc">
-                <param name="metaloop_submode" type="select" label="Microbiome follow-up test" help="Choose two-part taxon abundance and prevalence association, beta-diversity PERMANOVA, or group-pair shared-strain enrichment.">
-                    <option value="meta_assoc" selected="true">Two-part taxon abundance and prevalence contrast</option>
-                    <option value="diversity">Community beta-diversity PERMANOVA test</option>
-                    <option value="strain_sharing">Cross-group vs within-group strain-sharing enrichment</option>
+                <param name="metaloop_submode" type="select" display="radio" label="Microbiome follow-up test" help="Choose two-part taxon abundance and prevalence association, beta-diversity PERMANOVA, or shared-strain enrichment.">
+                    <option value="meta_assoc" selected="true">Taxon abundance and prevalence</option>
+                    <option value="diversity">Beta-diversity PERMANOVA</option>
+                    <option value="strain_sharing">Shared-strain enrichment</option>
                 </param>
-                <param name="factor_name" type="text" value="condition" label="Grouping column in sample metadata" help="Name of the metadata column containing the microbiome groups you want to compare.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="group_a" type="text" value="treated" label="First group (Test group)" help="Group label (or comma-separated labels) for the test cohort.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, commas, or hyphens only">^[A-Za-z0-9_,.-]+$</validator>
-                </param>
-                <param name="group_b" type="text" value="control" label="Second group (Reference group)" help="Baseline group label (or comma-separated labels) for the reference cohort.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, commas, or hyphens only">^[A-Za-z0-9_,.-]+$</validator>
-                </param>
-                <param argument="--subset" type="text" value="" label="Filter samples to a subset (optional)" help="Optional space-separated metadata filters such as batch=run1 to restrict the comparison to a sub-cohort.">
-                    <validator type="regex" message="Use space-separated column=val1,val2 clauses (letters, digits, underscores, dots, hyphens, commas, equals)">^($|[A-Za-z0-9_]+=[A-Za-z0-9_,.-]+(\s+[A-Za-z0-9_]+=[A-Za-z0-9_,.-]+)*)$</validator>
-                </param>
-                <param argument="--hypothesis" type="text" value="" label="Specific ASV or taxon ID to focus on (optional)" help="Leave blank to validate the top-ranked feature automatically.">
-                    <validator type="regex" message="Use letters, digits, underscores, colons, dots, pipes, hyphens, or equals signs only">^[A-Za-z0-9_:|.=-]*$</validator>
-                </param>
-                <param argument="--design" type="text" value="" label="Override multivariable model formula (optional)" help="Optional additive formula such as ~batch + condition or ~C(batch) + condition for two-part taxon abundance and prevalence modeling.">
-                    <expand macro="design_sanitizer"/>
-                    <validator type="regex" message="Formula must start with ~ followed by additive column names joined by +">^($|~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*)$</validator>
-                </param>
-                <param argument="--subject-col" type="text" value="" optional="true" label="Repeated-measures subject or donor column (optional)" help="Optional sample-metadata column identifying subjects or donors so longitudinal or paired community beta-diversity PERMANOVA permutes group labels within subjects.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]*$</validator>
-                </param>
+                <conditional name="comparison">
+                    <param name="cmp_mode" type="select" display="radio" label="Comparison groups" help="Auto-detect compares the 2 groups in your saved MetaLoop metadata automatically, or choose specific groups.">
+                        <option value="auto" selected="true">Auto-detect 2 groups</option>
+                        <option value="custom">Choose specific column and groups</option>
+                    </param>
+                    <when value="auto"/>
+                    <when value="custom">
+                        <param name="factor_name" type="text" value="condition" label="Grouping column in sample metadata" help="Name of the metadata column containing the microbiome groups you want to compare.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                        <param name="group_a" type="text" value="treated" label="Test group (Group A)" help="Group label (or comma-separated labels) for the test cohort.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, commas, or hyphens only">^[A-Za-z0-9_,.-]+$</validator>
+                        </param>
+                        <param name="group_b" type="text" value="control" label="Control group (Group B)" help="Baseline group label (or comma-separated labels) for the reference cohort.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, commas, or hyphens only">^[A-Za-z0-9_,.-]+$</validator>
+                        </param>
+                    </when>
+                </conditional>
             </when>
             <when value="curate">
-                <param name="agp_spec" type="text" value="agp:summary" label="AGP inspection or curation directive" help="Enter agp:summary, agp:break:scaffold_1:2, agp:invert:scaffold_1:3, or agp:join:scaffold_1:scaffold_2:+ to rebuild nuclear scaffolds in the updated state bundle.">
-                    <sanitizer>
-                        <valid initial="default">
-                            <add value=":"/>
-                            <add value="+"/>
-                            <add value="-"/>
-                        </valid>
-                    </sanitizer>
-                    <validator type="regex" message="Use agp:summary, agp:break:SCAF:PART, agp:invert:SCAF:PART, or agp:join:SCAFA:SCAFB[:+|-]">^[A-Za-z0-9_.:+-]+$</validator>
-                </param>
+                <conditional name="agp_op">
+                    <param name="action" type="select" display="radio" label="Scaffold AGP operation" help="Inspect scaffold contiguity metrics, split a misjoin at a part boundary, flip a scaffold part orientation, or join two scaffolds.">
+                        <option value="summary" selected="true">Inspect scaffold AGP summary</option>
+                        <option value="break">Break scaffold at part</option>
+                        <option value="invert">Invert scaffold part</option>
+                        <option value="join">Join two scaffolds</option>
+                    </param>
+                    <when value="summary"/>
+                    <when value="break">
+                        <param name="scaffold_id" type="text" value="scaffold_1" label="Scaffold to break" help="Name of the scaffold object in the AGP layout (for example scaffold_1).">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                        <param name="part_num" type="integer" min="1" value="2" label="AGP part number to break at" help="1-based AGP part number where the scaffold will be split into _a and _b."/>
+                    </when>
+                    <when value="invert">
+                        <param name="scaffold_id" type="text" value="scaffold_1" label="Scaffold containing part to invert" help="Name of the scaffold object in the AGP layout (for example scaffold_1).">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                        <param name="part_num" type="integer" min="1" value="2" label="AGP part number to invert" help="1-based AGP component part number whose strand orientation will be flipped."/>
+                    </when>
+                    <when value="join">
+                        <param name="scaffold_a" type="text" value="scaffold_1" label="First scaffold" help="First scaffold to join (kept in its current orientation).">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                        <param name="scaffold_b" type="text" value="scaffold_2" label="Second scaffold" help="Second scaffold appended after a 200 bp scaffold gap.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                        <param name="orientation" type="select" display="radio" label="Orientation of second scaffold" help="Append the second scaffold in forward (+) or reverse-complement (-) orientation.">
+                            <option value="+" selected="true">Forward (+)</option>
+                            <option value="-">Reverse (-)</option>
+                        </param>
+                    </when>
+                </conditional>
             </when>
             <when value="decon">
-                <param name="decon_spec" type="text" value="decon:all" label="Decontamination audit or curation directive" help="Enter decon:all to inspect all scaffold verdicts, decon:promote_cobiont:scaffold_N to move a cobiont out of the nuclear assembly, or decon:rescue_host:scaffold_N to restore a scaffold to the nuclear assembly.">
-                    <sanitizer>
-                        <valid initial="default">
-                            <add value=":"/>
-                        </valid>
-                    </sanitizer>
-                    <validator type="regex" message="Use decon:all, decon:promote_cobiont:SCAF, or decon:rescue_host:SCAF">^[A-Za-z0-9_.:-]+$</validator>
-                </param>
+                <conditional name="decon_op">
+                    <param name="action" type="select" display="radio" label="Decontamination operation" help="Inspect per-scaffold decontamination verdicts, move a cobiont scaffold out of the nuclear assembly, or rescue a host scaffold back into the nuclear assembly.">
+                        <option value="all" selected="true">Inspect all scaffold verdicts</option>
+                        <option value="promote_cobiont">Move cobiont scaffold out of nuclear assembly</option>
+                        <option value="rescue_host">Rescue scaffold back to nuclear assembly</option>
+                    </param>
+                    <when value="all"/>
+                    <when value="promote_cobiont">
+                        <param name="scaffold_id" type="text" value="scaffold_1" label="Scaffold to move to cobionts" help="Scaffold or contig identifier in decon_audit.tsv to move out of the nuclear assembly.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                    </when>
+                    <when value="rescue_host">
+                        <param name="scaffold_id" type="text" value="scaffold_1" label="Scaffold to rescue into nuclear assembly" help="Scaffold or contig identifier in decon_audit.tsv to restore to the nuclear assembly.">
+                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                        </param>
+                    </when>
+                </conditional>
             </when>
             <when value="gaps"/>
         </conditional>
 
-        <section name="validation_options" title="Statistical validation options" expanded="false">
-            <param argument="--alpha-budget" type="float" min="0.001" max="0.50" value="0.05" label="Initial cumulative significance budget (alpha)" help="Initial online alpha-wealth used only when starting a fresh ledger. Because Galaxy datasets are immutable, feed each run's Updated state bundle into the next Focaloop Query call so alpha-wealth tracks across the chained lineage."/>
+        <section name="advanced_options" title="Advanced options" expanded="false" help="Batch covariates, sample subsetting, target locus filter, expert directive override, and alpha budget">
+            <param argument="--covariates" type="text" value="" optional="true" label="Adjust for batch or covariates (optional)" help="Optional comma-separated metadata columns to adjust for in ExpressionLoop, ChromatinLoop, or MetaLoop models (for example batch or C(batch), donor).">
+                <sanitizer>
+                    <valid initial="default">
+                        <add value="("/>
+                        <add value=")"/>
+                    </valid>
+                </sanitizer>
+                <validator type="regex" message="Enter comma-separated column names such as batch or C(batch), donor">^(\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*[,+]\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*\s*)?$</validator>
+            </param>
+            <param argument="--subset" type="text" value="" optional="true" label="Filter samples to a subset before fitting (optional)" help="Optional space-separated metadata filters such as plate_id=P1 or year=2024. Constant covariates inside the subset are pruned automatically.">
+                <validator type="regex" message="Use space-separated column=val1,val2 clauses (letters, digits, underscores, dots, hyphens, commas, equals)">^($|[A-Za-z0-9_.-]+=[A-Za-z0-9_,.-]+(\s+[A-Za-z0-9_.-]+=[A-Za-z0-9_,.-]+)*)$</validator>
+            </param>
+            <param argument="--hypothesis" type="text" value="" optional="true" label="Specific gene, peak, taxon, or genomic interval to focus on (optional)" help="Optional gene ID, consensus peak ID, ASV/taxon ID, or chromosome/interval (such as chr1:500-1500). Leave blank to evaluate the top-ranked feature across all loci.">
+                <validator type="regex" message="Use letters, digits, underscores, colons, dots, pipes, hyphens, or equals signs only">^[A-Za-z0-9_:|.=-]*$</validator>
+            </param>
+            <param argument="--subject-col" type="text" value="" optional="true" label="Repeated-measures subject or donor column (optional, MetaLoop PERMANOVA)" help="Optional sample-metadata column identifying subjects or donors so longitudinal or paired community beta-diversity PERMANOVA permutes group labels within subjects.">
+                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]*$</validator>
+            </param>
+            <param name="expert_directive_override" type="text" value="" optional="true" label="Expert raw directive override (optional)" help="When non-empty, overrides the contrast or curation directive directly (for example agp:break:scaffold_1:2, decon:promote_cobiont:scaffold_3, site=north:south, or condition:treated:control).">
+                <sanitizer>
+                    <valid initial="default">
+                        <add value=":"/>
+                        <add value="="/>
+                        <add value="+"/>
+                        <add value="-"/>
+                        <add value=","/>
+                    </valid>
+                </sanitizer>
+                <validator type="regex" message="Use letters, digits, underscores, dots, colons, commas, equals, plus, or minus signs only">^[A-Za-z0-9_.:,=+-]*$</validator>
+            </param>
+            <param argument="--design" type="text" value="" optional="true" label="Expert statistical model formula override (optional)" help="Leave blank to use automatic or covariate-adjusted formulas, or supply an additive formula such as ~batch + condition or ~C(batch) + condition.">
+                <expand macro="design_sanitizer"/>
+                <validator type="regex" message="Formula must start with ~ followed by additive column names joined by + (for example ~condition, ~batch + condition, or ~C(batch) + condition)">^($|~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*)$</validator>
+            </param>
+            <param argument="--alpha-budget" type="float" min="0.001" max="0.50" value="0.05" label="Initial cumulative significance budget (alpha)" help="Initial online alpha-wealth used only when starting a fresh ledger. Feed each run's Updated state bundle into the next Focaloop Query call so alpha-wealth tracks across the chained lineage."/>
             <param argument="--n-perm" type="integer" min="19" max="9999" value="199" label="Permutation replicates (Fst or PERMANOVA p-value)" help="Number of random group-label permutations used to estimate the permutation p-value in population Fst or beta-diversity PERMANOVA comparisons (minimum p-value is 1 / (replicates + 1))."/>
         </section>
     </inputs>
@@ -193,13 +277,11 @@ focaloop query
         <data name="state_out" format="data" label="${tool.name} on ${on_string}: Updated state bundle (.focaloop.tar.zst)"/>
     </outputs>
     <tests>
+        <!-- Test 1: Zero-textbox auto-detected contrast on ExpressionLoop state -->
         <test expect_num_outputs="4">
             <param name="state" value="expressionloop_query_state.focaloop.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="contrast"/>
-                <param name="factor_name" value="condition"/>
-                <param name="group_a" value="treated"/>
-                <param name="group_b" value="control"/>
             </conditional>
             <output name="query_table">
                 <assert_contents>
@@ -227,16 +309,23 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 2: Custom groups + subset + target gene hypothesis + batch covariate -->
         <test expect_num_outputs="4">
             <param name="state" value="expressionloop_query_state.focaloop.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="contrast"/>
-                <param name="factor_name" value="condition"/>
-                <param name="group_a" value="treated"/>
-                <param name="group_b" value="control"/>
+                <conditional name="comparison">
+                    <param name="cmp_mode" value="custom"/>
+                    <param name="factor_name" value="condition"/>
+                    <param name="group_a" value="treated"/>
+                    <param name="group_b" value="control"/>
+                </conditional>
+            </conditional>
+            <section name="advanced_options">
                 <param name="subset" value="batch=b1"/>
                 <param name="hypothesis" value="GENE_01"/>
-            </conditional>
+            </section>
             <output name="query_table">
                 <assert_contents>
                     <has_text text="GENE_01"/>
@@ -260,13 +349,12 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 3: Zero-textbox auto-detected 2-population Fst on VariationLoop state -->
         <test expect_num_outputs="4">
             <param name="state" value="variationloop_query_state.focaloop.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="fst"/>
-                <param name="group_column" value="group"/>
-                <param name="group_a" value="north"/>
-                <param name="group_b" value="south"/>
             </conditional>
             <output name="query_table">
                 <assert_contents>
@@ -293,16 +381,23 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 4: Custom populations + year subset + interval hypothesis on VariationLoop state -->
         <test expect_num_outputs="4">
             <param name="state" value="variationloop_query_state.focaloop.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="fst"/>
-                <param name="group_column" value="group"/>
-                <param name="group_a" value="north"/>
-                <param name="group_b" value="south"/>
+                <conditional name="comparison">
+                    <param name="cmp_mode" value="custom"/>
+                    <param name="group_column" value="group"/>
+                    <param name="group_a" value="north"/>
+                    <param name="group_b" value="south"/>
+                </conditional>
+            </conditional>
+            <section name="advanced_options">
                 <param name="subset" value="year=2024"/>
                 <param name="hypothesis" value="chr1:500-1500"/>
-            </conditional>
+            </section>
             <output name="query_table">
                 <assert_contents>
                     <has_text text="chr1&#9;1000"/>
@@ -325,13 +420,12 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 5: Zero-textbox auto-detected contrast on ChromatinLoop state -->
         <test expect_num_outputs="4">
             <param name="state" value="chromatinloop_state.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="contrast"/>
-                <param name="factor_name" value="condition"/>
-                <param name="group_a" value="treated"/>
-                <param name="group_b" value="control"/>
             </conditional>
             <output name="query_table">
                 <assert_contents>
@@ -355,14 +449,13 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 6: Zero-textbox auto-detected diversity PERMANOVA on MetaLoop state -->
         <test expect_num_outputs="4">
             <param name="state" value="metaloop/metaloop_state.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="meta_assoc"/>
                 <param name="metaloop_submode" value="diversity"/>
-                <param name="factor_name" value="condition"/>
-                <param name="group_a" value="treated"/>
-                <param name="group_b" value="control"/>
             </conditional>
             <output name="query_table">
                 <assert_contents>
@@ -385,11 +478,12 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 7: Zero-textbox AGP summary on AssemblyLoop state -->
         <test expect_num_outputs="5">
             <param name="state" value="assemblyloop/assemblyloop_state.focaloop.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="curate"/>
-                <param name="agp_spec" value="agp:summary"/>
             </conditional>
             <output name="query_table">
                 <assert_contents>
@@ -420,11 +514,53 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 8: Structured AGP scaffold join on AssemblyLoop state -->
+        <test expect_num_outputs="5">
+            <param name="state" value="assemblyloop/assemblyloop_state.focaloop.tar.zst" ftype="data"/>
+            <conditional name="query_type">
+                <param name="mode" value="curate"/>
+                <conditional name="agp_op">
+                    <param name="action" value="join"/>
+                    <param name="scaffold_a" value="scaffold_1"/>
+                    <param name="scaffold_b" value="scaffold_2"/>
+                    <param name="orientation" value="+"/>
+                </conditional>
+            </conditional>
+            <output name="query_table">
+                <assert_contents>
+                    <has_text text="n50"/>
+                    <has_n_lines min="2"/>
+                </assert_contents>
+            </output>
+            <output name="verdict">
+                <assert_contents>
+                    <has_text text="&quot;engine&quot;: &quot;assemblyloop&quot;"/>
+                    <has_text text="scaffold_1_scaffold_2"/>
+                </assert_contents>
+            </output>
+            <output name="curated_fasta">
+                <assert_contents>
+                    <has_text text="&gt;scaffold_1_scaffold_2"/>
+                </assert_contents>
+            </output>
+            <output name="query_report">
+                <assert_contents>
+                    <has_text text="0 B"/>
+                </assert_contents>
+            </output>
+            <output name="state_out">
+                <assert_contents>
+                    <has_size min="200"/>
+                </assert_contents>
+            </output>
+        </test>
+
+        <!-- Test 9: Zero-textbox decontamination audit on AssemblyLoop state -->
         <test expect_num_outputs="5">
             <param name="state" value="assemblyloop/assemblyloop_state.focaloop.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="decon"/>
-                <param name="decon_spec" value="decon:all"/>
             </conditional>
             <output name="query_table">
                 <assert_contents>
@@ -454,6 +590,8 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 10: Unresolved gaps inspection on AssemblyLoop state -->
         <test expect_num_outputs="4">
             <param name="state" value="assemblyloop/assemblyloop_state.focaloop.tar.zst" ftype="data"/>
             <conditional name="query_type">
@@ -482,14 +620,19 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 11: MetaLoop taxon abundance and prevalence association -->
         <test expect_num_outputs="4">
             <param name="state" value="metaloop/metaloop_state.tar.zst" ftype="data"/>
             <conditional name="query_type">
                 <param name="mode" value="meta_assoc"/>
                 <param name="metaloop_submode" value="meta_assoc"/>
-                <param name="factor_name" value="condition"/>
-                <param name="group_a" value="treated"/>
-                <param name="group_b" value="control"/>
+                <conditional name="comparison">
+                    <param name="cmp_mode" value="custom"/>
+                    <param name="factor_name" value="condition"/>
+                    <param name="group_a" value="treated"/>
+                    <param name="group_b" value="control"/>
+                </conditional>
             </conditional>
             <output name="query_table">
                 <assert_contents>
@@ -513,11 +656,44 @@ focaloop query
                 </assert_contents>
             </output>
         </test>
+
+        <!-- Test 12: ExpressionLoop auto-contrast + covariates batch adjustment -->
+        <test expect_num_outputs="4">
+            <param name="state" value="expressionloop_query_state.focaloop.tar.zst" ftype="data"/>
+            <conditional name="query_type">
+                <param name="mode" value="contrast"/>
+            </conditional>
+            <section name="advanced_options">
+                <param name="covariates" value="batch"/>
+            </section>
+            <output name="query_table">
+                <assert_contents>
+                    <has_text text="GENE_00"/>
+                    <has_text text="log2FoldChange"/>
+                </assert_contents>
+            </output>
+            <output name="verdict">
+                <assert_contents>
+                    <has_text text="&quot;effective_design&quot;: &quot;~batch + condition&quot;"/>
+                    <has_text text="&quot;new_bytes&quot;: 0"/>
+                </assert_contents>
+            </output>
+            <output name="query_report">
+                <assert_contents>
+                    <has_text text="0 B"/>
+                </assert_contents>
+            </output>
+            <output name="state_out">
+                <assert_contents>
+                    <has_size min="1000"/>
+                </assert_contents>
+            </output>
+        </test>
     </tests>
     <help format="markdown"><![CDATA[
 **What this tool does**
 
-**Focaloop Query** runs instant follow-up contrasts, population allele-frequency comparisons, microbiome association and diversity tests, or zero-byte assembly scaffold curation directly against a saved `.focaloop.tar.zst` state bundle from **Focaloop ExpressionLoop**, **Focaloop ChromatinLoop**, **Focaloop VariationLoop**, **Focaloop MetaLoop**, or **Focaloop AssemblyLoop**. It finishes in seconds and downloads zero new sequencing bytes.
+**Focaloop Query** runs instant follow-up contrasts, population allele-frequency comparisons, microbiome association and diversity tests, or zero-byte assembly scaffold curation directly against a saved `.focaloop.tar.zst` state bundle from **Focaloop ExpressionLoop**, **Focaloop ChromatinLoop**, **Focaloop VariationLoop**, **Focaloop MetaLoop**, or **Focaloop AssemblyLoop**. Select your state bundle, pick the query mode, and click **Run Tool** — 2-group comparisons and assembly summaries run with zero textboxes, finishing in seconds while downloading zero new sequencing bytes.
 
 -----
 
@@ -525,10 +701,10 @@ focaloop query
 
 1. **Offline recomputation and curation:** Focaloop Query opens your saved state bundle and disables network access completely while running your requested comparison or scaffold AGP edit.
 2. **Engine-aware execution:**
-   - **ExpressionLoop or 1D ChromatinLoop state:** Refits the negative-binomial PyDESeq2 differential model across every gene or consensus chromatin peak for your new group comparison and optional updated model formula (`~C(batch) + condition`).
-   - **VariationLoop cohort state:** Computes per-site alternate allele frequencies, allele-frequency differences, and chromosome-adjusted Hudson Fst across called samples in your two selected sub-cohorts plus a permutation p-value.
+   - **ExpressionLoop or 1D ChromatinLoop state:** Auto-detects the 2 groups in your saved sample metadata (placing baseline names such as `control`, `WT`, `normal`, `untreated`, `mock`, or `vehicle` in the denominator) or compares custom groups, refitting the negative-binomial PyDESeq2 differential model with optional batch adjustment (`--covariates batch` or `--design ~C(batch) + condition`).
+   - **VariationLoop cohort state:** Auto-detects 2 populations or compares custom groups, computing per-site alternate allele frequencies, allele-frequency differences, and chromosome-adjusted Hudson Fst across called samples plus a permutation p-value.
    - **MetaLoop state:** Runs MaAsLin3-like two-part taxon abundance and prevalence models, community beta-diversity PERMANOVA (with optional `--subject-col` repeated-measures subject blocking), or cross-group vs. within-group shared-strain enrichment tests.
-   - **AssemblyLoop state:** Inspects or edits scaffold AGP layouts (`agp:summary`, `agp:break`, `agp:invert`, `agp:join`), moves sequences between nuclear and cobiont partitions (`decon:promote_cobiont`, `decon:rescue_host`), or lists unresolved scaffold gap spans (`gaps:all`).
+   - **AssemblyLoop state:** Inspects or edits scaffold AGP layouts (summary, break at part, invert part, or join scaffolds), moves sequences between nuclear and cobiont partitions, or lists unresolved scaffold gap spans.
 3. **Holdout semantics and chained online alpha-wealth:**
    - **Chained `--out-state-archive` lineage:** Because Galaxy History datasets are immutable, online alpha-wealth (`alpha_wealth_after`) tracks sequentially along a **chained Updated state bundle (`--out-state-archive`) lineage**. Always pass the **Updated state bundle** from query *k* as the input `--state` of query *k + 1* rather than re-running parallel queries off the original bundle.
    - **Biological confirmation vs. technical concordance:** Biological holdout confirmation (`confirmed=true`) requires biological sample-level holdout enabled (`--enable-bio-holdout`) on cohorts with `n >= 6` biological replicates per arm (and per categorical design cell, reserving at least 2 biological replicates per arm with independent holdout variance estimation). Runs with biological sample holdout disabled (default) or smaller cohorts (`n < 6` per arm or design cell) keep 100% of samples in primary outputs and evaluate within-sample read, molecule, or locus splits strictly as a technical concordance check (`technical_concordant`, `confirmed=false`) rather than claiming biological confirmation.
@@ -539,15 +715,15 @@ focaloop query
 
 **Choosing a query mode**
 
-| State bundle source | Mode to choose | Example directive |
+| State bundle source | Mode to choose | Default behavior (or custom option) |
 | --- | --- | --- |
-| **Focaloop ExpressionLoop** | **Differential expression or chromatin accessibility contrast** | Column `condition`, Test group `dose_high`, Reference group `control` |
-| **Focaloop ChromatinLoop** (1D multi-group) | **Differential expression or chromatin accessibility contrast** | Column `condition`, Test group `treated`, Reference group `control` |
-| **Focaloop VariationLoop** (multi-group cohort) | **Population allele-frequency and Fst comparison** | Column `site`, First group `north`, Second group `south` |
-| **Focaloop MetaLoop** | **Microbiome association, diversity, or strain sharing** | Column `condition`, First group `treated`, Second group `control` |
-| **Focaloop AssemblyLoop** | **Assembly scaffold AGP inspection and curation** | `agp:summary`, `agp:break:scaffold_1:2`, `agp:join:scaffold_1:scaffold_2:+` |
-| **Focaloop AssemblyLoop** | **Assembly decontamination audit and host rescue** | `decon:all`, `decon:rescue_host:scaffold_9`, `decon:promote_cobiont:scaffold_14` |
-| **Focaloop AssemblyLoop** | **Assembly unresolved gap and tangle spans** | `gaps:all` |
+| **Focaloop ExpressionLoop** | **Differential contrast (ExpressionLoop or ChromatinLoop)** | Auto-detects 2 groups from state metadata, or choose specific column and groups |
+| **Focaloop ChromatinLoop** (1D multi-group) | **Differential contrast (ExpressionLoop or ChromatinLoop)** | Auto-detects 2 groups from state metadata, or choose specific column and groups |
+| **Focaloop VariationLoop** (multi-group cohort) | **Population Fst (VariationLoop)** | Auto-detects 2 populations from state metadata, or choose specific column and populations |
+| **Focaloop MetaLoop** | **Microbiome follow-up (MetaLoop)** | Auto-detects 2 groups for taxon association, PERMANOVA, or strain sharing |
+| **Focaloop AssemblyLoop** | **Scaffold AGP curation (AssemblyLoop)** | Inspects AGP summary, or structured Break, Invert, or Join operations |
+| **Focaloop AssemblyLoop** | **Decontamination audit (AssemblyLoop)** | Inspects all scaffold verdicts, or moves cobiont or rescued host scaffolds |
+| **Focaloop AssemblyLoop** | **Unresolved gaps (AssemblyLoop)** | Lists unresolved gap and tangle spans (`gaps:all`) |
 
     ]]></help>
     <expand macro="citations">

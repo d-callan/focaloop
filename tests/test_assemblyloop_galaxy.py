@@ -170,24 +170,103 @@ def test_cli_assemblyloop_e2e_resume_and_warm_query(tmp_path: Path, monkeypatch:
 
 
 def test_assemblyloop_galaxy_xml_passes_strict_linter() -> None:
+    import re
     import xml.etree.ElementTree as ET
 
-    xml_path = REPO_ROOT / "tools" / "focaloop" / "assemblyloop.xml"
-    assert xml_path.is_file()
+    tools_dir = REPO_ROOT / "tools" / "focaloop"
+    xml_path = tools_dir / "assemblyloop.xml"
+    ca_path = tools_dir / "chrom_align.xml"
+    assert xml_path.is_file() and ca_path.is_file()
+
+    # 1. AssemblyLoop consumer-grade UX invariants
     root = ET.parse(xml_path).getroot()
     assert root.get("id") == "focaloop_assemblyloop"
     assert root.get("profile") == "@PROFILE@"
     cmd = root.find("command")
     assert cmd is not None and cmd.get("detect_errors") == "exit_code"
-    assert "@THREADS@" in (cmd.text or "")
+    cmd_txt = cmd.text or ""
+    assert "@THREADS@" in cmd_txt
+    assert "GALAXY_MEMORY_MB" in cmd_txt and '--memory-max-gib "\\$MEM_GIB"' in cmd_txt
+    assert "$advanced_options.enable_gap_closing" in cmd_txt
+
+    inputs_el = root.find("inputs")
+    assert inputs_el is not None
+    top_children = [(c.tag, c.get("name") or c.get("argument")) for c in list(inputs_el)]
+    assert top_children == [
+        ("conditional", "run_mode"),
+        ("conditional", "phasing"),
+        ("section", "advanced_options"),
+    ]
+    assert len(inputs_el.findall(".//conditional[@name='phasing']")) == 1
+    assert inputs_el.find("./conditional[@name='run_mode']/param[@name='run_type']").get("display") == "radio"
+    assert inputs_el.find("./conditional[@name='phasing']/param[@argument='--mode']").get("display") == "radio"
+    hic_dip_params = list(inputs_el.find("./conditional[@name='phasing']/when[@value='hic_diploid']"))
+    assert len(hic_dip_params) == 1 and hic_dip_params[0].get("name") == "hic_reads"
+
+    adv = inputs_el.find("./section[@name='advanced_options']")
+    assert adv is not None and adv.get("expanded") == "false"
+    for toggle in ("include_organelle", "include_summary_tsv", "include_pretext", "emit_cobionts"):
+        t_el = adv.find(f"./param[@name='{toggle}']")
+        assert t_el is not None and t_el.get("checked") == "false"
+    assert adv.find("./param[@name='sample_name_override']") is not None
+
     outputs = root.find("outputs")
     assert outputs is not None and len(list(outputs)) == 9
+    unfiltered_outputs = [o.get("name") for o in list(outputs) if o.find("filter") is None]
+    assert unfiltered_outputs == ["primary_assembly", "haplotypes", "assembly_report", "assembly_state"]
+
     tests_el = root.find("tests")
     assert tests_el is not None and len(tests_el.findall("test")) >= 2
     test_list = tests_el.findall("test")
-    assert test_list[0].get("expect_num_outputs") == "6"
+    assert test_list[0].get("expect_num_outputs") == "4"
     assert test_list[1].get("expect_num_outputs") == "7"
-    td_file = REPO_ROOT / "tools" / "focaloop" / "test-data" / "assemblyloop" / "reads.fastq"
-    ref_file = REPO_ROOT / "tools" / "focaloop" / "test-data" / "assemblyloop" / "ref.fasta"
+    td_file = tools_dir / "test-data" / "assemblyloop" / "reads.fastq"
+    ref_file = tools_dir / "test-data" / "assemblyloop" / "ref.fasta"
     assert td_file.is_file() and td_file.stat().st_size < 100_000
     assert ref_file.is_file() and ref_file.stat().st_size < 50_000
+
+    # 2. ChromAlign consumer-grade UX invariants
+    ca_root = ET.parse(ca_path).getroot()
+    assert "reference alignment identity (qv-scale)" in (ca_root.findtext("description") or "").lower()
+    ca_inputs = ca_root.find("inputs")
+    assert ca_inputs is not None
+    ca_top = [(c.tag, c.get("name") or c.get("argument")) for c in list(ca_inputs)]
+    assert ca_top == [
+        ("param", "--asm-fasta"),
+        ("conditional", "ref_source"),
+        ("section", "advanced_options"),
+    ]
+    assert ca_inputs.find("./conditional[@name='ref_source']/param[@name='source']").get("display") == "radio"
+    ca_adv = ca_inputs.find("./section[@name='advanced_options']")
+    assert ca_adv is not None and ca_adv.get("expanded") == "false"
+    assert ca_adv.find("./param[@name='include_summary_json']").get("checked") == "false"
+    assert ca_adv.find("./param[@argument='--sample-label']") is not None
+    ca_unfiltered = [o.get("name") for o in list(ca_root.find("outputs")) if o.find("filter") is None]
+    assert ca_unfiltered == ["chrom_align_tsv", "synteny_svg", "chrom_align_report"]
+
+    # 3. Zero orphaned params + optional official Galaxy XSD & lint check
+    for w_path in (xml_path, ca_path):
+        w_root = ET.parse(w_path).getroot()
+        w_cmd = (w_root.findtext("command") or "") + "\n" + "\n".join(
+            cf.text or "" for cf in w_root.findall(".//configfile")
+        )
+        for p_el in w_root.findall(".//inputs//param"):
+            pname = p_el.get("name") or (p_el.get("argument") or "").lstrip("-").replace("-", "_")
+            assert re.search(r"(?:[$]|[.]|\[['\"])" + re.escape(pname) + r"\b", w_cmd), (
+                f"Orphaned param {pname!r} in {w_path.name}"
+            )
+    try:
+        import lxml.etree as etree
+        from galaxy.tool_util import lint as gx_lint, parser as gx_parser
+    except ImportError:
+        return
+    xsd_env = os.environ.get("GALAXY_XSD_PATH", "")
+    xsd_schema = etree.XMLSchema(etree.parse(xsd_env)) if (xsd_env and Path(xsd_env).is_file()) else None
+    for w_path in (xml_path, ca_path):
+        ts = gx_parser.get_tool_source(str(w_path))
+        ctx = gx_lint.LintContext("all")
+        gx_lint.lint_tool_source_with(ctx, ts)
+        assert not ctx.error_messages, ctx.error_messages
+        assert not ctx.warn_messages, ctx.warn_messages
+        if xsd_schema is not None:
+            assert xsd_schema.validate(ts.xml_tree), xsd_schema.error_log

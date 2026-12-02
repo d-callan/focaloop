@@ -1429,21 +1429,68 @@ def test_lesser_l95_l99_l101_wrapper_tests_containers_and_galaxy_setup(tmp_path)
         state_val = t_el.find("./param[@name='state']").attrib["value"]
         cond_el = t_el.find("./conditional[@name='query_type']")
         q_params = {p.attrib["name"]: p.attrib["value"] for p in cond_el.findall("./param")}
+        cmp_el = cond_el.find("./conditional[@name='comparison']")
+        cmp_params = {p.attrib["name"]: p.attrib["value"] for p in cmp_el.findall("./param")} if cmp_el is not None else {}
+        agp_el = cond_el.find("./conditional[@name='agp_op']")
+        agp_params = {p.attrib["name"]: p.attrib["value"] for p in agp_el.findall("./param")} if agp_el is not None else {}
+        decon_el = cond_el.find("./conditional[@name='decon_op']")
+        decon_params = {p.attrib["name"]: p.attrib["value"] for p in decon_el.findall("./param")} if decon_el is not None else {}
+        adv_el = t_el.find("./section[@name='advanced_options']")
+        adv_params = {p.attrib["name"]: p.attrib["value"] for p in adv_el.findall("./param")} if adv_el is not None else {}
+
         mode = q_params["mode"]
         eff_mode = mode
         if mode == "contrast":
-            contrast = f"{q_params['factor_name']}:{q_params['group_a']}:{q_params['group_b']}"
+            if cmp_params.get("cmp_mode", "auto") == "auto":
+                contrast = "auto"
+            else:
+                contrast = (
+                    f"{cmp_params.get('factor_name', 'condition')}:"
+                    f"{cmp_params.get('group_a', 'treated')}:"
+                    f"{cmp_params.get('group_b', 'control')}"
+                )
         elif mode == "fst":
-            contrast = f"{q_params['group_column']}={q_params['group_a']}:{q_params['group_b']}"
+            if cmp_params.get("cmp_mode", "auto") == "auto":
+                contrast = "auto"
+            else:
+                contrast = (
+                    f"{cmp_params.get('group_column', 'group')}="
+                    f"{cmp_params.get('group_a', 'group_a')}:"
+                    f"{cmp_params.get('group_b', 'group_b')}"
+                )
         elif mode == "meta_assoc":
             eff_mode = q_params.get("metaloop_submode", "meta_assoc")
-            contrast = f"{q_params['factor_name']}:{q_params['group_a']}:{q_params['group_b']}"
+            if cmp_params.get("cmp_mode", "auto") == "auto":
+                contrast = "auto"
+            else:
+                contrast = (
+                    f"{cmp_params.get('factor_name', 'condition')}:"
+                    f"{cmp_params.get('group_a', 'treated')}:"
+                    f"{cmp_params.get('group_b', 'control')}"
+                )
         elif mode == "curate":
-            contrast = q_params.get("agp_spec", "agp:summary")
+            act = agp_params.get("action", "summary")
+            if act == "summary":
+                contrast = "agp:summary"
+            elif act in ("break", "invert"):
+                contrast = f"agp:{act}:{agp_params.get('scaffold_id', 'scaffold_1')}:{agp_params.get('part_num', '2')}"
+            else:
+                contrast = (
+                    f"agp:join:{agp_params.get('scaffold_a', 'scaffold_1')}:"
+                    f"{agp_params.get('scaffold_b', 'scaffold_2')}:"
+                    f"{agp_params.get('orientation', '+')}"
+                )
         elif mode == "decon":
-            contrast = q_params.get("decon_spec", "decon:all")
+            act = decon_params.get("action", "all")
+            if act == "all":
+                contrast = "decon:all"
+            else:
+                contrast = f"decon:{act}:{decon_params.get('scaffold_id', 'scaffold_1')}"
         else:
             contrast = "gaps:all"
+
+        if adv_params.get("expert_directive_override", "").strip():
+            contrast = adv_params["expert_directive_override"].strip()
 
         out_tbl = tmp_path / f"t{idx}_table.tsv"
         out_ver = tmp_path / f"t{idx}_verdict.json"
@@ -1469,12 +1516,20 @@ def test_lesser_l95_l99_l101_wrapper_tests_containers_and_galaxy_setup(tmp_path)
         ]
         if mode in ("curate", "decon"):
             argv.extend(["--out-fasta", str(out_fa)])
-        if q_params.get("subset"):
-            argv.extend(["--subset", q_params["subset"]])
-        if q_params.get("hypothesis"):
-            argv.extend(["--hypothesis", q_params["hypothesis"]])
-        if q_params.get("design"):
-            argv.extend(["--design", q_params["design"]])
+        if adv_params.get("covariates"):
+            argv.extend(["--covariates", adv_params["covariates"]])
+        if adv_params.get("subset"):
+            argv.extend(["--subset", adv_params["subset"]])
+        if adv_params.get("hypothesis"):
+            argv.extend(["--hypothesis", adv_params["hypothesis"]])
+        if adv_params.get("subject_col"):
+            argv.extend(["--subject-col", adv_params["subject_col"]])
+        if adv_params.get("design"):
+            argv.extend(["--design", adv_params["design"]])
+        if adv_params.get("alpha_budget"):
+            argv.extend(["--alpha-budget", adv_params["alpha_budget"]])
+        if adv_params.get("n_perm"):
+            argv.extend(["--n-perm", adv_params["n_perm"]])
 
         assert cli.main(argv) == 0
         out_map = {
@@ -1660,4 +1715,142 @@ def test_r3_metaloop_warm_query_subject_col_strata_and_manifest_hardening(
             state_dir=tmp_path / "mv_st",
             disallow_local_manifest_paths=True,
         )
+
+
+def test_consumer_query_auto_contrast_covariates_and_xml_invariants(tmp_path: Path) -> None:
+    """Verify consumer-grade auto-contrast, <col>:auto, baseline ordering, --covariates, !=2-level errors, and focaloop_query.xml UX."""
+    # 1. ExpressionLoop auto-contrast + <col>:auto + --covariates
+    el_dir, _ = _make_expression_state(tmp_path / "el_auto", tmp_path / "w_auto", with_holdout=True)
+    # Note: disc_samples lists control FIRST and treated SECOND -> auto must place control in denominator!
+    r_el_auto = run_query(
+        el_dir,
+        "auto",
+        "human",
+        tmp_path / "el_auto.tsv",
+        tmp_path / "el_auto.json",
+        covariates="plate",
+    )
+    assert r_el_auto["contrast"] == {"field": "condition", "a": "treated", "b": "control"}
+    assert r_el_auto["effective_design"] == "~plate + condition"
+
+    # <col>:auto on non-condition column 'drug' ('none' vs 'cip') + C(plate) covariate
+    r_el_col_auto = run_query(
+        el_dir,
+        "drug:auto",
+        "human",
+        tmp_path / "el_drug.tsv",
+        tmp_path / "el_drug.json",
+        covariates="C(plate)",
+    )
+    assert r_el_col_auto["contrast"]["field"] == "drug"
+    assert r_el_col_auto["effective_design"] == "~C(plate) + drug"
+
+    # 3-group ExpressionLoop state with contrast='auto' raises friendly ValueError (never silently picks plate!)
+    sm_3 = pd.read_parquet(el_dir / "sample_metadata.parquet")
+    sm_3.loc[sm_3.index[-2:], "condition"] = "high_dose"
+    sm_3.to_parquet(el_dir / "sample_metadata.parquet", index=False)
+    # Also update target_counts condition column so gl["meta"] matches
+    tc_p = el_dir / "panexpr_state" / "target_counts.parquet"
+    df_tc3 = pq.read_table(tc_p).to_pandas()
+    df_tc3.loc[df_tc3["sample"].isin(["s7", "s8"]), "condition"] = "high_dose"
+    pq.write_table(pa.Table.from_pandas(df_tc3, schema=TARGET_COUNTS_SCHEMA, preserve_index=False), tc_p, compression="zstd")
+    with pytest.raises(ValueError, match="Auto-detect comparison requires 2 groups"):
+        run_query(el_dir, "auto", "human", tmp_path / "bad3.tsv", tmp_path / "bad3.json")
+
+    # 2. Baseline denominator ordering across canonical baseline names
+    for base_lbl in ("control", "ctrl", "wt", "wildtype", "normal", "untreated", "mock", "vehicle"):
+        df_b = pd.DataFrame({"sample": ["s1", "s2"], "condition": [base_lbl, "perturbed"]})
+        fac_b, a_b, b_b = galaxy_runners._resolve_auto_query_contrast(df_b, "auto")
+        assert (fac_b, a_b, b_b) == ("condition", "perturbed", base_lbl)
+
+    # 3. ChromatinLoop auto-contrast + --covariates
+    cl_arc = TEST_DATA / "chromatinloop_state.tar.zst"
+    cl_unpacked = archive.unpack_state(cl_arc, tmp_path / "cl_unpacked")
+    cl_sm = pd.read_parquet(cl_unpacked / "sample_metadata.parquet")
+    cl_sm["batch"] = ["b1", "b2", "b1", "b1", "b2", "b2"][: len(cl_sm)]
+    cl_sm.to_parquet(cl_unpacked / "sample_metadata.parquet", index=False)
+    r_cl = run_query(
+        cl_unpacked,
+        "auto",
+        "human",
+        tmp_path / "cl_q.tsv",
+        tmp_path / "cl_q.json",
+        covariates="batch",
+    )
+    assert r_cl["contrast"]["field"] == "condition"
+    assert r_cl["contrast"]["a"] == "treated"
+    assert r_cl["contrast"]["b"] == "control"
+    assert r_cl["contrast"]["design"] == "~batch + condition"
+
+    # 4. MetaLoop auto-contrast + --covariates
+    ml_arc = TEST_DATA / "metaloop" / "metaloop_state.tar.zst"
+    ml_unpacked = archive.unpack_state(ml_arc, tmp_path / "ml_unpacked")
+    ml_sm = pd.read_parquet(ml_unpacked / "sample_metadata.parquet")
+    ml_sm["batch"] = ["B1", "B2"] * (len(ml_sm) // 2)
+    ml_sm.to_parquet(ml_unpacked / "sample_metadata.parquet", index=False)
+    r_ml = run_query(
+        ml_unpacked,
+        "auto",
+        "human",
+        tmp_path / "ml_q.tsv",
+        tmp_path / "ml_q.json",
+        mode="meta_assoc",
+        covariates="batch",
+    )
+    assert r_ml["contrast"] == {"field": "condition", "a": ["treated"], "b": ["control"]}
+    assert r_ml["effective_design"] == "~batch + condition"
+
+    # 5. VariationLoop auto-contrast + !=2 populations error
+    r_vl = run_query(
+        TEST_DATA / "variationloop_query_state.focaloop.tar.zst",
+        "auto",
+        "human",
+        tmp_path / "vl_q.tsv",
+        tmp_path / "vl_q.json",
+        mode="fst",
+    )
+    assert r_vl["contrast"] == {"field": "group", "a": ["north"], "b": ["south"]}
+
+    st_vl3 = _make_variation_state(
+        tmp_path / "vl_3pop",
+        [
+            {"sample": "a1", "group": "north", "reads_counted": 500},
+            {"sample": "b1", "group": "south", "reads_counted": 500},
+            {"sample": "c1", "group": "west", "reads_counted": 500},
+        ],
+        [{"sample_id": "a1", "pos": 100, "gt": "1/1"}],
+    )
+    with pytest.raises(ValueError, match="Auto-detect comparison requires 2 groups"):
+        run_query(st_vl3, "auto", "human", tmp_path / "vl3.tsv", tmp_path / "vl3.json", mode="fst")
+
+    # 6. focaloop_query.xml consumer-grade layout invariants & zero orphaned params
+    q_xml = REPO_ROOT / "tools" / "focaloop" / "focaloop_query.xml"
+    raw_q = q_xml.read_text(encoding="utf-8")
+    assert "sieve" not in raw_q.lower()
+    q_root = ET.parse(q_xml).getroot()
+    q_cmd = q_root.findtext("command") or ""
+    q_inputs = q_root.find("inputs")
+    assert q_inputs is not None
+    for p in q_inputs.iter("param"):
+        pname = p.get("name") or (p.get("argument") or "").lstrip("-").replace("-", "_")
+        assert pname and re.search(r"\b" + re.escape(pname) + r"\b", q_cmd), f"Orphaned param {pname!r} in focaloop_query.xml"
+
+    q_sections = q_root.findall("./inputs/section")
+    assert len(q_sections) == 1
+    assert q_sections[0].get("name") == "advanced_options"
+    assert q_sections[0].get("expanded") == "false"
+    assert q_sections[0].find("./param[@argument='--covariates']") is not None
+    assert q_sections[0].find("./param[@name='expert_directive_override']") is not None
+    assert [o.get("value") for o in q_root.findall(".//conditional[@name='agp_op']/param[@name='action']/option")] == [
+        "summary",
+        "break",
+        "invert",
+        "join",
+    ]
+    assert [o.get("value") for o in q_root.findall(".//conditional[@name='decon_op']/param[@name='action']/option")] == [
+        "all",
+        "promote_cobiont",
+        "rescue_host",
+    ]
+
 

@@ -15,10 +15,25 @@
     <expand macro="chromatinloop_requirements"/>
     <version_command>focaloop --version</version_command>
     <command detect_errors="exit_code"><![CDATA[
+#if str($input_source.source_type) == "two_conditions"
+    #set $ga_is_pe = $input_source.group_a_reads.collection.collection_type.endswith("paired")
+    #set $gb_is_pe = $input_source.group_b_reads.collection.collection_type.endswith("paired")
+    #if $ga_is_pe != $gb_is_pe
+        echo "Test and Control collections must both be paired-end or both be single-end." >&2 && exit 1 &&
+    #end if
+#elif str($input_source.source_type) == "attached_sample_sheet"
+    #if not getattr($input_source.reads_collection.collection, 'column_definitions', None)
+        echo "Selected chromatin collection does not have an attached Galaxy sample sheet. Switch Experimental design to Collection + sample sheet table or Two conditions." >&2 && exit 1 &&
+    #end if
+#end if
+#set $is_prealigned = str($input_source.source_type) == "prealigned"
+#set $pre_kind = str($input_source.prealigned_type.kind) if $is_prealigned else ""
+#set $ga = str($advanced_options.group_a_label).replace("'", "_").strip().lstrip("-") or "treated"
+#set $gb = str($advanced_options.group_b_label).replace("'", "_").strip().lstrip("-") or "control"
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 mkdir -p bigwigs_out &&
 focaloop chromatinloop
-    #if str($input_source.source_type) == "precomputed_pairs"
+    #if $pre_kind == "precomputed_pairs"
         --assay 'hic'
     #else
         --assay '$assay'
@@ -28,249 +43,326 @@ focaloop chromatinloop
         --ref-dbkey '${str($ref_source.cached_fasta.fields.dbkey).replace("'", "_").lstrip("-")}'
         --ref-name '${str($ref_source.cached_fasta.fields.name).replace("'", "_").lstrip("-")}'
         --ref-value '${str($ref_source.cached_fasta.fields.value).replace("'", "_").lstrip("-")}'
-        #if str($ref_source.cached_gtf_source.gtf_source) == "auto"
-            --auto-ref-gtf
-        #elif str($ref_source.cached_gtf_source.gtf_source) == "history"
-            --ref-gtf '$ref_source.cached_gtf_source.ref_gtf'
-        #end if
     #elif str($ref_source.source) == "history"
         --ref-fasta '$ref_source.ref_fasta'
-        #if $ref_source.ref_gtf
-            --ref-gtf '$ref_source.ref_gtf'
-        #end if
     #elif str($ref_source.source) == "ncbi"
         --ncbi-accession '${str($ref_source.ncbi_accession).strip()}'
-        #if $ref_source.custom_gtf
-            --ref-gtf '$ref_source.custom_gtf'
-        #end if
     #end if
 
-    #if str($spikein_options.spikein_source.source) == "history"
-        --spikein-fasta '$spikein_options.spikein_source.spikein_fasta'
-    #elif str($spikein_options.spikein_source.source) == "ncbi"
-        --spikein-ncbi-accession '${str($spikein_options.spikein_source.spikein_ncbi_accession).strip()}'
+    #if str($advanced_options.gtf_mode.mode) == "auto"
+        --auto-ref-gtf
+    #elif str($advanced_options.gtf_mode.mode) == "history"
+        --ref-gtf '$advanced_options.gtf_mode.ref_gtf'
     #end if
 
-    #if str($input_source.source_type) == "collections_pe"
-        #set $ga_lbl = str($input_source.group_a_label).replace("'", "_").strip().lstrip("-") or "treated"
-        #set $gb_lbl = str($input_source.group_b_label).replace("'", "_").strip().lstrip("-") or "control"
-        #set $ga_raw = [str($p.element_identifier).replace("'", "_").strip().lstrip("-") or "sample" for $p in $input_source.group_a_paired]
-        #set $gb_raw = ([str($p.element_identifier).replace("'", "_").strip().lstrip("-") or "sample" for $p in $input_source.group_b_paired] if $input_source.group_b_paired else [])
+    #if str($advanced_options.spikein.source) == "history"
+        --spikein-fasta '$advanced_options.spikein.spikein_fasta'
+    #elif str($advanced_options.spikein.source) == "ncbi"
+        --spikein-ncbi-accession '${str($advanced_options.spikein.spikein_ncbi_accession).strip()}'
+    #end if
+
+    #if str($input_source.source_type) == "two_conditions"
+        #set $ga_raw = [str($el.element_identifier).replace("'", "_").strip().lstrip("-") or "sample" for $el in $input_source.group_a_reads]
+        #set $gb_raw = [str($el.element_identifier).replace("'", "_").strip().lstrip("-") or "sample" for $el in $input_source.group_b_reads]
         #set $dup_ab = bool(set($ga_raw) & set($gb_raw))
-        --group-a-label '${str($input_source.group_a_label).strip() or "treated"}'
-        --reads-r1
-        #for $pair in $input_source.group_a_paired
-            '$pair.forward'
-        #end for
-        --reads-r2
-        #for $pair in $input_source.group_a_paired
-            '$pair.reverse'
-        #end for
-        --read-ids
-        #for $pair in $input_source.group_a_paired
-            #set $eid = (str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")
-            #if $dup_ab
-                '${ga_lbl}__${eid}'
-            #else
-                '${eid}'
-            #end if
-        #end for
-        #if $input_source.group_b_paired
-            --group-b-label '${str($input_source.group_b_label).strip() or "control"}'
+        --group-a-label '${ga}'
+        --group-b-label '${gb}'
+        --contrast 'condition:${ga}:${gb}'
+        #if $input_source.group_a_reads.collection.collection_type.endswith("paired")
+            --reads-r1
+            #for $pair in $input_source.group_a_reads
+                '$pair.forward'
+            #end for
+            --reads-r2
+            #for $pair in $input_source.group_a_reads
+                '$pair.reverse'
+            #end for
+            --read-ids
+            #for $pair in $input_source.group_a_reads
+                #set $eid = (str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")
+                #if $dup_ab
+                    '${ga}__${eid}'
+                #else
+                    '${eid}'
+                #end if
+            #end for
             --group-b-r1
-            #for $pair in $input_source.group_b_paired
+            #for $pair in $input_source.group_b_reads
                 '$pair.forward'
             #end for
             --group-b-r2
-            #for $pair in $input_source.group_b_paired
+            #for $pair in $input_source.group_b_reads
                 '$pair.reverse'
             #end for
             --group-b-ids
-            #for $pair in $input_source.group_b_paired
+            #for $pair in $input_source.group_b_reads
                 #set $eid = (str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")
                 #if $dup_ab
-                    '${gb_lbl}__${eid}'
+                    '${gb}__${eid}'
+                #else
+                    '${eid}'
+                #end if
+            #end for
+        #else
+            --reads
+            #for $r in $input_source.group_a_reads
+                '$r'
+            #end for
+            --read-ids
+            #for $r in $input_source.group_a_reads
+                #set $eid = (str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")
+                #if $dup_ab
+                    '${ga}__${eid}'
+                #else
+                    '${eid}'
+                #end if
+            #end for
+            --group-b-reads
+            #for $r in $input_source.group_b_reads
+                '$r'
+            #end for
+            --group-b-ids
+            #for $r in $input_source.group_b_reads
+                #set $eid = (str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")
+                #if $dup_ab
+                    '${gb}__${eid}'
                 #else
                     '${eid}'
                 #end if
             #end for
         #end if
-        #if $input_source.control_paired
-            --control-r1
-            #for $pair in $input_source.control_paired
-                '$pair.forward'
-            #end for
-            --control-r2
-            #for $pair in $input_source.control_paired
-                '$pair.reverse'
-            #end for
-            --control-ids
-            #for $pair in $input_source.control_paired
-                '${(str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
-            #end for
-        #end if
-    #elif str($input_source.source_type) == "collections_se"
-        --group-a-label '${str($input_source.group_a_label).strip() or "treated"}'
-        --reads
-        #for $r in $input_source.group_a_single
-            '$r'
-        #end for
-        --read-ids
-        #for $r in $input_source.group_a_single
-            '${(str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
-        #end for
-        #if $input_source.group_b_single
-            --group-b-label '${str($input_source.group_b_label).strip() or "control"}'
-            --group-b-reads
-            #for $r in $input_source.group_b_single
-                '$r'
-            #end for
-            --group-b-ids
-            #for $r in $input_source.group_b_single
-                '${(str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
-            #end for
-        #end if
-        #if $input_source.control_single
-            --control-reads
-            #for $r in $input_source.control_single
-                '$r'
-            #end for
-            --control-ids
-            #for $r in $input_source.control_single
-                '${(str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
-            #end for
-        #end if
-    #elif str($input_source.source_type) == "public_sra"
-        --manifest '$inline_chrom_manifest_tsv'
-        --disallow-local-manifest-paths
-    #elif str($input_source.source_type) == "manifest_cohort"
-        --manifest '$input_source.manifest'
-        --disallow-local-manifest-paths
-        #if $input_source.cohort_paired
+    #elif str($input_source.source_type) == "single_group"
+        --group-a-label '${ga}'
+        #if $input_source.single_reads.collection.collection_type.endswith("paired")
             --reads-r1
-            #for $pair in $input_source.cohort_paired
+            #for $pair in $input_source.single_reads
                 '$pair.forward'
             #end for
             --reads-r2
-            #for $pair in $input_source.cohort_paired
+            #for $pair in $input_source.single_reads
                 '$pair.reverse'
             #end for
-            --read-ids
-            #for $pair in $input_source.cohort_paired
-                '${(str($pair.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
-            #end for
-        #end if
-        #if $input_source.cohort_single
+        #else
             --reads
-            #for $r in $input_source.cohort_single
+            #for $r in $input_source.single_reads
                 '$r'
             #end for
-            --single-read-ids
-            #for $r in $input_source.cohort_single
-                '${(str($r.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #end if
+        --read-ids
+        #for $el in $input_source.single_reads
+            '${(str($el.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+        #end for
+    #elif str($input_source.source_type) in ("attached_sample_sheet", "sample_sheet_table")
+        #if str($input_source.source_type) == "attached_sample_sheet"
+            --manifest '$attached_chrom_sheet_tsv'
+        #else
+            --manifest '$input_source.manifest'
+        #end if
+        --disallow-local-manifest-paths
+        #if $input_source.reads_collection.collection.collection_type.endswith("paired")
+            --reads-r1
+            #for $pair in $input_source.reads_collection
+                '$pair.forward'
+            #end for
+            --reads-r2
+            #for $pair in $input_source.reads_collection
+                '$pair.reverse'
+            #end for
+        #else
+            --reads
+            #for $r in $input_source.reads_collection
+                '$r'
             #end for
         #end if
-    #elif str($input_source.source_type) == "prealigned_bams"
-        --group-a-label '${str($input_source.group_a_label).strip() or "treated"}'
-        --bams
-        #for $b in $input_source.bams
-            '$b'
+        --read-ids
+        #for $el in $input_source.reads_collection
+            '${(str($el.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
         #end for
-        --bam-ids
-        #for $b in $input_source.bams
-            '${(str($b.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
-        #end for
-        #if $input_source.input_peaks
-            --input-peaks
-            #for $pk in $input_source.input_peaks
-                '$pk'
+        #if str($input_source.customize_stats.enable) == "no"
+            --contrast 'auto'
+        #else
+            #if str($input_source.customize_stats.comparison.mode) == "auto"
+                --contrast 'auto'
+            #else
+                #set $fcol = str($input_source.customize_stats.comparison.factor_col).strip() or "condition"
+                #set $tgrp = str($input_source.customize_stats.comparison.test_group).strip()
+                #set $cgrp = str($input_source.customize_stats.comparison.control_group).strip()
+                --contrast '${fcol}:${tgrp}:${cgrp}'
+            #end if
+            #if $input_source.customize_stats.covariates and str($input_source.customize_stats.covariates).strip()
+                --covariates '${str($input_source.customize_stats.covariates).strip()}'
+            #end if
+        #end if
+    #elif str($input_source.source_type) == "prealigned"
+        #if $pre_kind == "prealigned_bams"
+            --group-a-label '${ga}'
+            --bams
+            #for $b in $input_source.prealigned_type.bams
+                '$b'
+            #end for
+            --bam-ids
+            #for $b in $input_source.prealigned_type.bams
+                '${(str($b.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+            #end for
+            #if $input_source.prealigned_type.input_peaks
+                --input-peaks
+                #for $pk in $input_source.prealigned_type.input_peaks
+                    '$pk'
+                #end for
+            #end if
+            #if $input_source.prealigned_type.bam_manifest
+                --manifest '$input_source.prealigned_type.bam_manifest'
+                --disallow-local-manifest-paths
+                --contrast 'auto'
+            #end if
+        #elif $pre_kind == "replicate_bigwigs"
+            --bigwigs
+            #for $bw in $input_source.prealigned_type.bigwigs
+                '$bw'
+            #end for
+            --bigwig-ids
+            #for $bw in $input_source.prealigned_type.bigwigs
+                '${(str($bw.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
+            #end for
+            --bigwig-bin-size $input_source.prealigned_type.bigwig_bin_size
+        #else
+            --pairs
+            #for $p in $input_source.prealigned_type.pairs
+                '$p'
             #end for
         #end if
-    #elif str($input_source.source_type) == "replicate_bigwigs"
-        --bigwigs
-        #for $bw in $input_source.bigwigs
-            '$bw'
-        #end for
-        --bigwig-ids
-        #for $bw in $input_source.bigwigs
-            '${(str($bw.element_identifier).replace("'", "_").strip().lstrip("-") or "sample")}'
-        #end for
-        --bigwig-bin-size $input_source.bigwig_bin_size
-    #else
-        --pairs
-        #for $p in $input_source.pairs
-            '$p'
+    #elif str($input_source.source_type) == "public_sra"
+        --disallow-local-manifest-paths
+        #if str($input_source.sra_input.mode) == "two_groups"
+            --manifest '$inline_chrom_manifest_tsv'
+            --contrast 'condition:${ga}:${gb}'
+        #elif str($input_source.sra_input.mode) == "accessions"
+            --manifest '$inline_chrom_manifest_tsv'
+        #else
+            --manifest '$input_source.sra_input.manifest'
+            #if str($input_source.sra_input.customize_stats.enable) == "no"
+                --contrast 'auto'
+            #else
+                #if str($input_source.sra_input.customize_stats.comparison.mode) == "auto"
+                    --contrast 'auto'
+                #else
+                    #set $fcol = str($input_source.sra_input.customize_stats.comparison.factor_col).strip() or "condition"
+                    #set $tgrp = str($input_source.sra_input.customize_stats.comparison.test_group).strip()
+                    #set $cgrp = str($input_source.sra_input.customize_stats.comparison.control_group).strip()
+                    --contrast '${fcol}:${tgrp}:${cgrp}'
+                #end if
+                #if $input_source.sra_input.customize_stats.covariates and str($input_source.sra_input.customize_stats.covariates).strip()
+                    --covariates '${str($input_source.sra_input.customize_stats.covariates).strip()}'
+                #end if
+            #end if
+        #end if
+    #end if
+
+    #if $advanced_options.control_reads_col
+        #if $advanced_options.control_reads_col.collection.collection_type.endswith("paired")
+            --control-r1
+            #for $pair in $advanced_options.control_reads_col
+                '$pair.forward'
+            #end for
+            --control-r2
+            #for $pair in $advanced_options.control_reads_col
+                '$pair.reverse'
+            #end for
+        #else
+            --control-reads
+            #for $r in $advanced_options.control_reads_col
+                '$r'
+            #end for
+        #end if
+        --control-ids
+        #for $el in $advanced_options.control_reads_col
+            'bg__${(str($el.element_identifier).replace("'", "_").strip().lstrip("-") or "ctrl")}'
         #end for
     #end if
 
-    #if str($statistical_options.contrast).strip()
-        --contrast '${str($statistical_options.contrast).strip()}'
-    #end if
-    --design '$statistical_options.design'
-    $statistical_options.enable_bio_holdout
-    --qval $peak_options.qval
-    #if str($peak_options.broad) == "true"
-        --broad
-    #end if
-    --min-rep-overlap $peak_options.min_rep_overlap
-    --normalization '$peak_options.normalization'
-    --effective-genome-size $peak_options.effective_genome_size
-    --extsize $peak_options.extsize
-    --tn5-window $peak_options.tn5_window
-    --cutandrun-class '$peak_options.cutandrun_class'
-    #if $peak_options.blacklist_bed
-        --blacklist-bed '$peak_options.blacklist_bed'
+    $advanced_options.enable_bio_holdout
+    --qval $advanced_options.qval
+    $advanced_options.broad
+    --min-rep-overlap $advanced_options.min_rep_overlap
+    --normalization '$advanced_options.normalization'
+    --effective-genome-size $advanced_options.effective_genome_size
+    --extsize $advanced_options.extsize
+    --tn5-window $advanced_options.tn5_window
+    --cutandrun-class '$advanced_options.cutandrun_class'
+    #if $advanced_options.blacklist_bed
+        --blacklist-bed '$advanced_options.blacklist_bed'
     #end if
 
-    --hic-preset '$hic_options.hic_preset'
-    --hic-bin-size $hic_options.hic_bin_size
-    #if str($hic_options.hic_cis_only) == "true"
-        --hic-cis-only
-    #end if
-    #if $hic_options.capture_bed
-        --capture-bed '$hic_options.capture_bed'
+    --hic-preset '$advanced_options.hic_preset'
+    --hic-bin-size $advanced_options.hic_bin_size
+    $advanced_options.hic_cis_only
+    #if $advanced_options.capture_bed
+        --capture-bed '$advanced_options.capture_bed'
     #end if
 
-    #if str($stopping_options.budget_preset.preset) == "auto"
+    #if str($advanced_options.budget_preset.preset) == "auto"
         #if str($input_source.source_type) == "public_sra"
             --max-byte-fraction 0.25
         #else
             --max-byte-fraction 1.0
         #end if
         --delta-lfc-stop 0.05
-    #elif str($stopping_options.budget_preset.preset) == "adaptive_25"
+    #elif str($advanced_options.budget_preset.preset) == "adaptive_25"
         --max-byte-fraction 0.25
         --delta-lfc-stop 0.05
-    #elif str($stopping_options.budget_preset.preset) == "full"
+    #elif str($advanced_options.budget_preset.preset) == "full"
         --max-byte-fraction 1.0
         --delta-lfc-stop 0.05
     #else
-        --max-byte-fraction $stopping_options.budget_preset.max_byte_fraction
-        --delta-lfc-stop $stopping_options.budget_preset.delta_lfc_stop
+        --max-byte-fraction $advanced_options.budget_preset.max_byte_fraction
+        --delta-lfc-stop $advanced_options.budget_preset.delta_lfc_stop
     #end if
-    $stopping_options.adaptive_stop
-    --min-mapq $stopping_options.min_mapq
-    --aligner '$stopping_options.aligner'
+    $advanced_options.adaptive_stop
+    --min-mapq $advanced_options.min_mapq
+    --aligner '$advanced_options.aligner'
     @THREADS@
     --state-dir chromatinloop_state_dir
     --state-archive '$chromatin_state'
-    #if str($assay) != "hic" and str($input_source.source_type) not in ("precomputed_pairs", "replicate_bigwigs")
+    #set $emit_1d_tables = str($assay) != "hic" and not ($is_prealigned and $pre_kind in ("precomputed_pairs", "replicate_bigwigs"))
+    #if $emit_1d_tables
         --out-peaks '$consensus_peaks'
-        --out-counts '$peak_counts'
         --out-de '$diff_peaks'
+        #if $advanced_options.include_peak_counts
+            --out-counts '$peak_counts'
+        #end if
     #end if
-    #if str($assay) != "hic" and str($input_source.source_type) != "precomputed_pairs"
+    #if str($assay) != "hic" and not ($is_prealigned and $pre_kind == "precomputed_pairs")
         --out-bigwigs-dir bigwigs_out
     #end if
-    #if str($input_source.source_type) == "precomputed_pairs" or (str($assay) in ("auto", "hic") and str($input_source.source_type) not in ("collections_se", "prealigned_bams", "replicate_bigwigs"))
-        --out-cool '$hic_cool'
+    #set $emit_3d = ($is_prealigned and $pre_kind == "precomputed_pairs") or (str($assay) in ("auto", "hic") and not ($is_prealigned and $pre_kind in ("prealigned_bams", "replicate_bigwigs")))
+    #if $emit_3d
         --out-mcool '$hic_mcool'
-        --out-pairs '$hic_pairs'
+        #if $advanced_options.include_hic_cool
+            --out-cool '$hic_cool'
+        #end if
+        #if $advanced_options.include_hic_pairs
+            --out-pairs '$hic_pairs'
+        #end if
     #end if
     --out-report '$chromatin_report'
     ]]></command>
     <configfiles>
-        <configfile name="inline_chrom_manifest_tsv"><![CDATA[#if str($input_source.source_type) == "public_sra" and str($input_source.sra_input.mode) == "accessions"
+        <configfile name="attached_chrom_sheet_tsv"><![CDATA[#if str($input_source.source_type) == "attached_sample_sheet" and getattr($input_source.reads_collection.collection, 'column_definitions', None)
+#set $col_defs = $input_source.reads_collection.collection.column_definitions
+#set $headers = [str(cd['name']).replace('\t', '_').strip() for cd in $col_defs]
+#set $tab = '\t'
+#set $first_hdr = 'element_identifier' if 'sample_id' in [h.lower() for h in $headers] else 'sample_id'
+${first_hdr}${tab}${$tab.join($headers)}
+#for $key in $input_source.reads_collection.keys()
+#set $row_vals = $input_source.reads_collection.sample_sheet_row($key) or []
+#set $cells = [('' if $v is None else ('TRUE' if $v is True else ('FALSE' if $v is False else str($v).replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').strip()))) for $v in $row_vals]
+#set $clean_key = str($key).replace('\t', '_').replace('\n', '_').replace('\r', '_').strip()
+${clean_key}${tab}${$tab.join($cells)}
+#end for
+#end if]]></configfile>
+        <configfile name="inline_chrom_manifest_tsv"><![CDATA[#set $ga = str($advanced_options.group_a_label).replace("'", "_").strip().lstrip("-") or "treated"
+#set $gb = str($advanced_options.group_b_label).replace("'", "_").strip().lstrip("-") or "control"
+#if str($input_source.source_type) == "public_sra" and str($input_source.sra_input.mode) == "accessions"
 sample_id	condition	run_or_url
 #set $seen_accs = set()
 #set $raw_accs = str($input_source.sra_input.sra_accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
@@ -278,133 +370,215 @@ sample_id	condition	run_or_url
 #set $a = $acc.strip().upper()
 #if $a and $a not in $seen_accs
 #silent $seen_accs.add($a)
-${a}	treated	${a}
+${a}	${ga}	${a}
 #end if
 #end for
-#elif str($input_source.source_type) == "public_sra" and str($input_source.sra_input.mode) == "inline_groups"
+#elif str($input_source.source_type) == "public_sra" and str($input_source.sra_input.mode) == "two_groups"
 sample_id	condition	run_or_url
-#for $grp in $input_source.sra_input.condition_groups
-#set $gname = str($grp.group_name).strip()
-#set $seen_grp = set()
-#set $raw_accs = str($grp.accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
-#for $acc in $raw_accs.split()
+#set $seen_t = set()
+#set $raw_t = str($input_source.sra_input.test_accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
+#for $acc in $raw_t.split()
 #set $a = $acc.strip().upper()
-#if $a and $a not in $seen_grp
-#silent $seen_grp.add($a)
-${a}	${gname}	${a}
+#if $a and $a not in $seen_t
+#silent $seen_t.add($a)
+${a}	${ga}	${a}
 #end if
 #end for
+#set $seen_c = set()
+#set $raw_c = str($input_source.sra_input.control_accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
+#for $acc in $raw_c.split()
+#set $a = $acc.strip().upper()
+#if $a and $a not in $seen_c
+#silent $seen_c.add($a)
+${a}	${gb}	${a}
+#end if
 #end for
 #end if]]></configfile>
     </configfiles>
     <inputs>
-        <param argument="--assay" type="select" label="Chromatin assay modality" help="Select an explicit 1D or 3D modality so Galaxy emits only that modality's output datasets, or choose Automatic to detect 3D Hi-C ligation junctions vs. 1D ATAC-seq, CUT and RUN, or ChIP-seq fragment distributions from initial pilot reads.">
-            <option value="atac" selected="true">1D ATAC-seq (+4 / -5 bp Tn5 cutsite centering, NFR, and TSS enrichment)</option>
-            <option value="chip">1D ChIP-seq (paired fragment or single-end strand cross-correlation shift)</option>
-            <option value="cutandrun">1D CUT and RUN / CUT and Tag (fragment sizing and optional spike-in scaling)</option>
-            <option value="hic">3D Hi-C or Capture Hi-C (zero-BAM 5-prime walk to ICE-balanced .cool and .mcool)</option>
-            <option value="auto">Automatic (detect assay physics from initial read stream)</option>
+        <param argument="--assay" type="select" display="radio" label="Chromatin assay" help="Select your 1D or 3D chromatin assay so Galaxy emits only the matching outputs, or choose Auto-detect to infer the modality from initial pilot reads.">
+            <option value="atac" selected="true">1D ATAC-seq</option>
+            <option value="chip">1D ChIP-seq</option>
+            <option value="cutandrun">1D CUT and RUN</option>
+            <option value="hic">3D Hi-C or Capture Hi-C</option>
+            <option value="auto">Auto-detect</option>
         </param>
 
         <conditional name="ref_source">
-            <param name="source" type="select" label="Reference genome source" help="Select a genome pre-cached on this Galaxy server, upload a FASTA from your History, fetch any NCBI RefSeq or GenBank assembly accession automatically, or infer contig lengths directly from pre-aligned BAMs or BigWigs.">
-                <option value="cached" selected="true">Built-in Galaxy genome (CVMFS cache)</option>
-                <option value="history">Reference genome FASTA from Galaxy History</option>
-                <option value="ncbi">Fetch automatically by NCBI assembly accession</option>
-                <option value="from_inputs">Infer contig lengths from pre-aligned BAMs or BigWig tracks</option>
+            <param name="source" type="select" display="radio" label="Reference genome" help="Pick a built-in server genome, select a custom FASTA from your History, enter an NCBI assembly accession, or infer contig lengths from BAM or BigWig headers.">
+                <option value="cached" selected="true">Built-in genome</option>
+                <option value="history">Custom FASTA from History</option>
+                <option value="ncbi">NCBI assembly accession</option>
+                <option value="from_inputs">Infer from BAM or BigWig headers</option>
             </param>
             <when value="cached">
-                <param name="cached_fasta" type="select" label="Built-in reference genome" help="Select a reference genome pre-cached on this Galaxy server.">
+                <param name="cached_fasta" type="select" label="Genome" help="Select a reference genome pre-cached on this Galaxy server (optional GTF gene annotation for TSS enrichment is in Advanced options).">
                     <options from_data_table="all_fasta">
                         <filter type="sort_by" column="2"/>
-                        <validator type="no_options" message="No built-in genomes are cached on this Galaxy server. Switch Reference genome source to History or NCBI accession."/>
+                        <validator type="no_options" message="No built-in genomes are cached on this Galaxy server. Switch Reference genome to Custom FASTA from History or NCBI assembly accession."/>
                     </options>
                 </param>
-                <conditional name="cached_gtf_source">
-                    <param name="gtf_source" type="select" label="Gene annotation for TSS enrichment and peak-to-gene mapping" help="Optional gene annotation used to calculate ATAC-seq TSS enrichment scores and annotate each consensus peak with its nearest gene promoter.">
-                        <option value="none" selected="true">None (call peaks and BigWigs without gene annotation)</option>
-                        <option value="auto">Auto-fetch matching RefSeq annotation (UCSC / NCBI)</option>
-                        <option value="history">Gene annotation from Galaxy History (GTF or GFF3)</option>
-                    </param>
-                    <when value="none"/>
-                    <when value="auto"/>
-                    <when value="history">
-                        <param argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" label="Gene annotation (GTF or GFF3)"/>
-                    </when>
-                </conditional>
             </when>
             <when value="history">
                 <param argument="--ref-fasta" type="data" format="fasta,fasta.gz" label="Reference genome (FASTA)" help="Reference genome sequences in uncompressed or gzip-compressed FASTA format."/>
-                <param argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" optional="true" label="Gene annotation (GTF or GFF3, optional)" help="Optional gene annotation for TSS enrichment and nearest-gene peak annotation."/>
             </when>
             <when value="ncbi">
                 <param argument="--ncbi-accession" type="text" value="" label="NCBI assembly accession" help="RefSeq (GCF_ prefix) or GenBank (GCA_ prefix) assembly accession downloaded automatically.">
                     <expand macro="ncbi_accession_validators"/>
                 </param>
-                <param name="custom_gtf" argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" optional="true" label="Custom gene annotation override (optional)"/>
             </when>
             <when value="from_inputs"/>
         </conditional>
 
         <conditional name="input_source">
-            <param name="source_type" type="select" label="Input read or contact source" help="Run directly on one or two Galaxy FASTQ collections without writing a sample sheet, stream public SRA/ENA accessions directly, supply a multi-factor sample sheet, or analyze pre-aligned BAMs, replicate BigWigs, or Hi-C pairs.">
-                <option value="collections_pe" selected="true">Paired-end FASTQ collection(s) (list:paired, zero sample sheet required)</option>
-                <option value="collections_se">Single-end FASTQ datasets (zero sample sheet required)</option>
-                <option value="public_sra">Public SRA/ENA run accessions (inline accessions or condition groups)</option>
-                <option value="manifest_cohort">Multi-factor sample manifest (TSV or CSV with History files or SRA/ENA runs)</option>
-                <option value="prealigned_bams">Pre-aligned BAM datasets (consensus peak calling and count matrix)</option>
-                <option value="replicate_bigwigs">Replicate BigWig tracks (group-wise BigWig averaging)</option>
-                <option value="precomputed_pairs">Precomputed 3D Hi-C valid pairs or Juicer medium files</option>
+            <param name="source_type" type="select" display="radio" label="Experimental design and inputs" help="Compare two collections directly, run peak calling or Hi-C contact mapping on a single group, use an attached or History sample sheet, analyze pre-aligned BAM / BigWig / 4DN pairs, or stream public SRA / ENA accessions.">
+                <option value="two_conditions" selected="true">Two conditions (compare Group A vs Group B)</option>
+                <option value="single_group">Single group (peaks, BigWigs, or Hi-C map)</option>
+                <option value="attached_sample_sheet">Collection with attached sample sheet</option>
+                <option value="sample_sheet_table">Collection + sample sheet table</option>
+                <option value="prealigned">Pre-aligned BAM, BigWig, or 4DN pairs</option>
+                <option value="public_sra">Public SRA / ENA accessions</option>
             </param>
-            <when value="collections_pe">
-                <param name="group_a_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Treatment or Group A paired-end reads (list:paired)" help="Primary paired-end replicate collection for ATAC-seq, ChIP-seq, CUT and RUN, or 3D Hi-C."/>
-                <param argument="--group-a-label" type="text" value="treated" label="Group A condition label" help="Short group label used in outputs and differential contrasts.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="group_b_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Comparison Group B paired-end reads (optional, list:paired)" help="Provide a second biological group (for example WT or vehicle replicates) to run automatic two-group PyDESeq2 differential accessibility or binding without creating a manifest TSV."/>
-                <param argument="--group-b-label" type="text" value="control" label="Group B condition label">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="control_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Input or IgG background control collection (optional, list:paired)" help="Optional ChIP-seq Input chromatin or CUT and RUN IgG negative control collection used to estimate local Poisson background."/>
+            <when value="two_conditions">
+                <param name="group_a_reads" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Test condition collection (numerator)" help="Paired-end or single-end FASTQ collection for your test group. Positive log2FoldChange means higher chromatin signal in this group."/>
+                <param name="group_b_reads" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Control condition collection (baseline)" help="Paired-end or single-end FASTQ collection for your baseline control group."/>
             </when>
-            <when value="collections_se">
-                <param name="group_a_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" label="Treatment or Group A single-end FASTQ datasets" help="One or more single-end FASTQ replicates (or a list collection)."/>
-                <param argument="--group-a-label" type="text" value="treated" label="Group A condition label">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="group_b_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" optional="true" label="Comparison Group B single-end FASTQ datasets (optional)" help="Provide a second biological condition to run automatic PyDESeq2 differential testing."/>
-                <param argument="--group-b-label" type="text" value="control" label="Group B condition label">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="control_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" optional="true" label="Input or IgG background single-end FASTQ datasets (optional)"/>
+            <when value="single_group">
+                <param name="single_reads" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Reads collection" help="Paired-end or single-end FASTQ collection for consensus peaks, normalized BigWig tracks, or 3D Hi-C contact maps."/>
+            </when>
+            <when value="attached_sample_sheet">
+                <param name="reads_collection" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Chromatin reads collection (with attached sample sheet)" help="Galaxy sample-sheet collection (paired-end or single-end) whose metadata columns are already attached."/>
+                <conditional name="customize_stats">
+                    <param name="enable" type="select" display="radio" label="Customize comparison or adjust for batch?" help="Auto-detect compares 2-group sample sheets automatically (placing control or WT in the baseline). Choose Yes to pick specific groups or control for batch covariates.">
+                        <option value="no" selected="true">No (auto-detect groups)</option>
+                        <option value="yes">Yes (choose groups or batch covariates)</option>
+                    </param>
+                    <when value="no"/>
+                    <when value="yes">
+                        <conditional name="comparison">
+                            <param name="mode" type="select" display="radio" label="Comparison groups">
+                                <option value="auto" selected="true">Auto-detect from 2-group sample sheet</option>
+                                <option value="custom">Choose specific column or groups</option>
+                            </param>
+                            <when value="auto"/>
+                            <when value="custom">
+                                <param name="factor_col" type="text" value="condition" label="Grouping column" help="Column name defining experimental groups (for example condition, genotype, or treatment).">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                                <param name="test_group" type="text" value="treated" label="Test group (numerator)" help="Group name whose higher signal gives positive log2FoldChange.">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                                <param name="control_group" type="text" value="control" label="Control group (baseline)" help="Baseline reference group name.">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                            </when>
+                        </conditional>
+                        <param name="covariates" type="text" value="" optional="true" label="Adjust for batch or covariates (optional)" help="Optional sample-sheet column names to adjust for, comma-separated (for example batch or C(batch), donor).">
+                            <sanitizer>
+                                <valid initial="default">
+                                    <add value="("/>
+                                    <add value=")"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="regex" message="Enter comma-separated column names such as batch or C(batch), donor">^(\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*[,+]\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*\s*)?$</validator>
+                        </param>
+                    </when>
+                </conditional>
+            </when>
+            <when value="sample_sheet_table">
+                <param name="reads_collection" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Chromatin reads collection" help="Paired-end or single-end FASTQ collection matching your sample sheet."/>
+                <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Sample sheet table (TSV or CSV)" help="Table matching collection element identifiers (sample_id or element_identifier) with condition or group columns and optional batch covariates."/>
+                <conditional name="customize_stats">
+                    <param name="enable" type="select" display="radio" label="Customize comparison or adjust for batch?" help="Auto-detect compares 2-group sample sheets automatically (placing control or WT in the baseline). Choose Yes to pick specific groups or control for batch covariates.">
+                        <option value="no" selected="true">No (auto-detect groups)</option>
+                        <option value="yes">Yes (choose groups or batch covariates)</option>
+                    </param>
+                    <when value="no"/>
+                    <when value="yes">
+                        <conditional name="comparison">
+                            <param name="mode" type="select" display="radio" label="Comparison groups">
+                                <option value="auto" selected="true">Auto-detect from 2-group sample sheet</option>
+                                <option value="custom">Choose specific column or groups</option>
+                            </param>
+                            <when value="auto"/>
+                            <when value="custom">
+                                <param name="factor_col" type="text" value="condition" label="Grouping column" help="Column name defining experimental groups (for example condition, genotype, or treatment).">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                                <param name="test_group" type="text" value="treated" label="Test group (numerator)" help="Group name whose higher signal gives positive log2FoldChange.">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                                <param name="control_group" type="text" value="control" label="Control group (baseline)" help="Baseline reference group name.">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                            </when>
+                        </conditional>
+                        <param name="covariates" type="text" value="" optional="true" label="Adjust for batch or covariates (optional)" help="Optional sample-sheet column names to adjust for, comma-separated (for example batch or C(batch), donor).">
+                            <sanitizer>
+                                <valid initial="default">
+                                    <add value="("/>
+                                    <add value=")"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="regex" message="Enter comma-separated column names such as batch or C(batch), donor">^(\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*[,+]\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*\s*)?$</validator>
+                        </param>
+                    </when>
+                </conditional>
+            </when>
+            <when value="prealigned">
+                <conditional name="prealigned_type">
+                    <param name="kind" type="select" display="radio" label="Pre-aligned input type" help="Analyze pre-aligned BAM replicates, average replicate BigWig tracks, or bin precomputed 4DN / Juicer Hi-C contact pairs.">
+                        <option value="prealigned_bams" selected="true">Pre-aligned BAM files</option>
+                        <option value="replicate_bigwigs">Replicate BigWig tracks</option>
+                        <option value="precomputed_pairs">Precomputed 4DN .pairs or Juicer contacts</option>
+                    </param>
+                    <when value="prealigned_bams">
+                        <param argument="--bams" type="data" format="bam" multiple="true" label="Pre-aligned BAM replicates" help="Coordinate-sorted or unsorted BAM datasets (or a list collection) for consensus peak calling, BigWig tracks, and differential analysis."/>
+                        <param argument="--input-peaks" type="data" format="bed,encodepeak,interval" multiple="true" optional="true" label="Pre-called peak BED or narrowPeak files (optional)" help="Optional pre-called BED, narrowPeak, or broadPeak intervals to quantify across BAM replicates instead of calling peaks de novo."/>
+                        <param name="bam_manifest" type="data" format="tabular,tsv,csv" optional="true" label="Sample sheet table for BAM groups or covariates (optional)" help="Optional TSV or CSV mapping BAM element identifiers to conditions or covariates."/>
+                    </when>
+                    <when value="replicate_bigwigs">
+                        <param argument="--bigwigs" type="data" format="bigwig" multiple="true" label="Replicate BigWig tracks" help="Averages replicate BigWig tracks by sample-identifier group prefix into replicate-mean BigWig outputs."/>
+                        <param argument="--bigwig-bin-size" type="integer" min="1" max="100000" value="50" label="BigWig averaging bin size in bp" help="Genomic bin size in bp used when averaging replicate BigWig tracks."/>
+                    </when>
+                    <when value="precomputed_pairs">
+                        <param argument="--pairs" type="data" format="4dn_pairs,4dn_pairs.gz,tabular,tabular.gz,txt" multiple="true" label="Precomputed 4DN .pairs or Juicer medium contact files" help="Loads valid Hi-C interaction pairs (uncompressed or gzip-compressed) directly into multi-resolution ICE-balanced .mcool contact matrices."/>
+                    </when>
+                </conditional>
             </when>
             <when value="public_sra">
                 <conditional name="sra_input">
-                    <param name="mode" type="select" label="How to specify public SRA/ENA runs" help="Paste a flat list of public SRA/ENA accessions for single-group peak calling or Hi-C maps, or organize runs into condition groups inline for differential chromatin testing.">
-                        <option value="inline_groups" selected="true">Enter condition groups and run accessions directly (inline builder)</option>
-                        <option value="accessions">Flat list of public SRA/ENA run accession(s)</option>
+                    <param name="mode" type="select" display="radio" label="How to specify public SRA / ENA runs" help="Paste run accessions for two condition groups, paste a single group of accessions, or select a sample manifest table from your History.">
+                        <option value="two_groups" selected="true">Two condition groups (compare Test vs Control)</option>
+                        <option value="accessions">Single group of SRA / ENA accessions</option>
+                        <option value="manifest">Sample manifest table (TSV or CSV)</option>
                     </param>
-                    <when value="inline_groups">
-                        <repeat name="condition_groups" title="Experimental condition group" min="2" default="2" help="Define two or more condition groups (for example treated and control) and list the public SRA/ENA run accessions belonging to each group.">
-                            <param name="group_name" type="text" value="" label="Condition group name" help="Short group label used in differential contrasts (for example treated or control).">
-                                <validator type="empty_field" message="Enter a condition group name."/>
-                                <validator type="regex" message="Start with a letter, digit, or underscore and use letters, digits, underscores, dots, or hyphens only.">^[A-Za-z0-9_][A-Za-z0-9_.-]*$</validator>
-                            </param>
-                            <param name="accessions" type="text" area="true" value="" label="Public SRA/ENA run accessions" help="Enter one or more public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">
-                                <sanitizer invalid_char="">
-                                    <valid initial="string.ascii_letters,string.digits,string.whitespace">
-                                        <add value=","/>
-                                        <add value="_"/>
-                                        <add value="-"/>
-                                    </valid>
-                                </sanitizer>
-                                <validator type="empty_field" message="Enter at least one public SRA/ENA run accession for this group."/>
-                                <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
-                            </param>
-                        </repeat>
+                    <when value="two_groups">
+                        <param name="test_accessions" type="text" area="true" value="" label="Test condition run accessions (numerator)" help="Paste one or more public SRA/ENA run accessions (SRR, ERR, or DRR) separated by spaces, commas, or newlines.">
+                            <sanitizer invalid_char="">
+                                <valid initial="string.ascii_letters,string.digits,string.whitespace">
+                                    <add value=","/>
+                                    <add value="_"/>
+                                    <add value="-"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="empty_field" message="Enter at least one public SRA/ENA run accession for the test group."/>
+                            <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
+                        </param>
+                        <param name="control_accessions" type="text" area="true" value="" label="Control condition run accessions (baseline)" help="Paste one or more public SRA/ENA run accessions (SRR, ERR, or DRR) separated by spaces, commas, or newlines.">
+                            <sanitizer invalid_char="">
+                                <valid initial="string.ascii_letters,string.digits,string.whitespace">
+                                    <add value=","/>
+                                    <add value="_"/>
+                                    <add value="-"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="empty_field" message="Enter at least one public SRA/ENA run accession for the control group."/>
+                            <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
+                        </param>
                     </when>
                     <when value="accessions">
-                        <param name="sra_accessions" type="text" area="true" value="" label="Public SRA/ENA run accession(s)" help="Enter one or more public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">
+                        <param name="sra_accessions" type="text" area="true" value="" label="Public SRA / ENA run accession(s)" help="Paste one or more public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">
                             <sanitizer invalid_char="">
                                 <valid initial="string.ascii_letters,string.digits,string.whitespace">
                                     <add value=","/>
@@ -416,32 +590,77 @@ ${a}	${gname}	${a}
                             <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
                         </param>
                     </when>
+                    <when value="manifest">
+                        <param name="manifest" type="data" format="tabular,tsv,csv" label="Sample manifest (TSV or CSV)" help="Table with sample_id, condition (or custom group column), and run_or_url (SRA/ENA run accession or HTTPS FASTQ URL), plus optional role=input and covariates."/>
+                        <conditional name="customize_stats">
+                            <param name="enable" type="select" display="radio" label="Customize comparison or adjust for batch?">
+                                <option value="no" selected="true">No (auto-detect groups)</option>
+                                <option value="yes">Yes (choose groups or batch covariates)</option>
+                            </param>
+                            <when value="no"/>
+                            <when value="yes">
+                                <conditional name="comparison">
+                                    <param name="mode" type="select" display="radio" label="Comparison groups">
+                                        <option value="auto" selected="true">Auto-detect from 2-group manifest</option>
+                                        <option value="custom">Choose specific column or groups</option>
+                                    </param>
+                                    <when value="auto"/>
+                                    <when value="custom">
+                                        <param name="factor_col" type="text" value="condition" label="Grouping column">
+                                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                        </param>
+                                        <param name="test_group" type="text" value="treated" label="Test group (numerator)">
+                                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                        </param>
+                                        <param name="control_group" type="text" value="control" label="Control group (baseline)">
+                                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                        </param>
+                                    </when>
+                                </conditional>
+                                <param name="covariates" type="text" value="" optional="true" label="Adjust for batch or covariates (optional)" help="Optional manifest column names to adjust for, comma-separated (for example batch or C(batch), donor).">
+                                    <sanitizer>
+                                        <valid initial="default">
+                                            <add value="("/>
+                                            <add value=")"/>
+                                        </valid>
+                                    </sanitizer>
+                                    <validator type="regex" message="Enter comma-separated column names such as batch or C(batch), donor">^(\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*[,+]\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*\s*)?$</validator>
+                                </param>
+                            </when>
+                        </conditional>
+                    </when>
                 </conditional>
-            </when>
-            <when value="manifest_cohort">
-                <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Sample manifest (TSV or CSV)" help="Table with sample_id and condition (or group) columns, plus optional run_or_url (for public SRA/ENA runs or remote HTTPS FASTQs), optional role=input for background controls, optional input_control for matched per-donor Input/IgG pairing, and batch or donor covariates."/>
-                <param name="cohort_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Optional Galaxy History paired-end collection matching sample_id"/>
-                <param name="cohort_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" optional="true" label="Optional Galaxy History single-end FASTQs matching sample_id"/>
-            </when>
-            <when value="prealigned_bams">
-                <param argument="--bams" type="data" format="bam" multiple="true" label="Pre-aligned BAM replicates" help="Streams coordinate-sorted or unsorted BAMs directly into replicate consensus peak calling, averaged BigWig generation, and peak count matrix construction."/>
-                <param argument="--group-a-label" type="text" value="treated" label="Condition label">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param argument="--input-peaks" type="data" format="bed,encodepeak,interval" multiple="true" optional="true" label="Pre-called peak BED or narrowPeak files (optional)" help="Optional pre-called BED, narrowPeak, or broadPeak intervals to quantify and correlate across BAM replicates instead of calling peaks de novo."/>
-            </when>
-            <when value="replicate_bigwigs">
-                <param argument="--bigwigs" type="data" format="bigwig" multiple="true" label="Replicate BigWig tracks" help="Averages replicate BigWig tracks by sample-identifier group prefix into replicate-mean BigWig outputs."/>
-                <param argument="--bigwig-bin-size" type="integer" min="1" max="100000" value="50" label="BigWig averaging bin size in bp" help="Genomic bin size in bp used when averaging replicate BigWig tracks."/>
-            </when>
-            <when value="precomputed_pairs">
-                <param argument="--pairs" type="data" format="4dn_pairs,4dn_pairs.gz,tabular,tabular.gz,txt" multiple="true" label="Precomputed 4DN .pairs or Juicer medium contact files" help="Loads valid Hi-C interaction pairs (uncompressed or gzip-compressed) directly into multi-resolution ICE-balanced .cool and .mcool contact matrices."/>
             </when>
         </conditional>
 
-        <section name="spikein_options" title="Heterologous spike-in genome for CUT and RUN scaling (optional)" expanded="false">
-            <conditional name="spikein_source">
-                <param name="source" type="select" label="Heterologous spike-in reference" help="Optional carry-over or added spike-in genome (such as Escherichia coli K-12 or Drosophila dm6 in CUT and RUN) aligned simultaneously in a single pass to compute spike-in BigWig and differential scale factors.">
+        <section name="advanced_options" title="Advanced options" expanded="false" help="Secondary outputs, Input/IgG control, gene annotation, peak/Hi-C tuning, streaming budget, and replicate holdout">
+            <param name="include_peak_counts" type="boolean" checked="false" label="Output sample-by-peak count matrix (TSV)" help="Adds the full deduplicated sample-by-consensus-peak count matrix TSV to your History in 1D chromatin modes."/>
+            <param name="include_hic_cool" type="boolean" checked="false" label="Output single-resolution .cool matrix (3D Hi-C)" help="Adds the base-resolution ICE-balanced .cool file alongside the default multi-resolution .mcool matrix."/>
+            <param name="include_hic_pairs" type="boolean" checked="false" label="Output deduplicated 4DN .pairs.gz contacts (3D Hi-C)" help="Adds the deduplicated valid contact pairs file (.4dn_pairs.gz) in 3D Hi-C mode."/>
+
+            <param argument="--group-a-label" type="text" value="treated" label="Test or primary condition name" help="Short label used for Group A in Two conditions and Single group modes.">
+                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+            </param>
+            <param argument="--group-b-label" type="text" value="control" label="Control baseline condition name" help="Short label used for Group B in Two conditions mode.">
+                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+            </param>
+            <param name="control_reads_col" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" optional="true" label="Input or IgG background control collection (optional)" help="Optional ChIP-seq Input chromatin or CUT and RUN IgG negative control collection (paired-end or single-end) used to estimate local Poisson background."/>
+
+            <conditional name="gtf_mode">
+                <param name="mode" type="select" label="Gene annotation for TSS enrichment and peak-to-gene mapping" help="Optional gene annotation used to calculate ATAC-seq TSS enrichment scores and annotate each consensus peak with its nearest gene promoter.">
+                    <option value="none" selected="true">None (call peaks and BigWigs without gene annotation)</option>
+                    <option value="auto">Auto-fetch matching RefSeq annotation (for Built-in genome)</option>
+                    <option value="history">Gene annotation from Galaxy History (GTF or GFF3)</option>
+                </param>
+                <when value="none"/>
+                <when value="auto"/>
+                <when value="history">
+                    <param argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" label="Gene annotation (GTF or GFF3)"/>
+                </when>
+            </conditional>
+
+            <conditional name="spikein">
+                <param name="source" type="select" label="Heterologous spike-in reference for CUT and RUN scaling (optional)" help="Optional carry-over or added spike-in genome (such as Escherichia coli K-12 or Drosophila dm6) aligned simultaneously to compute spike-in BigWig and differential scale factors.">
                     <option value="none" selected="true">No heterologous spike-in genome</option>
                     <option value="history">Spike-in FASTA from Galaxy History</option>
                     <option value="ncbi">Fetch spike-in genome by NCBI assembly accession</option>
@@ -456,22 +675,9 @@ ${a}	${gname}	${a}
                     </param>
                 </when>
             </conditional>
-        </section>
 
-        <section name="statistical_options" title="Differential chromatin contrast and multi-factor design" expanded="false">
-            <param argument="--contrast" type="text" value="" label="Primary differential contrast (optional)" help="Leave blank to compare Group A vs. Group B automatically when two groups are present, or specify column:test_group:reference_group (for example condition:treated:control).">
-                <validator type="regex" message="Leave blank or use column:test_group:reference_group">^($|([A-Za-z0-9_.-]+[:=])?[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+)$</validator>
-            </param>
-            <param argument="--design" type="text" value="~condition" label="Statistical model formula" help="Additive DESeq2 model formula starting with ~ followed by sample sheet columns joined by + (for example ~condition, ~batch + condition, or ~C(batch) + condition).">
-                <expand macro="design_sanitizer"/>
-                <validator type="regex" message="Formula must start with ~ followed by additive column names joined by + (for example ~condition, ~batch + condition, or ~C(batch) + condition)">^~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*$</validator>
-            </param>
-            <param argument="--enable-bio-holdout" type="boolean" truevalue="--enable-bio-holdout" falsevalue="--no-bio-holdout" checked="false" label="Hold out biological replicates for sequential confirmation (requires >=6 replicates per arm and design cell)" help="Off by default so primary differential chromatin tables fit 100% of samples with full statistical power. Enable on cohorts with at least 6 biological replicates per arm (and per categorical design cell such as each batch-by-condition stratum) to reserve at least 2 biological replicates per arm for independent confirmation in Focaloop Query."/>
-        </section>
-
-        <section name="peak_options" title="1D peak calling, consensus reproducibility, and BigWig normalization" expanded="false">
             <param argument="--qval" type="float" min="0.000001" max="0.5" value="0.05" label="Peak FDR q-value cutoff" help="Benjamini-Hochberg base-pair FDR threshold for local-lambda Poisson peak calling."/>
-            <param argument="--broad" type="boolean" truevalue="true" falsevalue="false" checked="false" label="Call broad histone modification domains (broadPeak)" help="Enable two-level domain linking for broad marks such as H3K27me3 or H3K36me3."/>
+            <param argument="--broad" type="boolean" truevalue="--broad" falsevalue="" checked="false" label="Call broad histone modification domains (broadPeak)" help="Enable two-level domain linking for broad marks such as H3K27me3 or H3K36me3."/>
             <param argument="--min-rep-overlap" type="integer" min="0" max="50" value="0" label="Minimum replicates supporting a consensus peak (0 = automatic)" help="Leave at 0 to require at least 2 replicates whenever a group has 2 or more replicates."/>
             <param argument="--normalization" type="select" label="BigWig and differential signal normalization" help="Automatic uses heterologous spike-in scaling when a spike-in genome is supplied and signal per million deduplicated fragments (SPMR / CPM) otherwise.">
                 <option value="auto" selected="true">Automatic (spike-in scaled if provided, else SPMR / CPM)</option>
@@ -488,9 +694,7 @@ ${a}	${gname}	${a}
                 <option value="nucleosome">Nucleosomal fragments (at least 150 bp)</option>
             </param>
             <param argument="--blacklist-bed" type="data" format="bed" optional="true" label="Blacklist regions to exclude (BED, optional)" help="Optional ENCODE or custom artifactual genomic intervals filtered during streaming."/>
-        </section>
 
-        <section name="hic_options" title="3D Hi-C and Capture Hi-C contact matrix options" expanded="false">
             <param argument="--hic-preset" type="select" label="Hi-C restriction junction chemistry" help="Automatic detects filled-in restriction ligation junctions directly from pilot read sequences.">
                 <option value="auto" selected="true">Automatic (detect enzyme motif from read sequences)</option>
                 <option value="arima_v2">Arima v2 4-enzyme</option>
@@ -499,15 +703,13 @@ ${a}	${gname}	${a}
                 <option value="hindiii">HindIII (AAGCTAGCTT)</option>
                 <option value="mnase_dnase">MNase / DNase / Omni-C (junction-free)</option>
             </param>
-            <param argument="--hic-bin-size" type="integer" min="1000" max="5000000" value="100000" label="Base Cooler matrix resolution in bp" help="Base resolution written to the .cool output (multi-resolution .mcool coarsens automatically)."/>
-            <param argument="--hic-cis-only" type="boolean" truevalue="true" falsevalue="false" checked="false" label="Compute ICE balancing weights from cis contacts only" help="Restrict Iterative Correction matrix balancing to intra-chromosomal contacts (recommended for sparse or Capture Hi-C datasets)."/>
+            <param argument="--hic-bin-size" type="integer" min="1000" max="5000000" value="100000" label="Base Cooler matrix resolution in bp" help="Base resolution written to Cooler outputs (multi-resolution .mcool coarsens automatically)."/>
+            <param argument="--hic-cis-only" type="boolean" truevalue="--hic-cis-only" falsevalue="" checked="false" label="Compute ICE balancing weights from cis contacts only" help="Restrict Iterative Correction matrix balancing to intra-chromosomal contacts (recommended for sparse or Capture Hi-C datasets)."/>
             <param argument="--capture-bed" type="data" format="bed" optional="true" label="Capture Hi-C bait regions (BED, optional)" help="Retains only valid pairs with at least one end overlapping a capture bait interval."/>
-        </section>
 
-        <section name="stopping_options" title="Read depth, adaptive stopping, and alignment filters" expanded="false">
             <conditional name="budget_preset">
-                <param name="preset" type="select" label="Data reading budget" help="Automatic allows up to 100% of local Galaxy History collections and sample-manifest inputs (stopping earlier once FRiP, peak Jaccard, and differential fold changes converge) while capping inline public SRA/ENA run mode at 25% per archive.">
-                    <option value="auto" selected="true">Automatic (up to 100% for History and manifest inputs, 25% cap for inline public SRA/ENA runs)</option>
+                <param name="preset" type="select" label="Data reading budget" help="Automatic allows up to 100% of local Galaxy History collections and sample-sheet inputs (stopping earlier once FRiP, peak Jaccard, and differential fold changes converge) while capping public SRA / ENA streaming at 25% per archive.">
+                    <option value="auto" selected="true">Automatic (up to 100% for History inputs, 25% cap for public SRA / ENA runs)</option>
                     <option value="adaptive_25">Adaptive standard (stop early, cap at 25% per stream)</option>
                     <option value="full">Uncapped adaptive (up to 100% per stream, stops on convergence)</option>
                     <option value="custom">Custom stopping thresholds</option>
@@ -529,54 +731,54 @@ ${a}	${gname}	${a}
                 <option value="bwa-mem2">BWA-MEM2</option>
                 <option value="minimap2">minimap2</option>
             </param>
+            <param argument="--enable-bio-holdout" type="boolean" truevalue="--enable-bio-holdout" falsevalue="--no-bio-holdout" checked="false" label="Hold out biological replicates for sequential confirmation (requires >=6 replicates per arm and design cell)" help="Off by default so primary differential chromatin tables fit 100% of samples with full statistical power. Enable on cohorts with at least 6 biological replicates per arm (and per categorical design cell) to reserve at least 2 biological replicates per arm for independent confirmation in Focaloop Query."/>
         </section>
     </inputs>
     <outputs>
-        <data name="consensus_peaks" format="bed" label="${tool.name} on ${on_string}: 1D consensus peaks (narrowPeak / broadPeak)">
-            <filter>str(assay) != "hic" and str(input_source['source_type']) not in ("precomputed_pairs", "replicate_bigwigs")</filter>
+        <data name="consensus_peaks" format="bed" label="${tool.name} on ${on_string}: Consensus peaks (narrowPeak / broadPeak)">
+            <filter>str(assay) != "hic" and not (str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) in ("precomputed_pairs", "replicate_bigwigs"))</filter>
         </data>
-        <data name="peak_counts" format="tabular" label="${tool.name} on ${on_string}: 1D sample by consensus-peak count matrix (TSV)">
-            <filter>str(assay) != "hic" and str(input_source['source_type']) not in ("precomputed_pairs", "replicate_bigwigs")</filter>
+        <data name="peak_counts" format="tabular" label="${tool.name} on ${on_string}: Sample-by-peak count matrix (TSV)">
+            <filter>bool(advanced_options['include_peak_counts']) and str(assay) != "hic" and not (str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) in ("precomputed_pairs", "replicate_bigwigs"))</filter>
         </data>
-        <data name="diff_peaks" format="tabular" label="${tool.name} on ${on_string}: 1D differential chromatin table (TSV)">
-            <filter>str(assay) != "hic" and str(input_source['source_type']) not in ("precomputed_pairs", "replicate_bigwigs")</filter>
+        <data name="diff_peaks" format="tabular" label="${tool.name} on ${on_string}: Differential chromatin table (TSV)">
+            <filter>str(assay) != "hic" and not (str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) in ("precomputed_pairs", "replicate_bigwigs"))</filter>
         </data>
-        <collection name="normalized_bigwigs" type="list" label="${tool.name} on ${on_string}: 1D normalized BigWig tracks">
-            <filter>str(assay) != "hic" and str(input_source['source_type']) != "precomputed_pairs"</filter>
+        <collection name="signal_bigwigs" type="list" label="${tool.name} on ${on_string}: Normalized BigWig tracks">
+            <filter>str(assay) != "hic" and not (str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) == "precomputed_pairs")</filter>
             <discover_datasets pattern="__designation__" ext="bigwig" directory="bigwigs_out"/>
         </collection>
-        <data name="hic_cool" format="cool" label="${tool.name} on ${on_string}: 3D Hi-C ICE-balanced contact matrix (.cool)">
-            <filter>str(input_source['source_type']) == "precomputed_pairs" or (str(assay) in ("auto", "hic") and str(input_source['source_type']) not in ("collections_se", "prealigned_bams", "replicate_bigwigs"))</filter>
+        <data name="hic_mcool" format="mcool" label="${tool.name} on ${on_string}: 3D Hi-C multi-resolution matrix (.mcool)">
+            <filter>(str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) == "precomputed_pairs") or (str(assay) in ("auto", "hic") and not (str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) in ("prealigned_bams", "replicate_bigwigs")))</filter>
         </data>
-        <data name="hic_mcool" format="mcool" label="${tool.name} on ${on_string}: 3D Hi-C multi-resolution ICE-balanced matrix (.mcool)">
-            <filter>str(input_source['source_type']) == "precomputed_pairs" or (str(assay) in ("auto", "hic") and str(input_source['source_type']) not in ("collections_se", "prealigned_bams", "replicate_bigwigs"))</filter>
+        <data name="hic_cool" format="cool" label="${tool.name} on ${on_string}: 3D Hi-C single-resolution matrix (.cool)">
+            <filter>bool(advanced_options['include_hic_cool']) and ((str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) == "precomputed_pairs") or (str(assay) in ("auto", "hic") and not (str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) in ("prealigned_bams", "replicate_bigwigs"))))</filter>
         </data>
         <data name="hic_pairs" format="4dn_pairs.gz" label="${tool.name} on ${on_string}: 3D Hi-C deduplicated valid pairs (.4dn_pairs.gz)">
-            <filter>str(input_source['source_type']) == "precomputed_pairs" or (str(assay) in ("auto", "hic") and str(input_source['source_type']) not in ("collections_se", "prealigned_bams", "replicate_bigwigs"))</filter>
+            <filter>bool(advanced_options['include_hic_pairs']) and ((str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) == "precomputed_pairs") or (str(assay) in ("auto", "hic") and not (str(input_source['source_type']) == "prealigned" and str(input_source['prealigned_type']['kind']) in ("prealigned_bams", "replicate_bigwigs"))))</filter>
         </data>
         <data name="chromatin_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
         <data name="chromatin_state" format="data" label="${tool.name} on ${on_string}: State bundle (.focaloop.tar.zst)"/>
     </outputs>
     <tests>
-        <!-- Test 1: Zero-manifest two-group ATAC-seq paired collections -> BigWigs + consensus peaks + PyDESeq2 DARs -->
-        <test expect_num_outputs="6">
+        <!-- Test 1: Two-conditions ATAC-seq paired collections -> 5 lean default outputs -->
+        <test expect_num_outputs="5">
             <param name="assay" value="atac"/>
             <conditional name="ref_source">
                 <param name="source" value="history"/>
                 <param name="ref_fasta" value="chromatinloop/mini_genome.fa" ftype="fasta"/>
-                <param name="ref_gtf" value="chromatinloop/mini_genes.gtf" ftype="gtf"/>
             </conditional>
             <conditional name="input_source">
-                <param name="source_type" value="collections_pe"/>
-                <param name="group_a_paired">
+                <param name="source_type" value="two_conditions"/>
+                <param name="group_a_reads">
                     <collection type="list:paired">
-                        <element name="trt1">
+                        <element name="rep1">
                             <collection type="paired">
                                 <element name="forward" value="chromatinloop/atac_trt1_R1.fastq.gz" ftype="fastqsanger.gz"/>
                                 <element name="reverse" value="chromatinloop/atac_trt1_R2.fastq.gz" ftype="fastqsanger.gz"/>
                             </collection>
                         </element>
-                        <element name="trt2">
+                        <element name="rep2">
                             <collection type="paired">
                                 <element name="forward" value="chromatinloop/atac_trt2_R1.fastq.gz" ftype="fastqsanger.gz"/>
                                 <element name="reverse" value="chromatinloop/atac_trt2_R2.fastq.gz" ftype="fastqsanger.gz"/>
@@ -584,16 +786,15 @@ ${a}	${gname}	${a}
                         </element>
                     </collection>
                 </param>
-                <param name="group_a_label" value="treated"/>
-                <param name="group_b_paired">
+                <param name="group_b_reads">
                     <collection type="list:paired">
-                        <element name="ctrl1">
+                        <element name="rep1">
                             <collection type="paired">
                                 <element name="forward" value="chromatinloop/atac_ctrl1_R1.fastq.gz" ftype="fastqsanger.gz"/>
                                 <element name="reverse" value="chromatinloop/atac_ctrl1_R2.fastq.gz" ftype="fastqsanger.gz"/>
                             </collection>
                         </element>
-                        <element name="ctrl2">
+                        <element name="rep2">
                             <collection type="paired">
                                 <element name="forward" value="chromatinloop/atac_ctrl2_R1.fastq.gz" ftype="fastqsanger.gz"/>
                                 <element name="reverse" value="chromatinloop/atac_ctrl2_R2.fastq.gz" ftype="fastqsanger.gz"/>
@@ -601,9 +802,12 @@ ${a}	${gname}	${a}
                         </element>
                     </collection>
                 </param>
-                <param name="group_b_label" value="control"/>
             </conditional>
-            <section name="stopping_options">
+            <section name="advanced_options">
+                <conditional name="gtf_mode">
+                    <param name="mode" value="history"/>
+                    <param name="ref_gtf" value="chromatinloop/mini_genes.gtf" ftype="gtf"/>
+                </conditional>
                 <param name="min_mapq" value="10"/>
             </section>
             <output name="consensus_peaks">
@@ -611,13 +815,6 @@ ${a}	${gname}	${a}
                     <has_text text="chr1"/>
                     <has_text text="consensus_peak_"/>
                     <has_n_lines min="1"/>
-                </assert_contents>
-            </output>
-            <output name="peak_counts">
-                <assert_contents>
-                    <has_text text="trt1"/>
-                    <has_text text="ctrl1"/>
-                    <has_n_lines min="2"/>
                 </assert_contents>
             </output>
             <output name="diff_peaks">
@@ -640,16 +837,16 @@ ${a}	${gname}	${a}
             </output>
         </test>
 
-        <!-- Test 2: 3D Hi-C paired-end FASTQ streaming -> ICE-balanced .cool and .mcool (1D outputs filtered out) -->
-        <test expect_num_outputs="5">
+        <!-- Test 2: 3D Hi-C single-group paired-end FASTQ streaming -> default 3 essentials (.mcool + report + state) -->
+        <test expect_num_outputs="3">
             <param name="assay" value="hic"/>
             <conditional name="ref_source">
                 <param name="source" value="history"/>
                 <param name="ref_fasta" value="chromatinloop/mini_genome.fa" ftype="fasta"/>
             </conditional>
             <conditional name="input_source">
-                <param name="source_type" value="collections_pe"/>
-                <param name="group_a_paired">
+                <param name="source_type" value="single_group"/>
+                <param name="single_reads">
                     <collection type="list:paired">
                         <element name="hic_sample">
                             <collection type="paired">
@@ -660,17 +857,10 @@ ${a}	${gname}	${a}
                     </collection>
                 </param>
             </conditional>
-            <section name="hic_options">
+            <section name="advanced_options">
                 <param name="hic_bin_size" value="5000"/>
-            </section>
-            <section name="stopping_options">
                 <param name="min_mapq" value="10"/>
             </section>
-            <output name="hic_cool">
-                <assert_contents>
-                    <has_size min="1000"/>
-                </assert_contents>
-            </output>
             <output name="hic_mcool">
                 <assert_contents>
                     <has_size min="1000"/>
@@ -681,35 +871,37 @@ ${a}	${gname}	${a}
                     <has_text text="Zero-BAM 3D Contact Architecture Report"/>
                 </assert_contents>
             </output>
+            <output name="chromatin_state">
+                <assert_contents>
+                    <has_size min="100"/>
+                </assert_contents>
+            </output>
         </test>
     </tests>
     <help format="markdown"><![CDATA[
 **What this tool does**
 
-**Focaloop ChromatinLoop** unifies 1D regulatory chromatin profiling (**ATAC-seq**, **ChIP-seq**, and **CUT and RUN / CUT and Tag**) and 3D chromosome conformation capture (**Hi-C** and **Capture Hi-C**) into a single zero-BAM streaming engine. Instead of writing, sorting, indexing, and re-reading multi-gigabyte intermediate BAM files across dozens of separate workflow steps, ChromatinLoop pipes aligner streams directly into portable C99/OpenMP accumulators (`chrom_core` across up to 4 cumulative 1D waves at `25%`, `50%`, `75%`, and `100%` of the stream budget, and `asm_hic_core` across up to 3 cumulative 3D Hi-C waves at `30%`, `60%`, and `100%` or a single pass on compact inputs) and halts early when adaptive wave stopping is enabled once FRiP, consensus-peak Jaccard reproducibility, and differential `|delta log2FC|` or coarse contact matrices stabilize (or processes 100% of the budget when `--no-adaptive-stop` is selected).
+**Focaloop ChromatinLoop** unifies 1D regulatory chromatin profiling (**ATAC-seq**, **ChIP-seq**, and **CUT and RUN**) and 3D chromosome conformation capture (**Hi-C** and **Capture Hi-C**) into a single zero-BAM streaming engine. Instead of writing, sorting, indexing, and re-reading multi-gigabyte intermediate BAM files across separate steps, ChromatinLoop pipes aligner streams directly into portable C99/OpenMP accumulators (`chrom_core` across up to 4 cumulative 1D waves at `25%`, `50%`, `75%`, and `100%` of the stream budget, and `asm_hic_core` across up to 3 cumulative 3D Hi-C waves at `30%`, `60%`, and `100%` or a single pass on compact inputs) and halts early when adaptive wave stopping is enabled once FRiP, consensus-peak Jaccard reproducibility, and differential `|delta log2FC|` or coarse contact matrices stabilize (or processes 100% of the budget when `--no-adaptive-stop` is selected).
 
 -----
 
-**How it works**
+**Quick start in 3 clicks**
 
-1. **Initial assay physics sensor (`--assay auto`):** Inspects pilot reads to distinguish 3D Hi-C restriction ligation junctions and long-range/trans contact pairs from 1D nucleosome-free ATAC-seq, sub-nucleosomal CUT and RUN, or sonicated ChIP-seq libraries (including automatic +/- strand cross-correlation fragment length estimation for single-end ChIP-seq). When your assay modality is already known (`atac`, `chip`, `cutandrun`, or `hic`), select it explicitly so Galaxy filters out the unused modality's output slots. Precomputed 4DN or Juicer contact pairs automatically route through the 3D Hi-C engine.
-2. **Zero-BAM 1D fragment, cutsite, and local-lambda Poisson peak engine (`chrom_core`):** Filters organelle reads and optional blacklist regions on the fly, removes PCR duplicates via an exact `O(1)` SplitMix64 open-addressed hash table, applies `+4 / -5 bp` Tn5 cutsite centering (ATAC-seq) or fragment-span projection (ChIP-seq and CUT and RUN, with optional sub-nucleosomal TF vs. nucleosomal fragment-size filtering), builds exact base-pair run-length encoded coverage tracks without dense genome-length arrays, emits normalized per-sample and replicate-averaged **BigWig** tracks (SPMR/CPM or heterologous spike-in scaled), calls local-lambda Poisson **narrowPeak** or **broadPeak** intervals on the 90% discovery molecule split, merges replicate-reproducible **consensus peaks**, accumulates the sample-by-consensus-peak count matrix (alongside a 10% within-library technical molecule split), and fits **PyDESeq2** differential accessibility or binding models (`~condition`, `~batch + condition`, or categorical `~C(batch) + condition`) using library or heterologous spike-in size factors.
-3. **Zero-BAM 3D Hi-C contact engine (`asm_hic_core`):** Trims filled-in restriction ligation junctions (`Arima`, `DpnII/MboI`, `HindIII`, or `Omni-C`), pairs independent 5-prime walks across incremental read waves, deduplicates valid contacts in `O(1)` per pair, applies optional Capture Hi-C bait filtering, and writes Iterative-Correction (**ICE**) balanced single-resolution `.cool`, multi-resolution `.mcool`, and compressed `.4dn_pairs.gz` contact outputs (full genome or cis-only).
-4. **Instant follow-up contrasts and holdout semantics in Focaloop Query:** Saves the consensus-peak count matrix, sample covariates, and holdout partition into a compact `.focaloop.tar.zst` state bundle so **Focaloop Query** can test new subgroup contrasts or covariates (`~C(batch) + condition`) in seconds with `0 B` of new sequencing I/O. By default (`--no-bio-holdout`), primary differential chromatin tables use 100% of samples so no replicates are excluded. When **Hold out biological replicates for sequential confirmation** (`--enable-bio-holdout`) is enabled on studies with `n >= 6` biological replicates per arm (and per categorical design cell, such as each batch-by-condition stratum), ChromatinLoop reserves at least 2 biological replicates per arm (`>= 4` discovery replicates per arm) for independent `confirmed=true` validation in **Focaloop Query**. When biological sample holdout is disabled or `n < 6` per arm or design cell, the 90%/10% within-library molecule split serves strictly as a technical concordance check (`technical_concordant`, never independent biological confirmation).
-
------
-
-**Flexible Galaxy input modes**
-
-- **Zero-manifest collection mode (1-group or 2-group runs):** Select your primary `Treatment / Group A` collection (`list:paired` or single-end), optionally select a second `Comparison Group B` collection for automatic two-group PyDESeq2 differential chromatin testing, optionally attach an `Input / IgG` background control collection, and optionally attach a heterologous `Spike-in` genome (for example *Escherichia coli* or *Drosophila* for CUT and RUN scaling). Pre-aligned BAMs (with optional pre-called BED or MACS2 `encodepeak` intervals), replicate BigWigs (which emit only averaged BigWig tracks plus report and state), and precomputed 4DN/Juicer Hi-C contact pairs (`4dn_pairs`, `4dn_pairs.gz`, `tabular`, or `tabular.gz`) are also supported directly.
-- **Inline public SRA/ENA mode:** Paste SRA/ENA run accessions directly into condition groups (or a single flat list) without uploading a TSV file.
-- **Multi-factor sample manifest mode (`~batch + condition` or `~C(batch) + condition`):** Supply a TSV or CSV sample sheet (`sample_id`, `condition`, optional `run_or_url` for public SRA/ENA streaming, optional `input_control` for matched per-donor Input/IgG pairing, and categorical batch or donor covariates such as `C(batch)`).
+1. **Chromatin assay:** Pick `1D ATAC-seq`, `1D ChIP-seq`, `1D CUT and RUN`, `3D Hi-C or Capture Hi-C`, or `Auto-detect`.
+2. **Reference genome:** Pick a `Built-in genome` (single dropdown), a `Custom FASTA from History`, an `NCBI assembly accession`, or `Infer from BAM or BigWig headers`.
+3. **Experimental design and inputs:**
+   - **Two conditions (compare Group A vs Group B):** Select your Test collection and Control collection (accepts both paired-end `list:paired` and single-end `list` collections directly) for automatic consensus peak calling, normalized BigWigs, and PyDESeq2 differential accessibility/binding.
+   - **Single group:** Select one collection to generate consensus peaks, normalized BigWig tracks, or multi-resolution `.mcool` 3D Hi-C contact maps.
+   - **Collection with attached sample sheet** or **Collection + sample sheet table:** Auto-detects 2-group comparisons (placing `control`, `WT`, `untreated`, `vehicle`, or `IgG` in the baseline automatically) and optionally adjusts for categorical batch or donor covariates (`~C(batch) + condition`).
+   - **Pre-aligned BAM, BigWig, or 4DN pairs** and **Public SRA / ENA accessions** are supported directly.
 
 -----
 
-**Assay scope note**
+**How it works and holdout semantics**
 
-Base-conversion DNA methylation sequencing (**WGBS**, **RRBS**, and **EM-seq** 3-letter `C->T` / `G->A` alignment and per-CpG methylation calling) requires specialized 3-letter bisulfite aligners and is intentionally outside **Focaloop ChromatinLoop**'s 1D fragment-occupancy and 3D proximity-ligation architecture.
+- **Zero-BAM 1D peak and differential engine (`chrom_core`):** Removes PCR duplicates in `O(1)` SplitMix64 space, applies `+4 / -5 bp` Tn5 cutsite centering (ATAC-seq) or fragment-span projection (ChIP-seq and CUT and RUN), writes normalized per-sample and group-mean **BigWig** tracks (SPMR/CPM or heterologous spike-in scaled), calls local-lambda Poisson **narrowPeak** or **broadPeak** intervals, merges replicate-reproducible **consensus peaks**, and fits **PyDESeq2** differential models (`~condition`, `~batch + condition`, or categorical `~C(batch) + condition`).
+- **Zero-BAM 3D Hi-C contact engine (`asm_hic_core`):** Trims restriction ligation junctions, pairs independent 5-prime walks, deduplicates valid contacts, and writes Iterative-Correction (**ICE**) balanced multi-resolution `.mcool` matrices (plus optional `.cool` and `.4dn_pairs.gz` in Advanced options).
+- **Instant follow-up contrasts in Focaloop Query:** Saves peak counts, sample metadata, and holdout partitions into a compact `.focaloop.tar.zst` state bundle so **Focaloop Query** can test new contrasts or covariates (`~C(batch) + condition`) in seconds with `0 B` of new sequencing I/O. By default (`--no-bio-holdout`), primary differential chromatin tables use 100% of samples. When **Hold out biological replicates for sequential confirmation** (`--enable-bio-holdout`) is enabled on studies with `n >= 6` biological replicates per arm (and per categorical design cell), ChromatinLoop reserves at least 2 biological replicates per arm (`>= 4` discovery replicates per arm) for independent `confirmed=true` validation in **Focaloop Query**. When biological sample holdout is disabled or `n < 6` per arm or design cell, the 90%/10% within-library molecule split serves strictly as a technical concordance check (`technical_concordant`, never independent biological confirmation).
     ]]></help>
     <expand macro="citations">
         <citation type="doi">10.1186/gb-2008-9-9-r137</citation>

@@ -280,11 +280,68 @@ def test_expressionloop_xml_structure_help_testdata_and_no_sieve_wording() -> No
         assert pname, f"Param missing name/argument: {ET.tostring(p, encoding='unicode')}"
         assert re.search(r"\b" + re.escape(pname) + r"\b", template_text), f"Orphaned param {pname!r}"
 
-    # Inline condition-group + accession builder present under manifest_insdc
+    # Inline two-group accession builder + native Galaxy sample_sheet configfiles present
     cf_names = {cf.get("name") for cf in root.findall("configfiles/configfile")}
     assert "inline_manifest_tsv" in cf_names
+    assert "attached_sample_sheet_tsv" in cf_names
     assert "$inline_manifest_tsv" in cmd_text
-    assert "$input_source.insdc_input.condition_groups" in cf_text
+    assert "$attached_sample_sheet_tsv" in cmd_text
+    assert "$input_source.insdc_input.test_accessions" in cf_text
+    assert "$input_source.insdc_input.control_accessions" in cf_text
+    assert "$advanced_options.group_a_label" in cmd_text
+    assert "$advanced_options.group_b_label" in cmd_text
+    assert "$advanced_options.extra_references" in cmd_text
+    assert "$secondary_reference." not in template_text
+
+    # Consumer-grade 2-step form + single collapsed advanced_options section invariants
+    ref_opts = [
+        o.get("value")
+        for o in root.findall("./inputs/conditional[@name='ref_source']/param[@name='source']/option")
+    ]
+    assert ref_opts == ["cached", "history", "ncbi"]
+    cached_params = [
+        p.get("name")
+        for p in root.findall("./inputs/conditional[@name='ref_source']/when[@value='cached']/param")
+    ]
+    assert cached_params == ["cached_fasta"]
+
+    src_opts = [
+        o.get("value")
+        for o in root.findall("./inputs/conditional[@name='input_source']/param[@name='source_type']/option")
+    ]
+    assert src_opts == ["two_conditions", "attached_sample_sheet", "sample_sheet_table", "public_accessions"]
+
+    two_cond_children = list(root.find("./inputs/conditional[@name='input_source']/when[@value='two_conditions']"))
+    assert [el.get("name") for el in two_cond_children] == ["group_a_reads", "group_b_reads"]
+
+    att_children = list(root.find("./inputs/conditional[@name='input_source']/when[@value='attached_sample_sheet']"))
+    assert [(el.tag, el.get("name")) for el in att_children] == [
+        ("param", "reads_collection"),
+        ("conditional", "customize_stats"),
+    ]
+
+    tbl_children = list(root.find("./inputs/conditional[@name='input_source']/when[@value='sample_sheet_table']"))
+    assert [(el.tag, el.get("name")) for el in tbl_children] == [
+        ("param", "reads_collection"),
+        ("param", "sample_sheet_file"),
+        ("conditional", "customize_stats"),
+    ]
+    ss_file_el = root.find("./inputs/conditional[@name='input_source']/when[@value='sample_sheet_table']/param[@name='sample_sheet_file']")
+    assert ss_file_el is not None and ss_file_el.get("optional") != "true"
+
+    insdc_two_children = list(
+        root.find("./inputs/conditional[@name='input_source']/when[@value='public_accessions']/conditional[@name='insdc_input']/when[@value='two_groups']")
+    )
+    assert [el.get("name") for el in insdc_two_children] == ["test_accessions", "control_accessions"]
+
+    sections = root.findall("./inputs/section")
+    assert len(sections) == 1
+    assert sections[0].get("name") == "advanced_options"
+    assert sections[0].get("expanded") == "false"
+    assert sections[0].find("./repeat[@name='extra_references']") is not None
+    assert sections[0].find("./conditional[@name='auto_expand']") is not None
+    assert sections[0].find("./param[@name='group_a_label']") is not None
+    assert sections[0].find("./param[@name='group_b_label']") is not None
 
     # Every test declares expect_num_outputs and references < 1 MB test-data
     tests_el = root.find("tests")
@@ -572,3 +629,66 @@ def test_expressionloop_large_cohort_preflight_hardening(tmp_path: Path, monkeyp
             subset="plate_id=NOPE",
             mode="contrast",
         )
+
+
+def test_consumer_auto_contrast_covariates_and_custom_sample_sheet_columns(tmp_path: Path) -> None:
+    """Verify consumer-grade auto-contrast, baseline ordering, custom sample_sheet columns, and --covariates."""
+    from focaloop.runners_expression import resolve_consumer_contrast_and_design
+
+    samples = ["pe_ctrl1", "pe_ctrl2", "pe_ctrl3", "pe_trt1", "pe_trt2", "pe_trt3"]
+    r1s = [str(TEST_DATA / f"{s}_R1.fastq.gz") for s in samples]
+    r2s = [str(TEST_DATA / f"{s}_R2.fastq.gz") for s in samples]
+
+    # 1. manifest_pe.tsv lists control rows first and treated rows second: auto must still pick treated vs control!
+    study, mdf, _ = resolve_expression_manifest(
+        TEST_DATA / "manifest_pe.tsv",
+        reads_r1=r1s,
+        reads_r2=r2s,
+        read_ids=samples,
+    )
+    c_auto, d_auto = resolve_consumer_contrast_and_design(mdf, study, contrast="auto", covariates="batch")
+    assert c_auto == ["condition", "treated", "control"]
+    assert d_auto == "~batch + condition"
+
+    # 2. Native Galaxy sample_sheet-style table with element_identifier + custom column 'genotype' (WT vs KO) + numeric batch
+    ss_tsv = tmp_path / "galaxy_sample_sheet.tsv"
+    ss_tsv.write_text(
+        "element_identifier\tgenotype\tbatch\n"
+        "pe_ctrl1\tWT\t1\n"
+        "pe_ctrl2\tWT\t2\n"
+        "pe_ctrl3\tWT\t1\n"
+        "pe_trt1\tKO\t1\n"
+        "pe_trt2\tKO\t2\n"
+        "pe_trt3\tKO\t2\n",
+        encoding="utf-8",
+    )
+    study_ss, mdf_ss, _ = resolve_expression_manifest(
+        ss_tsv,
+        reads_r1=r1s,
+        reads_r2=r2s,
+        read_ids=samples,
+    )
+    c_ss, d_ss = resolve_consumer_contrast_and_design(mdf_ss, study_ss, contrast="auto", covariates="C(batch)")
+    assert c_ss == ["genotype", "KO", "WT"]
+    assert d_ss == "~C(batch) + genotype"
+
+    # 3. 3-group sheet with contrast='auto' raises a clear user-facing error
+    three_tsv = tmp_path / "three_groups.tsv"
+    three_tsv.write_text(
+        "sample_id\tcondition\n"
+        "pe_ctrl1\tcontrol\n"
+        "pe_ctrl2\tcontrol\n"
+        "pe_trt1\tlow_dose\n"
+        "pe_trt2\tlow_dose\n"
+        "pe_trt3\thigh_dose\n"
+        "pe_ctrl3\thigh_dose\n",
+        encoding="utf-8",
+    )
+    study_3, mdf_3, _ = resolve_expression_manifest(
+        three_tsv,
+        reads_r1=r1s,
+        reads_r2=r2s,
+        read_ids=samples,
+    )
+    with pytest.raises(ValueError, match="Auto-detect comparison requires 2 experimental groups"):
+        resolve_consumer_contrast_and_design(mdf_3, study_3, contrast="auto")

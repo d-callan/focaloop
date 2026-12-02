@@ -1608,18 +1608,266 @@ def _apply_subset_df(df: pd.DataFrame, clauses: list[tuple[str, list[str]]]) -> 
 def _prune_constant_design_terms(design: str, meta_df: pd.DataFrame, focal_factor: str) -> str:
     """Drop additive covariates that collapsed to a single level after --subset so PyDESeq2 stays full-rank."""
     d = str(design or "~condition").strip()
-    if not d.startswith("~") or "*" in d or ":" in d or "(" in d:
+    if not d.startswith("~") or "*" in d or ":" in d:
         return d
     terms = [t.strip() for t in d[1:].split("+") if t.strip()]
     kept: list[str] = []
     for term in terms:
-        if term == focal_factor or term not in meta_df.columns:
+        m_cat = re.match(r"^C\(\s*([A-Za-z0-9_.-]+)\s*(?:,[^()]*)?\)$", term)
+        col_name = m_cat.group(1) if m_cat else term
+        if "(" in term and not m_cat:
             kept.append(term)
-        elif int(meta_df[term].astype(str).nunique(dropna=True)) >= 2:
+        elif col_name == focal_factor or col_name not in meta_df.columns:
+            kept.append(term)
+        elif int(meta_df[col_name].astype(str).nunique(dropna=True)) >= 2:
             kept.append(term)
     if not kept:
         kept = [focal_factor]
     return "~" + " + ".join(kept)
+
+
+_QUERY_NON_GROUP_COLS = frozenset(
+    {
+        "sample",
+        "sample_id",
+        "sample_alias",
+        "element_identifier",
+        "run_id",
+        "reads_counted",
+        "n_variants",
+        "median_depth",
+        "median_core_depth",
+        "mean_depth",
+        "callable",
+        "dedup_fragments",
+        "discovery_fragments",
+        "holdout_fragments",
+        "spike_dedup_fragments",
+        "holdout_role",
+        "_orig_row_idx",
+        "run_or_url",
+        "fastq_ftp",
+        "fastq_bytes",
+        "fastq_md5",
+        "bytes_consumed",
+    }
+)
+_QUERY_TECHNICAL_COVAR_COLS = frozenset(
+    {
+        "batch",
+        "plate",
+        "plate_id",
+        "lane",
+        "flowcell",
+        "donor",
+        "donor_id",
+        "subject",
+        "subject_id",
+        "patient",
+        "patient_id",
+        "replicate",
+        "rep",
+        "age",
+        "rin",
+        "year",
+    }
+)
+_QUERY_FACTOR_PRIORITY_DE = (
+    "condition",
+    "group",
+    "treatment",
+    "genotype",
+    "phenotype",
+    "status",
+    "disease",
+    "state",
+    "arm",
+    "strain",
+    "site",
+    "population",
+    "timepoint",
+    "diet",
+    "dose",
+    "tissue",
+    "cell_type",
+)
+_QUERY_FACTOR_PRIORITY_FST = (
+    "group",
+    "condition",
+    "site",
+    "population",
+    "country",
+    "region",
+    "strain",
+    "treatment",
+    "phenotype",
+    "status",
+)
+_QUERY_NA_TOKENS = frozenset({"", "nan", "<na>"})
+_QUERY_COV_TOKEN_RE = re.compile(r"^(?:C\([A-Za-z0-9_.-]+\)|[A-Za-z0-9_.-]+)$")
+
+
+def _parse_auto_contrast_hint(contrast: str | None) -> str | None:
+    """Return column hint ('auto' or '<col>') when contrast requests auto-detection, else None."""
+    raw = str(contrast or "").strip()
+    if not raw or raw.lower() == "auto":
+        return "auto"
+    if "=" in raw and ":" not in raw:
+        lhs, rhs = raw.split("=", 1)
+        if rhs.strip().lower() == "auto":
+            return lhs.strip() or "auto"
+    if raw.count(":") == 1:
+        lhs, rhs = raw.split(":", 1)
+        if rhs.strip().lower() == "auto":
+            return lhs.strip() or "auto"
+    return None
+
+
+def _distinct_query_levels(series: pd.Series) -> list[str]:
+    out: list[str] = []
+    for val in series.dropna().tolist():
+        s = str(val).strip()
+        if s and s.lower() not in _QUERY_NA_TOKENS and s not in out:
+            out.append(s)
+    return out
+
+
+def _order_two_query_levels(l0: str, l1: str) -> tuple[str, str]:
+    from .runners_expression import _is_baseline_like_level
+
+    b0 = _is_baseline_like_level(l0) or l0.strip().lower() == "none"
+    b1 = _is_baseline_like_level(l1) or l1.strip().lower() == "none"
+    if b0 and not b1:
+        return l1, l0
+    if b1 and not b0:
+        return l0, l1
+    return l0, l1
+
+
+def _resolve_auto_query_contrast(
+    meta_df: pd.DataFrame,
+    col_hint: str = "auto",
+    *,
+    primary_col_hint: str | None = None,
+    col_aliases: dict[str, str] | None = None,
+    auto_cols: Sequence[str] | None = None,
+    prefer_fst_cols: bool = False,
+) -> tuple[str, str, str]:
+    """Resolve 'auto' or '<col>:auto' into (factor_col, numerator_a, baseline_b) from saved sample_metadata."""
+    if meta_df is None or meta_df.empty:
+        raise ValueError("Saved state bundle contains no sample metadata rows for automatic group detection.")
+
+    cand_cols = [
+        str(c)
+        for c in meta_df.columns
+        if str(c) not in _QUERY_NON_GROUP_COLS and str(c).lower() not in _QUERY_NON_GROUP_COLS
+    ]
+    if not cand_cols:
+        raise ValueError("Saved sample metadata contains no grouping columns for automatic group detection.")
+
+    hint_clean = str(col_hint or "auto").strip()
+    if hint_clean.lower() != "auto":
+        mapped = (col_aliases or {}).get(hint_clean.lower(), hint_clean)
+        chosen_col = next((c for c in cand_cols if c == mapped or c.lower() == mapped.lower()), None)
+        if chosen_col is None:
+            # Allow explicit technical columns like plate:auto or batch:auto if present in meta_df.columns
+            chosen_col = next((str(c) for c in meta_df.columns if str(c) == mapped or str(c).lower() == mapped.lower()), None)
+        if chosen_col is None:
+            raise ValueError(f"Contrast column {hint_clean!r} was not found in saved sample metadata columns {cand_cols}")
+        lvls = _distinct_query_levels(meta_df[chosen_col])
+        if len(lvls) != 2:
+            raise ValueError(
+                f"Auto-detect comparison requires 2 groups in column {chosen_col!r}, "
+                f"but found {len(lvls)} ({sorted(lvls)}). Choose specific comparison groups instead."
+            )
+        lvl_a, lvl_b = _order_two_query_levels(lvls[0], lvls[1])
+        return chosen_col, lvl_a, lvl_b
+
+    prio_names = list(_QUERY_FACTOR_PRIORITY_FST if prefer_fst_cols else _QUERY_FACTOR_PRIORITY_DE)
+    if auto_cols:
+        prio_names = [*list(auto_cols), *prio_names]
+    if primary_col_hint and str(primary_col_hint).strip():
+        prio_names = [str(primary_col_hint).strip(), *prio_names]
+
+    ordered_cands: list[str] = []
+    for p_name in prio_names:
+        hit_c = next((c for c in cand_cols if c == p_name or c.lower() == p_name.lower()), None)
+        if hit_c and hit_c not in ordered_cands:
+            ordered_cands.append(hit_c)
+    for c in cand_cols:
+        if c not in ordered_cands and c.lower() not in _QUERY_TECHNICAL_COVAR_COLS:
+            ordered_cands.append(c)
+    if not ordered_cands:
+        ordered_cands = list(cand_cols)
+
+    # Check primary/priority factor columns: if a primary experimental column has >2 levels, surface a clear 3+-group error
+    anchor_names = {
+        *( [str(primary_col_hint).strip().lower()] if primary_col_hint and str(primary_col_hint).strip() else [] ),
+        "condition",
+        "group",
+    }
+    first_multi_col: tuple[str, list[str]] | None = None
+    first_any_col: tuple[str, list[str]] | None = None
+    for c in ordered_cands:
+        lvls = _distinct_query_levels(meta_df[c])
+        if first_any_col is None:
+            first_any_col = (c, lvls)
+        if len(lvls) == 2:
+            lvl_a, lvl_b = _order_two_query_levels(lvls[0], lvls[1])
+            return c, lvl_a, lvl_b
+        if len(lvls) > 2 and first_multi_col is None and c.lower() in anchor_names:
+            first_multi_col = (c, lvls)
+            break
+        if len(lvls) > 2 and first_multi_col is None:
+            first_multi_col = (c, lvls)
+
+    rep_col, rep_lvls = first_multi_col or first_any_col or (ordered_cands[0], [])
+    raise ValueError(
+        f"Auto-detect comparison requires 2 groups in column {rep_col!r}, "
+        f"but found {len(rep_lvls)} ({sorted(rep_lvls)}). Choose specific comparison groups instead."
+    )
+
+
+def _parse_query_covariates(
+    covariates: Sequence[str] | str | None,
+    meta_df: pd.DataFrame,
+    focal_factor: str,
+) -> list[str]:
+    """Parse comma/plus/space-separated covariates (including C(col)) and validate against sample_metadata."""
+    if not covariates:
+        return []
+    lower_col_map = {str(c).lower(): str(c) for c in meta_df.columns}
+    raw_items = [covariates] if isinstance(covariates, str) else list(covariates)
+    cov_tokens: list[str] = []
+    for item in raw_items:
+        cleaned = str(item or "").strip()
+        if cleaned.startswith("~"):
+            cleaned = cleaned[1:].strip()
+        cleaned = re.sub(r"C\(\s*([A-Za-z0-9_.-]+)\s*\)", r"C(\1)", cleaned)
+        for part in re.split(r"[,+\s]+", cleaned):
+            tok = part.strip()
+            if not tok:
+                continue
+            if not _QUERY_COV_TOKEN_RE.match(tok):
+                raise ValueError(
+                    f"Invalid covariate {tok!r}: enter sample metadata column names such as 'batch' or 'C(batch)'."
+                )
+            is_cat = tok.startswith("C(") and tok.endswith(")")
+            inner = tok[2:-1].strip() if is_cat else tok
+            if inner not in meta_df.columns:
+                if inner.lower() in lower_col_map:
+                    inner = lower_col_map[inner.lower()]
+                    tok = f"C({inner})" if is_cat else inner
+                else:
+                    avail = [str(c) for c in meta_df.columns if str(c) not in _QUERY_NON_GROUP_COLS]
+                    raise ValueError(
+                        f"Covariate column {inner!r} was not found in saved sample metadata columns {avail}."
+                    )
+            if inner == focal_factor:
+                continue
+            if tok not in cov_tokens:
+                cov_tokens.append(tok)
+    return cov_tokens
 
 
 def _match_ortholog_bridge_token(bridge_val: Any, key: str) -> bool:
@@ -1644,6 +1892,24 @@ def _resolve_fst_contrast_groups(
     auto_cols: Sequence[str] | None = None,
 ) -> tuple[str, list[str], list[str], list[str], list[str]]:
     """Validate an Fst contrast strictly: reject unknown columns/labels and overlapping groups."""
+    auto_hint = _parse_auto_contrast_hint(contrast)
+    if auto_hint is not None:
+        chosen_col_auto, a_auto, b_auto = _resolve_auto_query_contrast(
+            s_df,
+            auto_hint,
+            col_aliases=col_aliases,
+            auto_cols=auto_cols,
+            prefer_fst_cols=True,
+        )
+        samps_a_auto = sorted(set(s_df.loc[s_df[chosen_col_auto].astype(str) == a_auto, sample_col].astype(str).tolist()))
+        samps_b_auto = sorted(set(s_df.loc[s_df[chosen_col_auto].astype(str) == b_auto, sample_col].astype(str).tolist()))
+        if not samps_a_auto or not samps_b_auto:
+            raise ValueError(
+                f"Both comparison groups must contain at least one sample in column {chosen_col_auto!r} "
+                f"(got {len(samps_a_auto)} vs {len(samps_b_auto)})"
+            )
+        return chosen_col_auto, [a_auto], [b_auto], samps_a_auto, samps_b_auto
+
     raw_c = str(contrast or "").strip()
     if "=" in raw_c and ":" in raw_c:
         col_hint, rest = raw_c.split("=", 1)
@@ -1944,6 +2210,7 @@ def run_warm_engine_query(
     out_verdict: str | Path,
     hypothesis: str | None = None,
     design_override: str | None = None,
+    covariates: str = "",
     subset: str | None = None,
     mode: str = "auto",
     n_perm: int = 199,
@@ -1974,13 +2241,16 @@ def run_warm_engine_query(
                 combine_zoom_gene_tables,
                 de_with_uncertainty,
                 gene_level_tables,
+                parse_design_terms,
                 refit_genes_with_depth_offsets,
             )
 
-            contrast_list = _parse_panexpr_contrast(contrast)
-            fac, lvl_a, lvl_b = contrast_list
-            if lvl_a == lvl_b:
-                raise ValueError(f"Invalid contrast {contrast!r}; numerator and denominator groups must differ")
+            auto_hint_pe = _parse_auto_contrast_hint(contrast)
+            if auto_hint_pe is None:
+                contrast_list = _parse_panexpr_contrast(contrast)
+                fac, lvl_a, lvl_b = contrast_list
+                if lvl_a == lvl_b:
+                    raise ValueError(f"Invalid contrast {contrast!r}; numerator and denominator groups must differ")
 
             catalog = Catalog.load(state_dir / "catalog")
             pan_state = state_dir / "panexpr_state"
@@ -2010,7 +2280,6 @@ def run_warm_engine_query(
                 if (state_dir / "sample_metadata.parquet").exists()
                 else None
             )
-            design = design_override or meta.get("design", "~condition")
             length_offsets = bool(meta.get("length_offsets", True))
 
             gl = gene_level_tables(tc, catalog, length_offsets=length_offsets)
@@ -2034,6 +2303,16 @@ def run_warm_engine_query(
                 counts = counts.loc[meta_df.index]
                 avar = avar.loc[meta_df.index]
 
+            if auto_hint_pe is not None:
+                prim_c = meta.get("primary_contrast")
+                prim_hint = str(prim_c[0]).strip() if isinstance(prim_c, (list, tuple)) and prim_c else ""
+                fac, lvl_a, lvl_b = _resolve_auto_query_contrast(
+                    meta_df,
+                    auto_hint_pe,
+                    primary_col_hint=prim_hint,
+                )
+                contrast_list = [fac, lvl_a, lvl_b]
+
             if fac not in meta_df.columns:
                 raise ValueError(f"Contrast factor {fac!r} not found in sample metadata columns {list(meta_df.columns)}")
             avail_lvls = set(meta_df[fac].dropna().astype(str))
@@ -2048,6 +2327,24 @@ def run_warm_engine_query(
                     f"Contrast level(s) {missing_lvls} not present in sample metadata column {fac!r} "
                     f"(present: {sorted(avail_lvls)})."
                 )
+
+            has_explicit_design = bool(design_override and str(design_override).strip())
+            cov_tokens_pe = (
+                _parse_query_covariates(covariates, meta_df, fac)
+                if (covariates and str(covariates).strip() and not has_explicit_design)
+                else []
+            )
+            if has_explicit_design:
+                design = str(design_override).strip()
+            elif cov_tokens_pe:
+                design = "~" + " + ".join([*cov_tokens_pe, fac])
+            else:
+                saved_d = str(meta.get("design") or "~condition").strip()
+                try:
+                    saved_cols = [c for c, _ in parse_design_terms(saved_d)]
+                except ValueError:
+                    saved_cols = []
+                design = saved_d if fac in saved_cols else f"~{fac}"
 
             eff_design = _prune_constant_design_terms(design, meta_df, fac) if subset_clauses else design
             symbols = {g: ts[0].symbol for g, ts in catalog.groups.items()}
@@ -2675,9 +2972,25 @@ def run_warm_engine_query(
 
             # 1. Validate sample metadata, --subset, contrast groups, --hypothesis, and zero-read samples FIRST (#69, #65, L67, #62)
             s_rows = meta.get("samples") or []
-            if not s_rows:
+            sm_vl_pq = state_dir / "sample_metadata.parquet"
+            if not s_rows and sm_vl_pq.is_file():
+                s_df = pd.read_parquet(sm_vl_pq)
+                if "sample" not in s_df.columns and "sample_id" in s_df.columns:
+                    s_df["sample"] = s_df["sample_id"].astype(str)
+            elif not s_rows:
                 raise ValueError("Saved VariationLoop state contains no sample metadata for group comparisons.")
-            s_df = pd.DataFrame(s_rows)
+            else:
+                s_df = pd.DataFrame(s_rows)
+                if "sample" not in s_df.columns and "sample_id" in s_df.columns:
+                    s_df["sample"] = s_df["sample_id"].astype(str)
+                if sm_vl_pq.is_file():
+                    sm_vl = pd.read_parquet(sm_vl_pq)
+                    sm_key = "sample" if "sample" in sm_vl.columns else ("sample_id" if "sample_id" in sm_vl.columns else None)
+                    if sm_key:
+                        sm_idx = sm_vl.drop_duplicates(sm_key).set_index(sm_key)
+                        for col_vl in sm_idx.columns:
+                            if col_vl not in s_df.columns:
+                                s_df[col_vl] = s_df["sample"].astype(str).map(sm_idx[col_vl])
             if subset_clauses:
                 s_df = _apply_subset_df(s_df, subset_clauses)
 
@@ -3288,17 +3601,47 @@ def run_warm_engine_query(
         elif engine == "chromatinloop":
             if mode == "fst":
                 raise ValueError("Mode 'fst' is for VariationLoop states, use 'contrast' or 'auto' for ChromatinLoop states.")
-            from .chromatinloop.diff_peaks import run_chromatinloop_warm_query
+            from .chromatinloop.diff_peaks import parse_chrom_contrast, run_chromatinloop_warm_query
+
+            eff_chrom_contrast = contrast
+            eff_chrom_design = design_override
+            c_assay = str(meta.get("assay") or "atac")
+            c_meta_pq = state_dir / "sample_metadata.parquet"
+            if c_assay != "hic" and c_meta_pq.is_file():
+                c_meta_df = pd.read_parquet(c_meta_pq)
+                if subset_clauses:
+                    c_meta_df = _apply_subset_df(c_meta_df, subset_clauses)
+                auto_hint_cl = _parse_auto_contrast_hint(contrast)
+                if auto_hint_cl is not None:
+                    raw_saved_c = str(meta.get("contrast") or "").strip()
+                    prim_hint_cl = raw_saved_c.split(":", 1)[0].strip() if ":" in raw_saved_c else "condition"
+                    c_fac, c_a, c_b = _resolve_auto_query_contrast(
+                        c_meta_df,
+                        auto_hint_cl,
+                        primary_col_hint=prim_hint_cl,
+                    )
+                    eff_chrom_contrast = f"{c_fac}:{c_a}:{c_b}"
+                else:
+                    c_fac, _, _ = parse_chrom_contrast(contrast)
+
+                if covariates and str(covariates).strip() and not (design_override and str(design_override).strip()):
+                    cov_tokens_cl = _parse_query_covariates(covariates, c_meta_df, c_fac)
+                    built_cl_design = ("~" + " + ".join([*cov_tokens_cl, c_fac])) if cov_tokens_cl else f"~{c_fac}"
+                    eff_chrom_design = (
+                        _prune_constant_design_terms(built_cl_design, c_meta_df, c_fac)
+                        if subset_clauses
+                        else built_cl_design
+                    )
 
             out_doc = run_chromatinloop_warm_query(
                 state_dir=state_dir,
                 meta=meta,
-                contrast=contrast,
+                contrast=eff_chrom_contrast,
                 actor=actor,
                 out_table=out_table,
                 out_verdict=out_verdict,
                 hypothesis=hypothesis,
-                design_override=design_override,
+                design_override=eff_chrom_design,
                 subset=subset,
                 alpha_budget=alpha_budget,
                 out_report=out_report,
@@ -3327,34 +3670,45 @@ def run_warm_engine_query(
                 s_df = _apply_subset_df(s_df, subset_clauses)
             s_df = s_df.set_index("sample", drop=False)
 
-            raw_c = contrast.strip()
-            if "=" in raw_c and ":" in raw_c:
-                col_hint, rest = raw_c.split("=", 1)
-                grp_a_s, grp_b_s = rest.split(":", 1)
-            elif raw_c.count(":") >= 2:
-                col_hint, grp_a_s, grp_b_s = raw_c.split(":", 2)
-            elif ":" in raw_c:
-                col_hint = "auto"
-                grp_a_s, grp_b_s = raw_c.split(":", 1)
-            elif "_vs_" in raw_c:
-                col_hint = "auto"
-                grp_a_s, grp_b_s = raw_c.split("_vs_", 1)
-            else:
-                raise ValueError(f"Invalid MetaLoop contrast {contrast!r}: expected factor:GroupA:GroupB or GroupA:GroupB")
-
-            vals_a = [x.strip() for x in grp_a_s.split(",") if x.strip()]
-            vals_b = [x.strip() for x in grp_b_s.split(",") if x.strip()]
-            cand_cols = [c for c in s_df.columns if c not in ("sample", "sample_id")]
-            chosen_col = None
-            if col_hint != "auto":
-                chosen_col = next((c for c in cand_cols if c.lower() == col_hint.strip().lower()), None)
-            if chosen_col is None:
-                chosen_col = next(
-                    (c for c in cand_cols if any(x in set(s_df[c].astype(str)) for x in vals_a) and any(x in set(s_df[c].astype(str)) for x in vals_b)),
-                    None,
+            auto_hint_ml = _parse_auto_contrast_hint(contrast)
+            if auto_hint_ml is not None:
+                prim_hint_ml = str(meta.get("group_col") or "condition").strip()
+                chosen_col, m_a, m_b = _resolve_auto_query_contrast(
+                    s_df,
+                    auto_hint_ml,
+                    primary_col_hint=prim_hint_ml,
                 )
-            if chosen_col is None:
-                raise ValueError(f"Groups {vals_a} vs {vals_b} not found in MetaLoop sample metadata columns {cand_cols}")
+                vals_a = [m_a]
+                vals_b = [m_b]
+            else:
+                raw_c = contrast.strip()
+                if "=" in raw_c and ":" in raw_c:
+                    col_hint, rest = raw_c.split("=", 1)
+                    grp_a_s, grp_b_s = rest.split(":", 1)
+                elif raw_c.count(":") >= 2:
+                    col_hint, grp_a_s, grp_b_s = raw_c.split(":", 2)
+                elif ":" in raw_c:
+                    col_hint = "auto"
+                    grp_a_s, grp_b_s = raw_c.split(":", 1)
+                elif "_vs_" in raw_c:
+                    col_hint = "auto"
+                    grp_a_s, grp_b_s = raw_c.split("_vs_", 1)
+                else:
+                    raise ValueError(f"Invalid MetaLoop contrast {contrast!r}: expected factor:GroupA:GroupB or GroupA:GroupB")
+
+                vals_a = [x.strip() for x in grp_a_s.split(",") if x.strip()]
+                vals_b = [x.strip() for x in grp_b_s.split(",") if x.strip()]
+                cand_cols = [c for c in s_df.columns if c not in ("sample", "sample_id")]
+                chosen_col = None
+                if col_hint != "auto":
+                    chosen_col = next((c for c in cand_cols if c.lower() == col_hint.strip().lower()), None)
+                if chosen_col is None:
+                    chosen_col = next(
+                        (c for c in cand_cols if any(x in set(s_df[c].astype(str)) for x in vals_a) and any(x in set(s_df[c].astype(str)) for x in vals_b)),
+                        None,
+                    )
+                if chosen_col is None:
+                    raise ValueError(f"Groups {vals_a} vs {vals_b} not found in MetaLoop sample metadata columns {cand_cols}")
 
             a_samps = [s for s in s_df.index if str(s_df.loc[s, chosen_col]) in set(vals_a)]
             b_samps = [s for s in s_df.index if str(s_df.loc[s, chosen_col]) in set(vals_b)]
@@ -3368,6 +3722,17 @@ def run_warm_engine_query(
                 raise ValueError("MetaLoop query requires at least two samples across the selected groups")
             meta_sub = s_df.loc[keep_samps].copy()
             meta_sub["_binary_grp"] = np.where(meta_sub[chosen_col].astype(str).isin(vals_a), vals_a[0], vals_b[0])
+
+            eff_meta_design_ovr = design_override
+            if covariates and str(covariates).strip() and not (design_override and str(design_override).strip()):
+                cov_tokens_ml = _parse_query_covariates(covariates, meta_sub, chosen_col)
+                if cov_tokens_ml:
+                    built_ml_design = "~" + " + ".join([*cov_tokens_ml, chosen_col])
+                    eff_meta_design_ovr = (
+                        _prune_constant_design_terms(built_ml_design, meta_sub, chosen_col)
+                        if subset_clauses
+                        else built_ml_design
+                    )
 
             eff_qmode = "meta_assoc" if mode in ("auto", "contrast", "meta_assoc") else mode
 
@@ -3510,7 +3875,7 @@ def run_warm_engine_query(
                 disc_df = pd.read_parquet(fc_disc_p if fc_disc_p.is_file() else fc_full_p).set_index("feature_id")
                 hold_df = pd.read_parquet(fc_hold_p).set_index("feature_id") if fc_hold_p.is_file() else pd.DataFrame()
                 cols_use = [c for c in keep_samps if c in disc_df.columns]
-                form_use = design_override if (design_override and design_override.strip()) else "_binary_grp"
+                form_use = eff_meta_design_ovr if (eff_meta_design_ovr and eff_meta_design_ovr.strip()) else "_binary_grp"
                 ref_lvl = f"_binary_grp,{vals_b[0]}" if form_use == "_binary_grp" else f"{chosen_col},{vals_b[0]}"
                 d_all, _ = run_maaslin3_models(disc_df[cols_use], meta_sub.loc[cols_use], formula=form_use, reference_levels=ref_lvl, max_qval=1.0)
                 hold_cols_mat = hold_df.reindex(index=disc_df.index, columns=cols_use, fill_value=0) if not hold_df.empty else pd.DataFrame()
@@ -3608,6 +3973,11 @@ def run_warm_engine_query(
                 "engine": "metaloop",
                 "mode": eff_qmode,
                 "contrast": {"field": chosen_col, "a": vals_a, "b": vals_b},
+                "effective_design": (
+                    eff_meta_design_ovr.strip()
+                    if (eff_meta_design_ovr and eff_meta_design_ovr.strip())
+                    else f"~{chosen_col}"
+                ),
                 "new_bytes": 0,
                 "network_sockets_blocked": True,
                 "wall_seconds": wall_s,

@@ -122,6 +122,339 @@ def _sanitize_label(raw: str, default: str = "group") -> str:
     return clean or default
 
 
+_CHROM_SAMPLE_COL_CANDS = ("sample_id", "element_identifier", "sample", "sample_alias", "Sample")
+_CHROM_COND_COL_CANDS = ("condition", "group", "Condition", "Group")
+_CHROM_RESERVED_MANIFEST_COLS = frozenset(
+    {
+        "sample_id",
+        "sample",
+        "sample_alias",
+        "element_identifier",
+        "run_or_url",
+        "run_accession",
+        "accession",
+        "fastq_1",
+        "fastq_2",
+        "mate2_url",
+        "mate2",
+        "read2_url",
+        "source",
+        "bam",
+        "input_control",
+        "control_id",
+        "igg_control",
+        "role",
+        "sample_role",
+        "layout",
+        "library_layout",
+        "strategy",
+        "library_strategy",
+        "read_count",
+        "spots",
+        "n_reads",
+    }
+)
+_CHROM_NUISANCE_COV_COLS = frozenset({"batch", "batch_id", "donor", "donor_id", "subject", "subject_id", "replicate", "rep"})
+_CHROM_COMMON_FACTOR_COLS = (
+    "condition",
+    "group",
+    "treatment",
+    "genotype",
+    "phenotype",
+    "status",
+    "disease",
+    "state",
+    "arm",
+    "strain",
+    "timepoint",
+    "diet",
+    "dose",
+    "tissue",
+    "cell_type",
+    "cohort",
+)
+_CHROM_BASELINE_EXACT = frozenset(
+    {
+        "control",
+        "ctrl",
+        "ctl",
+        "wt",
+        "wildtype",
+        "wild_type",
+        "wild-type",
+        "normal",
+        "untreated",
+        "uninfected",
+        "unstimulated",
+        "uninduced",
+        "mock",
+        "vehicle",
+        "dmso",
+        "pbs",
+        "saline",
+        "water",
+        "sham",
+        "placebo",
+        "baseline",
+        "pre",
+        "healthy",
+        "naive",
+        "parental",
+        "input",
+        "igg",
+        "ref",
+        "reference",
+        "neg",
+        "negative",
+        "0h",
+        "t0",
+        "day0",
+        "d0",
+    }
+)
+_CHROM_BASELINE_PREFIXES = (
+    "ctrl",
+    "control",
+    "wt_",
+    "wt-",
+    "wildtype",
+    "untreat",
+    "uninfect",
+    "unstim",
+    "mock",
+    "veh",
+    "norm",
+    "base",
+    "healthy",
+    "sham",
+    "placebo",
+    "input",
+    "igg",
+)
+_CHROM_NA_TOKENS = frozenset({"", "NA", "na", "N/A", "n/a", "nan", "NaN", "None", "null", "NULL", "<NA>"})
+_CHROM_COV_TERM_RE = re.compile(r"^(?:C\(\s*([A-Za-z0-9_.-]+)\s*\)|([A-Za-z0-9_.-]+))$")
+
+
+def _is_chrom_baseline_level(lvl: str) -> bool:
+    norm = str(lvl or "").strip().lower().strip("_- ")
+    if not norm:
+        return False
+    if norm in _CHROM_BASELINE_EXACT:
+        return True
+    return any(norm.startswith(pref) for pref in _CHROM_BASELINE_PREFIXES)
+
+
+def _extract_covariate_col_names(covariates: str) -> set[str]:
+    if not covariates or not str(covariates).strip():
+        return set()
+    cleaned = re.sub(r"C\(\s*([^)]+?)\s*\)", lambda m: f"C({m.group(1).strip()})", str(covariates).strip().lstrip("~"))
+    out: set[str] = set()
+    for part in re.split(r"[,+\s]+", cleaned):
+        tok = part.strip()
+        if not tok:
+            continue
+        m_c = _CHROM_COV_TERM_RE.match(tok)
+        if m_c:
+            out.add((m_c.group(1) or m_c.group(2) or "").lower())
+    return out
+
+
+def _infer_chrom_manifest_factor_col(
+    rows: Sequence[dict[str, str]],
+    *,
+    contrast_hint: str = "",
+    covariates: str = "",
+) -> str:
+    if not rows:
+        return ""
+    fieldnames = [str(k).strip() for k in rows[0].keys() if str(k).strip()]
+    lower_to_actual = {fn.lower(): fn for fn in fieldnames}
+
+    c_txt = str(contrast_hint or "").strip()
+    fac_hint = ""
+    if c_txt and c_txt.lower() != "auto":
+        if "=" in c_txt and ":" in c_txt:
+            fac_hint = c_txt.split("=", 1)[0].strip()
+        elif c_txt.count(":") == 2:
+            fac_hint = c_txt.split(":", 1)[0].strip()
+        elif c_txt.count(":") == 1 and c_txt.split(":", 1)[1].strip().lower() == "auto":
+            fac_hint = c_txt.split(":", 1)[0].strip()
+    if fac_hint and fac_hint.lower() != "auto" and fac_hint.lower() in lower_to_actual:
+        return lower_to_actual[fac_hint.lower()]
+
+    for cand in _CHROM_COND_COL_CANDS:
+        if cand.lower() in lower_to_actual:
+            return lower_to_actual[cand.lower()]
+
+    cov_low = _extract_covariate_col_names(covariates)
+    non_reserved = [
+        fn for fn in fieldnames if fn.lower() not in _CHROM_RESERVED_MANIFEST_COLS and fn.lower() not in cov_low
+    ]
+    for common_c in _CHROM_COMMON_FACTOR_COLS:
+        hit = next((fn for fn in non_reserved if fn.lower() == common_c), "")
+        if hit:
+            return hit
+    if len(non_reserved) == 1:
+        return non_reserved[0]
+    filtered = [fn for fn in non_reserved if fn.lower() not in _CHROM_NUISANCE_COV_COLS]
+    if len(filtered) == 1:
+        return filtered[0]
+    return filtered[0] if filtered else (non_reserved[0] if non_reserved else "")
+
+
+def _resolve_chrom_contrast_and_design(
+    pre_meta_df: pd.DataFrame,
+    *,
+    raw_contrast: str,
+    raw_design: str,
+    covariates: str,
+    inferred_factor_col: str,
+    has_extra_covs: bool,
+    log_fn: Any = None,
+) -> tuple[str, str]:
+    lower_col_map = {str(c).lower(): str(c) for c in pre_meta_df.columns}
+    san_col_map = {_sanitize_label(str(c), default="cov").lower(): str(c) for c in pre_meta_df.columns}
+
+    def _match_col(col_req: str) -> str:
+        c_s = str(col_req or "").strip()
+        if c_s in pre_meta_df.columns:
+            return c_s
+        if c_s.lower() in lower_col_map:
+            return lower_col_map[c_s.lower()]
+        san_k = _sanitize_label(c_s, default="cov").lower()
+        if san_k in san_col_map:
+            return san_col_map[san_k]
+        return c_s
+
+    c_str = str(raw_contrast or "").strip()
+    is_auto = False
+    auto_fac_req = ""
+    if c_str.lower() == "auto":
+        is_auto = True
+    elif (":" in c_str or "=" in c_str) and c_str.replace("=", ":").split(":")[-1].strip().lower() == "auto":
+        parts_a = c_str.replace("=", ":").split(":")
+        if len(parts_a) == 2:
+            is_auto = True
+            auto_fac_req = parts_a[0].strip()
+
+    default_fac = _match_col(inferred_factor_col) if inferred_factor_col else "condition"
+    if default_fac not in pre_meta_df.columns:
+        default_fac = "condition"
+
+    eff_contrast = ""
+    active_fac = default_fac
+    if is_auto:
+        fac_col = _match_col(auto_fac_req) if auto_fac_req else default_fac
+        if fac_col not in pre_meta_df.columns:
+            raise ValueError(
+                f"Grouping column {auto_fac_req or fac_col!r} not found in sample metadata columns {list(pre_meta_df.columns)}"
+            )
+        active_fac = fac_col
+        lvls = list(
+            dict.fromkeys(
+                str(v).strip()
+                for v in pre_meta_df[fac_col].tolist()
+                if pd.notna(v) and str(v).strip() not in _CHROM_NA_TOKENS
+            )
+        )
+        if len(lvls) <= 1:
+            eff_contrast = ""
+        elif len(lvls) >= 3:
+            raise ValueError(
+                f"Auto-detect comparison found {len(lvls)} experimental groups in column {fac_col!r} "
+                f"({sorted(lvls)}). Select specific Test and Control groups to compare."
+            )
+        else:
+            l0, l1 = lvls[0], lvls[1]
+            b0, b1 = _is_chrom_baseline_level(l0), _is_chrom_baseline_level(l1)
+            if b0 and not b1:
+                num_lvl, den_lvl = l1, l0
+            elif b1 and not b0:
+                num_lvl, den_lvl = l0, l1
+            else:
+                num_lvl, den_lvl = l0, l1
+            eff_contrast = f"{fac_col}:{num_lvl}:{den_lvl}"
+            if callable(log_fn):
+                log_fn(
+                    f"Auto-selected comparison: {eff_contrast} "
+                    f"(positive log2FoldChange = higher chromatin signal in {num_lvl!r} relative to {den_lvl!r})"
+                )
+    elif not c_str:
+        distinct_groups = list(
+            dict.fromkeys(
+                str(v).strip()
+                for v in pre_meta_df["condition"].tolist()
+                if pd.notna(v) and str(v).strip() not in _CHROM_NA_TOKENS
+            )
+        )
+        if len(distinct_groups) >= 2:
+            eff_contrast = f"condition:{distinct_groups[0]}:{distinct_groups[1]}"
+            active_fac = "condition"
+    else:
+        distinct_conds = list(
+            dict.fromkeys(
+                str(v).strip()
+                for v in pre_meta_df["condition"].tolist()
+                if pd.notna(v) and str(v).strip() not in _CHROM_NA_TOKENS
+            )
+        )
+        if len(distinct_conds) < 2 and not has_extra_covs:
+            eff_contrast = ""
+        else:
+            fac_p, ga_p, gb_p = parse_chrom_contrast(c_str, default_factor=default_fac)
+            fac_m = _match_col(fac_p)
+            active_fac = fac_m
+            if fac_m in pre_meta_df.columns:
+                col_vals = set(pre_meta_df[fac_m].astype(str).tolist())
+                if ga_p not in col_vals and _sanitize_label(ga_p) in col_vals:
+                    ga_p = _sanitize_label(ga_p)
+                if gb_p not in col_vals and _sanitize_label(gb_p) in col_vals:
+                    gb_p = _sanitize_label(gb_p)
+            eff_contrast = f"{fac_m}:{ga_p}:{gb_p}"
+
+    cov_terms: list[str] = []
+    if covariates and str(covariates).strip():
+        cleaned_cov = str(covariates).strip()
+        if cleaned_cov.startswith("~"):
+            cleaned_cov = cleaned_cov[1:].strip()
+        cleaned_cov = re.sub(r"C\(\s*([^)]+?)\s*\)", lambda m: f"C({m.group(1).strip()})", cleaned_cov)
+        for part in re.split(r"[,+\s]+", cleaned_cov):
+            tok = part.strip()
+            if not tok:
+                continue
+            m_c = _CHROM_COV_TERM_RE.match(tok)
+            if not m_c:
+                raise ValueError(
+                    f"Invalid covariate {tok!r} in --covariates: enter column names such as 'batch' or 'C(batch)'."
+                )
+            was_cat = m_c.group(1) is not None
+            raw_cname = m_c.group(1) or m_c.group(2) or ""
+            cname = _match_col(raw_cname)
+            if cname == active_fac:
+                continue
+            is_int_code = False
+            if cname in pre_meta_df.columns:
+                non_empty_v = [
+                    str(v).strip()
+                    for v in pre_meta_df[cname].tolist()
+                    if pd.notna(v) and str(v).strip() not in _CHROM_NA_TOKENS
+                ]
+                is_int_code = bool(non_empty_v) and all(re.match(r"^-?\d+$", v) is not None for v in non_empty_v)
+            fmt_term = f"C({cname})" if (was_cat or is_int_code) else cname
+            if fmt_term not in cov_terms:
+                cov_terms.append(fmt_term)
+
+    d_str = str(raw_design or "~condition").strip()
+    if cov_terms:
+        eff_design = "~" + " + ".join([*cov_terms, active_fac])
+    elif d_str in ("", "~condition") and active_fac != "condition" and active_fac in pre_meta_df.columns:
+        eff_design = f"~{active_fac}"
+    else:
+        eff_design = d_str or "~condition"
+
+    return eff_contrast, eff_design
+
+
 def _stage_uncompressed_fasta(src_fa: Path, dst_fa: Path, prefix: str = "") -> list[tuple[str, int]]:
     """Decompress FASTA if gzipped, optionally prefix contig names (`spike__`), and return `[(name, length)]`."""
     dst_fa.parent.mkdir(parents=True, exist_ok=True)
@@ -1043,6 +1376,7 @@ def run_chromatinloop_galaxy(
     # Statistical & peak calling options
     contrast: str = "",
     design: str = "~condition",
+    covariates: str = "",
     min_mapq: int = 30,
     qval: float = 0.05,
     broad_domains: bool = False,
@@ -1306,10 +1640,14 @@ def run_chromatinloop_galaxy(
                     else:
                         treat_samples.append(rec)
 
+        inferred_factor_col = ""
         if manifest_path and Path(manifest_path).is_file():
             from ..galaxy_runners import _pick_col, _read_manifest_table
 
             rows = _read_manifest_table(manifest_path)
+            inferred_factor_col = _infer_chrom_manifest_factor_col(
+                rows, contrast_hint=contrast, covariates=covariates
+            )
             hist_map: dict[str, list[Path]] = {}
             if reads_r1 and reads_r2:
                 has_exp_pe = bool(read_ids and len(read_ids) == len(reads_r1))
@@ -1325,12 +1663,25 @@ def run_chromatinloop_galaxy(
                 for rid, p1 in zip(rids, reads):
                     hist_map.setdefault(rid, []).append(Path(p1).resolve())
                     hist_map.setdefault(_sanitize_id(rid, strip_mate_suffix=not has_exp_se), []).append(Path(p1).resolve())
+            if bams:
+                has_exp_bam = bool(bam_ids and len(bam_ids) == len(bams))
+                bids = list(bam_ids) if has_exp_bam else [Path(b).name for b in bams]
+                for bid, bp in zip(bids, bams):
+                    bp_res = [Path(bp).resolve()]
+                    hist_map[bid] = bp_res
+                    hist_map[_sanitize_id(bid, strip_mate_suffix=False)] = bp_res
 
+            cond_cands = (
+                tuple(dict.fromkeys([inferred_factor_col, *_CHROM_COND_COL_CANDS]))
+                if inferred_factor_col
+                else _CHROM_COND_COL_CANDS
+            )
             for idx_r, row in enumerate(rows, 1):
-                raw_sid = _pick_col(row, ("sample_id", "sample", "Sample"), f"sample_{idx_r}")
+                raw_elem_id = _pick_col(row, ("element_identifier",), "")
+                raw_sid = _pick_col(row, _CHROM_SAMPLE_COL_CANDS, f"sample_{idx_r}")
                 sid = _sanitize_id(raw_sid, default=f"sample_{idx_r}", strip_mate_suffix=False)
                 _register_unique_sid(sid, raw_sid)
-                raw_cond = _pick_col(row, ("condition", "group", "Condition"), safe_grp_a)
+                raw_cond = _pick_col(row, cond_cands, safe_grp_a)
                 cond = _sanitize_label(raw_cond, default=safe_grp_a)
                 role = _pick_col(row, ("role", "sample_role"), "treatment").lower()
                 src = _pick_col(row, ("run_or_url", "run_accession", "accession", "fastq_1", "source", "bam"))
@@ -1340,11 +1691,17 @@ def run_chromatinloop_galaxy(
 
                 pre_capped = False
                 arch_frac = 1.0
-                local_hit = hist_map.get(raw_sid) or hist_map.get(sid) or (hist_map.get(src) if src else None)
+                local_hit = (
+                    (hist_map.get(raw_elem_id) if raw_elem_id else None)
+                    or (hist_map.get(_sanitize_id(raw_elem_id, strip_mate_suffix=False)) if raw_elem_id else None)
+                    or hist_map.get(raw_sid)
+                    or hist_map.get(sid)
+                    or (hist_map.get(src) if src else None)
+                )
                 if local_hit:
                     f_list = local_hit[:2]
                     _, fk = sniff_compression_and_kind(f_list[0])
-                    lay = "PE" if len(f_list) == 2 else "SE"
+                    lay = "BAM" if fk == "bam" else ("PAIRS" if fk == "pairs" else ("PE" if len(f_list) == 2 else "SE"))
                     kind = fk if fk in ("bam", "pairs") else "fastq"
                 elif disallow_local_manifest_paths:
                     if src and (_INSDC_RE.match(src) or src.startswith(("http://", "https://", "ftp://"))):
@@ -1364,7 +1721,7 @@ def run_chromatinloop_galaxy(
                 elif src and Path(src).exists():
                     f_list = [Path(src).resolve()] + ([Path(m2).resolve()] if m2 and Path(m2).exists() else [])
                     _, fk = sniff_compression_and_kind(f_list[0])
-                    lay = "PE" if len(f_list) == 2 else "SE"
+                    lay = "BAM" if fk == "bam" else ("PAIRS" if fk == "pairs" else ("PE" if len(f_list) == 2 else "SE"))
                     kind = fk if fk in ("bam", "pairs") else "fastq"
                 elif src:
                     f_list, lay = _fetch_remote_or_sra_sample(
@@ -1379,7 +1736,9 @@ def run_chromatinloop_galaxy(
                 extra = {
                     _sanitize_label(k, default="cov"): _sanitize_label(v, default="val")
                     for k, v in row.items()
-                    if k not in ("sample_id", "sample", "condition", "run_or_url", "fastq_1", "fastq_2", "mate2_url", "input_control", "role") and v
+                    if str(k).strip().lower() not in _CHROM_RESERVED_MANIFEST_COLS
+                    and str(k).strip().lower() != "condition"
+                    and str(v).strip()
                 }
                 rec = {
                     "sample_id": sid,
@@ -1396,6 +1755,7 @@ def run_chromatinloop_galaxy(
                     bg_controls[sid] = rec
                 else:
                     treat_samples.append(rec)
+            _append_collection_group(control_reads, control_r1, control_r2, control_ids, "input_bg", is_bg=True)
         else:
             _append_collection_group(reads, reads_r1, reads_r2, read_ids, safe_grp_a, is_bg=False)
             _append_collection_group(group_b_reads, group_b_r1, group_b_r2, group_b_ids, safe_grp_b, is_bg=False)
@@ -1442,14 +1802,6 @@ def run_chromatinloop_galaxy(
         if not treat_samples:
             raise ValueError("No input FASTQ, BAM, or Hi-C pairs datasets were supplied to ChromatinLoop")
 
-        # Validate contrast & design formula BEFORE building aligner indices, aligning reads, or calling peaks
-        distinct_groups = list(dict.fromkeys(s["condition"] for s in treat_samples))
-        eff_contrast = contrast.strip()
-        if not eff_contrast and len(distinct_groups) >= 2:
-            eff_contrast = f"condition:{distinct_groups[0]}:{distinct_groups[1]}"
-        elif eff_contrast and len(distinct_groups) < 2 and not any(s.get("extra_covs") for s in treat_samples):
-            eff_contrast = ""
-
         warnings_list: list[str] = []
         raw_req_assay = str(assay or "auto").strip().lower()
         has_pairs_input = bool(pairs_files) or any(s["kind"] == "pairs" for s in treat_samples)
@@ -1470,13 +1822,26 @@ def run_chromatinloop_galaxy(
         else:
             eff_assay = raw_req_assay
 
+        # Validate contrast & design formula BEFORE building aligner indices, aligning reads, or calling peaks
+        distinct_groups = list(dict.fromkeys(s["condition"] for s in treat_samples))
         if eff_assay != "hic" and not has_pairs_input:
             pre_meta_rows = [
                 {"sample_id": s["sample_id"], "sample": s["sample_id"], "condition": s["condition"], **(s.get("extra_covs") or {})}
                 for s in treat_samples
             ]
             pre_meta_df = pd.DataFrame(pre_meta_rows)
+            eff_contrast, design = _resolve_chrom_contrast_and_design(
+                pre_meta_df,
+                raw_contrast=contrast,
+                raw_design=design,
+                covariates=covariates,
+                inferred_factor_col=inferred_factor_col,
+                has_extra_covs=any(bool(s.get("extra_covs")) for s in treat_samples),
+                log_fn=_log,
+            )
             validate_design_formula(design, pre_meta_df, eff_contrast or None)
+        else:
+            eff_contrast = ""
 
         # 3. Aligner Index & Wave-0 Assay Auto-Detection / Explicit Physics Cross-Check
         chosen_aln = "samtools" if all(s["kind"] in ("bam", "pairs") for s in treat_samples) else _select_1d_aligner(aligner)

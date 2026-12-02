@@ -1556,7 +1556,7 @@ def test_state_store_dedup_portable_warm_and_xml_dedup_param(tmp_path: Path, mon
 
     # XML verification (#71 & L94): dedup param exposed cleanly with auto/on/off and leading '-' stripped in IDs
     root = ET.parse(TOOL_XML).getroot()
-    dedup_el = root.find(".//section[@name='calling_options']/param[@name='dedup']")
+    dedup_el = root.find(".//section[@name='advanced_options']/param[@name='dedup']")
     assert dedup_el is not None
     opts = [o.attrib["value"] for o in dedup_el.findall("option")]
     assert opts == ["auto", "on", "off"]

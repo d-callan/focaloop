@@ -219,6 +219,7 @@ def cmd_expressionloop(a: argparse.Namespace) -> int:
             logan_mode=a.logan_mode,
             logan_min_ka=a.logan_min_ka,
             design=a.design,
+            covariates=a.covariates,
             followup_contrasts=a.followup_contrasts,
             max_byte_fraction=a.max_byte_fraction,
             v_tech_target=a.v_tech_target,
@@ -572,6 +573,7 @@ def cmd_chromatinloop(a: argparse.Namespace) -> int:
             pairs_files=a.pairs,
             contrast=a.contrast,
             design=a.design,
+            covariates=a.covariates,
             min_mapq=a.min_mapq,
             qval=a.qval,
             broad_domains=a.broad,
@@ -673,6 +675,7 @@ def cmd_metaloop(a: argparse.Namespace) -> int:
             pos_control_col=a.pos_control_col,
             decontam_threshold=a.decontam_threshold,
             batch_col=a.batch_col,
+            covariates=a.covariates,
             subject_col=a.subject_col,
             formula=a.formula,
             reference_levels=a.reference_levels,
@@ -748,9 +751,25 @@ def cmd_query(a: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     try:
-        out = run_query(a.state_dir, contrast, actor, a.out_table, a.out_verdict, hypothesis, a.mode,
-                        a.out_state_archive, a.alpha_budget, a.n_perm, out_report=a.out_report, design=design,
-                        subset=subset, out_fasta=a.out_fasta, subject_col=subject_col)
+        out = _call_supported(
+            run_query,
+            state_dir=a.state_dir,
+            contrast=contrast,
+            actor=actor,
+            out_table=a.out_table,
+            out_verdict=a.out_verdict,
+            hypothesis=hypothesis,
+            mode=a.mode,
+            out_state_archive=a.out_state_archive,
+            alpha_budget=a.alpha_budget,
+            n_perm=a.n_perm,
+            out_report=a.out_report,
+            design=design,
+            covariates=a.covariates,
+            subset=subset,
+            out_fasta=a.out_fasta,
+            subject_col=subject_col,
+        )
     except MemoryError:
         _err(
             "Out of memory while executing Focaloop Query. "
@@ -926,8 +945,9 @@ def build_parser() -> argparse.ArgumentParser:
     el.add_argument("--reads-r1", nargs="+", help="optional paired R1 FASTQ(.gz) files")
     el.add_argument("--reads-r2", nargs="+", help="optional paired R2 FASTQ(.gz) files")
     el.add_argument("--read-ids", nargs="+", help="optional sample identifiers matching --reads or --reads-r1/--reads-r2")
-    el.add_argument("--contrast", required=True, help="factor:groupA:groupB or groupA:groupB")
+    el.add_argument("--contrast", default="auto", help="auto, factor:auto, factor:groupA:groupB, or groupA:groupB")
     el.add_argument("--design", default="~condition", help="statistical model formula (default: ~condition)")
+    el.add_argument("--covariates", default="", help="optional comma-separated sample sheet covariates to adjust for (for example batch or batch,sex)")
     el.add_argument("--followup-contrasts", nargs="*", help="optional comma-separated extra contrasts")
     el.add_argument("--organism-mode", choices=("auto", "eukaryotic", "prokaryotic"), default="auto")
     el.add_argument("--source-mode", choices=("auto", "http_range", "sra_odp", "local_bytes"), default="auto")
@@ -1164,8 +1184,9 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--bigwig-ids", nargs="+", help="identifiers matching --bigwigs")
     cl.add_argument("--bigwig-bin-size", type=int, default=50, help="bin size in bp when averaging BigWig replicates")
     cl.add_argument("--pairs", nargs="+", help="optional precomputed 4DN .pairs or Juicer medium contact files")
-    cl.add_argument("--contrast", default="", help="optional contrast column:groupA:groupB or groupA:groupB")
+    cl.add_argument("--contrast", default="", help="optional contrast auto, column:auto, column:groupA:groupB, or groupA:groupB")
     cl.add_argument("--design", default="~condition", help="statistical model formula (default: ~condition)")
+    cl.add_argument("--covariates", default="", help="optional comma-separated sample sheet covariates to adjust for (for example batch or C(batch))")
     cl.add_argument("--min-mapq", type=int, default=30, help="minimum alignment MAPQ (default: 30)")
     cl.add_argument("--qval", type=float, default=0.05, help="Poisson peak FDR q-value threshold (default: 0.05)")
     cl.add_argument("--broad", action="store_true", help="call broad histone modification domains (broadPeak)")
@@ -1269,6 +1290,7 @@ def build_parser() -> argparse.ArgumentParser:
     ml.add_argument("--pos-control-col", default="")
     ml.add_argument("--decontam-threshold", type=float, default=0.1)
     ml.add_argument("--batch-col", default="")
+    ml.add_argument("--covariates", default="", help="optional comma-separated sample metadata covariates to adjust for")
     ml.add_argument(
         "--subject-col",
         default="",
@@ -1332,6 +1354,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--actor", default="human", help="audit tag recorded in the statistical test ledger (default: human)")
     q.add_argument("--hypothesis", help="specific gene ID, peak ID, taxon ID, or chromosome/region to test")
     q.add_argument("--design", help="optional statistical model formula override")
+    q.add_argument("--covariates", default="", help="optional comma-separated sample metadata covariates to adjust for")
     q.add_argument("--subset", help="optional space-separated sample filter clauses like 'plate_id=P1 timepoint=60m'")
     q.add_argument("--subject-col", default="", help="optional subject/participant column for repeated-measures blocked PERMANOVA")
     q.add_argument(

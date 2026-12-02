@@ -14,6 +14,17 @@
     <expand macro="expressionloop_requirements"/>
     <version_command>focaloop --version</version_command>
     <command detect_errors="exit_code"><![CDATA[
+#if str($input_source.source_type) == "two_conditions"
+    #set $ga_is_pe = $input_source.group_a_reads.collection.collection_type.endswith("paired")
+    #set $gb_is_pe = $input_source.group_b_reads.collection.collection_type.endswith("paired")
+    #if $ga_is_pe != $gb_is_pe
+        echo "Test and Control collections must both be paired-end or both be single-end." >&2 && exit 1 &&
+    #end if
+#elif str($input_source.source_type) == "attached_sample_sheet"
+    #if not getattr($input_source.reads_collection.collection, 'column_definitions', None)
+        echo "Selected RNA-seq collection does not have an attached Galaxy sample sheet. Switch Experimental design to Collection + sample sheet table or Two conditions." >&2 && exit 1 &&
+    #end if
+#end if
 mkdir -p wrk && export TMPDIR="\$(pwd)/wrk" &&
 focaloop expressionloop
     --disallow-local-manifest-paths
@@ -22,167 +33,190 @@ focaloop expressionloop
         --ref-dbkey '${str($ref_source.cached_fasta.fields.dbkey).replace("'", "_")}'
         --ref-name '${str($ref_source.cached_fasta.fields.name).replace("'", "_")}'
         --ref-value '${str($ref_source.cached_fasta.fields.value).replace("'", "_")}'
-        #if str($ref_source.cached_gtf_source.gtf_source) == "auto"
-            --auto-ref-gtf
+        #if $advanced_options.custom_gtf_override
+            --ref-gtf '$advanced_options.custom_gtf_override'
         #else
-            --ref-gtf '$ref_source.cached_gtf_source.ref_gtf'
+            --auto-ref-gtf
         #end if
     #elif str($ref_source.source) == "history"
         --ref-fasta '$ref_source.ref_fasta'
         --ref-gtf '$ref_source.ref_gtf'
     #else
         --ncbi-accession '${str($ref_source.ncbi_accession).strip()}'
-        #if $ref_source.custom_gtf
-            --ref-gtf '$ref_source.custom_gtf'
+        #if $advanced_options.custom_gtf_override
+            --ref-gtf '$advanced_options.custom_gtf_override'
         #end if
     #end if
-    --primary-label '${str($secondary_reference.primary_label).strip() or "primary"}'
-    #if len($secondary_reference.extra_references) > 0
+    --primary-label '${str($advanced_options.primary_label).strip() or "primary"}'
+    #if len($advanced_options.extra_references) > 0
         --extra-refs-json '$extra_refs_json'
     #end if
-    #if str($secondary_reference.auto_expand.enable) == "yes"
-        --auto-expand-strains $secondary_reference.auto_expand.auto_expand_strains
-        #if str($secondary_reference.auto_expand.auto_expand_taxon).strip()
-            --auto-expand-taxon '${str($secondary_reference.auto_expand.auto_expand_taxon).strip()}'
+    #if str($advanced_options.auto_expand.enable) == "yes"
+        --auto-expand-strains $advanced_options.auto_expand.auto_expand_strains
+        #if str($advanced_options.auto_expand.auto_expand_taxon).strip()
+            --auto-expand-taxon '${str($advanced_options.auto_expand.auto_expand_taxon).strip()}'
         #end if
     #end if
-    #if str($input_source.source_type) in ("collections_pe", "collections_se")
+    #if str($input_source.source_type) == "two_conditions"
+        #set $ga_lbl = str($advanced_options.group_a_label).strip() or "treated"
+        #set $gb_lbl = str($advanced_options.group_b_label).strip() or "control"
+        #set $ga_id = (str($advanced_options.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
+        #set $gb_id = (str($advanced_options.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
         --manifest '$auto_collection_manifest_tsv'
-    #elif str($input_source.source_type) == "manifest_insdc" and str($input_source.insdc_input.mode) == "inline"
-        --manifest '$inline_manifest_tsv'
-    #elif str($input_source.source_type) == "manifest_insdc"
-        --manifest '$input_source.insdc_input.manifest'
+        --contrast 'condition:${ga_lbl}:${gb_lbl}'
+        --design '~condition'
+        #if $input_source.group_a_reads.collection.collection_type.endswith("paired")
+            --reads-r1
+            #for $pair in $input_source.group_a_reads
+                '$pair.forward'
+            #end for
+            #for $pair in $input_source.group_b_reads
+                '$pair.forward'
+            #end for
+            --reads-r2
+            #for $pair in $input_source.group_a_reads
+                '$pair.reverse'
+            #end for
+            #for $pair in $input_source.group_b_reads
+                '$pair.reverse'
+            #end for
+        #else
+            --reads
+            #for $r in $input_source.group_a_reads
+                '$r'
+            #end for
+            #for $r in $input_source.group_b_reads
+                '$r'
+            #end for
+        #end if
+        --read-ids
+        #for $idx_a, $el_a in enumerate($input_source.group_a_reads, 1)
+            #set $el_id = (str($el_a.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
+            '${ga_id}__${el_id}'
+        #end for
+        #for $idx_b, $el_b in enumerate($input_source.group_b_reads, 1)
+            #set $el_id = (str($el_b.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
+            '${gb_id}__${el_id}'
+        #end for
+    #elif str($input_source.source_type) in ("attached_sample_sheet", "sample_sheet_table")
+        #if str($input_source.source_type) == "attached_sample_sheet"
+            --manifest '$attached_sample_sheet_tsv'
+        #else
+            --manifest '$input_source.sample_sheet_file'
+        #end if
+        #if $input_source.reads_collection.collection.collection_type.endswith("paired")
+            --reads-r1
+            #for $pair in $input_source.reads_collection
+                '$pair.forward'
+            #end for
+            --reads-r2
+            #for $pair in $input_source.reads_collection
+                '$pair.reverse'
+            #end for
+        #else
+            --reads
+            #for $r in $input_source.reads_collection
+                '$r'
+            #end for
+        #end if
+        --read-ids
+        #for $el_c in $input_source.reads_collection
+            #set $eid = str($el_c.element_identifier).replace("'", "_")
+            #if $eid.startswith("-")
+                '_${eid[1:]}'
+            #else
+                '${eid}'
+            #end if
+        #end for
+        #if str($input_source.customize_stats.enable) == "no"
+            --contrast 'auto'
+        #else
+            #if str($input_source.customize_stats.comparison.mode) == "auto"
+                --contrast 'auto'
+            #else
+                #set $fcol = str($input_source.customize_stats.comparison.factor_col).strip() or "condition"
+                #set $tgrp = str($input_source.customize_stats.comparison.test_group).strip()
+                #set $cgrp = str($input_source.customize_stats.comparison.control_group).strip()
+                --contrast '${fcol}:${tgrp}:${cgrp}'
+            #end if
+            #if $input_source.customize_stats.covariates and str($input_source.customize_stats.covariates).strip()
+                --covariates '${str($input_source.customize_stats.covariates).strip()}'
+            #end if
+        #end if
     #else
-        --manifest '$input_source.manifest'
-    #end if
-    #if str($input_source.source_type) == "collections_pe"
-        #set $ga_id = (str($input_source.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
-        #set $gb_id = (str($input_source.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
-        --reads-r1
-        #for $pair in $input_source.group_a_paired
-            '$pair.forward'
-        #end for
-        #for $pair in $input_source.group_b_paired
-            '$pair.forward'
-        #end for
-        --reads-r2
-        #for $pair in $input_source.group_a_paired
-            '$pair.reverse'
-        #end for
-        #for $pair in $input_source.group_b_paired
-            '$pair.reverse'
-        #end for
-        --read-ids
-        #for $idx_a, $pair in enumerate($input_source.group_a_paired, 1)
-            #set $el_id = (str($pair.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
-            '${ga_id}__${el_id}'
-        #end for
-        #for $idx_b, $pair in enumerate($input_source.group_b_paired, 1)
-            #set $el_id = (str($pair.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
-            '${gb_id}__${el_id}'
-        #end for
-    #elif str($input_source.source_type) == "collections_se"
-        #set $ga_id = (str($input_source.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
-        #set $gb_id = (str($input_source.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
-        --reads
-        #for $r in $input_source.group_a_single
-            '$r'
-        #end for
-        #for $r in $input_source.group_b_single
-            '$r'
-        #end for
-        --read-ids
-        #for $idx_a, $r in enumerate($input_source.group_a_single, 1)
-            #set $el_id = (str($r.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
-            '${ga_id}__${el_id}'
-        #end for
-        #for $idx_b, $r in enumerate($input_source.group_b_single, 1)
-            #set $el_id = (str($r.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
-            '${gb_id}__${el_id}'
-        #end for
-    #elif str($input_source.source_type) == "history_paired"
-        --reads-r1
-        #for $pair in $input_source.paired_reads
-            '$pair.forward'
-        #end for
-        --reads-r2
-        #for $pair in $input_source.paired_reads
-            '$pair.reverse'
-        #end for
-        --read-ids
-        #for $pair in $input_source.paired_reads
-            #set $eid = str($pair.element_identifier).replace("'", "_")
-            #if $eid.startswith("-")
-                '_${eid[1:]}'
+        #if str($input_source.insdc_input.mode) == "two_groups"
+            #set $t_lbl = str($advanced_options.group_a_label).strip() or "treated"
+            #set $c_lbl = str($advanced_options.group_b_label).strip() or "control"
+            --manifest '$inline_manifest_tsv'
+            --contrast 'condition:${t_lbl}:${c_lbl}'
+            --design '~condition'
+        #else
+            --manifest '$input_source.insdc_input.manifest'
+            #if str($input_source.insdc_input.customize_stats.enable) == "no"
+                --contrast 'auto'
             #else
-                '${eid}'
+                #if str($input_source.insdc_input.customize_stats.comparison.mode) == "auto"
+                    --contrast 'auto'
+                #else
+                    #set $fcol = str($input_source.insdc_input.customize_stats.comparison.factor_col).strip() or "condition"
+                    #set $tgrp = str($input_source.insdc_input.customize_stats.comparison.test_group).strip()
+                    #set $cgrp = str($input_source.insdc_input.customize_stats.comparison.control_group).strip()
+                    --contrast '${fcol}:${tgrp}:${cgrp}'
+                #end if
+                #if $input_source.insdc_input.customize_stats.covariates and str($input_source.insdc_input.customize_stats.covariates).strip()
+                    --covariates '${str($input_source.insdc_input.customize_stats.covariates).strip()}'
+                #end if
             #end if
-        #end for
-    #elif str($input_source.source_type) == "history_single"
-        --reads
-        #for $r in $input_source.reads
-            '$r'
-        #end for
-        --read-ids
-        #for $r in $input_source.reads
-            #set $eid = str($r.element_identifier).replace("'", "_")
-            #if $eid.startswith("-")
-                '_${eid[1:]}'
-            #else
-                '${eid}'
-            #end if
-        #end for
+        #end if
     #end if
-    #if str($input_source.source_type) == "manifest_insdc"
-        --logan-mode '$input_source.logan_mode'
+    #if str($input_source.source_type) == "public_accessions"
+        --logan-mode '$advanced_options.logan_mode'
     #else
         --logan-mode 'off'
     #end if
-    --contrast '$contrast'
-    --design '$design'
-    $enable_bio_holdout
-    #if str($stopping_options.budget_preset.preset) == "auto"
-        #if str($input_source.source_type) == "manifest_insdc"
+    $advanced_options.enable_bio_holdout
+    #if str($advanced_options.budget_preset.preset) == "auto"
+        #if str($input_source.source_type) == "public_accessions"
             --max-byte-fraction 0.12
         #else
             --max-byte-fraction 1.0
         #end if
         --v-tech-target 0.25
         --delta-lfc-stop 0.05
-    #elif str($stopping_options.budget_preset.preset) == "adaptive_12"
+    #elif str($advanced_options.budget_preset.preset) == "adaptive_12"
         --max-byte-fraction 0.12
         --v-tech-target 0.25
         --delta-lfc-stop 0.05
-    #elif str($stopping_options.budget_preset.preset) == "adaptive_30"
+    #elif str($advanced_options.budget_preset.preset) == "adaptive_30"
         --max-byte-fraction 0.30
         --v-tech-target 0.15
         --delta-lfc-stop 0.03
-    #elif str($stopping_options.budget_preset.preset) == "full"
+    #elif str($advanced_options.budget_preset.preset) == "full"
         --max-byte-fraction 1.0
         --v-tech-target 0.25
         --delta-lfc-stop 0.05
     #else
-        --max-byte-fraction $stopping_options.budget_preset.max_byte_fraction
-        --v-tech-target $stopping_options.budget_preset.v_tech_target
-        --delta-lfc-stop $stopping_options.budget_preset.delta_lfc_stop
-        #if str($stopping_options.budget_preset.min_mapped_per_sample).strip() not in ("", "0")
-            --min-mapped-per-sample $stopping_options.budget_preset.min_mapped_per_sample
+        --max-byte-fraction $advanced_options.budget_preset.max_byte_fraction
+        --v-tech-target $advanced_options.budget_preset.v_tech_target
+        --delta-lfc-stop $advanced_options.budget_preset.delta_lfc_stop
+        #if str($advanced_options.budget_preset.min_mapped_per_sample).strip() not in ("", "0")
+            --min-mapped-per-sample $advanced_options.budget_preset.min_mapped_per_sample
         #end if
     #end if
-    #if str($borderline_options.rescue_mode) == "off"
+    #if str($advanced_options.rescue_mode) == "off"
         --no-zoom
         --no-abundant-filter
     #else
         --zoom
         --abundant-filter
-        --filter-mode '$borderline_options.rescue_mode'
+        --filter-mode '$advanced_options.rescue_mode'
     #end if
-    --source-mode '$alignment_options.source_mode'
-    --organism-mode '$alignment_options.organism_mode'
-    --tournament-reads $alignment_options.tournament_reads
-    #if str($alignment_options.kernel_selection.mode) == "custom"
+    --source-mode '$advanced_options.source_mode'
+    --organism-mode '$advanced_options.organism_mode'
+    --tournament-reads $advanced_options.tournament_reads
+    #if str($advanced_options.kernel_selection.mode) == "custom"
         --kernels
-        #for $k in $alignment_options.kernel_selection.kernels
+        #for $k in $advanced_options.kernel_selection.kernels
             '$k'
         #end for
     #end if
@@ -191,27 +225,27 @@ focaloop expressionloop
     --state-archive '$expression_state'
     --out-de '$de_results'
     --out-report '$focaloop_report'
-    #if str($output_options.include_transcript_table) == "true"
+    #if str($advanced_options.include_transcript_table) == "true"
         --out-transcripts '$transcript_abundances'
     #end if
     ]]></command>
     <configfiles>
         <configfile name="extra_refs_json"><![CDATA[[
-#for $i, $er in enumerate($secondary_reference.extra_references)
+#for $i, $er in enumerate($advanced_options.extra_references)
 #if $i > 0
 ,
 #end if
-#set $lbl = str($er.label).strip().replace('\\', '\\\\').replace('"', '\\"')
+#set $lbl = str($er.label or "").strip().replace('\\', '\\\\').replace('"', '\\"')
 #if str($er.extra_source.source) == "cached"
 #set $efa = str($er.extra_source.cached_fasta.fields.path).replace('\\', '\\\\').replace('"', '\\"')
 #set $edbkey = str($er.extra_source.cached_fasta.fields.dbkey).replace('\\', '\\\\').replace('"', '\\"')
 #set $ename = str($er.extra_source.cached_fasta.fields.name).replace('\\', '\\\\').replace('"', '\\"')
 #set $eval = str($er.extra_source.cached_fasta.fields.value).replace('\\', '\\\\').replace('"', '\\"')
-#if str($er.extra_source.cached_gtf_source.gtf_source) == "auto"
-{"label": "$lbl", "fasta": "$efa", "gtf": "", "auto_gtf": true, "dbkey": "$edbkey", "ref_name": "$ename", "value": "$eval", "ncbi_accession": ""}
-#else
-#set $egtf = str($er.extra_source.cached_gtf_source.ref_gtf).replace('\\', '\\\\').replace('"', '\\"')
+#if $er.extra_source.custom_gtf
+#set $egtf = str($er.extra_source.custom_gtf).replace('\\', '\\\\').replace('"', '\\"')
 {"label": "$lbl", "fasta": "$efa", "gtf": "$egtf", "auto_gtf": false, "dbkey": "$edbkey", "ref_name": "$ename", "value": "$eval", "ncbi_accession": ""}
+#else
+{"label": "$lbl", "fasta": "$efa", "gtf": "", "auto_gtf": true, "dbkey": "$edbkey", "ref_name": "$ename", "value": "$eval", "ncbi_accession": ""}
 #end if
 #elif str($er.extra_source.source) == "history"
 #set $efa = str($er.extra_source.ref_fasta).replace('\\', '\\\\').replace('"', '\\"')
@@ -224,242 +258,307 @@ focaloop expressionloop
 #end if
 #end for
 ]]]></configfile>
-        <configfile name="inline_manifest_tsv"><![CDATA[#if str($input_source.source_type) == "manifest_insdc" and str($input_source.insdc_input.mode) == "inline"
+        <configfile name="inline_manifest_tsv"><![CDATA[#if str($input_source.source_type) == "public_accessions" and str($input_source.insdc_input.mode) == "two_groups"
 sample_id	condition	run_or_url
-#for $grp in $input_source.insdc_input.condition_groups
-#set $gname = str($grp.group_name).strip()
-#set $raw_accs = str($grp.accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
-#for $acc in $raw_accs.split()
+#set $t_lbl = str($advanced_options.group_a_label).strip() or "treated"
+#set $c_lbl = str($advanced_options.group_b_label).strip() or "control"
+#set $raw_t = str($input_source.insdc_input.test_accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
+#for $acc in $raw_t.split()
 #set $a = $acc.strip().upper()
 #if $a
-${a}	${gname}	${a}
+${a}	${t_lbl}	${a}
 #end if
 #end for
+#set $raw_c = str($input_source.insdc_input.control_accessions).replace('__cn__', ' ').replace('__cr__', ' ').replace('__tt__', ' ').replace(',', ' ').replace('\t', ' ').replace('\r', ' ').replace('\n', ' ')
+#for $acc in $raw_c.split()
+#set $a = $acc.strip().upper()
+#if $a
+${a}	${c_lbl}	${a}
+#end if
 #end for
 #end if]]></configfile>
-        <configfile name="auto_collection_manifest_tsv"><![CDATA[#if str($input_source.source_type) == "collections_pe"
+        <configfile name="auto_collection_manifest_tsv"><![CDATA[#if str($input_source.source_type) == "two_conditions"
 sample_id	condition
-#set $ga = str($input_source.group_a_label).strip() or "treated"
-#set $gb = str($input_source.group_b_label).strip() or "control"
-#set $ga_id = (str($input_source.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
-#set $gb_id = (str($input_source.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
-#for $idx_a, $pair in enumerate($input_source.group_a_paired, 1)
-#set $el_id = (str($pair.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
+#set $ga = str($advanced_options.group_a_label).strip() or "treated"
+#set $gb = str($advanced_options.group_b_label).strip() or "control"
+#set $ga_id = (str($advanced_options.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
+#set $gb_id = (str($advanced_options.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
+#for $idx_a, $el_a in enumerate($input_source.group_a_reads, 1)
+#set $el_id = (str($el_a.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
 ${ga_id}__${el_id}	${ga}
 #end for
-#for $idx_b, $pair in enumerate($input_source.group_b_paired, 1)
-#set $el_id = (str($pair.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
+#for $idx_b, $el_b in enumerate($input_source.group_b_reads, 1)
+#set $el_id = (str($el_b.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
 ${gb_id}__${el_id}	${gb}
 #end for
-#elif str($input_source.source_type) == "collections_se"
-sample_id	condition
-#set $ga = str($input_source.group_a_label).strip() or "treated"
-#set $gb = str($input_source.group_b_label).strip() or "control"
-#set $ga_id = (str($input_source.group_a_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "treated")
-#set $gb_id = (str($input_source.group_b_label).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or "control")
-#for $idx_a, $r in enumerate($input_source.group_a_single, 1)
-#set $el_id = (str($r.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_a)))
-${ga_id}__${el_id}	${ga}
-#end for
-#for $idx_b, $r in enumerate($input_source.group_b_single, 1)
-#set $el_id = (str($r.element_identifier).replace("'", "_").replace("\t", "_").replace("\n", "_").replace("\r", "_").strip().lstrip("-") or ("sample_" + str($idx_b)))
-${gb_id}__${el_id}	${gb}
+#end if]]></configfile>
+        <configfile name="attached_sample_sheet_tsv"><![CDATA[#if str($input_source.source_type) == "attached_sample_sheet" and getattr($input_source.reads_collection.collection, 'column_definitions', None)
+#set $col_defs = $input_source.reads_collection.collection.column_definitions
+#set $headers = [str(cd['name']).replace('\t', '_').strip() for cd in $col_defs]
+#set $tab = '\t'
+#set $first_hdr = 'element_identifier' if 'sample_id' in [h.lower() for h in $headers] else 'sample_id'
+${first_hdr}${tab}${$tab.join($headers)}
+#for $key in $input_source.reads_collection.keys()
+#set $row_vals = $input_source.reads_collection.sample_sheet_row($key) or []
+#set $cells = [('' if $v is None else ('TRUE' if $v is True else ('FALSE' if $v is False else str($v).replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').strip()))) for $v in $row_vals]
+#set $clean_key = str($key).replace('\t', '_').replace('\n', '_').replace('\r', '_').strip()
+${clean_key}${tab}${$tab.join($cells)}
 #end for
 #end if]]></configfile>
     </configfiles>
     <inputs>
         <conditional name="ref_source">
-            <param name="source" type="select" label="Reference genome and gene annotation source" help="ExpressionLoop requires a reference genome FASTA and matching gene annotation (GTF or GFF3) to build spliced transcripts and non-coding background decoys. Choose a genome pre-cached on this Galaxy server, datasets in your History, or an NCBI assembly accession to download automatically.">
-                <option value="cached" selected="true">Built-in Galaxy genome (CVMFS cache)</option>
-                <option value="history">Genome and annotation from your Galaxy History</option>
-                <option value="ncbi">Fetch automatically by NCBI assembly accession</option>
+            <param name="source" type="select" display="radio" label="Reference genome" help="Pick a built-in Galaxy genome (matching RefSeq annotation is fetched automatically), select FASTA and GTF/GFF3 files from your History, or enter an NCBI accession.">
+                <option value="cached" selected="true">Built-in genome</option>
+                <option value="history">Custom FASTA and GTF from History</option>
+                <option value="ncbi">NCBI assembly accession</option>
             </param>
             <when value="cached">
-                <param name="cached_fasta" type="select" label="Built-in reference genome" help="Select a reference genome pre-cached on this Galaxy server.">
+                <param name="cached_fasta" type="select" label="Genome" help="Matching RefSeq gene annotation is fetched and verified automatically (or override in Advanced options).">
                     <options from_data_table="all_fasta">
                         <filter type="sort_by" column="2"/>
-                        <validator type="no_options" message="No built-in genomes are cached on this Galaxy server. Switch Reference genome and gene annotation source to History or NCBI accession."/>
+                        <validator type="no_options" message="No built-in genomes are cached on this Galaxy server. Switch Reference genome to Custom FASTA and GTF from History or NCBI assembly accession."/>
                     </options>
                 </param>
-                <conditional name="cached_gtf_source">
-                    <param name="gtf_source" type="select" label="Gene annotation source" help="Automatically fetch and verify the matching RefSeq gene annotation (UCSC RefSeq GTF for standard builds, or contig-normalized NCBI RefSeq GFF3 for microbes and non-UCSC builds), or override with a GTF or GFF3 file from your Galaxy History.">
-                        <option value="auto" selected="true">Auto-fetch matching RefSeq annotation (UCSC / NCBI)</option>
-                        <option value="history">From your Galaxy History (GTF or GFF3)</option>
-                    </param>
-                    <when value="auto"/>
-                    <when value="history">
-                        <param argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" label="Gene annotation (GTF or GFF3)" help="Gene and exon annotation matching the selected built-in genome. Used to build spliced transcripts and non-coding background decoys."/>
-                    </when>
-                </conditional>
             </when>
             <when value="history">
-                <param argument="--ref-fasta" type="data" format="fasta,fasta.gz" label="Reference genome (FASTA)" help="Reference genome sequences in FASTA format (uncompressed or gzip-compressed)."/>
-                <param argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" label="Gene annotation (GTF or GFF3)" help="Gene and exon annotation matching the reference genome. Used to build spliced transcripts and non-coding background decoys."/>
+                <param argument="--ref-fasta" type="data" format="fasta,fasta.gz" label="Genome sequence (FASTA)" help="Reference genome FASTA file (uncompressed or .gz)."/>
+                <param argument="--ref-gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" label="Gene annotation (GTF or GFF3)" help="Gene and exon annotation matching the genome FASTA (uncompressed or .gz)."/>
             </when>
             <when value="ncbi">
-                <param argument="--ncbi-accession" type="text" value="" label="NCBI assembly accession" help="RefSeq (GCF_ prefix, recommended because it includes curated gene annotation) or GenBank (GCA_ prefix) assembly accession. Both the genome FASTA and its matching NCBI GFF3 annotation are downloaded automatically.">
+                <param argument="--ncbi-accession" type="text" value="" label="NCBI assembly accession" help="Enter a RefSeq (GCF_ prefix, recommended) or GenBank (GCA_ prefix) accession such as GCF_000005845.2. Genome FASTA and annotation are downloaded automatically.">
                     <validator type="empty_field" message="Enter an NCBI assembly accession starting with GCF_ or GCA_."/>
                     <validator type="regex" message="Enter a valid NCBI RefSeq (GCF_) or GenBank (GCA_) assembly accession with 9 digits and optional version.">^ *GC[AF]_[0-9]{9}(\.[0-9]+)? *$</validator>
                 </param>
-                <param argument="--ref-gtf" name="custom_gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" optional="true" label="Custom gene annotation override (optional)" help="Leave empty to download and use NCBI's matching GFF3 annotation automatically. Select a GTF or GFF3 from your History only if you want to override NCBI's annotation."/>
             </when>
         </conditional>
 
         <conditional name="input_source">
-            <param name="source_type" type="select" label="RNA-seq read source" help="Compare two Galaxy FASTQ collections directly without writing a sample sheet, attach a multi-factor sample sheet to History datasets, or stream public SRA/ENA run accessions and remote URLs on demand.">
-                <option value="collections_pe" selected="true">Paired-end FASTQ collections (list:paired, zero sample sheet required)</option>
-                <option value="collections_se">Single-end FASTQ datasets (zero sample sheet required)</option>
-                <option value="history_paired">Galaxy History paired-end collection (list:paired) and sample sheet</option>
-                <option value="history_single">Galaxy History single-end FASTQ files and sample sheet</option>
-                <option value="manifest_insdc">Public SRA/ENA accessions or remote FASTQ URLs</option>
+            <param name="source_type" type="select" display="radio" label="Experimental design" help="Compare two collections directly, select one collection with an attached Galaxy sample sheet, combine a collection with a History TSV/CSV sample sheet, or stream public SRA/ENA accessions.">
+                <option value="two_conditions" selected="true">Two conditions (compare Group A vs Group B)</option>
+                <option value="attached_sample_sheet">Collection with attached sample sheet</option>
+                <option value="sample_sheet_table">Collection + sample sheet table</option>
+                <option value="public_accessions">Public SRA / ENA accessions</option>
             </param>
-            <when value="collections_pe">
-                <param name="group_a_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Test / Group A paired-end collection (list:paired)" help="Paired-end RNA-seq replicates for the numerator group (for example treated or KO)."/>
-                <param argument="--group-a-label" type="text" value="treated" label="Group A condition label" help="Label matched against Primary differential expression contrast below.">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="group_b_paired" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Reference / Group B paired-end collection (list:paired)" help="Paired-end RNA-seq replicates for the baseline denominator group (for example control or WT)."/>
-                <param argument="--group-b-label" type="text" value="control" label="Group B condition label">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
+            <when value="two_conditions">
+                <param name="group_a_reads" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Test condition collection (numerator)" help="Paired-end or single-end RNA-seq collection for your test group. Positive log2FoldChange means higher expression in this group. Condition display names can be customized in Advanced options."/>
+                <param name="group_b_reads" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Control condition collection (baseline)" help="Paired-end or single-end RNA-seq collection for your baseline control group."/>
             </when>
-            <when value="collections_se">
-                <param name="group_a_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" label="Test / Group A single-end FASTQ datasets" help="Single-end RNA-seq replicates (or a list collection) for the numerator group."/>
-                <param argument="--group-a-label" type="text" value="treated" label="Group A condition label">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-                <param name="group_b_single" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" label="Reference / Group B single-end FASTQ datasets" help="Single-end RNA-seq replicates (or a list collection) for the baseline denominator group."/>
-                <param argument="--group-b-label" type="text" value="control" label="Group B condition label">
-                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
-                </param>
-            </when>
-            <when value="history_paired">
-                <param name="paired_reads" type="data_collection" collection_type="list:paired" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="Paired-end FASTQ collection (list:paired)" help="Galaxy list-of-pairs collection where each pair's element identifier matches sample_id in the sample sheet."/>
-                <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Sample sheet (TSV or CSV)" help="Table with required columns sample_id and condition (plus optional covariates such as batch). Each sample_id must match a collection element identifier."/>
-            </when>
-            <when value="history_single">
-                <param argument="--reads" type="data" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" multiple="true" label="Single-end FASTQ datasets" help="FASTQ or FASTQ.GZ datasets from your Galaxy History whose names match sample_id or run_or_url in the sample sheet."/>
-                <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Sample sheet (TSV or CSV)" help="Table with required columns sample_id and condition (plus optional run_or_url or covariates such as batch)."/>
-            </when>
-            <when value="manifest_insdc">
-                <conditional name="insdc_input">
-                    <param name="mode" type="select" label="How to specify public runs and experimental groups" help="Provide a TSV or CSV manifest from your Galaxy History (supports extra covariates such as batch and custom remote HTTPS FASTQ URLs), or type experimental groups and public SRA/ENA run accessions directly into the form.">
-                        <option value="manifest" selected="true">Sample manifest from Galaxy History (TSV or CSV)</option>
-                        <option value="inline">Enter condition groups and run accessions directly (inline builder)</option>
+            <when value="attached_sample_sheet">
+                <param name="reads_collection" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="RNA-seq collection (with attached sample sheet)" help="Select a Galaxy sample_sheet or sample_sheet:paired collection whose sample metadata columns are already attached."/>
+                <conditional name="customize_stats">
+                    <param name="enable" type="select" display="radio" label="Customize comparison groups or batch adjustment?" help="Leave on No for standard 2-group studies (baseline groups such as control, WT, or normal are placed in the denominator automatically). Choose Yes for 3+ group designs or batch covariates.">
+                        <option value="no" selected="true">No (auto-detect the 2 groups)</option>
+                        <option value="yes">Yes (choose specific groups or adjust for batch)</option>
                     </param>
-                    <when value="manifest">
-                        <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Sample manifest (TSV or CSV)" help="Table with required columns sample_id, condition, and run_or_url (public run accession or HTTPS FASTQ URL), plus optional mate2_url, layout, and covariates."/>
-                    </when>
-                    <when value="inline">
-                        <repeat name="condition_groups" title="Experimental condition group" min="2" default="2" help="Define at least two experimental condition groups (for example, treated and control) and list the public SRA/ENA run accessions belonging to each group. Make sure Primary differential expression contrast below uses these exact group names (for example, condition:treated:control).">
-                            <param name="group_name" type="text" value="" label="Condition group name" help="Short group label used in your differential expression contrast (start with a letter, digit, or underscore, followed by letters, digits, underscores, dots, or hyphens, for example treated or control).">
-                                <validator type="empty_field" message="Enter a condition group name (for example, treated or control)."/>
-                                <validator type="regex" message="Start with a letter, digit, or underscore and use letters, digits, underscores, dots, or hyphens only.">^[A-Za-z0-9_][A-Za-z0-9_.-]*$</validator>
+                    <when value="no"/>
+                    <when value="yes">
+                        <conditional name="comparison">
+                            <param name="mode" type="select" display="radio" label="Comparison groups" help="Auto-detect compares the two groups in your sample sheet automatically, or choose specific groups for 3+ group designs.">
+                                <option value="auto" selected="true">Auto-detect from 2-group sample sheet</option>
+                                <option value="custom">Choose specific column or groups</option>
                             </param>
-                            <param name="accessions" type="text" area="true" value="" label="Public SRA/ENA run accessions" help="Enter one or more public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">
-                                <sanitizer invalid_char="">
-                                    <valid initial="string.ascii_letters,string.digits,string.whitespace">
-                                        <add value=","/>
-                                        <add value="_"/>
-                                        <add value="-"/>
-                                    </valid>
-                                </sanitizer>
-                                <validator type="empty_field" message="Enter at least one public SRA/ENA run accession for this condition group."/>
-                                <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
-                            </param>
-                        </repeat>
+                            <when value="auto"/>
+                            <when value="custom">
+                                <param name="factor_col" type="text" value="condition" label="Grouping column" help="Column name in your sample sheet defining the groups (for example condition, genotype, or treatment).">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                                <param name="test_group" type="text" value="treated" label="Test group (numerator)" help="Group name whose higher expression gives positive log2FoldChange.">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                                <param name="control_group" type="text" value="control" label="Control group (baseline)" help="Baseline reference group name.">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                            </when>
+                        </conditional>
+                        <param argument="--covariates" type="text" value="" optional="true" label="Adjust for batch or covariates (optional)" help="Optional column name(s) from your sample sheet to control for, comma-separated (for example batch or batch, donor). Wrap integer codes in C(batch) to treat them as categorical.">
+                            <sanitizer>
+                                <valid initial="default">
+                                    <add value="("/>
+                                    <add value=")"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="regex" message="Enter comma-separated column names such as batch or C(batch), donor">^(\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*[,+]\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*\s*)?$</validator>
+                        </param>
                     </when>
                 </conditional>
-                <param argument="--logan-mode" type="select" label="Pre-assembled Logan unitig streaming" help="When all runs in your manifest or inline groups are public SRA/ENA accessions available in the public Logan archive, ExpressionLoop can stream compact pre-assembled unitig graphs (~15-35x smaller than raw FASTQ files) and quantify gene expression directly via operon-aware equivalence-class EM.">
-                    <option value="auto" selected="true">Automatic (use Logan unitigs when all runs are available, fall back to raw reads otherwise)</option>
-                    <option value="logan_only">Logan unitigs only (require pre-assembled Logan graphs for all runs)</option>
-                    <option value="off">Off (stream raw partial FASTQ/SRA slices only)</option>
-                </param>
+            </when>
+            <when value="sample_sheet_table">
+                <param name="reads_collection" type="data_collection" collection_type="list:paired,list" format="fastqsanger,fastqsanger.gz,fastq,fastq.gz" label="RNA-seq collection" help="Paired-end or single-end RNA-seq collection whose element identifiers match the sample_id column in your sample sheet table."/>
+                <param name="sample_sheet_file" type="data" format="tabular,tsv,csv" label="Sample sheet table (TSV or CSV)" help="TSV or CSV table from your History with sample_id and condition (or custom group column), plus optional covariate columns."/>
+                <conditional name="customize_stats">
+                    <param name="enable" type="select" display="radio" label="Customize comparison groups or batch adjustment?" help="Leave on No for standard 2-group studies (baseline groups such as control, WT, or normal are placed in the denominator automatically). Choose Yes for 3+ group designs or batch covariates.">
+                        <option value="no" selected="true">No (auto-detect the 2 groups)</option>
+                        <option value="yes">Yes (choose specific groups or adjust for batch)</option>
+                    </param>
+                    <when value="no"/>
+                    <when value="yes">
+                        <conditional name="comparison">
+                            <param name="mode" type="select" display="radio" label="Comparison groups" help="Auto-detect compares the two groups in your sample sheet automatically, or choose specific groups for 3+ group designs.">
+                                <option value="auto" selected="true">Auto-detect from 2-group sample sheet</option>
+                                <option value="custom">Choose specific column or groups</option>
+                            </param>
+                            <when value="auto"/>
+                            <when value="custom">
+                                <param name="factor_col" type="text" value="condition" label="Grouping column" help="Column name in your sample sheet defining the groups (for example condition, genotype, or treatment).">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                                <param name="test_group" type="text" value="treated" label="Test group (numerator)" help="Group name whose higher expression gives positive log2FoldChange.">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                                <param name="control_group" type="text" value="control" label="Control group (baseline)" help="Baseline reference group name.">
+                                    <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                </param>
+                            </when>
+                        </conditional>
+                        <param argument="--covariates" type="text" value="" optional="true" label="Adjust for batch or covariates (optional)" help="Optional column name(s) from your sample sheet to control for, comma-separated (for example batch or batch, donor). Wrap integer codes in C(batch) to treat them as categorical.">
+                            <sanitizer>
+                                <valid initial="default">
+                                    <add value="("/>
+                                    <add value=")"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="regex" message="Enter comma-separated column names such as batch or C(batch), donor">^(\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*[,+]\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*\s*)?$</validator>
+                        </param>
+                    </when>
+                </conditional>
+            </when>
+            <when value="public_accessions">
+                <conditional name="insdc_input">
+                    <param name="mode" type="select" display="radio" label="How to provide public runs" help="Paste SRA/ENA run accessions directly for a two-group comparison, or select a TSV/CSV manifest from your History.">
+                        <option value="two_groups" selected="true">Paste run accessions for two groups</option>
+                        <option value="manifest">Sample manifest table from History</option>
+                    </param>
+                    <when value="two_groups">
+                        <param name="test_accessions" type="text" area="true" value="" label="Test condition run accessions (numerator)" help="Paste one or more public SRA/ENA run accessions (SRR, ERR, or DRR) separated by spaces, commas, or newlines. Condition display names can be customized in Advanced options.">
+                            <sanitizer invalid_char="">
+                                <valid initial="string.ascii_letters,string.digits,string.whitespace">
+                                    <add value=","/>
+                                    <add value="_"/>
+                                    <add value="-"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="empty_field" message="Enter at least one public SRA/ENA run accession for the test group."/>
+                            <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
+                        </param>
+                        <param name="control_accessions" type="text" area="true" value="" label="Control condition run accessions (baseline)" help="Paste one or more public SRA/ENA run accessions (SRR, ERR, or DRR) separated by spaces, commas, or newlines.">
+                            <sanitizer invalid_char="">
+                                <valid initial="string.ascii_letters,string.digits,string.whitespace">
+                                    <add value=","/>
+                                    <add value="_"/>
+                                    <add value="-"/>
+                                </valid>
+                            </sanitizer>
+                            <validator type="empty_field" message="Enter at least one public SRA/ENA run accession for the control group."/>
+                            <validator type="regex" message="Enter public SRA/ENA run accessions (SRR, ERR, or DRR prefix) separated by newlines, spaces, or commas.">^[\s,]*[SEDeds][Rr][Rr][0-9]{5,}(?:[\s,]+[SEDeds][Rr][Rr][0-9]{5,})*[\s,]*$</validator>
+                        </param>
+                    </when>
+                    <when value="manifest">
+                        <param argument="--manifest" type="data" format="tabular,tsv,csv" label="Sample manifest (TSV or CSV)" help="Table with sample_id, condition (or custom group column), and run_or_url (public run accession or HTTPS FASTQ URL), plus optional covariates."/>
+                        <conditional name="customize_stats">
+                            <param name="enable" type="select" display="radio" label="Customize comparison groups or batch adjustment?" help="Leave on No for standard 2-group manifests, or choose Yes for 3+ group designs or batch covariates.">
+                                <option value="no" selected="true">No (auto-detect the 2 groups)</option>
+                                <option value="yes">Yes (choose specific groups or adjust for batch)</option>
+                            </param>
+                            <when value="no"/>
+                            <when value="yes">
+                                <conditional name="comparison">
+                                    <param name="mode" type="select" display="radio" label="Comparison groups" help="Auto-detect compares a 2-group manifest automatically, or pick specific groups for 3+ group studies.">
+                                        <option value="auto" selected="true">Auto-detect from 2-group manifest</option>
+                                        <option value="custom">Choose specific column or groups</option>
+                                    </param>
+                                    <when value="auto"/>
+                                    <when value="custom">
+                                        <param name="factor_col" type="text" value="condition" label="Grouping column" help="Column name defining experimental groups.">
+                                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                        </param>
+                                        <param name="test_group" type="text" value="treated" label="Test group (numerator)" help="Group name whose higher expression gives positive log2FoldChange.">
+                                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                        </param>
+                                        <param name="control_group" type="text" value="control" label="Control group (baseline)" help="Baseline reference group name.">
+                                            <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+                                        </param>
+                                    </when>
+                                </conditional>
+                                <param argument="--covariates" type="text" value="" optional="true" label="Adjust for batch or covariates (optional)" help="Optional column name(s) from your manifest to control for, comma-separated (for example batch or batch, donor).">
+                                    <sanitizer>
+                                        <valid initial="default">
+                                            <add value="("/>
+                                            <add value=")"/>
+                                        </valid>
+                                    </sanitizer>
+                                    <validator type="regex" message="Enter comma-separated column names such as batch or C(batch), donor">^(\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*[,+]\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*\s*)?$</validator>
+                                </param>
+                            </when>
+                        </conditional>
+                    </when>
+                </conditional>
             </when>
         </conditional>
 
-        <param argument="--contrast" type="text" value="condition:treated:control" label="Primary differential expression contrast" help="Which two groups to compare, written as column:test_group:reference_group (for example, condition:treated:control or genotype:KO:WT). You may omit the column name (treated:control) when comparing groups in the condition column (always condition when using the inline builder). Positive log2FoldChange means higher expression in test_group relative to reference_group. Names are case-sensitive and must match your sample sheet or inline group names exactly.">
-            <validator type="regex" message="Use column:test_group:reference_group (for example, condition:treated:control) or test_group:reference_group">^([A-Za-z0-9_]+[:=])?[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$</validator>
-        </param>
-        <param argument="--design" type="text" value="~condition" label="Statistical model formula" help="Additive DESeq2 model formula starting with ~ followed by one or more column names from your sample sheet joined with + (for example, ~condition for a simple comparison, ~batch + condition to adjust for sequencing batch, ~age + condition for a continuous numeric covariate, or ~C(batch) + condition to treat integer batch codes as categorical factors). Interaction operators (* or :) are not supported, combine multi-factor levels into one group column instead. Leave as ~condition when using the inline builder. The factor column named in your contrast must appear in this formula (put covariates first and your main group column last).">
-            <sanitizer>
-                <valid initial="default">
-                    <add value="~"/>
-                    <add value="("/>
-                    <add value=")"/>
-                </valid>
-            </sanitizer>
-            <validator type="regex" message="Formula must start with ~ followed by additive sample sheet column names joined by + (for example, ~condition, ~batch + condition, or ~C(batch) + condition)">^~\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)(?:\s*\+\s*(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+))*$</validator>
-        </param>
-        <param argument="--enable-bio-holdout" type="boolean" truevalue="--enable-bio-holdout" falsevalue="--no-bio-holdout" checked="false" label="Hold out biological replicates for sequential confirmation (requires >=6 replicates per arm and design cell)" help="Off by default so primary differential expression tables fit 100% of samples with full statistical power. Enable on cohorts with at least 6 biological replicates per arm (and per categorical design cell such as each batch-by-condition stratum) to reserve at least 2 biological replicates per arm for independent confirmation in Focaloop Query."/>
-
-        <section name="secondary_reference" title="Additional reference genomes and multi-strain pan-transcriptome (optional)" expanded="false">
-            <param argument="--primary-label" type="text" value="primary" label="Primary reference label" help="Short identifier for your primary reference recorded in outputs and the saved state bundle when quantifying across multiple genomes.">
+        <section name="advanced_options" title="Advanced options" expanded="false" help="Output options, condition labels, multi-strain references, read-depth budget, aligner choice, and replicate holdout">
+            <param name="include_transcript_table" type="boolean" checked="false" label="Output per-sample transcript TPM and isoform table (TSV)" help="Adds a fourth output dataset with per-sample transcript counts, TPM values, and isoform proportions (PSI)."/>
+            <param name="group_a_label" type="text" value="treated" label="Test condition name (two-group modes)" help="Short label shown in plots and output tables for Two conditions or two-group public accessions (for example treated, KO, or tumor).">
+                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+            </param>
+            <param name="group_b_label" type="text" value="control" label="Control condition name (two-group modes)" help="Short label shown in plots and output tables for Two conditions or two-group public accessions (for example control, WT, or normal).">
+                <validator type="regex" message="Use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_.-]+$</validator>
+            </param>
+            <param name="custom_gtf_override" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" optional="true" label="Custom gene annotation override (for Built-in or NCBI genome, optional)" help="Leave empty to fetch the matching RefSeq annotation automatically. Provide a GTF or GFF3 file from your History only to override automatic annotation."/>
+            <param argument="--primary-label" type="text" value="primary" label="Primary reference label" help="Short identifier for your primary genome when indexing multiple assemblies.">
                 <validator type="regex" message="Start with a letter, digit, or underscore and use letters, digits, underscores, dots, or hyphens only">^[A-Za-z0-9_][A-Za-z0-9_.-]*$</validator>
             </param>
-            <repeat name="extra_references" title="Additional reference genome" min="0" help="Add one or more extra genomes (other strains, older annotation releases, plasmids, or co-infecting pathogens). ExpressionLoop indexes all genomes together, links orthologous genes automatically, and quantifies strain-specific or accessory genes without double-counting conserved core genes.">
-                <param name="label" type="text" value="" optional="true" label="Assembly label (optional)" help="Short prefix attached to gene IDs from this genome in the ortholog_bridge column (for example, prev or strainB). Leave empty to derive automatically from the accession or position.">
+            <repeat name="extra_references" title="Additional reference genome" min="0" help="Add extra strains, older annotation releases, plasmids, or co-infecting pathogens. Orthologous genes are linked automatically without double-counting core genes.">
+                <param name="label" type="text" value="" optional="true" label="Assembly label (optional)" help="Short prefix attached to gene IDs from this genome in ortholog_bridge (derived automatically when empty).">
                     <validator type="regex" message="Start with a letter, digit, or underscore and use letters, digits, underscores, dots, or hyphens only">^([A-Za-z0-9_][A-Za-z0-9_.-]*)?$</validator>
                 </param>
                 <conditional name="extra_source">
-                    <param name="source" type="select" label="Additional reference source" help="Fetch a genome and annotation automatically from NCBI, pick a built-in Galaxy genome, or use datasets from your Galaxy History.">
-                        <option value="ncbi" selected="true">Fetch automatically by NCBI assembly accession</option>
-                        <option value="cached">Built-in Galaxy genome (CVMFS cache)</option>
-                        <option value="history">Genome and annotation from your Galaxy History</option>
+                    <param name="source" type="select" display="radio" label="Additional reference source">
+                        <option value="ncbi" selected="true">NCBI assembly accession</option>
+                        <option value="cached">Built-in genome</option>
+                        <option value="history">Custom FASTA and GTF from History</option>
                     </param>
                     <when value="ncbi">
-                        <param name="ncbi_accession" type="text" value="" label="NCBI assembly accession" help="RefSeq (GCF_ prefix, recommended because it includes curated gene annotation) or GenBank (GCA_ prefix) assembly accession. Both the genome FASTA and its matching NCBI GFF3 are downloaded automatically.">
+                        <param name="ncbi_accession" type="text" value="" label="NCBI assembly accession" help="RefSeq (GCF_ prefix) or GenBank (GCA_ prefix) accession.">
                             <validator type="empty_field" message="Enter an NCBI assembly accession starting with GCF_ or GCA_."/>
                             <validator type="regex" message="Enter a valid NCBI RefSeq (GCF_) or GenBank (GCA_) assembly accession with 9 digits and optional version.">^ *GC[AF]_[0-9]{9}(\.[0-9]+)? *$</validator>
                         </param>
-                        <param name="custom_gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" optional="true" label="Custom gene annotation override (optional)" help="Leave empty to download and use NCBI's matching GFF3 annotation automatically."/>
+                        <param name="custom_gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" optional="true" label="Custom gene annotation override (optional)" help="Leave empty to download NCBI's matching GFF3 automatically."/>
                     </when>
                     <when value="cached">
-                        <param name="cached_fasta" type="select" label="Built-in reference genome" help="Select an additional reference genome pre-cached on this Galaxy server.">
+                        <param name="cached_fasta" type="select" label="Built-in genome">
                             <options from_data_table="all_fasta">
                                 <filter type="sort_by" column="2"/>
                                 <validator type="no_options" message="No built-in genomes are cached on this Galaxy server."/>
                             </options>
                         </param>
-                        <conditional name="cached_gtf_source">
-                            <param name="gtf_source" type="select" label="Gene annotation source" help="Automatically fetch and verify the matching RefSeq annotation for this built-in genome, or provide a GTF or GFF3 file from your Galaxy History.">
-                                <option value="auto" selected="true">Auto-fetch matching RefSeq annotation (UCSC / NCBI)</option>
-                                <option value="history">From your Galaxy History (GTF or GFF3)</option>
-                            </param>
-                            <when value="auto"/>
-                            <when value="history">
-                                <param name="ref_gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" label="Gene annotation (GTF or GFF3)" help="Gene and exon annotation matching the selected built-in genome."/>
-                            </when>
-                        </conditional>
+                        <param name="custom_gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" optional="true" label="Custom gene annotation override (optional)" help="Leave empty to fetch the matching RefSeq annotation automatically."/>
                     </when>
                     <when value="history">
-                        <param name="ref_fasta" type="data" format="fasta,fasta.gz" label="Additional reference genome (FASTA)" help="Additional genome FASTA (uncompressed or gzip-compressed)."/>
-                        <param name="ref_gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" label="Additional gene annotation (GTF or GFF3)" help="Annotation matching the additional genome FASTA."/>
+                        <param name="ref_fasta" type="data" format="fasta,fasta.gz" label="Additional genome sequence (FASTA)"/>
+                        <param name="ref_gtf" type="data" format="gtf,gtf.gz,gff,gff3,gff3.gz" label="Additional gene annotation (GTF or GFF3)"/>
                     </when>
                 </conditional>
             </repeat>
             <conditional name="auto_expand">
-                <param name="enable" type="select" label="Automatically fetch related RefSeq strains from NCBI?" help="Opt in to automatically discover and download distinct, annotated RefSeq genomes from the same species on NCBI (prioritizing reference and complete assemblies) to capture accessory and strain-specific genes.">
-                    <option value="no" selected="true">No (use only the reference genome(s) selected above)</option>
-                    <option value="yes">Yes (auto-expand pan-transcriptome with distinct RefSeq strains from NCBI)</option>
+                <param name="enable" type="select" display="radio" label="Auto-discover related RefSeq strains from NCBI?" help="Optionally fetch distinct annotated RefSeq strains of the same species to capture strain-specific accessory genes.">
+                    <option value="no" selected="true">No</option>
+                    <option value="yes">Yes</option>
                 </param>
                 <when value="no"/>
                 <when value="yes">
-                    <param argument="--auto-expand-strains" type="integer" min="1" max="10" value="3" label="Number of additional distinct strains to fetch" help="Fetches up to this many strain-deduplicated RefSeq genomes with gene annotations and joins them into the ortholog catalog alongside your primary genome."/>
-                    <param argument="--auto-expand-taxon" type="text" value="" optional="true" label="Species name or NCBI taxonomy ID (optional for Built-in CVMFS and NCBI genomes)" help="Leave empty when your primary genome comes from Built-in CVMFS cache or an NCBI accession to infer the species automatically. Required only when your primary genome is uploaded from Galaxy History (for example, Escherichia coli or Saccharomyces cerevisiae).">
+                    <param argument="--auto-expand-strains" type="integer" min="1" max="10" value="3" label="Number of additional strains to fetch"/>
+                    <param argument="--auto-expand-taxon" type="text" value="" optional="true" label="Species name or NCBI taxonomy ID (required only for History genomes)" help="Inferred automatically for Built-in and NCBI genomes.">
                         <validator type="regex" message="Use letters, digits, spaces, underscores, dots, or hyphens only">^[A-Za-z0-9 _.-]*$</validator>
                     </param>
                 </when>
             </conditional>
-        </section>
-
-        <section name="stopping_options" title="Read depth and adaptive stopping" expanded="false">
             <conditional name="budget_preset">
-                <param name="preset" type="select" label="Data reading budget" help="Automatic allows up to 100% of local Galaxy History files (stopping earlier only if results converge) while capping remote SRA/ENA streaming at 12% per archive. Choose a preset or Custom to tune stopping rules directly.">
-                    <option value="auto" selected="true">Automatic (up to 100% for History files, 12% cap for remote archives)</option>
-                    <option value="adaptive_12">Adaptive standard (stop early, cap at 12% per file)</option>
-                    <option value="adaptive_30">Adaptive high-precision (stop early, cap at 30% per file)</option>
-                    <option value="full">Uncapped adaptive (up to 100% per file, stops on convergence)</option>
+                <param name="preset" type="select" label="Read-depth budget" help="Automatic reads up to 100% of local History files (stopping earlier on convergence) and caps remote SRA/ENA streaming at 12% per archive.">
+                    <option value="auto" selected="true">Automatic (up to 100% for History files, 12% cap for remote runs)</option>
+                    <option value="adaptive_12">Adaptive fast (12% cap per file)</option>
+                    <option value="adaptive_30">Adaptive high-precision (30% cap per file)</option>
+                    <option value="full">Uncapped adaptive (up to 100% per file)</option>
                     <option value="custom">Custom stopping thresholds</option>
                 </param>
                 <when value="auto"/>
@@ -467,44 +566,43 @@ ${gb_id}__${el_id}	${gb}
                 <when value="adaptive_30"/>
                 <when value="full"/>
                 <when value="custom">
-                    <param argument="--max-byte-fraction" type="float" min="0.005" max="1.0" value="1.0" label="Maximum fraction of each sequencing file to read" help="Hard cap on total archive bytes read across both adaptive waves and any extra borderline scan (0.12 = 12%, 1.0 = 100%)."/>
-                    <param argument="--v-tech-target" type="float" min="0.02" max="0.90" value="0.25" label="Sequencing-noise stopping threshold" help="Stopping target for the median share of technical sequencing noise relative to total biological plus technical variance. Lower values stream more reads."/>
-                    <param argument="--delta-lfc-stop" type="float" min="0.005" max="0.50" value="0.05" label="Fold-change stability threshold" help="Maximum allowed median shift in log2 fold change between consecutive waves before stopping."/>
-                    <param argument="--min-mapped-per-sample" type="integer" min="0" value="0" label="Minimum mapped reads per sample (0 = automatic)" help="Per-sample mapped read floor required before early stopping is allowed. Leave at 0 to scale automatically with gene count."/>
+                    <param argument="--max-byte-fraction" type="float" min="0.005" max="1.0" value="1.0" label="Maximum fraction of each sequencing file to read" help="Hard cap on archive bytes read across waves and borderline refinement (0.12 = 12%, 1.0 = 100%)."/>
+                    <param argument="--v-tech-target" type="float" min="0.02" max="0.90" value="0.25" label="Sequencing-noise stopping threshold" help="Target median share of technical sequencing noise relative to total variance."/>
+                    <param argument="--delta-lfc-stop" type="float" min="0.005" max="0.50" value="0.05" label="Fold-change stability threshold" help="Maximum median shift in log2 fold change between consecutive waves before stopping."/>
+                    <param argument="--min-mapped-per-sample" type="integer" min="0" value="0" label="Minimum mapped reads per sample (0 = automatic)" help="Per-sample mapped read floor before early stopping is allowed."/>
                 </when>
             </conditional>
-        </section>
-
-        <section name="borderline_options" title="Low-count and borderline gene refinement" expanded="false">
-            <param argument="--filter-mode" name="rescue_mode" type="select" label="Extra pass for borderline and low-count genes" help="After adaptive streaming stops, optionally scans one final slice of reads through a fast sequence filter to add statistical power to borderline or low-expression genes without re-aligning abundant transcripts.">
-                <option value="auto" selected="true">Automatic extra scan for borderline genes (recommended)</option>
-                <option value="include">Target inclusion (keep only reads matching borderline or low-count genes)</option>
-                <option value="deplete">Abundant depletion (skip saturated abundant transcripts during extra scan)</option>
-                <option value="off">Disabled (no extra borderline scan)</option>
+            <param argument="--filter-mode" name="rescue_mode" type="select" label="Extra pass for borderline and low-count genes" help="Scans one extra read slice through a fast k-mer filter to boost borderline genes while skipping saturated housekeeping transcripts.">
+                <option value="auto" selected="true">Automatic (recommended)</option>
+                <option value="include">Target inclusion (borderline and low-count genes only)</option>
+                <option value="deplete">Abundant depletion (skip saturated transcripts)</option>
+                <option value="off">Off</option>
             </param>
-        </section>
-
-        <section name="alignment_options" title="Organism type, transport, and aligner selection" expanded="false">
-            <param argument="--organism-mode" type="select" label="Gene structure mode" help="Auto inspects your GTF/GFF3 annotation to choose spliced eukaryotic transcripts or compact prokaryotic coding sequences.">
+            <param argument="--logan-mode" type="select" label="Logan unitig streaming (public SRA/ENA runs only)" help="Uses compact pre-assembled Logan unitig graphs (~15-35x smaller than raw FASTQ) when available for all public SRA/ENA runs.">
+                <option value="auto" selected="true">Automatic (use Logan unitigs when available, else stream raw reads)</option>
+                <option value="logan_only">Logan unitigs only</option>
+                <option value="off">Off (stream raw reads only)</option>
+            </param>
+            <param argument="--organism-mode" type="select" label="Gene structure mode" help="Auto inspects your annotation to select spliced eukaryotic transcripts or unspliced prokaryotic coding sequences.">
                 <option value="auto" selected="true">Auto-detect from annotation</option>
                 <option value="eukaryotic">Eukaryote (spliced transcripts with intronic decoys)</option>
                 <option value="prokaryotic">Prokaryote (unspliced coding sequences)</option>
             </param>
-            <param argument="--source-mode" type="select" label="Remote archive transport" help="Auto reads Galaxy History files locally or chooses the fastest available partial-file streaming route for public SRA/ENA accessions (using xsra in the standalone container and ENA HTTPS byte-range streaming under conda).">
-                <option value="auto" selected="true">Auto (History files, AWS Open Data, or ENA partial streaming)</option>
-                <option value="http_range">ENA HTTPS partial-file streaming</option>
-                <option value="sra_odp">AWS SRA Open Data partial-block streaming (requires container xsra)</option>
-                <option value="local_bytes">Local Galaxy History files only</option>
+            <param argument="--source-mode" type="select" label="Archive transport" help="Auto uses local files for History collections and fastest byte-range streaming for public SRA/ENA runs.">
+                <option value="auto" selected="true">Automatic</option>
+                <option value="http_range">ENA HTTPS byte-range streaming</option>
+                <option value="sra_odp">AWS SRA Open Data block streaming</option>
+                <option value="local_bytes">Local History files only</option>
             </param>
-            <param argument="--tournament-reads" type="integer" min="100" max="200000" value="25000" label="Pilot reads sampled for aligner selection" help="Number of reads sampled from the first run to benchmark available aligners on mapping rate, paralog tie handling, and simulated test reads."/>
+            <param argument="--tournament-reads" type="integer" min="100" max="200000" value="25000" label="Pilot reads sampled for aligner selection" help="Reads sampled from the first run to benchmark candidate aligners."/>
             <conditional name="kernel_selection">
-                <param name="mode" type="select" label="Aligner selection" help="Automatic benchmarks all compatible aligners installed on the server. Custom restricts the benchmark to the aligners you select below.">
-                    <option value="auto" selected="true">Automatic (benchmark all compatible aligners)</option>
-                    <option value="custom">Select specific aligner(s)</option>
+                <param name="mode" type="select" label="Aligner selection" help="Automatic benchmarks all compatible installed aligners on the pilot read slice.">
+                    <option value="auto" selected="true">Automatic benchmark</option>
+                    <option value="custom">Choose specific aligner(s)</option>
                 </param>
                 <when value="auto"/>
                 <when value="custom">
-                    <param argument="--kernels" type="select" multiple="true" label="Candidate aligners" help="Select one or more aligners to evaluate on the pilot read slice.">
+                    <param argument="--kernels" type="select" multiple="true" label="Candidate aligners" help="Select one or more aligners to benchmark on the pilot slice.">
                         <option value="mappy" selected="true">minimap2 (in-process)</option>
                         <option value="salmon">Salmon (selective alignment)</option>
                         <option value="kallisto">kallisto (pseudoalignment)</option>
@@ -518,22 +616,19 @@ ${gb_id}__${el_id}	${gb}
                     </param>
                 </when>
             </conditional>
-        </section>
-
-        <section name="output_options" title="Additional outputs" expanded="false">
-            <param name="include_transcript_table" type="boolean" checked="false" label="Output transcript or gene-group abundances (TSV)" help="Writes per-sample transcript counts, TPM values, and within-gene isoform fractions (PSI) in raw-read mode, or gene-group counts and TPM values (without isoform PSI) when streaming pre-assembled Logan unitigs."/>
+            <param argument="--enable-bio-holdout" type="boolean" truevalue="--enable-bio-holdout" falsevalue="--no-bio-holdout" checked="false" label="Reserve biological holdout replicates for sequential confirmation (requires >=6 replicates per group)" help="Off by default so primary differential expression fits 100% of samples. Enable on cohorts with at least 6 biological replicates per group to hold out independent replicates for Focaloop Query confirmation."/>
         </section>
     </inputs>
     <outputs>
         <data name="de_results" format="tabular" label="${tool.name} on ${on_string}: Differential expression table (TSV)"/>
         <data name="transcript_abundances" format="tabular" label="${tool.name} on ${on_string}: Transcript abundances (TSV)">
-            <filter>output_options['include_transcript_table']</filter>
+            <filter>advanced_options['include_transcript_table']</filter>
         </data>
         <data name="focaloop_report" format="html" label="${tool.name} on ${on_string}: HTML report"/>
         <data name="expression_state" format="data" label="${tool.name} on ${on_string}: State bundle (.focaloop.tar.zst)"/>
     </outputs>
     <tests>
-        <!-- Test 1: Single-end History FASTQs with dual-assembly orthology bridging -->
+        <!-- Test 1: Single-end collection + sample sheet table with zero-config auto-detected 2-group contrast and dual-assembly orthology bridging -->
         <test expect_num_outputs="3">
             <conditional name="ref_source">
                 <param name="source" value="history"/>
@@ -541,12 +636,20 @@ ${gb_id}__${el_id}	${gb}
                 <param name="ref_gtf" value="expressionloop/ref_primary.gtf" ftype="gtf"/>
             </conditional>
             <conditional name="input_source">
-                <param name="source_type" value="history_single"/>
-                <param name="reads" value="expressionloop/ctrl1.fastq.gz,expressionloop/ctrl2.fastq.gz,expressionloop/ctrl3.fastq.gz,expressionloop/trt1.fastq.gz,expressionloop/trt2.fastq.gz,expressionloop/trt3.fastq.gz" ftype="fastqsanger.gz"/>
-                <param name="manifest" value="expressionloop/manifest_se.tsv" ftype="tabular"/>
+                <param name="source_type" value="sample_sheet_table"/>
+                <param name="reads_collection">
+                    <collection type="list">
+                        <element name="ctrl1" value="expressionloop/ctrl1.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="ctrl2" value="expressionloop/ctrl2.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="ctrl3" value="expressionloop/ctrl3.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="trt1" value="expressionloop/trt1.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="trt2" value="expressionloop/trt2.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="trt3" value="expressionloop/trt3.fastq.gz" ftype="fastqsanger.gz"/>
+                    </collection>
+                </param>
+                <param name="sample_sheet_file" value="expressionloop/manifest_se.tsv" ftype="tabular"/>
             </conditional>
-            <param name="contrast" value="condition:treated:control"/>
-            <section name="secondary_reference">
+            <section name="advanced_options">
                 <param name="primary_label" value="v3"/>
                 <repeat name="extra_references">
                     <param name="label" value="v2"/>
@@ -556,8 +659,6 @@ ${gb_id}__${el_id}	${gb}
                         <param name="ref_gtf" value="expressionloop/ref_secondary.gtf" ftype="gtf"/>
                     </conditional>
                 </repeat>
-            </section>
-            <section name="alignment_options">
                 <param name="tournament_reads" value="600"/>
                 <conditional name="kernel_selection">
                     <param name="mode" value="custom"/>
@@ -587,7 +688,7 @@ ${gb_id}__${el_id}	${gb}
             </output>
         </test>
 
-        <!-- Test 2: Paired-end list:paired collection + batch design + transcript abundances output -->
+        <!-- Test 2: Paired-end list:paired collection + sample sheet table + batch covariate + transcript abundances output -->
         <test expect_num_outputs="4">
             <conditional name="ref_source">
                 <param name="source" value="history"/>
@@ -595,8 +696,8 @@ ${gb_id}__${el_id}	${gb}
                 <param name="ref_gtf" value="expressionloop/ref_primary.gtf" ftype="gtf"/>
             </conditional>
             <conditional name="input_source">
-                <param name="source_type" value="history_paired"/>
-                <param name="paired_reads">
+                <param name="source_type" value="sample_sheet_table"/>
+                <param name="reads_collection">
                     <collection type="list:paired">
                         <element name="pe_ctrl1">
                             <collection type="paired">
@@ -636,19 +737,19 @@ ${gb_id}__${el_id}	${gb}
                         </element>
                     </collection>
                 </param>
-                <param name="manifest" value="expressionloop/manifest_pe.tsv" ftype="tabular"/>
+                <param name="sample_sheet_file" value="expressionloop/manifest_pe.tsv" ftype="tabular"/>
+                <conditional name="customize_stats">
+                    <param name="enable" value="yes"/>
+                    <param name="covariates" value="batch"/>
+                </conditional>
             </conditional>
-            <param name="contrast" value="condition:treated:control"/>
-            <param name="design" value="~batch + condition"/>
-            <section name="alignment_options">
+            <section name="advanced_options">
+                <param name="include_transcript_table" value="true"/>
                 <param name="tournament_reads" value="500"/>
                 <conditional name="kernel_selection">
                     <param name="mode" value="custom"/>
                     <param name="kernels" value="mappy"/>
                 </conditional>
-            </section>
-            <section name="output_options">
-                <param name="include_transcript_table" value="true"/>
             </section>
             <output name="de_results">
                 <assert_contents>
@@ -678,7 +779,7 @@ ${gb_id}__${el_id}	${gb}
             </output>
         </test>
 
-        <!-- Test 3: Prokaryotic CDS mode with custom stopping budget and borderline include filter -->
+        <!-- Test 3: Explicit comparison groups + prokaryotic CDS mode + custom stopping budget -->
         <test expect_num_outputs="3">
             <conditional name="ref_source">
                 <param name="source" value="history"/>
@@ -686,22 +787,35 @@ ${gb_id}__${el_id}	${gb}
                 <param name="ref_gtf" value="expressionloop/ref_prok.gtf" ftype="gtf"/>
             </conditional>
             <conditional name="input_source">
-                <param name="source_type" value="history_single"/>
-                <param name="reads" value="expressionloop/ctrl1.fastq.gz,expressionloop/ctrl2.fastq.gz,expressionloop/ctrl3.fastq.gz,expressionloop/trt1.fastq.gz,expressionloop/trt2.fastq.gz,expressionloop/trt3.fastq.gz" ftype="fastqsanger.gz"/>
-                <param name="manifest" value="expressionloop/manifest_se.tsv" ftype="tabular"/>
+                <param name="source_type" value="sample_sheet_table"/>
+                <param name="reads_collection">
+                    <collection type="list">
+                        <element name="ctrl1" value="expressionloop/ctrl1.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="ctrl2" value="expressionloop/ctrl2.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="ctrl3" value="expressionloop/ctrl3.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="trt1" value="expressionloop/trt1.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="trt2" value="expressionloop/trt2.fastq.gz" ftype="fastqsanger.gz"/>
+                        <element name="trt3" value="expressionloop/trt3.fastq.gz" ftype="fastqsanger.gz"/>
+                    </collection>
+                </param>
+                <param name="sample_sheet_file" value="expressionloop/manifest_se.tsv" ftype="tabular"/>
+                <conditional name="customize_stats">
+                    <param name="enable" value="yes"/>
+                    <conditional name="comparison">
+                        <param name="mode" value="custom"/>
+                        <param name="factor_col" value="condition"/>
+                        <param name="test_group" value="treated"/>
+                        <param name="control_group" value="control"/>
+                    </conditional>
+                </conditional>
             </conditional>
-            <param name="contrast" value="condition:treated:control"/>
-            <section name="stopping_options">
+            <section name="advanced_options">
                 <conditional name="budget_preset">
                     <param name="preset" value="custom"/>
                     <param name="max_byte_fraction" value="0.90"/>
                     <param name="v_tech_target" value="0.35"/>
                 </conditional>
-            </section>
-            <section name="borderline_options">
                 <param name="rescue_mode" value="include"/>
-            </section>
-            <section name="alignment_options">
                 <param name="organism_mode" value="prokaryotic"/>
                 <param name="source_mode" value="local_bytes"/>
                 <param name="tournament_reads" value="600"/>
@@ -729,7 +843,7 @@ ${gb_id}__${el_id}	${gb}
             </output>
         </test>
 
-        <!-- Test 4: Default zero-manifest collections_pe mode with shared rep1/rep2/rep3 identifiers across groups -->
+        <!-- Test 4: Default zero-sheet two_conditions mode with shared rep1/rep2/rep3 identifiers across groups -->
         <test expect_num_outputs="4">
             <conditional name="ref_source">
                 <param name="source" value="history"/>
@@ -737,8 +851,8 @@ ${gb_id}__${el_id}	${gb}
                 <param name="ref_gtf" value="expressionloop/ref_primary.gtf" ftype="gtf"/>
             </conditional>
             <conditional name="input_source">
-                <param name="source_type" value="collections_pe"/>
-                <param name="group_a_paired">
+                <param name="source_type" value="two_conditions"/>
+                <param name="group_a_reads">
                     <collection type="list:paired">
                         <element name="rep1">
                             <collection type="paired">
@@ -760,8 +874,7 @@ ${gb_id}__${el_id}	${gb}
                         </element>
                     </collection>
                 </param>
-                <param name="group_a_label" value="treated"/>
-                <param name="group_b_paired">
+                <param name="group_b_reads">
                     <collection type="list:paired">
                         <element name="rep1">
                             <collection type="paired">
@@ -783,18 +896,16 @@ ${gb_id}__${el_id}	${gb}
                         </element>
                     </collection>
                 </param>
-                <param name="group_b_label" value="control"/>
             </conditional>
-            <param name="contrast" value="condition:treated:control"/>
-            <section name="alignment_options">
+            <section name="advanced_options">
+                <param name="include_transcript_table" value="true"/>
+                <param name="group_a_label" value="treated"/>
+                <param name="group_b_label" value="control"/>
                 <param name="tournament_reads" value="500"/>
                 <conditional name="kernel_selection">
                     <param name="mode" value="custom"/>
                     <param name="kernels" value="mappy"/>
                 </conditional>
-            </section>
-            <section name="output_options">
-                <param name="include_transcript_table" value="true"/>
             </section>
             <output name="de_results">
                 <assert_contents>
@@ -825,67 +936,46 @@ ${gb_id}__${el_id}	${gb}
     <help format="markdown"><![CDATA[
 **What this tool does**
 
-**Focaloop ExpressionLoop** measures adaptive differential gene expression and isoform abundance from RNA-seq data without downloading or aligning 100% of every sequencing archive. It works with either FASTQ files already in your Galaxy History or public SRA/ENA run accessions streamed on demand.
-
------
-
-**How it works**
-
-1. **Transcriptome preparation:** Builds spliced transcript sequences from your reference FASTA and GTF/GFF3 annotation (plus non-coding background decoys to trap intronic or intergenic reads). When a secondary assembly, strain, or co-infecting pathogen is supplied, both references are indexed together and homologous genes are linked automatically.
-2. **Pilot aligner check:** Samples a small slice of reads from the first run (default 25,000 reads) and benchmarks installed aligners on real mapping rate, paralog tie handling, and simulated control reads to select the best aligner for your transcriptome.
-3. **Balanced wave streaming:** Reads data in growing waves, directing more reads to shallower libraries so replicate depths stay balanced. Ambiguous reads shared across isoforms, paralogs, or secondary assemblies are resolved with expectation-maximization, and placement uncertainty is propagated into the differential expression test.
-4. **Adaptive stopping:** After each wave, ExpressionLoop checks whether every sample has passed a safe minimum mapped depth, whether gene fold changes have stopped shifting between waves, and whether technical sequencing noise is small compared to biological variation across replicates. Once those criteria pass (or the reading budget cap is reached), streaming stops.
-5. **Borderline-gene refinement and state export:** Optionally scans one final slice of reads through a fast k-mer filter to add evidence for borderline or low-count genes while skipping already-saturated abundant transcripts. Results are exported alongside a compact `.focaloop.tar.zst` state bundle.
-
-**Local Galaxy History files vs. Logan unitigs vs. raw SRA/ENA streaming**
-
-- **Galaxy History FASTQ files:** Under the default **Automatic** budget, ExpressionLoop processes up to 100% of your local files (stopping earlier only if fold-change and variance criteria already converged cleanly), so small local datasets are never truncated prematurely.
-- **Public SRA/ENA accessions with Logan unitigs (default for remote manifests):** When every run in your manifest is available in the public Logan archive, ExpressionLoop streams compact pre-assembled 31-mer unitigs (~15-35x smaller than raw FASTQ archives), resolves multi-mapping genes with operon-aware expectation-maximization, scales k-mer abundance to expected fragment counts using ENA read lengths, and runs differential expression directly.
-- **Raw public SRA/ENA partial-file streaming:** When Logan is turned off or any run is not yet in Logan, ExpressionLoop falls back uniformly across all samples to partial-file streaming over the network and stops as soon as the contrast stabilizes (capped at 12% of each archive unless you pick a higher budget preset).
-
-**What is saved in the state bundle (biological sample holdout vs. technical split)**
-
-The `.focaloop.tar.zst` archive stores the transcript catalog, per-sample gene and transcript counts, placement uncertainty estimates, sample metadata, holdout counts, and an online alpha-spending ledger. By default (`--no-bio-holdout`), the primary differential expression table uses 100% of samples so no replicates or statistical power are withheld. When **Hold out biological replicates for sequential confirmation** (`--enable-bio-holdout`) is enabled on studies where each comparison arm (and each categorical design cell, such as each batch-by-condition stratum) has `n >= 6` biological replicates, ExpressionLoop reserves at least 2 biological replicates per arm (`>= 4` discovery replicates per arm) to support independent `confirmed=true` follow-up validation in **Focaloop Query**. When biological sample holdout is disabled or `n < 6` replicates per arm or design cell are available, all samples remain in discovery and within-sample held-out read slices serve strictly as a technical concordance check (`technical_concordant`, never biological confirmation). Pass this bundle directly to **Focaloop Query** to test additional group comparisons or alternative model formulas in seconds without re-reading any FASTQ files.
+**Focaloop ExpressionLoop** measures differential gene expression and isoform abundance from RNA-seq data. Choose a reference genome, pick your experimental design, select your collections or accessions, and click **Run Tool** — contrast direction and statistical formulas are configured automatically.
 
 -----
 
 **Choosing an input mode**
 
-| Your data | Input mode to choose | What you provide |
+| Your data | Experimental design to pick | What you select |
 | --- | --- | --- |
-| Two paired-end replicate collections (no sample sheet) | **Paired-end FASTQ collections (list:paired, zero sample sheet required)** | Group A and Group B `list:paired` collections (duplicate replicate names like `rep1` are disambiguated automatically as `treated__rep1` and `control__rep1`) |
-| Two single-end replicate groups (no sample sheet) | **Single-end FASTQ datasets (zero sample sheet required)** | Group A and Group B single-end FASTQ datasets or list collections |
-| Paired-end FASTQs with multi-factor covariates | **Galaxy History paired-end collection (list:paired) and sample sheet** | A `list:paired` collection plus a sample sheet TSV matching collection IDs |
-| Single-end FASTQs with multi-factor covariates | **Galaxy History single-end FASTQ files and sample sheet** | Selected FASTQ(.gz) datasets plus a sample sheet TSV matching dataset names |
-| Public SRA/ENA runs or remote HTTPS FASTQs | **Public SRA/ENA accessions or remote FASTQ URLs** | Either upload a TSV/CSV manifest or type condition groups and run accessions directly into the inline builder |
+| Two replicate collections (paired-end or single-end) | **Two conditions (compare Group A vs Group B)** | **Test condition collection** and **Control condition collection** (zero textboxes on the main form) |
+| A Galaxy `sample_sheet` or `sample_sheet:paired` collection | **Collection with attached sample sheet** | Select your **RNA-seq collection (with attached sample sheet)** — attached metadata columns are read automatically |
+| A standard `list:paired` or `list` collection + TSV/CSV table | **Collection + sample sheet table** | Select your **RNA-seq collection** and your **Sample sheet table (TSV or CSV)** |
+| Public SRA/ENA run accessions or remote HTTPS FASTQs | **Public SRA / ENA accessions** | Paste **Test** and **Control** run accessions directly, or pick a TSV/CSV sample manifest from your History |
+
+-----
+
+**How it works**
+
+1. **Transcriptome preparation:** Builds spliced transcript sequences and non-coding background decoys from your reference FASTA and GTF/GFF3 annotation (fetched automatically for Built-in and NCBI genomes). When extra strains or assemblies are added in **Advanced options**, orthologous genes are linked automatically.
+2. **Pilot aligner check:** Benchmarks installed aligners on a pilot slice of reads (default 25,000 reads) and selects the top performer for your transcriptome.
+3. **Balanced wave streaming:** Streams reads in growing waves while balancing library depths and propagating multi-mapping uncertainty from expectation-maximization into differential expression testing.
+4. **Adaptive stopping and borderline refinement:** Stops once fold changes stabilize and technical sequencing noise falls below biological replicate variation, then scans one extra k-mer-filtered slice for borderline genes before saving a `.focaloop.tar.zst` state bundle.
+
+**What is saved in the state bundle (biological sample holdout vs. technical split)**
+
+By default (`--no-bio-holdout`), the primary differential expression table uses 100% of samples so full statistical power is preserved. When **Reserve biological holdout replicates** (`--enable-bio-holdout` in **Advanced options**) is enabled on cohorts where every comparison arm and categorical design cell has `n >= 6` biological replicates, ExpressionLoop reserves at least 2 biological replicates per arm (`>= 4` discovery replicates per arm) for independent confirmation in **Focaloop Query**. When biological holdout is disabled or `n < 6` replicates per arm exist, within-sample held-out slices act strictly as a technical concordance check (`technical_concordant`). Pass the state bundle to **Focaloop Query** at any time to test new group pairs or covariate models in seconds without re-reading FASTQ files.
 
 -----
 
 **Inputs and manifest format**
 
-Choose your primary reference genome and matching gene annotation using one of three sources:
-
-- **Built-in Galaxy genome (CVMFS cache, default):** Pick a genome pre-cached on this Galaxy server. By default ExpressionLoop fetches and verifies the matching RefSeq gene annotation automatically (UCSC RefSeq GTF for standard builds, or contig-normalized NCBI RefSeq GFF3 for microbes and non-UCSC builds) and rejects mismatched contig lengths instead of silently shifting coordinates. You can override this with a GTF or GFF3 file from your History at any time.
-- **Genome and annotation from your Galaxy History:** Select your own reference genome FASTA and GTF or GFF3 file (`.gz` supported).
-- **Fetch automatically by NCBI assembly accession:** Enter a RefSeq (`GCF_` prefix, recommended because it provides curated gene annotation) or GenBank (`GCA_` prefix) assembly accession to download both the genome FASTA and its matching NCBI GFF3 automatically, with an optional History GTF/GFF3 override.
-
-Optionally expand **Additional reference genomes and multi-strain pan-transcriptome** to include extra assemblies in two ways:
-
-- **Explicit additional reference genomes:** Add any number of extra strains, older annotation releases, plasmids, or co-infecting pathogens (each chosen from NCBI accession, built-in CVMFS cache with automatic RefSeq annotation or History GTF/GFF3, or your History).
-- **Automatic related RefSeq strain expansion (opt-in):** Automatically discover and fetch up to *K* strain-deduplicated RefSeq genomes with gene annotations for the same species on NCBI (inferred automatically from a built-in CVMFS genome or primary NCBI accession, or specified by species name or taxonomy ID for History genomes) to capture accessory genes absent from your primary assembly.
-
-Your sample sheet or manifest must be a tab-separated (TSV) or comma-separated (CSV) file with a header row:
+When using **Collection with attached sample sheet**, ExpressionLoop reads the metadata columns attached to your Galaxy `sample_sheet` or `sample_sheet:paired` collection directly. When using **Collection + sample sheet table**, supply a TSV or CSV table from your History with a header row:
 
 | Column | Required | Description |
 | --- | --- | --- |
-| `sample_id` | Yes | Unique sample name (must match collection or dataset identifiers for History inputs) |
-| `condition` | Yes | Experimental group name referenced by your contrast and model formula |
-| `run_or_url` | Remote mode | Public SRA/ENA run accession (`SRR`, `ERR`, or `DRR` prefix) or HTTPS FASTQ URL |
-| `mate2_url` | Remote paired FASTQ | Second mate URL for remote paired-end FASTQ links |
-| `layout` | Optional | `PE` (paired-end) or `SE` (single-end), auto-detected when omitted |
-| `batch` (or any extra column) | Optional | Covariate column used in your model formula (for example, `~batch + condition`) |
+| `sample_id` | Yes | Sample identifier matching each collection element name |
+| `condition` (or custom group column) | Yes | Experimental group label (for example `treated` vs `control`, or `KO` vs `WT`) |
+| `batch` (or any extra column) | Optional | Covariate column passed to **Adjust for batch or covariates** |
+| `run_or_url` | Public manifest mode | Public SRA/ENA run accession (`SRR`, `ERR`, or `DRR`) or HTTPS FASTQ URL |
 
-Example sample sheet for Galaxy History FASTQ files:
+Example History sample sheet:
 
 ```
 sample_id	condition	batch
@@ -895,97 +985,29 @@ trt_1	treated	batch_1
 trt_2	treated	batch_2
 ```
 
-Example manifest for public accessions or remote URLs:
-
-```
-sample_id	condition	batch	run_or_url
-ctrl_1	control	batch_1	RUN_ACCESSION_1
-ctrl_2	control	batch_2	RUN_ACCESSION_2
-trt_1	treated	batch_1	https://example.org/reads/trt_1.fastq.gz
-trt_2	treated	batch_2	https://example.org/reads/trt_2.fastq.gz
-```
-
 -----
 
 **Key parameters**
 
-**How to write the Primary differential expression contrast (`--contrast`)**
-
-Write the comparison as three colon-separated parts:
-
-```
-column_name:test_group:reference_group
-```
-
-- **`column_name`** is the exact header name of the grouping column in your sample sheet (most commonly `condition`, or a custom column such as `treatment` or `genotype`). When using the **inline condition-group builder**, the column name is always `condition`.
-- **`test_group`** (numerator) is the experimental group of interest (for example, `treated`, `glucose`, or `mutant`).
-- **`reference_group`** (denominator / baseline) is the control group (for example, `control`, `DMSO`, or `wildtype`).
-- **Direction of fold change:** `log2FoldChange` is computed as `log2(test_group / reference_group)`. Positive values mean higher expression in `test_group` and negative values mean lower expression in `test_group` (higher in `reference_group`).
-- **Shorthand:** If your grouping column is named `condition`, you can also write just `test_group:reference_group` (for example, `treated:control` is equivalent to `condition:treated:control`).
-- **Exact matching:** Column and group names are case-sensitive and must match your sample sheet or inline group labels character for character (`Treated` will not match `treated`).
-
-**How to write the Statistical model formula (`--design`)**
-
-ExpressionLoop fits a negative-binomial PyDESeq2 model specified with an R-style formula that always begins with a tilde (`~`) followed by one or more column names from your sample sheet joined by `+`:
-
-- **Simple comparison (`~condition`):** Default. Use this whenever you are comparing groups in one factor without extra covariates, including all runs built with the **inline condition-group builder**.
-- **Controlling for batch, donor, or paired samples (`~batch + condition`, `~C(batch) + condition`):** Put nuisance or blocking covariates first and your main experimental factor last. Every column named in the formula must exist in your TSV/CSV sample sheet, and covariates must not be completely confounded with your experimental group.
-- **Multiple covariates (`~batch + sex + condition`):** Add additional sample-sheet columns with `+` as long as you have enough replicates to estimate all terms.
-- **Multi-group studies (3 or more groups):** Keep `~condition` (or `~batch + condition`) and enter your primary comparison in `--contrast` (for example, `condition:high_dose:control`). Once the run completes, pass the saved `.focaloop.tar.zst` state bundle to **Focaloop Query** to test any other pair in seconds without streaming reads again.
-- **Two-factor (2x2) experiments (for example, genotype x treatment):** Add a single combined column (for example, `group` with values `WT_ctrl`, `WT_drug`, `KO_ctrl`, `KO_drug`), set `--design` to `~group` (or `~batch + group`), and set `--contrast` to `group:KO_drug:WT_ctrl`.
-
-**Quick reference examples**
-
-| Experimental design | Sample sheet columns | Statistical model formula (`--design`) | Primary contrast (`--contrast`) |
-| --- | --- | --- | --- |
-| Two groups (History files or inline builder) | `sample_id`, `condition` | `~condition` | `condition:treated:control` |
-| Inline builder comparing glucose vs. control | *(created automatically as `condition`)* | `~condition` | `condition:glucose:control` |
-| Two groups across two sequencing batches | `sample_id`, `condition`, `batch` | `~batch + condition` | `condition:treated:control` |
-| Paired patient biopsies (before vs. after) | `sample_id`, `patient`, `timepoint` | `~patient + timepoint` | `timepoint:post:pre` |
-| Multi-group dose response (3+ levels) | `sample_id`, `condition` | `~condition` | `condition:high_dose:vehicle` |
-| 2x2 factorial via combined group column | `sample_id`, `group`, `batch` | `~batch + group` | `group:KO_drug:WT_ctrl` |
-
-**Other key parameters**
-
-- **Data reading budget:** Leave on **Automatic** for routine work. Choose **Adaptive high-precision (30%)** or **Uncapped adaptive (up to 100%)** when you want higher depth for rare isoforms or low-abundance transcripts on remote archives.
-- **Extra pass for borderline and low-count genes:** Enabled by default. Gathers extra counts for genes near the significance boundary without spending alignment time on saturated housekeeping genes.
+- **Reference genome:** Leave on **Built-in genome** to pick any server-cached genome with automatic RefSeq annotation verification, or switch to **Custom FASTA and GTF from History** or **NCBI assembly accession**.
+- **Customize comparison groups or batch adjustment:** Leave on **No (auto-detect the 2 groups)** for any standard two-group experiment — baseline names such as `control`, `WT`, `normal`, `untreated`, `mock`, or `vehicle` are placed in the denominator automatically so positive `log2FoldChange` reflects higher expression in your experimental group. Switch to **Yes** when your sample sheet has 3 or more groups or when you want to adjust for batch covariates.
+- **Adjust for batch or covariates:** Enter column names such as `batch` or `batch, donor` to fit an additive batch-adjusted PyDESeq2 model (`~batch + condition`) without writing formula syntax. Wrap integer batch codes in `C(batch)` when they represent categories rather than continuous numbers.
 
 -----
 
 **Outputs**
 
-1. **Differential expression table (`de_results.tsv`):** Gene-level differential expression results sorted by adjusted p-value (`padj`).
-2. **HTML report:** Self-contained visual summary showing aligner benchmark scores, fraction of each file read vs. skipped, wave convergence plots, a volcano plot, and top differentially expressed genes.
-3. **State bundle (`expression_state.focaloop.tar.zst`):** Compact saved state ready for instant follow-up contrasts in **Focaloop Query**.
-4. **Transcript abundances (`transcript_abundances.tsv`, optional):** Enabled under **Additional outputs**. Reports per-sample effective transcript counts, TPM, and within-gene isoform proportion (`isoform_fraction_psi`) in raw-read mode, or gene-group counts and TPM (without isoform proportions) in Logan unitig mode.
-
-Key columns in `de_results.tsv`:
-
-| Column | Meaning |
-| --- | --- |
-| `gene_id`, `gene_name` | Gene identifier and symbol from your primary annotation |
-| `ortholog_bridge` | Linked gene ID(s) in the secondary assembly when dual-reference mode is enabled |
-| `baseMean` | Mean normalized count across all samples |
-| `log2FoldChange` | Estimated log2 fold change (`test_group` relative to `reference_group`) |
-| `lfcSE_deseq2`, `lfcSE_total` | Standard error from replicate counts alone, and total standard error including multi-mapping uncertainty |
-| `ci95_low`, `ci95_high` | 95% confidence interval for `log2FoldChange` |
-| `pvalue`, `padj` | Raw p-value and Benjamini-Hochberg adjusted p-value (FDR) |
-| `placement_var_frac`, `tech_var_frac` | Fraction of variance from multi-mapping ambiguity and from total technical sequencing noise |
-| `streamed_reads` | Total reads assigned to this gene across the study |
-| `dna_present_prob` | Posterior probability that the gene locus is genetically present in the cohort |
-| `zoomed`, `status` | Whether the gene received extra borderline-scan reads and its final call status |
-| `se_source` | Variance estimator used for standard errors (`pydeseq2` or small-sample fallback) |
-| `present_in_all_strains` | Whether the ortholog group is annotated across every reference assembly in the catalog |
-| `stop_reason`, `converged` | Loop termination reason and whether wave-stopping criteria converged |
+1. **Differential expression table (`de_results.tsv`):** Gene-level differential expression results sorted by `padj`, including `gene_id`, `gene_name`, `ortholog_bridge`, `baseMean`, `log2FoldChange`, `lfcSE_deseq2`, `lfcSE_total`, `ci95_low`, `ci95_high`, `pvalue`, `padj`, `placement_var_frac`, `tech_var_frac`, `streamed_reads`, `dna_present_prob`, `zoomed`, `status`, `se_source`, `present_in_all_strains`, `stop_reason`, and `converged`.
+2. **HTML report:** Interactive visual summary with aligner benchmark scores, per-sample read budgets, wave convergence curves, volcano plot, and top differentially expressed genes.
+3. **State bundle (`expression_state.focaloop.tar.zst`):** Saved cohort state for instant follow-up comparisons in **Focaloop Query**.
+4. **Transcript abundances (`transcript_abundances.tsv`, optional):** Enabled in **Advanced options** to report per-sample transcript counts, TPM, and isoform fraction (`isoform_fraction_psi`).
 
 -----
 
 **Tips and troubleshooting**
 
-- **Contrast level not found:** Check that the factor name and both group labels in `--contrast` match exact values in your sample sheet (including capitalization).
-- **Sample names not matching History inputs:** Ensure `sample_id` matches each element identifier in your `list:paired` collection or the base name of each single-end FASTQ dataset.
-- **Testing more group comparisons later:** Do not re-run ExpressionLoop from scratch. Pass the saved **State bundle (.focaloop.tar.zst)** to **Focaloop Query** to test additional contrasts immediately.
-- **Public archive access restricted on your cluster:** Switch **Remote archive transport** to **ENA HTTPS partial-file streaming** or upload FASTQ datasets to your Galaxy History first.
+- **3 or more experimental groups:** Switch **Customize comparison groups or batch adjustment?** to **Yes** and select **Choose specific column or groups** for your primary pair, then pass the saved **State bundle** to **Focaloop Query** to test every additional pair in seconds.
+- **Sample names not matching collection elements:** Ensure `sample_id` in a History TSV/CSV matches the element identifiers in your Galaxy collection (or attach the metadata directly as a Galaxy `sample_sheet` collection and pick **Collection with attached sample sheet**).
     ]]></help>
     <expand macro="citations">
         <citation type="doi">10.1093/bioinformatics/btad547</citation>

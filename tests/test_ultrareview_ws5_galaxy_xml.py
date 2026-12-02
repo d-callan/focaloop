@@ -51,13 +51,13 @@ def _ensure_writable_xdg_cache() -> None:
 
 
 def test_macros_conda_pins_external_requirements_and_decision_a4() -> None:
-    """Verify 0.5.2 version, xsra removal, 100% version parity with container/environment.yml, external binaries, and Decision A4."""
+    """Verify 0.5.3 version, xsra removal, 100% version parity with container/environment.yml, external binaries, and Decision A4."""
     macros_path = TOOLS_DIR / "macros.xml"
     raw = macros_path.read_text(encoding="utf-8")
     root = ET.parse(macros_path).getroot()
 
     tokens = {t.attrib.get("name"): (t.text or "").strip() for t in root.findall("./token")}
-    assert tokens.get("@TOOL_VERSION@") == "0.5.2"
+    assert tokens.get("@TOOL_VERSION@") == "0.5.3"
     assert tokens.get("@VERSION_SUFFIX@") == "0"
 
     # 1. Nonexistent xsra package and stale pins eliminated across macros.xml and all 8 wrappers
@@ -79,7 +79,7 @@ def test_macros_conda_pins_external_requirements_and_decision_a4() -> None:
 
     # Container-built packages whose Bioconda release versions are pinned explicitly
     container_built_bioconda_pins = {
-        "focaloop": "0.5.2",
+        "focaloop": "0.5.3",
         "hifiasm": "0.25.0",
         "compleasm": "0.2.10",
         "kallisto": "0.51.1",
@@ -256,7 +256,7 @@ def test_expressionloop_disallow_local_manifest_and_duplicate_collection_id_pref
     bh_param = root.find(".//param[@argument='--enable-bio-holdout']")
     assert bh_param is not None and bh_param.attrib.get("checked") == "false"
     assert bh_param.attrib.get("falsevalue") == "--no-bio-holdout"
-    assert "$enable_bio_holdout" in cmd_text
+    assert "$advanced_options.enable_bio_holdout" in cmd_text
 
     help_text = root.findtext("help") or ""
     assert "n >= 6" in help_text
@@ -270,21 +270,27 @@ def test_expressionloop_disallow_local_manifest_and_duplicate_collection_id_pref
     cf_el = root.find("./configfiles/configfile[@name='auto_collection_manifest_tsv']")
     assert cf_el is not None and cf_el.text
     for snippet in ("${ga_id}__${el_id}", "${gb_id}__${el_id}"):
-        assert cmd_text.count(snippet) == 2
-        assert cf_el.text.count(snippet) == 2
+        assert cmd_text.count(snippet) == 1
+        assert cf_el.text.count(snippet) == 1
 
-    # Decision A4: default cached + gtf_source=auto preserved
-    gtf_sel = root.find(".//conditional[@name='cached_gtf_source']/param[@name='gtf_source']/option[@selected='true']")
-    assert gtf_sel is not None and gtf_sel.attrib.get("value") == "auto"
+    # Verify native Galaxy sample_sheet collection configfile is wired cleanly
+    ss_cf = root.find("./configfiles/configfile[@name='attached_sample_sheet_tsv']")
+    assert ss_cf is not None and ss_cf.text and "sample_sheet_row" in ss_cf.text
+    assert "$attached_sample_sheet_tsv" in cmd_text
 
-    # Verify Test 4 exercises collections_pe with shared rep1/rep2/rep3 identifiers
+    # Decision A4: default cached + --auto-ref-gtf preserved
+    ref_sel = root.find(".//conditional[@name='ref_source']/param[@name='source']/option[@selected='true']")
+    assert ref_sel is not None and ref_sel.attrib.get("value") == "cached"
+    assert "--auto-ref-gtf" in cmd_text
+
+    # Verify Test 4 exercises two_conditions with shared rep1/rep2/rep3 identifiers
     coll_tests = [
         t for t in root.findall("./tests/test")
-        if t.find("./conditional[@name='input_source']/param[@name='source_type'][@value='collections_pe']") is not None
+        if t.find("./conditional[@name='input_source']/param[@name='source_type'][@value='two_conditions']") is not None
     ]
     assert len(coll_tests) >= 1
-    ga_elems = [e.attrib["name"] for e in coll_tests[0].findall(".//param[@name='group_a_paired']/collection/element")]
-    gb_elems = [e.attrib["name"] for e in coll_tests[0].findall(".//param[@name='group_b_paired']/collection/element")]
+    ga_elems = [e.attrib["name"] for e in coll_tests[0].findall(".//param[@name='group_a_reads']/collection/element")]
+    gb_elems = [e.attrib["name"] for e in coll_tests[0].findall(".//param[@name='group_b_reads']/collection/element")]
     assert ga_elems == ["rep1", "rep2", "rep3"]
     assert gb_elems == ["rep1", "rep2", "rep3"]
 
@@ -388,7 +394,7 @@ def test_metaloop_host_depleted_regex_exposed_params_and_data_tables() -> None:
         assert param_el is not None, f"Missing {arg_flag} in metaloop.xml"
         if arg_flag == "--enable-bio-holdout":
             assert param_el.attrib.get("truevalue") == "--enable-bio-holdout"
-            assert "$statistical_options.enable_bio_holdout" in cmd_text
+            assert "$advanced_options.enable_bio_holdout" in cmd_text
         else:
             assert arg_flag in cmd_text, f"Missing {arg_flag} in metaloop.xml <command>"
 
@@ -532,7 +538,7 @@ def test_variation_geneloop_chromalign_chromatin_and_query_targeted_fixes() -> N
     assert "--max-byte-fraction" in vl_cmd
     vl_as = vl_root.find(".//param[@argument='--adaptive-stop']")
     assert vl_as is not None and vl_as.attrib.get("checked") == "true" and vl_as.attrib.get("falsevalue") == "--no-adaptive-stop"
-    assert "$streaming_options.adaptive_stop" in vl_cmd
+    assert "$advanced_options.adaptive_stop" in vl_cmd
     t1_vals = [
         el.attrib.get("value")
         for el in vl_root.findall("./tests/test[1]//collection[@type='paired']/element[@name='forward']")
@@ -570,7 +576,7 @@ def test_variation_geneloop_chromalign_chromatin_and_query_targeted_fixes() -> N
     assert cl_as is not None and cl_as.attrib.get("checked") == "true" and cl_as.attrib.get("falsevalue") == "--no-adaptive-stop"
     cl_bh = cl_root.find(".//param[@argument='--enable-bio-holdout']")
     assert cl_bh is not None and cl_bh.attrib.get("checked") == "false" and cl_bh.attrib.get("falsevalue") == "--no-bio-holdout"
-    assert "$stopping_options.adaptive_stop" in cl_cmd and "$statistical_options.enable_bio_holdout" in cl_cmd
+    assert "$advanced_options.adaptive_stop" in cl_cmd and "$advanced_options.enable_bio_holdout" in cl_cmd
     pairs_out = cl_root.find("./outputs/data[@name='hic_pairs']")
     assert pairs_out is not None and pairs_out.attrib.get("format") == "4dn_pairs.gz"
     assert "precomputed_pairs" in (pairs_out.findtext("filter") or "")
@@ -649,3 +655,47 @@ def test_all_wrappers_pass_galaxy_xsd_and_tool_util_lint_zero_warnings(wrapper_n
     assert xsd_path is not None, "galaxy.xsd not found at expected path"
     schema = etree.XMLSchema(etree.parse(str(xsd_path)))
     assert schema.validate(ts.xml_tree), f"{wrapper_name} failed galaxy.xsd: {schema.error_log}"
+
+
+@pytest.mark.parametrize("wrapper_name", WRAPPER_FILES)
+def test_all_8_wrappers_share_consumer_grade_single_advanced_accordion_silhouette(wrapper_name: str) -> None:
+    """Enforce consumer-grade UI silhouette across all 8 tools: 1 collapsed Advanced options section, radio top steps, 0 orphaned params."""
+    xml_path = TOOLS_DIR / wrapper_name
+    root = ET.parse(xml_path).getroot()
+    inputs_el = root.find("inputs")
+    assert inputs_el is not None
+
+    # Exactly ONE <section> across the entire <inputs> tree: name='advanced_options', expanded='false'
+    all_sections = root.findall(".//inputs//section")
+    assert len(all_sections) == 1, (
+        f"{wrapper_name}: expected exactly 1 <section> ('advanced_options'), found {[s.get('name') for s in all_sections]}"
+    )
+    sec = all_sections[0]
+    assert sec.get("name") == "advanced_options"
+    assert sec.get("expanded") == "false"
+
+    # Top-level select / conditional selectors use display='radio'
+    top_selects = []
+    for child in inputs_el:
+        if child.tag == "param" and child.get("type") == "select":
+            top_selects.append(child)
+        elif child.tag == "conditional":
+            tp = child.find("param")
+            if tp is not None and tp.get("type") == "select":
+                top_selects.append(tp)
+    assert top_selects, f"{wrapper_name}: expected at least one top-level radio choice"
+    for ts_el in top_selects:
+        assert ts_el.get("display") == "radio", (
+            f"{wrapper_name}: top-level selector {ts_el.get('name') or ts_el.get('argument')} must use display='radio'"
+        )
+
+    # Zero orphaned <param> elements across command + configfiles
+    cmd_text = root.findtext("command") or ""
+    cf_text = "\n".join(cf.text or "" for cf in root.findall("configfiles/configfile"))
+    template_text = cmd_text + "\n" + cf_text
+    for p_el in inputs_el.iter("param"):
+        pname = p_el.get("name") or (p_el.get("argument") or "").lstrip("-").replace("-", "_")
+        assert pname, f"{wrapper_name}: <param> missing name and argument"
+        assert re.search(r"\b" + re.escape(pname) + r"\b", template_text), (
+            f"{wrapper_name}: orphaned param {pname!r} not referenced in <command> or <configfiles>"
+        )

@@ -162,6 +162,139 @@ def _sense_first_sample(r1: Path, r2: Path | None = None) -> dict[str, Any]:
     }
 
 
+_META_SAMPLE_ID_CANDS = ("element_identifier", "sample_id", "sample-id", "sample", "sample_alias", "sampleid")
+_META_NA_TOKENS = frozenset({"", "NA", "na", "N/A", "n/a", "nan", "NaN", "None", "null", "NULL", "<NA>"})
+_META_BASELINE_EXACT = frozenset(
+    {
+        "control",
+        "ctrl",
+        "ctl",
+        "wt",
+        "wildtype",
+        "wild_type",
+        "wild-type",
+        "normal",
+        "healthy",
+        "baseline",
+        "mock",
+        "vehicle",
+        "untreated",
+        "uninfected",
+        "unstimulated",
+        "dmso",
+        "pbs",
+        "saline",
+        "water",
+        "sham",
+        "placebo",
+        "naive",
+        "pre",
+        "ref",
+        "reference",
+        "neg",
+        "negative",
+        "0h",
+        "t0",
+        "day0",
+        "d0",
+    }
+)
+_META_BASELINE_PREFIXES = (
+    "ctrl",
+    "control",
+    "wt_",
+    "wt-",
+    "wildtype",
+    "norm",
+    "healthy",
+    "base",
+    "mock",
+    "veh",
+    "untreat",
+    "sham",
+    "placebo",
+)
+_META_COMMON_FACTOR_COLS = (
+    "condition",
+    "group",
+    "treatment",
+    "genotype",
+    "phenotype",
+    "status",
+    "disease",
+    "state",
+    "arm",
+    "cohort",
+    "site",
+    "valley",
+    "diet",
+    "timepoint",
+    "strain",
+    "tissue",
+    "cell_type",
+)
+_META_COV_TERM_RE = re.compile(r"^(?:C\(\s*([A-Za-z0-9_.-]+)\s*\)|([A-Za-z0-9_.-]+))$")
+
+
+def _is_meta_baseline_level(lvl: str) -> bool:
+    norm = str(lvl or "").strip().lower().strip("_- ")
+    if not norm:
+        return False
+    if norm in _META_BASELINE_EXACT:
+        return True
+    return any(norm.startswith(pref) for pref in _META_BASELINE_PREFIXES)
+
+
+def _read_metaloop_metadata_df(path: str | Path) -> pd.DataFrame:
+    """Read sample metadata TSV/CSV supporting `element_identifier` or `sample_id` in any column position."""
+    with open_text_any(path) as fh:
+        lines = [ln.rstrip("\r\n") for ln in fh if ln.strip()]
+    if not lines:
+        return pd.DataFrame()
+    sep = "\t" if "\t" in lines[0] else ","
+    hdr_raw = lines[0]
+    if hdr_raw.startswith("#"):
+        hdr_raw = hdr_raw.lstrip("#").strip()
+    cols = [c.strip() for c in hdr_raw.split(sep)]
+    data_rows: list[list[str]] = []
+    for ln in lines[1:]:
+        if ln.startswith("#q2:") or ln.startswith("#"):
+            continue
+        vals = [v.strip() for v in ln.split(sep)]
+        if len(vals) < len(cols):
+            vals.extend([""] * (len(cols) - len(vals)))
+        data_rows.append(vals[: len(cols)])
+    df = pd.DataFrame(data_rows, columns=cols)
+    if len(df.columns) > 0 and not df.empty:
+        low_map = {str(c).lower(): str(c) for c in df.columns}
+        id_col = next((low_map[cand] for cand in _META_SAMPLE_ID_CANDS if cand in low_map), str(df.columns[0]))
+        raw_ids = [str(x) for x in df[id_col]]
+        clean_ids = deduplicate_identifiers(raw_ids)
+        df["sample_id"] = clean_ids
+        df = df.set_index("sample_id", drop=False)
+    return df
+
+
+def _pick_sample_group_from_meta(meta_df: pd.DataFrame | None, sid: str) -> str:
+    if meta_df is None or meta_df.empty or sid not in meta_df.index:
+        return "cohort"
+    row_s = meta_df.loc[sid]
+    if isinstance(row_s, pd.DataFrame):
+        row_s = row_s.iloc[0]
+    low_map = {str(c).lower(): str(c) for c in meta_df.columns}
+    for cand in ("condition", "group", *_META_COMMON_FACTOR_COLS):
+        if cand in low_map:
+            v = str(row_s[low_map[cand]]).strip()
+            if v and v not in _META_NA_TOKENS:
+                return v
+    for c in meta_df.columns:
+        if str(c).lower() not in _META_SAMPLE_ID_CANDS:
+            v = str(row_s[c]).strip()
+            if v and v not in _META_NA_TOKENS:
+                return v
+    return "cohort"
+
+
 def _collect_samples(
     *,
     reads: Sequence[str | Path] | None = None,
@@ -183,7 +316,7 @@ def _collect_samples(
     disallow_local_manifest_paths: bool = False,
     work_dir: Path,
 ) -> tuple[list[SampleReadInput], pd.DataFrame | None, dict[str, Any]]:
-    meta_df = read_sample_metadata_tsv(manifest_path) if (manifest_path and Path(manifest_path).is_file()) else None
+    meta_df = _read_metaloop_metadata_df(manifest_path) if (manifest_path and Path(manifest_path).is_file()) else None
     demux_info: dict[str, Any] = {}
 
     if barcodes_fq and mux_r1 and meta_df is not None:
@@ -217,7 +350,7 @@ def _collect_samples(
             raise ValueError(f"Mismatched --reads-r1 ({len(reads_r1)}) and --reads-r2 ({len(reads_r2)}) lengths")
         for idx, (p1, p2) in enumerate(zip(reads_r1, reads_r2)):
             sid = clean_sample_id(read_ids[idx]) if (read_ids and idx < len(read_ids)) else clean_sample_id(str(p1))
-            grp = str(meta_df.loc[sid].iloc[1]) if (meta_df is not None and sid in meta_df.index and meta_df.shape[1] > 1) else "cohort"
+            grp = _pick_sample_group_from_meta(meta_df, sid)
             samples.append(SampleReadInput(sample_id=sid, r1=Path(p1), r2=Path(p2), group=grp))
 
     if reads:
@@ -248,7 +381,7 @@ def _collect_samples(
                         r1_map[sid] = Path(p)
                 if r1_map and set(r1_map.keys()) == set(r2_map.keys()):
                     for sid in r1_map:
-                        grp = str(meta_df.loc[sid].iloc[1]) if (meta_df is not None and sid in meta_df.index and meta_df.shape[1] > 1) else "cohort"
+                        grp = _pick_sample_group_from_meta(meta_df, sid)
                         samples.append(SampleReadInput(sample_id=sid, r1=r1_map[sid], r2=r2_map[sid], group=grp))
                     dedup = deduplicate_identifiers([s.sample_id for s in samples])
                     for s_obj, d_id in zip(samples, dedup):
@@ -259,7 +392,7 @@ def _collect_samples(
 
         for idx, p in enumerate(reads):
             sid = clean_sample_id(raw_ids[idx])
-            grp = str(meta_df.loc[sid].iloc[1]) if (meta_df is not None and sid in meta_df.index and meta_df.shape[1] > 1) else "cohort"
+            grp = _pick_sample_group_from_meta(meta_df, sid)
             samples.append(SampleReadInput(sample_id=sid, r1=Path(p), group=grp))
 
     if samples:
@@ -1046,10 +1179,25 @@ def _apply_decontam_and_batch(
 
 
 def _align_metadata_to_sample_ids(meta_df: pd.DataFrame | None, sample_cols: Sequence[str]) -> pd.DataFrame | None:
-    """Align QIIME2 / Qiita sample metadata when feature tables prepend a numeric Qiita study prefix (<study_id>.<sample_name>)."""
+    """Align sample metadata (including non-leading `element_identifier` columns or Qiita `<study_id>.<sample_name>` prefixes)."""
     if meta_df is None or meta_df.empty or not sample_cols:
         return meta_df
+    s_set = {str(c) for c in sample_cols}
     direct_hits = sum(1 for c in sample_cols if str(c) in meta_df.index)
+    if direct_hits < max(1, len(sample_cols) // 2):
+        low_map = {str(c).lower(): str(c) for c in meta_df.columns}
+        for id_cand in _META_SAMPLE_ID_CANDS:
+            if id_cand in low_map:
+                cand_col = low_map[id_cand]
+                cand_ids = deduplicate_identifiers([str(x) for x in meta_df[cand_col]])
+                cand_hits = sum(1 for cid in cand_ids if cid in s_set)
+                if cand_hits > direct_hits:
+                    re_df = meta_df.copy()
+                    re_df["sample_id"] = cand_ids
+                    re_df = re_df.set_index("sample_id", drop=False)
+                    meta_df = re_df
+                    direct_hits = cand_hits
+                    break
     if direct_hits >= max(1, len(sample_cols) // 2):
         return meta_df
     stripped_map = {str(c): re.sub(r"^[0-9]+\.", "", str(c)) for c in sample_cols}
@@ -1067,6 +1215,239 @@ def _align_metadata_to_sample_ids(meta_df: pd.DataFrame | None, sample_cols: Seq
         if rows:
             return pd.DataFrame(rows)
     return meta_df
+
+
+def _resolve_metaloop_contrast_and_covariates(
+    meta_df: pd.DataFrame | None,
+    sample_ids: Sequence[str] | None,
+    *,
+    raw_contrast: str,
+    raw_formula: str,
+    raw_reference_levels: str,
+    raw_batch_col: str,
+    raw_beta_group_col: str,
+    covariates: str,
+    subject_col: str = "",
+    neg_control_col: str = "",
+    pos_control_col: str = "",
+    barcode_col: str = "barcode-sequence",
+) -> tuple[str, str, str, str, str]:
+    """Resolve `contrast='auto'` / `'<col>:auto'` and wire `covariates` into `formula` and `batch_col` when `formula` is empty."""
+    has_meta = meta_df is not None and not meta_df.empty
+    low_map = {str(c).lower(): str(c) for c in meta_df.columns} if has_meta else {}
+
+    def _match_col(col_req: str) -> str:
+        c_s = str(col_req or "").strip()
+        if not has_meta:
+            return c_s
+        assert meta_df is not None
+        if c_s in meta_df.columns:
+            return c_s
+        if c_s.lower() in low_map:
+            return low_map[c_s.lower()]
+        return c_s
+
+    cov_specs: list[tuple[str, bool]] = []
+    if covariates and str(covariates).strip():
+        cleaned_cov = str(covariates).strip()
+        if cleaned_cov.startswith("~"):
+            cleaned_cov = cleaned_cov[1:].strip()
+        cleaned_cov = re.sub(r"C\(\s*([^)]+?)\s*\)", lambda m: f"C({m.group(1).strip()})", cleaned_cov)
+        for part in re.split(r"[,+\s]+", cleaned_cov):
+            tok = part.strip()
+            if not tok:
+                continue
+            m_c = _META_COV_TERM_RE.match(tok)
+            if not m_c:
+                raise ValueError(
+                    f"Invalid covariate {tok!r} in --covariates: enter metadata column names such as 'batch' or 'C(batch)'."
+                )
+            was_cat = m_c.group(1) is not None
+            raw_cn = m_c.group(1) or m_c.group(2) or ""
+            cname = _match_col(raw_cn)
+            if has_meta:
+                assert meta_df is not None
+                if cname not in meta_df.columns:
+                    raise ValueError(
+                        f"Covariate column {raw_cn!r} not found in sample metadata columns {list(meta_df.columns)}"
+                    )
+            if all(ex_cn != cname for ex_cn, _ in cov_specs):
+                cov_specs.append((cname, was_cat))
+
+    eff_batch_col = _match_col(raw_batch_col) if str(raw_batch_col or "").strip() else ""
+    if not eff_batch_col and cov_specs:
+        for cname, _ in cov_specs:
+            if cname.lower() in ("batch", "batch_id", "run_batch", "sequencing_batch") or cname.lower().startswith("batch"):
+                eff_batch_col = cname
+                break
+
+    eff_ref_levels = str(raw_reference_levels or "").strip()
+    eff_beta_col = _match_col(raw_beta_group_col) if str(raw_beta_group_col or "").strip() else ""
+    eff_formula = str(raw_formula or "").strip()
+    c_str = str(raw_contrast or "").strip()
+
+    is_auto = False
+    auto_fac_req = ""
+    if c_str.lower() == "auto":
+        is_auto = True
+    elif (":" in c_str or "=" in c_str) and c_str.replace("=", ":").split(":")[-1].strip().lower() == "auto":
+        parts_a = c_str.replace("=", ":").split(":")
+        if len(parts_a) == 2:
+            is_auto = True
+            auto_fac_req = parts_a[0].strip()
+
+    eff_contrast = ""
+    multi_lvl_fac = ""
+    if is_auto:
+        if has_meta:
+            assert meta_df is not None
+            sub_meta = meta_df
+            if sample_ids:
+                hit_s = [str(s) for s in sample_ids if str(s) in meta_df.index]
+                if hit_s:
+                    sub_meta = meta_df.loc[hit_s]
+            neg_c = _match_col(neg_control_col) if neg_control_col else ""
+            pos_c = _match_col(pos_control_col) if pos_control_col else ""
+            keep_bio = pd.Series(True, index=sub_meta.index)
+            if neg_c and neg_c in sub_meta.columns:
+                keep_bio &= ~sub_meta[neg_c].map(_is_truthy_neg_control)
+            if pos_c and pos_c in sub_meta.columns:
+                keep_bio &= ~sub_meta[pos_c].map(_is_truthy_pos_control)
+            if bool(keep_bio.any()):
+                sub_meta = sub_meta.loc[keep_bio]
+
+            if auto_fac_req:
+                fac_col = _match_col(auto_fac_req)
+                if fac_col not in sub_meta.columns:
+                    raise ValueError(
+                        f"Grouping column {auto_fac_req!r} not found in sample metadata columns {list(meta_df.columns)}"
+                    )
+            else:
+                excl_low = {
+                    *_META_SAMPLE_ID_CANDS,
+                    "r1",
+                    "r2",
+                    "forward",
+                    "reverse",
+                    "run_or_url",
+                    "filepath",
+                    str(barcode_col or "").lower(),
+                    eff_batch_col.lower(),
+                    str(subject_col or "").lower(),
+                    neg_c.lower(),
+                    pos_c.lower(),
+                    *(cn.lower() for cn, _ in cov_specs),
+                } - {""}
+                fac_col = ""
+                for cand in ("condition", "group"):
+                    if cand in low_map and cand not in excl_low:
+                        fac_col = low_map[cand]
+                        break
+                if not fac_col:
+                    for cand in _META_COMMON_FACTOR_COLS:
+                        if cand in low_map and cand not in excl_low:
+                            fac_col = low_map[cand]
+                            break
+                if not fac_col:
+                    rem_cols = [str(c) for c in sub_meta.columns if str(c).lower() not in excl_low]
+                    for rc in rem_cols:
+                        rc_lvls = {
+                            str(v).strip()
+                            for v in sub_meta[rc].tolist()
+                            if pd.notna(v) and str(v).strip() not in _META_NA_TOKENS
+                        }
+                        if len(rc_lvls) >= 2:
+                            fac_col = rc
+                            break
+                    if not fac_col and rem_cols:
+                        fac_col = rem_cols[0]
+
+            if fac_col and fac_col in sub_meta.columns:
+                lvls = list(
+                    dict.fromkeys(
+                        str(v).strip()
+                        for v in sub_meta[fac_col].tolist()
+                        if pd.notna(v) and str(v).strip() not in _META_NA_TOKENS
+                    )
+                )
+                if len(lvls) == 2:
+                    l0, l1 = lvls[0], lvls[1]
+                    b0, b1 = _is_meta_baseline_level(l0), _is_meta_baseline_level(l1)
+                    if b0 and not b1:
+                        test_lvl, ref_lvl = l1, l0
+                    elif b1 and not b0:
+                        test_lvl, ref_lvl = l0, l1
+                    else:
+                        test_lvl, ref_lvl = l0, l1
+                    eff_contrast = f"{fac_col}:{test_lvl}:{ref_lvl}"
+                    if not eff_ref_levels:
+                        eff_ref_levels = f"{fac_col},{ref_lvl}"
+                elif len(lvls) >= 3:
+                    ref_lvl = next((lv for lv in lvls if _is_meta_baseline_level(lv)), lvls[0])
+                    eff_contrast = ""
+                    multi_lvl_fac = fac_col
+                    if not eff_ref_levels:
+                        eff_ref_levels = f"{fac_col},{ref_lvl}"
+                    if not eff_beta_col:
+                        eff_beta_col = fac_col
+    elif c_str:
+        c_parts = c_str.replace("=", ":").split(":")
+        if len(c_parts) == 3:
+            fac_m = _match_col(c_parts[0])
+            eff_contrast = f"{fac_m}:{c_parts[1].strip()}:{c_parts[2].strip()}"
+        else:
+            eff_contrast = c_str
+
+    if not eff_formula:
+        main_fac = ""
+        if eff_contrast:
+            c_parts = eff_contrast.replace("=", ":").split(":")
+            if len(c_parts) == 3:
+                main_fac = c_parts[0]
+                if not eff_ref_levels:
+                    eff_ref_levels = f"{c_parts[0]},{c_parts[2]}"
+            elif len(c_parts) == 2 and has_meta:
+                assert meta_df is not None
+                for col in meta_df.columns:
+                    vals_s = set(meta_df[col].astype(str))
+                    if c_parts[0] in vals_s and c_parts[1] in vals_s:
+                        main_fac = str(col)
+                        if not eff_ref_levels:
+                            eff_ref_levels = f"{col},{c_parts[1]}"
+                        break
+        elif multi_lvl_fac:
+            main_fac = multi_lvl_fac
+
+        cov_patsy_terms: list[str] = []
+        for cname, was_cat in cov_specs:
+            if cname == main_fac:
+                continue
+            q_col = cname if cname.isidentifier() else f'Q("{cname}")'
+            force_c = was_cat
+            if (
+                not force_c
+                and has_meta
+                and cname.lower() in ("batch", "batch_id", "run_batch", "sequencing_batch", "donor", "donor_id", "subject", "subject_id")
+            ):
+                assert meta_df is not None
+                vals_c = [
+                    str(v).strip()
+                    for v in meta_df[cname].tolist()
+                    if pd.notna(v) and str(v).strip() not in _META_NA_TOKENS
+                ]
+                if vals_c and all(re.match(r"^-?\d+$", v) is not None for v in vals_c):
+                    force_c = True
+            pt = f"C({q_col})" if force_c else q_col
+            if pt not in cov_patsy_terms:
+                cov_patsy_terms.append(pt)
+
+        if main_fac:
+            main_term = main_fac if main_fac.isidentifier() else f'Q("{main_fac}")'
+            eff_formula = " + ".join([*cov_patsy_terms, main_term])
+        elif cov_patsy_terms:
+            eff_formula = " + ".join(cov_patsy_terms)
+
+    return eff_contrast, eff_formula, eff_ref_levels, eff_batch_col, eff_beta_col
 
 
 def _record_initial_ledger_query(
@@ -1194,6 +1575,7 @@ def run_metaloop_galaxy(
     pos_control_col: str = "",
     decontam_threshold: float = 0.1,
     batch_col: str = "",
+    covariates: str = "",
     formula: str = "",
     reference_levels: str = "",
     contrast: str = "",
@@ -1273,19 +1655,29 @@ def run_metaloop_galaxy(
             work_dir=work_dir,
         )
 
-        # Infer contrast -> formula if formula not explicitly set
-        if contrast and not formula:
-            c_parts = contrast.replace("=", ":").split(":")
-            if len(c_parts) == 3:
-                formula = c_parts[0]
-                reference_levels = f"{c_parts[0]},{c_parts[2]}"
-            elif len(c_parts) == 2 and meta_df is not None:
-                for col in meta_df.columns:
-                    vals_s = set(meta_df[col].astype(str))
-                    if c_parts[0] in vals_s and c_parts[1] in vals_s:
-                        formula = col
-                        reference_levels = f"{col},{c_parts[1]}"
-                        break
+        raw_contrast_in = contrast
+        raw_formula_in = formula
+        raw_ref_levels_in = reference_levels
+        raw_batch_col_in = batch_col
+        raw_beta_group_col_in = beta_group_col
+
+        if samples and meta_df is not None:
+            meta_df = _align_metadata_to_sample_ids(meta_df, [s.sample_id for s in samples])
+        if meta_df is not None or not (otu_tables or feature_table_path):
+            contrast, formula, reference_levels, batch_col, beta_group_col = _resolve_metaloop_contrast_and_covariates(
+                meta_df,
+                [s.sample_id for s in samples] if samples else None,
+                raw_contrast=raw_contrast_in,
+                raw_formula=raw_formula_in,
+                raw_reference_levels=raw_ref_levels_in,
+                raw_batch_col=raw_batch_col_in,
+                raw_beta_group_col=raw_beta_group_col_in,
+                covariates=covariates,
+                subject_col=subject_col,
+                neg_control_col=neg_control_col,
+                pos_control_col=pos_control_col,
+                barcode_col=barcode_col,
+            )
 
         sensor_info: dict[str, Any] = {}
         eff_mode = mode.strip().lower()
@@ -1330,8 +1722,6 @@ def run_metaloop_galaxy(
         resolved_subj_col = ""
         extra_meta: dict[str, Any] = {"demux": demux_info}
 
-        if samples and meta_df is not None:
-            meta_df = _align_metadata_to_sample_ids(meta_df, [s.sample_id for s in samples])
         if meta_df is not None or (subject_col and str(subject_col).strip() and not (otu_tables or feature_table_path)):
             subj_series, resolved_subj_col = _resolve_subject_series(meta_df, subject_col)
 
@@ -1345,6 +1735,20 @@ def run_metaloop_galaxy(
                 if meta_df is None and bundle.sample_metadata is not None:
                     meta_df = bundle.sample_metadata
                 meta_df = _align_metadata_to_sample_ids(meta_df, list(bundle.counts_df.columns))
+                contrast, formula, reference_levels, batch_col, beta_group_col = _resolve_metaloop_contrast_and_covariates(
+                    meta_df,
+                    list(bundle.counts_df.columns),
+                    raw_contrast=raw_contrast_in,
+                    raw_formula=raw_formula_in,
+                    raw_reference_levels=raw_ref_levels_in,
+                    raw_batch_col=raw_batch_col_in,
+                    raw_beta_group_col=raw_beta_group_col_in,
+                    covariates=covariates,
+                    subject_col=subject_col,
+                    neg_control_col=neg_control_col,
+                    pos_control_col=pos_control_col,
+                    barcode_col=barcode_col,
+                )
                 disc_sids, hold_sids, holdout_kind = _partition_cohort_sample_ids(
                     list(bundle.counts_df.columns),
                     meta_df,
@@ -1377,6 +1781,20 @@ def run_metaloop_galaxy(
                 if meta_df is None and bundle.sample_metadata is not None:
                     meta_df = bundle.sample_metadata
                 meta_df = _align_metadata_to_sample_ids(meta_df, list(bundle.counts_df.columns))
+                contrast, formula, reference_levels, batch_col, beta_group_col = _resolve_metaloop_contrast_and_covariates(
+                    meta_df,
+                    list(bundle.counts_df.columns),
+                    raw_contrast=raw_contrast_in,
+                    raw_formula=raw_formula_in,
+                    raw_reference_levels=raw_ref_levels_in,
+                    raw_batch_col=raw_batch_col_in,
+                    raw_beta_group_col=raw_beta_group_col_in,
+                    covariates=covariates,
+                    subject_col=subject_col,
+                    neg_control_col=neg_control_col,
+                    pos_control_col=pos_control_col,
+                    barcode_col=barcode_col,
+                )
                 disc_sids, hold_sids, holdout_kind = _partition_cohort_sample_ids(
                     list(bundle.counts_df.columns),
                     meta_df,

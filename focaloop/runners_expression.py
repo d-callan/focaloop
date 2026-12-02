@@ -201,11 +201,124 @@ def _detect_organism_mode(gtf_path: Path, requested: str) -> str:
     return "prokaryotic"
 
 
-_SAMPLE_COL_CANDS = ("sample_id", "sample", "sample_alias", "Sample")
-_COND_COL_CANDS = ("condition", "group", "Condition")
+_SAMPLE_COL_CANDS = ("sample_id", "sample", "sample_alias", "element_identifier", "Sample")
+_COND_COL_CANDS = ("condition", "group", "Condition", "Group")
+_RESERVED_MANIFEST_COLS = frozenset(
+    {
+        "sample_id",
+        "sample",
+        "sample_alias",
+        "element_identifier",
+        "run_or_url",
+        "run_accession",
+        "accession",
+        "source",
+        "fastq_1",
+        "fastq_2",
+        "url",
+        "mate2_url",
+        "mate2",
+        "layout",
+        "library_layout",
+        "strategy",
+        "library_strategy",
+        "read_count",
+        "spots",
+        "n_reads",
+        "run_id",
+        "fastq_ftp",
+        "fastq_bytes",
+        "fastq_md5",
+    }
+)
+_COMMON_FACTOR_COLS = (
+    "condition",
+    "group",
+    "treatment",
+    "genotype",
+    "phenotype",
+    "status",
+    "disease",
+    "state",
+    "arm",
+    "strain",
+    "timepoint",
+    "diet",
+    "dose",
+    "tissue",
+    "cell_type",
+)
+_BASELINE_LEVEL_EXACT = frozenset(
+    {
+        "control",
+        "ctrl",
+        "ctl",
+        "wt",
+        "wildtype",
+        "wild_type",
+        "wild-type",
+        "normal",
+        "untreated",
+        "uninfected",
+        "unstimulated",
+        "uninduced",
+        "mock",
+        "vehicle",
+        "dmso",
+        "pbs",
+        "saline",
+        "water",
+        "sham",
+        "placebo",
+        "baseline",
+        "pre",
+        "healthy",
+        "naive",
+        "parental",
+        "ref",
+        "reference",
+        "neg",
+        "negative",
+        "0h",
+        "t0",
+        "day0",
+        "d0",
+    }
+)
+_BASELINE_LEVEL_PREFIXES = (
+    "ctrl",
+    "control",
+    "wt_",
+    "wt-",
+    "wildtype",
+    "untreat",
+    "uninfect",
+    "unstim",
+    "mock",
+    "veh",
+    "norm",
+    "base",
+    "healthy",
+    "sham",
+    "placebo",
+)
+_COV_TOKEN_RE = re.compile(r"^(?:C\(\s*[A-Za-z0-9_.-]+\s*\)|[A-Za-z0-9_.-]+)$")
 
 
-def _read_manifest_table(manifest_path: str | Path) -> list[dict[str, str]]:
+def _is_baseline_like_level(lvl: str) -> bool:
+    norm = str(lvl or "").strip().lower().strip("_- ")
+    if not norm:
+        return False
+    if norm in _BASELINE_LEVEL_EXACT:
+        return True
+    return any(norm.startswith(pref) for pref in _BASELINE_LEVEL_PREFIXES)
+
+
+def _read_manifest_table_with_factor(
+    manifest_path: str | Path,
+    *,
+    factor_hint: str = "",
+) -> tuple[list[dict[str, str]], str]:
     text = Path(manifest_path).read_text(encoding="utf-8-sig")
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
     if not lines:
@@ -213,31 +326,60 @@ def _read_manifest_table(manifest_path: str | Path) -> list[dict[str, str]]:
     delim = "\t" if "\t" in lines[0] else ","
     reader = csv.DictReader(io.StringIO("\n".join(lines)), delimiter=delim)
     fieldnames = [(fn or "").strip() for fn in (reader.fieldnames or []) if (fn or "").strip()]
-    lower_fields = {fn.lower() for fn in fieldnames}
-    if not any(c.lower() in lower_fields for c in _SAMPLE_COL_CANDS):
+    lower_to_actual = {fn.lower(): fn for fn in fieldnames}
+    if not any(c.lower() in lower_to_actual for c in _SAMPLE_COL_CANDS):
         raise ValueError(
             f"{manifest_path}: manifest header is missing a sample identifier column "
             f"(expected one of {list(_SAMPLE_COL_CANDS)}, got {fieldnames})"
         )
-    if not any(c.lower() in lower_fields for c in _COND_COL_CANDS):
+
+    chosen_factor_col = ""
+    hint_clean = str(factor_hint or "").strip()
+    if hint_clean and hint_clean.lower() != "auto" and hint_clean.lower() in lower_to_actual:
+        chosen_factor_col = lower_to_actual[hint_clean.lower()]
+    else:
+        for cand in _COND_COL_CANDS:
+            if cand.lower() in lower_to_actual:
+                chosen_factor_col = lower_to_actual[cand.lower()]
+                break
+        if not chosen_factor_col:
+            non_reserved = [fn for fn in fieldnames if fn.lower() not in _RESERVED_MANIFEST_COLS]
+            for common_c in _COMMON_FACTOR_COLS:
+                match_fn = next((fn for fn in non_reserved if fn.lower() == common_c), "")
+                if match_fn:
+                    chosen_factor_col = match_fn
+                    break
+            if not chosen_factor_col and len(non_reserved) == 1:
+                chosen_factor_col = non_reserved[0]
+
+    if not chosen_factor_col:
         raise ValueError(
             f"{manifest_path}: manifest header is missing a condition/group column "
             f"(expected one of {list(_COND_COL_CANDS)}, got {fieldnames})"
         )
+
+    cond_cands = tuple(dict.fromkeys([chosen_factor_col, *_COND_COL_CANDS]))
     rows: list[dict[str, str]] = []
     for row_num, raw_row in enumerate(reader, start=1):
         clean_row = {(k or "").strip(): (v or "").strip() for k, v in raw_row.items() if (k or "").strip()}
         if not any(clean_row.values()):
             continue
         sid = _pick_col(clean_row, _SAMPLE_COL_CANDS, "")
-        cnd = _pick_col(clean_row, _COND_COL_CANDS, "")
+        cnd = _pick_col(clean_row, cond_cands, "")
         if not sid:
             raise ValueError(f"{manifest_path}: row {row_num} has an empty sample_id cell")
         if not cnd:
-            raise ValueError(f"{manifest_path}: row {row_num} ({sid!r}) has an empty condition/group cell")
+            raise ValueError(f"{manifest_path}: row {row_num} ({sid!r}) has an empty {chosen_factor_col}/condition cell")
+        if "condition" not in clean_row and "Condition" not in clean_row:
+            clean_row["condition"] = cnd
         rows.append(clean_row)
     if not rows:
         raise ValueError(f"{manifest_path}: manifest has header but zero sample rows")
+    return rows, chosen_factor_col
+
+
+def _read_manifest_table(manifest_path: str | Path, *, factor_hint: str = "") -> list[dict[str, str]]:
+    rows, _ = _read_manifest_table_with_factor(manifest_path, factor_hint=factor_hint)
     return rows
 
 
@@ -253,6 +395,8 @@ def _pick_col(row: dict[str, str], candidates: Sequence[str], default: str = "")
 
 def parse_expression_contrast(contrast: str, default_factor: str = "condition") -> list[str]:
     text = contrast.strip()
+    if text.lower() == "auto":
+        return [default_factor, "auto", "auto"]
     if "=" in text and ":" in text:
         fac, rest = text.split("=", 1)
         a, b = rest.split(":", 1)
@@ -261,11 +405,111 @@ def parse_expression_contrast(contrast: str, default_factor: str = "condition") 
     if len(parts) == 3:
         return [p.strip() for p in parts]
     if len(parts) == 2:
+        if parts[1].strip().lower() == "auto":
+            return [parts[0].strip() or default_factor, "auto", "auto"]
         return [default_factor, parts[0].strip(), parts[1].strip()]
     if "_vs_" in text:
         a, b = text.split("_vs_", 1)
         return [default_factor, a.strip(), b.strip()]
-    raise ValueError(f"Invalid contrast {contrast!r} - expected 'condition:treated:control' or 'treated:control'")
+    raise ValueError(
+        f"Invalid contrast {contrast!r} - expected 'auto', '<column>:auto', 'condition:treated:control', or 'treated:control'"
+    )
+
+
+def resolve_consumer_contrast_and_design(
+    sample_meta_df: pd.DataFrame,
+    manifest: Any,
+    contrast: str,
+    design: str = "~condition",
+    covariates: Sequence[str] | str | None = None,
+) -> tuple[list[str], str]:
+    """Resolve 'auto' / '<col>:auto' contrasts and optional human covariate lists into [fac, lvl_a, lvl_b] and '~...'."""
+    inferred_col = str(sample_meta_df.attrs.get("inferred_factor_col") or "").strip()
+    raw_c = str(contrast or "").strip() or "auto"
+    default_fac = inferred_col if (inferred_col and inferred_col in sample_meta_df.columns) else "condition"
+    contrast_list = parse_expression_contrast(raw_c, default_factor=default_fac)
+    fac, lvl_a, lvl_b = contrast_list
+
+    lower_col_map = {str(c).lower(): str(c) for c in sample_meta_df.columns}
+    if fac not in sample_meta_df.columns and fac.lower() in lower_col_map:
+        fac = lower_col_map[fac.lower()]
+
+    if lvl_a.lower() in ("auto", "") or lvl_b.lower() in ("auto", ""):
+        if fac not in sample_meta_df.columns:
+            raise ValueError(
+                f"Grouping column {fac!r} was not found in sample sheet columns: {list(sample_meta_df.columns)}"
+            )
+        rna_sids = {r.sample for r in manifest.rna_runs}
+        rna_sub = sample_meta_df[sample_meta_df["sample"].isin(rna_sids)] if rna_sids else sample_meta_df
+        unique_lvls = list(
+            dict.fromkeys(str(v).strip() for v in rna_sub[fac].astype(str).tolist() if str(v).strip())
+        )
+        if len(unique_lvls) != 2:
+            raise ValueError(
+                f"Auto-detect comparison requires 2 experimental groups in column {fac!r}, "
+                f"but found {len(unique_lvls)} ({sorted(unique_lvls)}). "
+                "Specify the exact Test and Control groups to compare."
+            )
+        if lvl_a.lower() not in ("auto", "") and lvl_b.lower() in ("auto", ""):
+            if lvl_a not in unique_lvls:
+                raise ValueError(f"Test group {lvl_a!r} not found in column {fac!r}: {sorted(unique_lvls)}")
+            lvl_b = next(x for x in unique_lvls if x != lvl_a)
+        elif lvl_b.lower() not in ("auto", "") and lvl_a.lower() in ("auto", ""):
+            if lvl_b not in unique_lvls:
+                raise ValueError(f"Control group {lvl_b!r} not found in column {fac!r}: {sorted(unique_lvls)}")
+            lvl_a = next(x for x in unique_lvls if x != lvl_b)
+        else:
+            l0, l1 = unique_lvls[0], unique_lvls[1]
+            b0, b1 = _is_baseline_like_level(l0), _is_baseline_like_level(l1)
+            if b0 and not b1:
+                lvl_a, lvl_b = l1, l0
+            elif b1 and not b0:
+                lvl_a, lvl_b = l0, l1
+            else:
+                lvl_a, lvl_b = l0, l1
+        _log(
+            f"Auto-selected comparison: {fac}:{lvl_a}:{lvl_b} "
+            f"(positive log2FoldChange means higher expression in {lvl_a!r} relative to {lvl_b!r})"
+        )
+
+    resolved_contrast = [fac, lvl_a, lvl_b]
+
+    cov_tokens: list[str] = []
+    if covariates:
+        raw_items = [covariates] if isinstance(covariates, str) else list(covariates)
+        for item in raw_items:
+            cleaned = str(item or "").strip()
+            if cleaned.startswith("~"):
+                cleaned = cleaned[1:].strip()
+            for part in re.split(r"[,+]+|\s+", cleaned):
+                tok = part.strip()
+                if not tok:
+                    continue
+                if not _COV_TOKEN_RE.match(tok):
+                    raise ValueError(
+                        f"Invalid covariate column {tok!r} - enter sample sheet column names such as 'batch' or 'C(batch)'."
+                    )
+                inner = tok[2:-1].strip() if (tok.startswith("C(") and tok.endswith(")")) else tok
+                if inner not in sample_meta_df.columns and inner.lower() in lower_col_map:
+                    mapped_inner = lower_col_map[inner.lower()]
+                    tok = f"C({mapped_inner})" if (tok.startswith("C(") and tok.endswith(")")) else mapped_inner
+                    inner = mapped_inner
+                if inner == fac:
+                    continue
+                if tok not in cov_tokens:
+                    cov_tokens.append(tok)
+
+    raw_design = str(design or "~condition").strip()
+    if cov_tokens:
+        resolved_design = "~" + " + ".join([*cov_tokens, fac])
+    elif raw_design in ("", "~condition") and fac != "condition":
+        resolved_design = f"~{fac}"
+    elif not raw_design.startswith("~"):
+        resolved_design = "~" + raw_design
+    else:
+        resolved_design = raw_design
+
+    return resolved_contrast, resolved_design
 
 
 def _parse_followup_contrasts(raw: Sequence[str] | str | None) -> list[list[str]]:
@@ -725,6 +969,7 @@ def resolve_expression_manifest(
     reads_r2: Sequence[str] | None = None,
     read_ids: Sequence[str] | None = None,
     *,
+    factor_hint: str = "",
     disallow_local_manifest_paths: bool = False,
     allow_local_manifest_paths: bool = False,
 ) -> tuple[Any, pd.DataFrame, bool]:
@@ -736,7 +981,7 @@ def resolve_expression_manifest(
         not eff_disallow and os.environ.get("FOCALOOP_ALLOW_LOCAL_MANIFEST_PATHS", "").strip() == "1"
     )
 
-    rows = _read_manifest_table(manifest_path)
+    rows, inferred_factor_col = _read_manifest_table_with_factor(manifest_path, factor_hint=factor_hint)
 
     paired_map: dict[str, list[tuple[Path, Path]]] = {}
     if reads_r1 or reads_r2:
@@ -1135,8 +1380,19 @@ def resolve_expression_manifest(
             layout = str(ena_meta_entry.get("layout") or "SE")
         else:
             layout = _parse_explicit_layout(_pick_col(row, ("layout", "library_layout"), "")) or "SE"
-        # Retain 'group' even when 'condition' is absent so '--design ~group' and '--contrast group:A:B' work (L10)
-        skip_cols = {"sample_id", "sample", "condition", "run_or_url", "fastq_ftp", "fastq_bytes", "fastq_md5", "mate2_url", "run_id"}
+        # Retain 'group' and custom grouping columns even when 'condition' is absent so '--design ~group' and '--contrast group:A:B' work (L10)
+        skip_cols = {
+            "sample_id",
+            "sample",
+            "element_identifier",
+            "condition",
+            "run_or_url",
+            "fastq_ftp",
+            "fastq_bytes",
+            "fastq_md5",
+            "mate2_url",
+            "run_id",
+        }
         cov_extra: dict[str, Any] = {k: v for k, v in row.items() if k not in skip_cols and v != ""}
         run_extra: dict[str, Any] = dict(cov_extra)
         run_extra["_source_kind"] = source_kind
@@ -1162,6 +1418,7 @@ def resolve_expression_manifest(
 
     manifest = StudyManifest(study_id=Path(manifest_path).stem, accession="galaxy_cohort", runs=runs)
     meta_df = pd.DataFrame(meta_records).fillna("")
+    meta_df.attrs["inferred_factor_col"] = inferred_factor_col
     return manifest, meta_df, all_local
 
 
@@ -1426,6 +1683,7 @@ def run_expressionloop_galaxy(
     logan_mode: str = "auto",
     logan_min_ka: float = 0.0,
     design: str = "~condition",
+    covariates: Sequence[str] | str | None = None,
     followup_contrasts: Sequence[str] | str | None = None,
     max_byte_fraction: float = 0.12,
     v_tech_target: float = 0.25,
@@ -1464,12 +1722,22 @@ def run_expressionloop_galaxy(
         if eff_logan_mode not in ("auto", "logan_only", "off"):
             raise ValueError(f"Unsupported logan_mode {logan_mode!r} - expected 'auto', 'logan_only', or 'off'")
 
+        contrast_hint_col = ""
+        raw_c_str = str(contrast or "").strip()
+        if raw_c_str and raw_c_str.lower() != "auto":
+            if "=" in raw_c_str and ":" in raw_c_str:
+                contrast_hint_col = raw_c_str.split("=", 1)[0].strip()
+            else:
+                c_parts = raw_c_str.split(":")
+                if len(c_parts) == 3 or (len(c_parts) == 2 and c_parts[1].strip().lower() == "auto"):
+                    contrast_hint_col = c_parts[0].strip()
+
         if eff_logan_mode == "logan_only":
             if reads or reads_r1 or reads_r2:
                 raise ValueError(
                     "Logan-only mode applies to public SRA/ENA run accessions, not local Galaxy History FASTQ files."
                 )
-            raw_pre_rows = _read_manifest_table(manifest_path)
+            raw_pre_rows = _read_manifest_table(manifest_path, factor_hint=contrast_hint_col)
             for pre_row in raw_pre_rows:
                 pre_strat = _pick_col(pre_row, ("strategy", "library_strategy"), "RNA-Seq").strip().upper()
                 if pre_strat in ("WGS", "DNA", "DNA-SEQ", "WGA"):
@@ -1490,10 +1758,17 @@ def run_expressionloop_galaxy(
             reads_r1=reads_r1,
             reads_r2=reads_r2,
             read_ids=read_ids,
+            factor_hint=contrast_hint_col,
             disallow_local_manifest_paths=disallow_local_manifest_paths,
             allow_local_manifest_paths=allow_local_manifest_paths,
         )
-        contrast_list = parse_expression_contrast(contrast)
+        contrast_list, design = resolve_consumer_contrast_and_design(
+            sample_meta_df,
+            manifest,
+            contrast=contrast,
+            design=design,
+            covariates=covariates,
+        )
         fac, lvl_a, lvl_b = contrast_list
         followups = _parse_followup_contrasts(followup_contrasts)
         sample_meta_df = _prepare_and_validate_design_metadata(

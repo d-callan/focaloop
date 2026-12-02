@@ -354,7 +354,7 @@ def test_variationloop_logan_unitigs_end_to_end_and_warm_query(tmp_path):
         out_vcf=vcf_out,
         out_report=rep_out,
     )
-    assert meta["version"] == "0.5.2"
+    assert meta["version"] == "0.5.3"
     assert meta["mode"] == "logan_unitigs"
     tsv = var_out.read_text(encoding="utf-8")
     assert "SNV" in tsv
@@ -621,7 +621,7 @@ def test_makefile_build_native_and_trimmed_geneloop_query_ui(tmp_path, monkeypat
         for c in gl_root.findall(".//conditional[@name='rna_source']/param[@name='source_type']/option")
         for o in [c]
     ]
-    assert rna_opts == ["history_paired", "history_long", "history_bams", "public_sra", "none"]
+    assert rna_opts == ["reads_collection", "history_long", "history_bams", "public_sra", "none"]
 
     q_root = ET.parse(REPO_ROOT / "tools" / "focaloop" / "focaloop_query.xml").getroot()
     q_opts = [

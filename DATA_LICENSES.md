@@ -1,6 +1,6 @@
 # Data, Model Weight, and Third-Party Binary Licenses
 
-Focaloop's own Python, C99/OpenMP, Galaxy XML, and shell source code is distributed under the **MIT License** (see `LICENSE`). Because the Python source and wheel distributions bundle compact biological reference panels (including Creative Commons ShareAlike and academic/non-commercial ontology annotations, with no GPL files), the Python package carries the SPDX license identifier `LicenseRef-Mixed-MIT-CCBY-NC`, whereas the standalone container image (`ghcr.io/nekrut/focaloop:0.5.2`) and Bioconda recipe additionally bundle precompiled GPL and open-source bioinformatics tools alongside neural-network model weights and carry `LicenseRef-Mixed-MIT-GPL-CCBY-NC`.
+Focaloop's own Python, C99/OpenMP, Galaxy XML, and shell source code is distributed under the **MIT License** (see `LICENSE`). Because the Python source and wheel distributions bundle compact biological reference panels (including Creative Commons ShareAlike and academic/non-commercial ontology annotations, with no GPL files), the Python package carries the SPDX license identifier `LicenseRef-Mixed-MIT-CCBY-NC`, whereas the standalone container image (`ghcr.io/nekrut/focaloop:0.5.3`) and Bioconda recipe additionally bundle precompiled GPL and open-source bioinformatics tools alongside neural-network model weights and carry `LicenseRef-Mixed-MIT-GPL-CCBY-NC`.
 
 Every bundled reference file, model weight archive, and compiled third-party executable is listed below with its SHA-256 checksum, upstream provenance, release version, and license terms.
 
@@ -28,7 +28,7 @@ Every bundled reference file, model weight archive, and compiled third-party exe
 
 ---
 
-## 2. Standalone Container Assets (`ghcr.io/nekrut/focaloop:0.5.2`)
+## 2. Standalone Container Assets (`ghcr.io/nekrut/focaloop:0.5.3`)
 
 The container image built from `container/Dockerfile` and `container/Apptainer.def` additionally bundles the following upstream software and model weights:
 
