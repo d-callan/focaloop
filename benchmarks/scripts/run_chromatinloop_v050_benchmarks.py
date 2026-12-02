@@ -214,6 +214,7 @@ def _build_provenance(
         mount_roots=mount_roots,
         env=env,
         conda_tools=("samtools", "bcftools", "bowtie2", "minimap2", "macs3", "bedtools"),
+        extra_bin_dir=extra_bin_dir,
     )
     return prov
 

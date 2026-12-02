@@ -193,6 +193,7 @@ def build_provenance(
     ),
     probe_tools: bool = True,
     mount_repo_pythonpath: bool = True,
+    extra_bin_dir: str = "",
 ) -> dict[str, Any]:
     git_info = inspect_git_state(repo, require_clean_git=require_clean_git)
     tool_versions: dict[str, Any] = {}
@@ -210,6 +211,16 @@ def build_provenance(
             focaloop_ver = str(tool_versions.get("focaloop", "unknown"))
         except Exception:
             pass
+        if extra_bin_dir:
+            ext_p = Path(extra_bin_dir)
+            for tname, bin_cmd in (("rtg-tools", [str(ext_p / "rtg"), "version"]), ("macs3", [str(ext_p / "macs3"), "--version"])):
+                if tname in conda_tools and tname not in tool_versions and Path(bin_cmd[0]).is_file():
+                    try:
+                        out = subprocess.check_output(bin_cmd, stderr=subprocess.STDOUT, text=True).strip().splitlines()
+                        if out:
+                            tool_versions[tname] = out[0].strip()
+                    except Exception:
+                        pass
     if focaloop_ver == "unknown":
         try:
             sys.path.insert(0, str(repo.resolve()))
