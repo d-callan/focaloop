@@ -247,7 +247,7 @@ def main() -> int:
         str(gl_out / "report.html"),
     ]
     if args.protein_fasta and args.protein_fasta.is_file():
-        gl_cmd.extend(["--protein-source", "fasta", "--protein-fasta", str(args.protein_fasta.resolve())])
+        gl_cmd.extend(["--protein-source", "history", "--proteins", str(args.protein_fasta.resolve())])
     else:
         gl_cmd.extend(["--protein-source", "ncbi", "--protein-query", "Mammalia", "--protein-max-species", "2"])
 

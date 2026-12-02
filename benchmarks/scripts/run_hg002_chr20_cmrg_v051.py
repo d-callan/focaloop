@@ -314,6 +314,7 @@ def main() -> int:
             "giab_son_chr20_R2.fastq.gz",
             "--threads",
             str(args.threads),
+            "--no-host-depletion",
             "--adaptive-stop",
             "--state-dir",
             str(vl_wgs_d / "state"),
