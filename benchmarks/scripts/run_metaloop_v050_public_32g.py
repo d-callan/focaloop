@@ -255,17 +255,22 @@ def _run_conventional_shotgun_32g(
     lines = ["#!/usr/bin/env bash", "set -euo pipefail"]
     ref_fa = work_dir / "conv_panel.fna"
     if host_fasta and host_fasta.is_file():
-        lines.append(f"cp {host_fasta} {ref_fa}")
+        if str(host_fasta).endswith(".gz"):
+            lines.append(f"gzip -dc '{host_fasta}' > '{ref_fa}'")
+        else:
+            lines.append(f"cp '{host_fasta}' '{ref_fa}'")
     else:
-        # Materialize bundled marker/host reference FASTA via focaloop db_resolver for fair multi-tool alignment + BAM sort
+        # Materialize bundled uncompressed marker FASTA for fair multi-tool alignment + BAM sort
         lines.append(
-            "python -c \"import pathlib, shutil; from focaloop.metaloop import db_resolver as dbr; "
-            f"p = getattr(dbr, 'BUNDLED_MARKER_FASTA', None); "
+            "python -c \"import gzip, pathlib; "
             f"out = pathlib.Path('{ref_fa}'); "
-            "cands = list(pathlib.Path('/repo/focaloop/metaloop').rglob('*.fna*')) + list(pathlib.Path('/repo/focaloop/metaloop').rglob('*.fa*')); "
-            "shutil.copy2(cands[0], out) if cands else out.write_text('>decoy\\n' + 'ACGT'*2500 + '\\n')\""
+            "root = pathlib.Path('/repo/focaloop/metaloop') if pathlib.Path('/repo/focaloop/metaloop').is_dir() else pathlib.Path('focaloop/metaloop'); "
+            "cands = sorted(p for p in root.rglob('*') if p.is_file() and ('shotgun' in p.name or 'marker' in p.name) and p.name.endswith(('.fna', '.fa', '.fasta', '.fna.gz', '.fa.gz', '.fasta.gz'))); "
+            "src = cands[0] if cands else None; "
+            "out.write_bytes((gzip.decompress(src.read_bytes()) if src.name.endswith('.gz') else src.read_bytes()) if src else b'>decoy\\n' + b'ACGT'*2500 + b'\\n')\""
         )
-    lines.append(f"bowtie2-build --threads {threads} {ref_fa} {work_dir}/bt2_ref >/dev/null 2>&1")
+    bt2_build_t = min(4, max(1, threads))
+    lines.append(f"bowtie2-build --threads {bt2_build_t} '{ref_fa}' '{work_dir}/bt2_ref' >/dev/null 2>&1")
     for sid, r1, r2 in zip(sample_ids, r1s, r2s):
         srt_bam = work_dir / f"{sid}.sorted.bam"
         lines.append(
@@ -886,13 +891,19 @@ def main() -> int:
         )
         results["lloydprice2019_176biopsies_permanova_comparison"] = lp_res
         results["subject_blocked_permanova"] = lp_res
-        if args.update_exp4_summary_json and args.update_exp4_summary_json.is_file():
-            exp4 = json.loads(args.update_exp4_summary_json.read_text(encoding="utf-8"))
-            exp4["n_unique_subjects"] = lp_res["n_unique_subjects"]
-            exp4["permanova_CD_vs_nonIBD_subject_blocked"] = lp_res["contrasts"]["CD_vs_nonIBD"]["subject_blocked_permanova"]
-            exp4["permanova_Ileum_vs_Rectum_subject_blocked"] = lp_res["contrasts"]["Ileum_vs_Rectum"]["subject_blocked_permanova"]
-            exp4["lloydprice2019_176biopsies_permanova_comparison"] = lp_res
-            write_benchmark_json(args.update_exp4_summary_json, exp4, repo)
+        if args.update_exp4_summary_json:
+            seed_exp4 = (
+                args.update_exp4_summary_json
+                if args.update_exp4_summary_json.is_file()
+                else (repo / "benchmarks" / "historical_pre051" / "exp4_lloydprice2019_summary.json")
+            )
+            if seed_exp4.is_file():
+                exp4 = json.loads(seed_exp4.read_text(encoding="utf-8"))
+                exp4["n_unique_subjects"] = lp_res["n_unique_subjects"]
+                exp4["permanova_CD_vs_nonIBD_subject_blocked"] = lp_res["contrasts"]["CD_vs_nonIBD"]["subject_blocked_permanova"]
+                exp4["permanova_Ileum_vs_Rectum_subject_blocked"] = lp_res["contrasts"]["Ileum_vs_Rectum"]["subject_blocked_permanova"]
+                exp4["lloydprice2019_176biopsies_permanova_comparison"] = lp_res
+                write_benchmark_json(args.update_exp4_summary_json, exp4, repo)
 
     write_benchmark_json(out_json, results, repo)
     shutil.rmtree(work_base, ignore_errors=True)
