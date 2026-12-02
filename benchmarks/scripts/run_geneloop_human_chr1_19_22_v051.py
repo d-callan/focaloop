@@ -222,7 +222,7 @@ def main() -> int:
         "--genome",
         str(args.genome_fasta.resolve()),
         "--clade",
-        "vertebrate",
+        "vertebrates",
         "--mode",
         "fast_evidence",
         "--exclude-genus",
