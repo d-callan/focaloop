@@ -1,0 +1,87 @@
+{
+  "benchmark": "VariationLoop_Pf8_200Isolates_WGS_and_FocusedCRAM",
+  "focaloop_version": "0.5.1",
+  "provenance": {
+    "focaloop_version": "0.5.1",
+    "git_commit": "d460c1014434db0bf3000861e903397ed5bf8c7a",
+    "base_git_commit": "d460c1014434db0bf3000861e903397ed5bf8c7a",
+    "git_dirty": false,
+    "git_status_summary": "clean",
+    "container_image": "ghcr.io/nekrut/focaloop:0.5.1",
+    "container_digest": "ghcr.io/nekrut/focaloop@sha256:a6a909ce27c356618726cd5bffa15195f227e0c49119d28a58439a22b9ca86ea sha256:a6a909ce27c356618726cd5bffa15195f227e0c49119d28a58439a22b9ca86ea",
+    "timestamp_utc": "2026-12-02T03:31:52Z",
+    "sanitized_argv": [
+      "<FOCALOOP_REPO>/benchmarks/scripts/run_pf8_200_v051.py",
+      "--focaloop-repo",
+      "<FOCALOOP_REPO>",
+      "--container-image",
+      "ghcr.io/nekrut/focaloop:0.5.1",
+      "--require-clean-git",
+      "--pf8-truth-parquet",
+      "<LOCAL_BENCH_ROOT>/hd2/tmp/v051_bench_garage/pf8_truth_200.parquet",
+      "--pf3d7-fasta",
+      "<LOCAL_BENCH_ROOT>/hd2/malariavar_staging/ref/Pf3D7_v54.fa",
+      "--crai-dir",
+      "<LOCAL_BENCH_ROOT>/hd2/tmp/v051_bench_garage/pf8_crai_200",
+      "--work-dir",
+      "<LOCAL_BENCH_ROOT>/hd2/tmp/v051_bench_garage/pf8_200",
+      "--threads",
+      "12",
+      "--out-json",
+      "<LOCAL_BENCH_ROOT>/wd4tb/focaloops_desk/scratch_work/v051_results/pf8_200_v051.json"
+    ],
+    "tool_versions": {
+      "python": "3.12.16",
+      "focaloop": "0.5.1",
+      "pydeseq2": "0.7.0",
+      "bcftools": "1.25",
+      "bwa-mem2": "2.3",
+      "minimap2": "2.31",
+      "samtools": "1.25"
+    }
+  },
+  "n_isolates": 108,
+  "arms": {
+    "variationloop_focused_cram": {
+      "wall_seconds": 598.17,
+      "cpu_seconds": 1138.85,
+      "peak_rss_gib": 2.176,
+      "cgroup_memory_peak_gib": 2.117,
+      "peak_scratch_bytes": 53688111,
+      "intermediate_bam_bytes": 0,
+      "n_isolates": 108,
+      "accuracy": {
+        "n_genotype_checks": 917,
+        "tp": 444,
+        "fp": 0,
+        "tn": 421,
+        "fn": 52,
+        "concordance": 0.9433,
+        "precision": 1.0,
+        "recall": 0.8952,
+        "f1": 0.9447
+      }
+    },
+    "like_for_like_crai_bcftools_ploidy1": {
+      "wall_seconds": 954.761,
+      "cpu_seconds": 290.05,
+      "peak_rss_gib": 0.051,
+      "cgroup_memory_peak_gib": 0.606,
+      "peak_scratch_bytes": 487998362,
+      "intermediate_bam_bytes": 486893450,
+      "n_isolates": 108,
+      "sliced_bam_bytes": 486893450,
+      "accuracy": {
+        "n_genotype_checks": 917,
+        "tp": 496,
+        "fp": 0,
+        "tn": 421,
+        "fn": 0,
+        "concordance": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    }
+  }
+}

@@ -1,7 +1,55 @@
 {
-  "focaloop_version": "0.5.0",
+  "benchmark": "MetaLoop_PublicCohorts_32G_and_LloydPrice_SubjectBlocked_PERMANOVA",
+  "focaloop_version": "0.5.1",
+  "provenance": {
+    "focaloop_version": "0.5.1",
+    "git_commit": "f8cb9d4edd173da6ff0c6b5605156d7998b70826",
+    "base_git_commit": "f8cb9d4edd173da6ff0c6b5605156d7998b70826",
+    "git_dirty": false,
+    "git_status_summary": "clean",
+    "container_image": "ghcr.io/nekrut/focaloop:0.5.1",
+    "container_digest": "ghcr.io/nekrut/focaloop@sha256:2dc4f1c87cac4f0392701357a8dcde9e97c6cdbfe9e5af18ea7bfc3539039c87 sha256:2dc4f1c87cac4f0392701357a8dcde9e97c6cdbfe9e5af18ea7bfc3539039c87",
+    "timestamp_utc": "2026-12-02T02:45:41Z",
+    "sanitized_argv": [
+      "<FOCALOOP_REPO>/benchmarks/scripts/run_metaloop_v050_public_32g.py",
+      "--focaloop-repo",
+      "<FOCALOOP_REPO>",
+      "--container-image",
+      "ghcr.io/nekrut/focaloop:0.5.1",
+      "--require-clean-git",
+      "--public-cohorts-dir",
+      "/mnt/vgp_inputs/v051_inputs/metaloop_public/public_cohorts_metaloop",
+      "--lloydprice-state-archive",
+      "/mnt/vgp_inputs/v051_inputs/metaloop_public/lloydprice2019_ibd16s.focaloop.tar.zst",
+      "--lloydprice-metadata",
+      "<FOCALOOP_REPO>/benchmarks/manifests/lloydprice_176_metadata.tsv",
+      "--update-exp4-summary-json",
+      "/mnt/vgp_inputs/v051_results/exp4_lloydprice2019_summary_updated.json",
+      "--work-dir",
+      "/mnt/vgp_work/v051_bench/f2_public_final/metaloop_public_32g",
+      "--threads",
+      "24",
+      "--out-json",
+      "/mnt/vgp_inputs/v051_results/metaloop_v050_public_cohorts_32g.json"
+    ],
+    "tool_versions": {
+      "python": "3.12.16",
+      "focaloop": "0.5.1",
+      "pydeseq2": "0.7.0",
+      "bcftools": "1.25",
+      "bowtie2": "2.5.5",
+      "fastga": "1.5.20260729",
+      "kraken2": "2.1.3",
+      "megahit": "1.2.9",
+      "minimap2": "2.31",
+      "samtools": "1.25"
+    }
+  },
   "cohort_1_amplicon_48samples": {
-    "cohort_description": "Longitudinal Parkinson mouse gut 16S V4 microbiome cohort across host genotypes, human donor statuses, and housing cages",
+    "cohort_description": "Longitudinal Parkinson mouse gut 16S V4 microbiome cohort across host genotypes, human donor statuses, housing cages, and repeated mouse_id subjects (Qiita study 10483 / EBI ERP016332)",
+    "study_accession": "ERP016332",
+    "subject_col": "mouse_id",
+    "batch_col": "cage_id",
     "n_samples": 48,
     "compressed_input_mib": 20.5,
     "auto_detected_modality": "amplicon",
@@ -17,104 +65,120 @@
       "rrna_hit_frac": 0.0034,
       "unique_syncmer_ratio": 0.2439
     },
-    "n_nonchimeric_asvs": 326,
-    "mean_shannon_bits": 4.038,
-    "mean_faith_pd": 7.218,
+    "n_nonchimeric_asvs": 339,
+    "mean_shannon_bits": 4.013,
+    "mean_faith_pd": 6.81,
+    "wall_seconds": 24.926,
+    "cpu_seconds": 152.84,
+    "peak_rss_kb": 293392,
+    "peak_rss_gib": 0.28,
+    "cgroup_memory_peak_gib": 0.323,
+    "peak_scratch_bytes": 27618776,
+    "peak_tmpdir_bytes": 27618776,
     "intermediate_bam_bytes": 0,
-    "wall_seconds": 30.943,
-    "peak_rss_kb": 266248,
-    "peak_rss_gib": 0.254,
-    "warm_query_1_assoc_seconds": 2.293,
+    "warm_query_1_assoc_seconds": 2.01,
     "warm_query_1_verdict": {
       "actor": "human",
       "alpha_allocated": 0.0045,
       "alpha_wealth_after": 0.0405,
       "confirmed": false,
-      "discovery_estimate": -3.956244,
-      "discovery_pvalue": 1.1089313469647358e-05,
+      "discovery_estimate": 5.245505,
+      "discovery_pvalue": 1.8115423460467677e-06,
+      "fork_detected": false,
       "holdout_available": true,
-      "holdout_estimate": 0.0,
+      "holdout_estimate": 2.925185,
       "holdout_kind": "technical_split",
-      "holdout_pvalue": 1.0,
-      "hypothesis_spec": "meta_assoc(donor_status:PD_vs_Healthy:TACGGAGGATCCGAGCGTTATCCGGATTTATTGGGTTTAAAGGGAGCGTAGATGGATGTTTAAGTCAGTTGTGAAAGTTTGCGGCTCAACCGTAAAATTGCAGTTGATACTGGATGTCTTGAGTGCAGTTGAGGCAGGCGGAATTCGTGG)",
-      "n_candidates_selected_from": 193,
-      "parent_bundle_sha256": "440bc20d8302314ce3cc629f96767ecb8db20ab1b9ee3e58d7e9e9e0598c4b88",
+      "holdout_pvalue": 6.294263051583275e-05,
+      "hypothesis_spec": "meta_assoc(donor_status:PD_vs_Healthy:TACGGGGGATGCGAGCGTTATCCGGATTTATTGGGTTTAAAGGGCGCGTAGGCGGGACGCCAAGTCAGCGGTAAAAGACTGCAGCTAAACTGTAGCACGCCGTTGAAACTGGCGCCCTCGAGACGAGACGAGGGAGGCGGAACAAGTGAA)",
+      "n_candidates_selected_from": 230,
+      "parent_bundle_sha256": "e776c3f7440d40559558dfcf2bd4d296a25c81520181e872787f9206c09a5384",
       "query_id": "q0002",
       "query_index": 2,
-      "selection_adjusted_pvalue": 0.00214023749964194,
-      "technical_concordant": false
+      "selection_adjusted_pvalue": 0.00041665473959075656,
+      "technical_concordant": true
     },
-    "warm_query_2_diversity_seconds": 0.679,
+    "warm_query_2_diversity_seconds": 2.088,
     "warm_query_2_verdict": {
       "actor": "human",
       "alpha_allocated": 0.004050000000000001,
       "alpha_wealth_after": 0.03645,
       "confirmed": false,
-      "discovery_estimate": 0.43541,
-      "discovery_pvalue": 0.005,
+      "discovery_estimate": 0.42236,
+      "discovery_pvalue": 0.01,
+      "fork_detected": false,
       "holdout_available": true,
-      "holdout_estimate": 0.0,
+      "holdout_estimate": 0.36809,
       "holdout_kind": "technical_split",
-      "holdout_pvalue": 1.0,
-      "hypothesis_spec": "PERMANOVA(donor_status:PD_vs_Healthy)",
+      "holdout_pvalue": 0.02,
+      "hypothesis_spec": "PERMANOVA(donor_status:PD_vs_Healthy)|subject=mouse_id",
       "n_candidates_selected_from": 1,
-      "parent_bundle_sha256": "4154774d4905e90ab63a6fd285070cb6f540499bb8f8c2372624bd611d1427a1",
+      "parent_bundle_sha256": "bd2011fdfe5d494dd00d1731dc020dd388d1661d3785112d4cc5b343b1df4795",
       "query_id": "q0003",
       "query_index": 3,
-      "selection_adjusted_pvalue": 0.005,
+      "selection_adjusted_pvalue": 0.01,
       "technical_concordant": false
     },
     "warm_query_new_bytes": 0,
     "donor_pd_vs_healthy_permanova": [
       {
         "metric": "bray_curtis",
-        "pseudo_f": 26.2204,
-        "r2": 0.43541,
-        "pvalue": 0.005,
-        "holdout_r2": 0,
-        "holdout_pvalue": 1,
-        "n_samples": 36
+        "pseudo_f": 33.6343,
+        "r2": 0.42236,
+        "pvalue": 0.01,
+        "holdout_r2": 0.36809,
+        "holdout_pvalue": 0.02,
+        "n_samples": 48,
+        "permutation_scheme": "between_strata_blocks",
+        "subject_col": "mouse_id"
       },
       {
         "metric": "jaccard",
-        "pseudo_f": 18.9748,
-        "r2": 0.35818,
-        "pvalue": 0.005,
-        "holdout_r2": 0,
-        "holdout_pvalue": 1,
-        "n_samples": 36
+        "pseudo_f": 22.8877,
+        "r2": 0.33225,
+        "pvalue": 0.01,
+        "holdout_r2": null,
+        "holdout_pvalue": null,
+        "n_samples": 48,
+        "permutation_scheme": "between_strata_blocks",
+        "subject_col": "mouse_id"
       },
       {
         "metric": "aitchison",
-        "pseudo_f": 24.3303,
-        "r2": 0.41711,
-        "pvalue": 0.005,
-        "holdout_r2": 0,
-        "holdout_pvalue": 1,
-        "n_samples": 36
+        "pseudo_f": 28.9707,
+        "r2": 0.38643,
+        "pvalue": 0.01,
+        "holdout_r2": null,
+        "holdout_pvalue": null,
+        "n_samples": 48,
+        "permutation_scheme": "between_strata_blocks",
+        "subject_col": "mouse_id"
       },
       {
         "metric": "unweighted_unifrac",
-        "pseudo_f": 11.7937,
-        "r2": 0.25754,
-        "pvalue": 0.005,
-        "holdout_r2": 0,
-        "holdout_pvalue": 1,
-        "n_samples": 36
+        "pseudo_f": 15.803,
+        "r2": 0.2557,
+        "pvalue": 0.01,
+        "holdout_r2": null,
+        "holdout_pvalue": null,
+        "n_samples": 48,
+        "permutation_scheme": "between_strata_blocks",
+        "subject_col": "mouse_id"
       },
       {
         "metric": "weighted_unifrac",
-        "pseudo_f": 5.63243,
-        "r2": 0.14212,
-        "pvalue": 0.005,
-        "holdout_r2": 0,
-        "holdout_pvalue": 1,
-        "n_samples": 36
+        "pseudo_f": 7.5203,
+        "r2": 0.14051,
+        "pvalue": 0.01,
+        "holdout_r2": null,
+        "holdout_pvalue": null,
+        "n_samples": 48,
+        "permutation_scheme": "between_strata_blocks",
+        "subject_col": "mouse_id"
       }
     ]
   },
   "cohort_2_shotgun_6samples": {
-    "cohort_description": "Paired-end human stool shotgun metagenomic cohort comparing pre-operative and six-month post-operative intestinal resection states",
+    "cohort_description": "Paired-end human stool shotgun metagenomic cohort comparing pre-operative and six-month post-operative intestinal resection states across 6 distinct patients",
     "n_samples": 6,
     "compressed_input_mib": 909.13,
     "total_read_pairs": 4276004,
@@ -135,43 +199,59 @@
     "host_reads_removed": 8642,
     "mean_host_pct": 0.2018,
     "n_pathways_quantified": 19,
-    "n_amr_vf_hits": 125,
+    "n_amr_vf_hits": 148,
     "top_amr_genes": [
+      "(Bla)cfxA2",
+      "BT3147",
       "BT3148",
+      "PAAR_Rhs",
       "aac(6')-Im",
-      "ant(6)-Ia_v2",
-      "aph(2'')-Ia",
+      "aac(6')-aph(2'')",
+      "ant(6)-Ia",
+      "aph(2'')-Ib",
       "aph(3')-III",
-      "aph(3')-IIIa",
-      "aph(3')-IIIa_v2",
-      "blaOXA-347",
-      "catP",
-      "catS"
+      "aph(3')-IIIa"
     ],
     "n_strain_events": 108,
+    "wall_seconds": 842.323,
+    "cpu_seconds": 1150.38,
+    "peak_rss_kb": 844488,
+    "peak_rss_gib": 0.805,
+    "cgroup_memory_peak_gib": 3.929,
+    "peak_scratch_bytes": 1128242727,
+    "peak_tmpdir_bytes": 1126960014,
     "intermediate_bam_bytes": 0,
-    "wall_seconds": 699.883,
-    "peak_rss_kb": 1129360,
-    "peak_rss_gib": 1.077,
-    "warm_query_diversity_seconds": 1.232,
+    "warm_query_diversity_seconds": 1.842,
     "warm_query_diversity_verdict": {
       "actor": "human",
       "alpha_allocated": 0.0045,
       "alpha_wealth_after": 0.0405,
       "confirmed": false,
-      "discovery_estimate": 0.13006,
-      "discovery_pvalue": 0.87,
+      "discovery_estimate": 0.17754,
+      "discovery_pvalue": 0.565,
+      "fork_detected": false,
       "holdout_available": true,
-      "holdout_estimate": 0.1337,
+      "holdout_estimate": 0.14876,
       "holdout_kind": "technical_split",
-      "holdout_pvalue": 1.0,
+      "holdout_pvalue": 0.8,
       "hypothesis_spec": "PERMANOVA(timepoint:post_surgery_vs_pre_surgery)",
       "n_candidates_selected_from": 1,
-      "parent_bundle_sha256": "72eafd36de61f83ae18335444f0c9611a0c96dd2198da5535ebae717a49e707e",
+      "parent_bundle_sha256": "4695a579c4bbfacdc6f42f259521be333929adaf0523f28b15d5072bc7ae32f0",
       "query_id": "q0002",
       "query_index": 2,
-      "selection_adjusted_pvalue": 0.87,
+      "selection_adjusted_pvalue": 0.565,
       "technical_concordant": false
+    },
+    "conventional_32g_baseline": {
+      "wall_seconds": 72.107,
+      "cpu_seconds": 1146.93,
+      "peak_rss_kb": 799384,
+      "peak_rss_gib": 0.762,
+      "cgroup_memory_peak_gib": 1.523,
+      "peak_scratch_bytes": 848311414,
+      "peak_tmpdir_bytes": 0,
+      "intermediate_bam_bytes": 817144088,
+      "pipeline": "bowtie2 + samtools sort/index/coverage"
     }
   },
   "cohort_3_mag_5samples": {
@@ -188,29 +268,411 @@
       "nonredundant_genes_95": 4944,
       "total_predicted_cds": 5006
     },
+    "wall_seconds": 99.061,
+    "cpu_seconds": 1067.14,
+    "peak_rss_kb": 1096228,
+    "peak_rss_gib": 1.045,
+    "cgroup_memory_peak_gib": 1.978,
+    "peak_scratch_bytes": 312154161,
+    "peak_tmpdir_bytes": 310478909,
     "intermediate_bam_bytes": 0,
-    "wall_seconds": 93.542,
-    "peak_rss_kb": 1071920,
-    "peak_rss_gib": 1.022,
-    "warm_query_diversity_seconds": 0.672,
+    "warm_query_diversity_seconds": 1.843,
     "warm_query_diversity_verdict": {
       "actor": "human",
       "alpha_allocated": 0.005000000000000001,
       "alpha_wealth_after": 0.045,
       "confirmed": false,
-      "discovery_estimate": 0.3256,
-      "discovery_pvalue": 0.36,
+      "discovery_estimate": 0.31789,
+      "discovery_pvalue": 0.46,
+      "fork_detected": false,
       "holdout_available": true,
-      "holdout_estimate": 0.32103,
+      "holdout_estimate": 0.31369,
       "holdout_kind": "technical_split",
       "holdout_pvalue": 0.38,
       "hypothesis_spec": "PERMANOVA(regime:high_nutrient_vs_low_nutrient)",
       "n_candidates_selected_from": 1,
-      "parent_bundle_sha256": "f0e01f75c2d93353d2283695a844483fa6e98db14094a3fa1548d1ab72e96df0",
+      "parent_bundle_sha256": "26e18410a961651ad5ec497f9d51d6ab7ed1fcf5ac18f7563b4de476cb179fa3",
       "query_id": "q0001",
       "query_index": 1,
-      "selection_adjusted_pvalue": 0.36,
+      "selection_adjusted_pvalue": 0.46,
       "technical_concordant": false
+    },
+    "conventional_32g_baseline": {
+      "wall_seconds": 63.802,
+      "cpu_seconds": 964.73,
+      "peak_rss_kb": 322236,
+      "peak_rss_gib": 0.307,
+      "cgroup_memory_peak_gib": 0.761,
+      "peak_scratch_bytes": 194961661,
+      "peak_tmpdir_bytes": 0,
+      "intermediate_bam_bytes": 116438871,
+      "pipeline": "megahit + minimap2 + samtools sort/index + BAM contig depth binning"
+    }
+  },
+  "lloydprice2019_176biopsies_permanova_comparison": {
+    "study_accession": "PRJNA398089",
+    "n_biopsies_total": 176,
+    "n_unique_subjects": 81,
+    "contrasts": {
+      "CD_vs_nonIBD": {
+        "n_biopsies": 130,
+        "n_subjects": 59,
+        "unstratified_permanova": [
+          {
+            "metric": "bray_curtis",
+            "pseudo_f": 3.04194,
+            "r2": 0.02321,
+            "pvalue": 0.002,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "jaccard",
+            "pseudo_f": 2.80322,
+            "r2": 0.02143,
+            "pvalue": 0.002,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "aitchison",
+            "pseudo_f": 3.69673,
+            "r2": 0.02807,
+            "pvalue": 0.002,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "unweighted_unifrac",
+            "pseudo_f": 3.36165,
+            "r2": 0.02559,
+            "pvalue": 0.002,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "weighted_unifrac",
+            "pseudo_f": 3.11695,
+            "r2": 0.02377,
+            "pvalue": 0.008,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          }
+        ],
+        "subject_blocked_permanova": [
+          {
+            "metric": "bray_curtis",
+            "pseudo_f": 3.04194,
+            "r2": 0.02321,
+            "pvalue": 0.052,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          },
+          {
+            "metric": "jaccard",
+            "pseudo_f": 2.80322,
+            "r2": 0.02143,
+            "pvalue": 0.004,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          },
+          {
+            "metric": "aitchison",
+            "pseudo_f": 3.69673,
+            "r2": 0.02807,
+            "pvalue": 0.004,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          },
+          {
+            "metric": "unweighted_unifrac",
+            "pseudo_f": 3.36165,
+            "r2": 0.02559,
+            "pvalue": 0.004,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          },
+          {
+            "metric": "weighted_unifrac",
+            "pseudo_f": 3.11695,
+            "r2": 0.02377,
+            "pvalue": 0.08,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          }
+        ]
+      },
+      "Ileum_vs_Rectum": {
+        "n_biopsies": 164,
+        "n_subjects": 81,
+        "unstratified_permanova": [
+          {
+            "metric": "bray_curtis",
+            "pseudo_f": 0.41791,
+            "r2": 0.00257,
+            "pvalue": 0.998,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "jaccard",
+            "pseudo_f": 0.66233,
+            "r2": 0.00407,
+            "pvalue": 1.0,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "aitchison",
+            "pseudo_f": 0.55047,
+            "r2": 0.00339,
+            "pvalue": 1.0,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "unweighted_unifrac",
+            "pseudo_f": 0.72143,
+            "r2": 0.00443,
+            "pvalue": 0.986,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "weighted_unifrac",
+            "pseudo_f": 0.7051,
+            "r2": 0.00433,
+            "pvalue": 0.708,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          }
+        ],
+        "subject_blocked_permanova": [
+          {
+            "metric": "bray_curtis",
+            "pseudo_f": 0.41791,
+            "r2": 0.00257,
+            "pvalue": 0.226,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          },
+          {
+            "metric": "jaccard",
+            "pseudo_f": 0.66233,
+            "r2": 0.00407,
+            "pvalue": 0.084,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          },
+          {
+            "metric": "aitchison",
+            "pseudo_f": 0.55047,
+            "r2": 0.00339,
+            "pvalue": 0.152,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          },
+          {
+            "metric": "unweighted_unifrac",
+            "pseudo_f": 0.72143,
+            "r2": 0.00443,
+            "pvalue": 0.09,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          },
+          {
+            "metric": "weighted_unifrac",
+            "pseudo_f": 0.7051,
+            "r2": 0.00433,
+            "pvalue": 0.074,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          }
+        ]
+      }
+    }
+  },
+  "subject_blocked_permanova": {
+    "study_accession": "PRJNA398089",
+    "n_biopsies_total": 176,
+    "n_unique_subjects": 81,
+    "contrasts": {
+      "CD_vs_nonIBD": {
+        "n_biopsies": 130,
+        "n_subjects": 59,
+        "unstratified_permanova": [
+          {
+            "metric": "bray_curtis",
+            "pseudo_f": 3.04194,
+            "r2": 0.02321,
+            "pvalue": 0.002,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "jaccard",
+            "pseudo_f": 2.80322,
+            "r2": 0.02143,
+            "pvalue": 0.002,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "aitchison",
+            "pseudo_f": 3.69673,
+            "r2": 0.02807,
+            "pvalue": 0.002,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "unweighted_unifrac",
+            "pseudo_f": 3.36165,
+            "r2": 0.02559,
+            "pvalue": 0.002,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "weighted_unifrac",
+            "pseudo_f": 3.11695,
+            "r2": 0.02377,
+            "pvalue": 0.008,
+            "n_samples": 130,
+            "permutation_scheme": "unrestricted"
+          }
+        ],
+        "subject_blocked_permanova": [
+          {
+            "metric": "bray_curtis",
+            "pseudo_f": 3.04194,
+            "r2": 0.02321,
+            "pvalue": 0.052,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          },
+          {
+            "metric": "jaccard",
+            "pseudo_f": 2.80322,
+            "r2": 0.02143,
+            "pvalue": 0.004,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          },
+          {
+            "metric": "aitchison",
+            "pseudo_f": 3.69673,
+            "r2": 0.02807,
+            "pvalue": 0.004,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          },
+          {
+            "metric": "unweighted_unifrac",
+            "pseudo_f": 3.36165,
+            "r2": 0.02559,
+            "pvalue": 0.004,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          },
+          {
+            "metric": "weighted_unifrac",
+            "pseudo_f": 3.11695,
+            "r2": 0.02377,
+            "pvalue": 0.08,
+            "n_samples": 130,
+            "permutation_scheme": "between_strata_blocks"
+          }
+        ]
+      },
+      "Ileum_vs_Rectum": {
+        "n_biopsies": 164,
+        "n_subjects": 81,
+        "unstratified_permanova": [
+          {
+            "metric": "bray_curtis",
+            "pseudo_f": 0.41791,
+            "r2": 0.00257,
+            "pvalue": 0.998,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "jaccard",
+            "pseudo_f": 0.66233,
+            "r2": 0.00407,
+            "pvalue": 1.0,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "aitchison",
+            "pseudo_f": 0.55047,
+            "r2": 0.00339,
+            "pvalue": 1.0,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "unweighted_unifrac",
+            "pseudo_f": 0.72143,
+            "r2": 0.00443,
+            "pvalue": 0.986,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          },
+          {
+            "metric": "weighted_unifrac",
+            "pseudo_f": 0.7051,
+            "r2": 0.00433,
+            "pvalue": 0.708,
+            "n_samples": 164,
+            "permutation_scheme": "unrestricted"
+          }
+        ],
+        "subject_blocked_permanova": [
+          {
+            "metric": "bray_curtis",
+            "pseudo_f": 0.41791,
+            "r2": 0.00257,
+            "pvalue": 0.226,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          },
+          {
+            "metric": "jaccard",
+            "pseudo_f": 0.66233,
+            "r2": 0.00407,
+            "pvalue": 0.084,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          },
+          {
+            "metric": "aitchison",
+            "pseudo_f": 0.55047,
+            "r2": 0.00339,
+            "pvalue": 0.152,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          },
+          {
+            "metric": "unweighted_unifrac",
+            "pseudo_f": 0.72143,
+            "r2": 0.00443,
+            "pvalue": 0.09,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          },
+          {
+            "metric": "weighted_unifrac",
+            "pseudo_f": 0.7051,
+            "r2": 0.00433,
+            "pvalue": 0.074,
+            "n_samples": 164,
+            "permutation_scheme": "within_strata"
+          }
+        ]
+      }
     }
   }
 }

@@ -81,6 +81,14 @@ def test_benchmark_docs_hygiene_and_strict_json() -> None:
     def _reject_nonstandard_json_constant(token: str) -> None:
         raise ValueError(f"Non-RFC-8259 JSON token: {token}")
 
+    result_jsons = sorted((BENCH_DIR / "results").glob("*.json"))
+    assert len(result_jsons) == 15
+    for rj in result_jsons:
+        rdoc = json.loads(rj.read_text(encoding="utf-8"))
+        prov_blk = rdoc["provenance"]
+        assert prov_blk["git_dirty"] is False, f"Dirty git provenance in {rj.name}: {prov_blk}"
+        assert rdoc.get("focaloop_version", prov_blk["focaloop_version"]) == "0.5.1", f"Non-0.5.1 version in {rj.name}"
+
     json_files = sorted((BENCH_DIR / "results").rglob("*.json")) + sorted(
         (BENCH_DIR / "historical_pre051").rglob("*.json")
     ) + sorted((BENCH_DIR / "manifests").rglob("*.json"))

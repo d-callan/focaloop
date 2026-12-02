@@ -158,13 +158,13 @@ def build_hero_fig6() -> None:
     # PANEL A: LFC Parity vs Single-Process Peak RSS, Cgroup Peak & BAM Disk
     # =======================================================================
     axA.set_xscale("log")
-    axA.set_xlim(0.038, max(9.5, c1_leg_gib * 2.7))
+    axA.set_xlim(0.018, max(10.5, c1_leg_gib * 2.9))
     axA.set_ylim(0.890, 1.022)
 
-    axA.axvspan(0.038, max(0.95, max(c1_fl_gib, c2_fl_gib) * 1.25), color=PAL["focal_tint"], alpha=0.82, zorder=0)
+    axA.axvspan(0.018, max(0.95, max(c1_fl_gib, c2_fl_gib) * 1.25), color=PAL["focal_tint"], alpha=0.82, zorder=0)
     axA.axvline(max(0.95, max(c1_fl_gib, c2_fl_gib) * 1.25), color=PAL["focal_mid"], ls=":", lw=0.9, zorder=1)
     axA.text(
-        0.044, 1.017, "Single-proc RSS <0.55 GiB\n(cgroup peak 2.97-3.84 GiB)",
+        0.021, 1.017, f"Single-proc RSS <0.55 GiB\n(cgroup peak {min(c1_cg_fl_gib, c2_cg_fl_gib):.2f}-{max(c1_cg_fl_gib, c2_cg_fl_gib):.2f} GiB)",
         fontsize=6.2, fontweight="bold", color=PAL["focal_dark"], ha="left", va="top",
     )
 
@@ -195,8 +195,8 @@ def build_hero_fig6() -> None:
         fontsize=5.7, color=PAL["conv_dark"], ha="left", va="center",
     )
     axA.text(
-        c2_fl_gib * 0.86, c2_r - 0.005,
-        f"Fly ChIP+Input (r = {c2_r:.3f})\n{c2_fl_gib:.2f} GiB RSS ({c2_leg_gib/c2_fl_gib:.1f}x) · {c2_cg_fl_gib:.2f} GiB cgroup ({c2_cg_leg_gib/c2_cg_fl_gib:.1f}x)\n0 B BAMs",
+        c2_fl_gib * 0.88, c2_r - 0.004,
+        f"Fly ChIP+Input (r = {c2_r:.3f})\n{c2_fl_gib:.2f} GiB RSS ({c2_leg_gib/c2_fl_gib:.1f}x), 0 B BAMs\n{c2_cg_fl_gib:.2f} GiB cgroup ({c2_cg_leg_gib/c2_cg_fl_gib:.1f}x)",
         fontsize=5.7, fontweight="bold", color=PAL["focal_dark"], ha="right", va="top",
     )
 

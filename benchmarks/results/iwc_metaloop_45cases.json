@@ -1,9 +1,49 @@
 {
+  "focaloop_version": "0.5.1",
+  "provenance": {
+    "focaloop_version": "0.5.1",
+    "git_commit": "f8cb9d4edd173da6ff0c6b5605156d7998b70826",
+    "base_git_commit": "f8cb9d4edd173da6ff0c6b5605156d7998b70826",
+    "git_dirty": false,
+    "git_status_summary": "clean",
+    "container_image": "ghcr.io/nekrut/focaloop:0.5.1",
+    "container_digest": "ghcr.io/nekrut/focaloop@sha256:76f7e750587618fbe0def304c423bd5da20b8d939d66c284a05b032c0f7ff9ae sha256:76f7e750587618fbe0def304c423bd5da20b8d939d66c284a05b032c0f7ff9ae",
+    "timestamp_utc": "2026-12-02T02:38:26Z",
+    "sanitized_argv": [
+      "<FOCALOOP_REPO>/scripts/iwc_microbiome_harness.py",
+      "--iwc-root",
+      "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/iwc_repo/workflows",
+      "--mapping-json",
+      "<LOCAL_BENCH_ROOT>/wd4tb/focaloops_desk/scratch_work/v051_results/iwc_focaloop_mapping.json",
+      "--cache-dir",
+      "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/data/iwc_test_cache",
+      "--container-image",
+      "ghcr.io/nekrut/focaloop:0.5.1",
+      "--require-clean-git",
+      "--threads",
+      "8",
+      "--out-json",
+      "<LOCAL_BENCH_ROOT>/wd4tb/focaloops_desk/scratch_work/v051_results/iwc_metaloop_45cases.json"
+    ],
+    "tool_versions": {
+      "python": "3.12.16",
+      "focaloop": "0.5.1",
+      "pydeseq2": "0.7.0",
+      "bowtie2": "2.5.5",
+      "fastga": "1.5.20260729",
+      "kraken2": "2.1.3",
+      "megahit": "1.2.9",
+      "minimap2": "2.31",
+      "samtools": "1.25"
+    }
+  },
+  "suite": "microbiome",
   "engine_filter": "MetaLoop",
   "workflows_tested": 33,
   "cases_total": 45,
   "cases_passed": 45,
   "cases_skipped": 0,
+  "cases_failed": 0,
   "pass_rate": 100.0,
   "results": [
     {
@@ -13,7 +53,7 @@
       "doc": "Test outline for mapseq-to-ampvis2.ga",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 11,
-      "wall_seconds": 0.02,
+      "wall_seconds": 0.04,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 4,
@@ -23,7 +63,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=24309, bam_bytes=0"
+          "detail": "state_bytes=25195, bam_bytes=0"
         },
         {
           "output": "OTU table",
@@ -41,13 +81,13 @@
           "output": "Ampvis2 object",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Ampvis2 object) -> self-contained MetaLoop HTML report (5881 B)"
+          "detail": "Legacy wrapper visualization/log (Ampvis2 object) -> self-contained MetaLoop HTML report (6544 B)"
         },
         {
           "output": "Ampvis2 metadata table",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Ampvis2 metadata table) -> self-contained MetaLoop HTML report (5881 B)"
+          "detail": "Legacy wrapper visualization/log (Ampvis2 metadata table) -> self-contained MetaLoop HTML report (6544 B)"
         },
         {
           "output": "Ampvis2 taxonomy table",
@@ -59,14 +99,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 10,
+        "n_discovery_samples": 10,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 381,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.014
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.013
       }
     },
     {
@@ -76,7 +127,7 @@
       "doc": "Test outline for mgnify-amplicon-pipeline-v5-complete.ga",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 285,
-      "wall_seconds": 0.8,
+      "wall_seconds": 1.53,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 35,
@@ -86,248 +137,259 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=19907, bam_bytes=0"
+          "detail": "state_bytes=32302, bam_bytes=0"
         },
         {
           "output": "Single-end MultiQC report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Single-end MultiQC report) -> self-contained MetaLoop HTML report (5915 B)"
+          "detail": "Legacy wrapper visualization/log (Single-end MultiQC report) -> self-contained MetaLoop HTML report (6944 B)"
         },
         {
           "output": "Single-end post quality control FASTA files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=58"
+          "detail": "n_features=101"
         },
         {
           "output": "Single-end MultiQC statistics",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Single-end MultiQC statistics) -> self-contained MetaLoop HTML report (5915 B)"
+          "detail": "Legacy wrapper visualization/log (Single-end MultiQC statistics) -> self-contained MetaLoop HTML report (6944 B)"
         },
         {
           "output": "Paired-end MultiQC report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Paired-end MultiQC report) -> self-contained MetaLoop HTML report (5915 B)"
+          "detail": "Legacy wrapper visualization/log (Paired-end MultiQC report) -> self-contained MetaLoop HTML report (6944 B)"
         },
         {
           "output": "Paired-end MultiQC statistics",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Paired-end MultiQC statistics) -> self-contained MetaLoop HTML report (5915 B)"
+          "detail": "Legacy wrapper visualization/log (Paired-end MultiQC statistics) -> self-contained MetaLoop HTML report (6944 B)"
         },
         {
           "output": "Paired-end post quality control FASTA files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=58"
+          "detail": "n_features=101"
         },
         {
           "output": "LSU FASTA files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=58"
+          "detail": "n_features=101"
         },
         {
           "output": "SSU taxonomic classifications using SILVA DB",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_ssu.tsv, classified_features=58"
+          "detail": "file=taxonomy_ssu.tsv, classified_features=101"
         },
         {
           "output": "SSU OTU tables (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, ssu_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, ssu_rows=101"
         },
         {
           "output": "LSU OTU tables (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, lsu_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, lsu_rows=101"
         },
         {
           "output": "SSU OTU tables in HDF5 format (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, ssu_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, ssu_rows=101"
         },
         {
           "output": "SSU OTU tables in JSON format (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, ssu_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, ssu_rows=101"
         },
         {
           "output": "SSU taxonomic abundance pie charts (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_ssu.tsv, classified_features=58"
+          "detail": "file=taxonomy_ssu.tsv, classified_features=101"
         },
         {
           "output": "LSU OTU tables in HDF5 format (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, lsu_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, lsu_rows=101"
         },
         {
           "output": "LSU OTU tables in JSON format (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, lsu_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, lsu_rows=101"
         },
         {
           "output": "LSU taxonomic abundance pie charts (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_lsu.tsv, classified_features=58"
+          "detail": "file=taxonomy_lsu.tsv, classified_features=101"
         },
         {
           "output": "LSU taxonomic classifications using SILVA DB",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_lsu.tsv, classified_features=58"
+          "detail": "file=taxonomy_lsu.tsv, classified_features=101"
         },
         {
           "output": "SSU FASTA files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=58"
+          "detail": "n_features=101"
         },
         {
           "output": "LSU and SSU BED regions",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=58"
+          "detail": "n_features=101"
         },
         {
           "output": "ITS taxonomic classifications using ITSoneDB",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=58"
+          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=101"
         },
         {
           "output": "ITS FASTA files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=58"
+          "detail": "n_features=101"
         },
         {
           "output": "ITS OTU tables in JSON format (UNITE DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, unite_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, unite_rows=101"
         },
         {
           "output": "ITS taxonomic abundance pie charts (UNITE DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_unite.tsv, classified_features=58"
+          "detail": "file=taxonomy_its_unite.tsv, classified_features=101"
         },
         {
           "output": "ITS OTU tables in HDF5 format (UNITE DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, unite_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, unite_rows=101"
         },
         {
           "output": "ITS taxonomic abundance pie charts (ITSoneDB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=58"
+          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=101"
         },
         {
           "output": "ITS OTU tables in JSON format (ITSoneDB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, itsonedb_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, itsonedb_rows=101"
         },
         {
           "output": "ITS OTU tables in HDF5 format (ITSoneDB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, itsonedb_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, itsonedb_rows=101"
         },
         {
           "output": "ITS taxonomic classifications using UNITE DB",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_unite.tsv, classified_features=58"
+          "detail": "file=taxonomy_its_unite.tsv, classified_features=101"
         },
         {
           "output": "ITS OTU tables (UNITE DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, unite_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, unite_rows=101"
         },
         {
           "output": "ITS OTU tables (ITSoneDB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=58, samples=2, sum=1134.0, itsonedb_rows=58"
+          "detail": "features=101, samples=2, sum=2232.0, itsonedb_rows=101"
         },
         {
           "output": "ITSoneDB phylum level taxonomic abundance summary table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=58"
+          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=101"
         },
         {
           "output": "ITSoneDB taxonomic abundance summary table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=58"
+          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=101"
         },
         {
           "output": "LSU phylum level taxonomic abundance summary table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_lsu.tsv, classified_features=58"
+          "detail": "file=taxonomy_lsu.tsv, classified_features=101"
         },
         {
           "output": "LSU taxonomic abundance summary table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_lsu.tsv, classified_features=58"
+          "detail": "file=taxonomy_lsu.tsv, classified_features=101"
         },
         {
           "output": "SSU phylum level taxonomic abundance summary table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_ssu.tsv, classified_features=58"
+          "detail": "file=taxonomy_ssu.tsv, classified_features=101"
         },
         {
           "output": "SSU taxonomic abundance summary table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_ssu.tsv, classified_features=58"
+          "detail": "file=taxonomy_ssu.tsv, classified_features=101"
         },
         {
           "output": "ITS UNITE DB phylum level taxonomic abundance summary table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_unite.tsv, classified_features=58"
+          "detail": "file=taxonomy_its_unite.tsv, classified_features=101"
         },
         {
           "output": "ITS UNITE DB taxonomic abundance summary table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_unite.tsv, classified_features=58"
+          "detail": "file=taxonomy_its_unite.tsv, classified_features=101"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 2,
-        "n_features": 58,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 101,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu,bundled_compact:bundled:lsu,bundled_compact:bundled:its_unite,bundled_compact:bundled:its_itsonedb",
-        "wall_seconds": 0.801
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu,bundled_compact:bundled:compact_ncbi_refseq_lsu,bundled_compact:bundled:compact_ncbi_refseq_its,bundled_compact:bundled:compact_ncbi_refseq_its1",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 1.515
       }
     },
     {
@@ -337,7 +399,7 @@
       "doc": "Test outline for mgnify-amplicon-pipeline-v5-its.ga",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 52,
-      "wall_seconds": 0.92,
+      "wall_seconds": 0.56,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 11,
@@ -347,80 +409,91 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=23934, bam_bytes=0"
+          "detail": "state_bytes=26369, bam_bytes=0"
         },
         {
           "output": "ITS FASTA files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=90"
+          "detail": "n_features=102"
         },
         {
           "output": "ITS OTU tables (ITSoneDB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, itsonedb_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, itsonedb_rows=102"
         },
         {
           "output": "ITS taxonomic classifications using ITSoneDB",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=90"
+          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=102"
         },
         {
           "output": "ITS OTU tables (UNITE DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, unite_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, unite_rows=102"
         },
         {
           "output": "ITS taxonomic classifications using UNITE DB",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_unite.tsv, classified_features=90"
+          "detail": "file=taxonomy_its_unite.tsv, classified_features=102"
         },
         {
           "output": "ITS OTU tables in HDF5 format (ITSoneDB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, itsonedb_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, itsonedb_rows=102"
         },
         {
           "output": "ITS OTU tables in JSON format (UNITE DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, unite_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, unite_rows=102"
         },
         {
           "output": "ITS taxonomic abundance pie charts (ITSoneDB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=90"
+          "detail": "file=taxonomy_its_itsonedb.tsv, classified_features=102"
         },
         {
           "output": "ITS OTU tables in HDF5 format (UNITE DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, unite_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, unite_rows=102"
         },
         {
           "output": "ITS taxonomic abundance pie charts (UNITE DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_its_unite.tsv, classified_features=90"
+          "detail": "file=taxonomy_its_unite.tsv, classified_features=102"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 2,
-        "n_features": 90,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 102,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:its_unite,bundled_compact:bundled:its_itsonedb",
-        "wall_seconds": 0.912
+        "db_tier": "bundled_compact:bundled:compact_ncbi_refseq_its,bundled_compact:bundled:compact_ncbi_refseq_its1",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.562
       }
     },
     {
@@ -430,7 +503,7 @@
       "doc": "Test outline for mgnify-amplicon-pipeline-v5-quality-control-paired-end.ga",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 29,
-      "wall_seconds": 0.61,
+      "wall_seconds": 1.17,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -440,38 +513,49 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=14479, bam_bytes=0"
+          "detail": "state_bytes=23283, bam_bytes=0"
         },
         {
           "output": "Paired-end post quality control FASTA files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=57"
+          "detail": "n_features=103"
         },
         {
           "output": "Paired-end MultiQC statistics",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Paired-end MultiQC statistics) -> self-contained MetaLoop HTML report (5261 B)"
+          "detail": "Legacy wrapper visualization/log (Paired-end MultiQC statistics) -> self-contained MetaLoop HTML report (6507 B)"
         },
         {
           "output": "Paired-end MultiQC report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Paired-end MultiQC report) -> self-contained MetaLoop HTML report (5261 B)"
+          "detail": "Legacy wrapper visualization/log (Paired-end MultiQC report) -> self-contained MetaLoop HTML report (6507 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 1,
-        "n_features": 57,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 103,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu",
-        "wall_seconds": 0.603
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 1.169
       }
     },
     {
@@ -481,7 +565,7 @@
       "doc": "Test outline for mgnify-amplicon-pipeline-v5-quality-control-single-end.ga",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 22,
-      "wall_seconds": 0.16,
+      "wall_seconds": 0.17,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -491,19 +575,19 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=5756, bam_bytes=0"
+          "detail": "state_bytes=6732, bam_bytes=0"
         },
         {
           "output": "Single-end MultiQC statistics",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Single-end MultiQC statistics) -> self-contained MetaLoop HTML report (4107 B)"
+          "detail": "Legacy wrapper visualization/log (Single-end MultiQC statistics) -> self-contained MetaLoop HTML report (4864 B)"
         },
         {
           "output": "Single-end MultiQC report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Single-end MultiQC report) -> self-contained MetaLoop HTML report (4107 B)"
+          "detail": "Legacy wrapper visualization/log (Single-end MultiQC report) -> self-contained MetaLoop HTML report (4864 B)"
         },
         {
           "output": "Single-end post quality control FASTA files",
@@ -515,14 +599,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 4,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:its_unite",
-        "wall_seconds": 0.154
+        "db_tier": "bundled_compact:bundled:compact_ncbi_refseq_its",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.17
       }
     },
     {
@@ -532,7 +627,7 @@
       "doc": "Test outline for mgnify-amplicon-pipeline-v5-rrna-prediction.ga",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 69,
-      "wall_seconds": 0.94,
+      "wall_seconds": 0.64,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 14,
@@ -542,98 +637,109 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=22417, bam_bytes=0"
+          "detail": "state_bytes=24240, bam_bytes=0"
         },
         {
           "output": "LSU and SSU BED regions",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=90"
+          "detail": "n_features=102"
         },
         {
           "output": "SSU FASTA files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=90"
+          "detail": "n_features=102"
         },
         {
           "output": "LSU FASTA files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "n_features=90"
+          "detail": "n_features=102"
         },
         {
           "output": "SSU taxonomic classifications using SILVA DB",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_ssu.tsv, classified_features=90"
+          "detail": "file=taxonomy_ssu.tsv, classified_features=102"
         },
         {
           "output": "SSU OTU tables (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, ssu_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, ssu_rows=102"
         },
         {
           "output": "LSU OTU tables (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, lsu_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, lsu_rows=102"
         },
         {
           "output": "LSU taxonomic classifications using SILVA DB",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_lsu.tsv, classified_features=90"
+          "detail": "file=taxonomy_lsu.tsv, classified_features=102"
         },
         {
           "output": "SSU OTU tables in HDF5 format (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, ssu_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, ssu_rows=102"
         },
         {
           "output": "SSU OTU tables in JSON format (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, ssu_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, ssu_rows=102"
         },
         {
           "output": "SSU taxonomic abundance pie charts (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_ssu.tsv, classified_features=90"
+          "detail": "file=taxonomy_ssu.tsv, classified_features=102"
         },
         {
           "output": "LSU OTU tables in HDF5 format (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, lsu_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, lsu_rows=102"
         },
         {
           "output": "LSU OTU tables in JSON format (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=90, samples=2, sum=2273.0, lsu_rows=90"
+          "detail": "features=102, samples=2, sum=2216.0, lsu_rows=102"
         },
         {
           "output": "LSU taxonomic abundance pie charts (SILVA DB)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy_lsu.tsv, classified_features=90"
+          "detail": "file=taxonomy_lsu.tsv, classified_features=102"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 2,
-        "n_features": 90,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 102,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu,bundled_compact:bundled:lsu",
-        "wall_seconds": 0.934
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu,bundled_compact:bundled:compact_ncbi_refseq_lsu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.614
       }
     },
     {
@@ -653,7 +759,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=13968, bam_bytes=0"
+          "detail": "state_bytes=14956, bam_bytes=0"
         },
         {
           "output": "Taxonomic abundance summary table",
@@ -671,13 +777,24 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 4,
+        "n_discovery_samples": 4,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 263,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
         "wall_seconds": 0.007
       }
     },
@@ -698,7 +815,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=13964, bam_bytes=0"
+          "detail": "state_bytes=14956, bam_bytes=0"
         },
         {
           "output": "Taxonomic rank summary table",
@@ -710,14 +827,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 4,
+        "n_discovery_samples": 4,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 263,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.01
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.007
       }
     },
     {
@@ -727,7 +855,7 @@
       "doc": "Test outline for dada---paired",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 19,
-      "wall_seconds": 3.65,
+      "wall_seconds": 7.37,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 4,
@@ -737,38 +865,49 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=39061, bam_bytes=0"
+          "detail": "state_bytes=47749, bam_bytes=0"
         },
         {
           "output": "Sequence Table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=177, samples=5, sum=19962.0, ref_asvs=170"
+          "detail": "features=217, samples=5, sum=25513.0, ref_asvs=170"
         },
         {
           "output": "Counts",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "tracked_samples=5, counts_r=0.9921"
+          "detail": "tracked_samples=5, counts_r=0.9933"
         },
         {
           "output": "Taxonomy",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy.tsv, classified_features=177"
+          "detail": "file=taxonomy.tsv, classified_features=217"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 5,
-        "n_features": 177,
+        "n_discovery_samples": 5,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 217,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu",
-        "wall_seconds": 3.628
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 7.211
       }
     },
     {
@@ -778,7 +917,7 @@
       "doc": "Test with negative controls enabled, positive controls enabled, and batch correction enabled",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 87,
-      "wall_seconds": 0.39,
+      "wall_seconds": 0.5,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 8,
@@ -788,7 +927,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=91233, bam_bytes=0"
+          "detail": "state_bytes=93099, bam_bytes=0"
         },
         {
           "output": "Analysis-ready phyloseq object",
@@ -800,85 +939,85 @@
           "output": "MaAsLin3 significant features (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_significant.tsv, assoc_rows=503, min_req=1"
+          "detail": "file=maaslin3_significant.tsv, assoc_rows=513, min_req=1"
         },
         {
           "output": "MaAsLin3 all results (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_all.tsv, assoc_rows=705, min_req=1"
+          "detail": "file=maaslin3_all.tsv, assoc_rows=694, min_req=1"
         },
         {
           "output": "MaAsLin3 significant features (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=128, min_req=1"
+          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=148, min_req=1"
         },
         {
           "output": "MaAsLin3 all results (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=225, min_req=1"
+          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=223, min_req=1"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) abundance",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) prevalence",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "Decontam prevalence plot",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Decontam prevalence plot) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (Decontam prevalence plot) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "Decontam library size vs control plot",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Decontam library size vs control plot) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (Decontam library size vs control plot) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "Negative-control heatmap ",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Negative-control heatmap ) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (Negative-control heatmap ) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "Post-decontamination heatmap by negative controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by negative controls) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by negative controls) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "Post-decontamination ordination by negative controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by negative controls) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by negative controls) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "Positive-control heatmap ",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Positive-control heatmap ) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (Positive-control heatmap ) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "Post-decontamination heatmap by positive controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by positive controls) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by positive controls) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "Post-decontamination ordination by positive controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by positive controls) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by positive controls) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "MMUPHin batch-corrected ASV table",
@@ -890,7 +1029,7 @@
           "output": "MMUPHin diagnostic plot",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MMUPHin diagnostic plot) -> self-contained MetaLoop HTML report (12078 B)"
+          "detail": "Legacy wrapper visualization/log (MMUPHin diagnostic plot) -> self-contained MetaLoop HTML report (12707 B)"
         },
         {
           "output": "MMUPHin batch-corrected phyloseq object",
@@ -902,14 +1041,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 26,
+        "n_discovery_samples": 30,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 603,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.378
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.49
       }
     },
     {
@@ -929,7 +1079,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=86178, bam_bytes=0"
+          "detail": "state_bytes=87397, bam_bytes=0"
         },
         {
           "output": "Analysis-ready phyloseq object",
@@ -941,50 +1091,61 @@
           "output": "MaAsLin3 significant features (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_significant.tsv, assoc_rows=500, min_req=1"
+          "detail": "file=maaslin3_significant.tsv, assoc_rows=499, min_req=1"
         },
         {
           "output": "MaAsLin3 all results (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_all.tsv, assoc_rows=708, min_req=1"
+          "detail": "file=maaslin3_all.tsv, assoc_rows=697, min_req=1"
         },
         {
           "output": "MaAsLin3 significant features (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=125, min_req=1"
+          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=129, min_req=1"
         },
         {
           "output": "MaAsLin3 all results (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=225, min_req=1"
+          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=223, min_req=1"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) abundance",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12067 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12729 B)"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) prevalence",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12067 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12729 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 30,
+        "n_discovery_samples": 30,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 609,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.276
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.288
       }
     },
     {
@@ -994,7 +1155,7 @@
       "doc": "Test with negative controls enabled, positive controls disabled, and batch correction disabled",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 87,
-      "wall_seconds": 0.29,
+      "wall_seconds": 0.3,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 6,
@@ -1004,7 +1165,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=86015, bam_bytes=0"
+          "detail": "state_bytes=88003, bam_bytes=0"
         },
         {
           "output": "Analysis-ready phyloseq object",
@@ -1016,80 +1177,91 @@
           "output": "MaAsLin3 significant features (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_significant.tsv, assoc_rows=499, min_req=0"
+          "detail": "file=maaslin3_significant.tsv, assoc_rows=510, min_req=0"
         },
         {
           "output": "MaAsLin3 all results (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_all.tsv, assoc_rows=705, min_req=1"
+          "detail": "file=maaslin3_all.tsv, assoc_rows=694, min_req=1"
         },
         {
           "output": "MaAsLin3 significant features (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=123, min_req=0"
+          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=129, min_req=0"
         },
         {
           "output": "MaAsLin3 all results (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=225, min_req=1"
+          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=223, min_req=1"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) abundance",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12067 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12734 B)"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) prevalence",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12067 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12734 B)"
         },
         {
           "output": "Decontam prevalence plot",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Decontam prevalence plot) -> self-contained MetaLoop HTML report (12067 B)"
+          "detail": "Legacy wrapper visualization/log (Decontam prevalence plot) -> self-contained MetaLoop HTML report (12734 B)"
         },
         {
           "output": "Decontam library size vs control plot",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Decontam library size vs control plot) -> self-contained MetaLoop HTML report (12067 B)"
+          "detail": "Legacy wrapper visualization/log (Decontam library size vs control plot) -> self-contained MetaLoop HTML report (12734 B)"
         },
         {
           "output": "Negative-control heatmap ",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Negative-control heatmap ) -> self-contained MetaLoop HTML report (12067 B)"
+          "detail": "Legacy wrapper visualization/log (Negative-control heatmap ) -> self-contained MetaLoop HTML report (12734 B)"
         },
         {
           "output": "Post-decontamination heatmap by negative controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by negative controls) -> self-contained MetaLoop HTML report (12067 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by negative controls) -> self-contained MetaLoop HTML report (12734 B)"
         },
         {
           "output": "Post-decontamination ordination by negative controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by negative controls) -> self-contained MetaLoop HTML report (12067 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by negative controls) -> self-contained MetaLoop HTML report (12734 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 28,
+        "n_discovery_samples": 30,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 605,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.282
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.293
       }
     },
     {
@@ -1109,7 +1281,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=83101, bam_bytes=0"
+          "detail": "state_bytes=84807, bam_bytes=0"
         },
         {
           "output": "Analysis-ready phyloseq object",
@@ -1121,68 +1293,79 @@
           "output": "MaAsLin3 significant features (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_significant.tsv, assoc_rows=500, min_req=0"
+          "detail": "file=maaslin3_significant.tsv, assoc_rows=499, min_req=0"
         },
         {
           "output": "MaAsLin3 all results (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_all.tsv, assoc_rows=708, min_req=1"
+          "detail": "file=maaslin3_all.tsv, assoc_rows=697, min_req=1"
         },
         {
           "output": "MaAsLin3 significant features (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=125, min_req=0"
+          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=129, min_req=0"
         },
         {
           "output": "MaAsLin3 all results (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=225, min_req=1"
+          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=223, min_req=1"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) abundance",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12070 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) prevalence",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12070 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Positive-control heatmap ",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Positive-control heatmap ) -> self-contained MetaLoop HTML report (12070 B)"
+          "detail": "Legacy wrapper visualization/log (Positive-control heatmap ) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Post-decontamination heatmap by positive controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by positive controls) -> self-contained MetaLoop HTML report (12070 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by positive controls) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Post-decontamination ordination by positive controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by positive controls) -> self-contained MetaLoop HTML report (12070 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by positive controls) -> self-contained MetaLoop HTML report (12732 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 28,
+        "n_discovery_samples": 30,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 609,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.279
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.286
       }
     },
     {
@@ -1192,7 +1375,7 @@
       "doc": "Test with negative controls enabled, positive controls enabled, and batch correction disabled",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 87,
-      "wall_seconds": 0.29,
+      "wall_seconds": 0.32,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 6,
@@ -1202,7 +1385,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=84353, bam_bytes=0"
+          "detail": "state_bytes=85478, bam_bytes=0"
         },
         {
           "output": "Analysis-ready phyloseq object",
@@ -1214,98 +1397,109 @@
           "output": "MaAsLin3 significant features (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_significant.tsv, assoc_rows=499, min_req=0"
+          "detail": "file=maaslin3_significant.tsv, assoc_rows=510, min_req=0"
         },
         {
           "output": "MaAsLin3 all results (ASV level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_all.tsv, assoc_rows=705, min_req=1"
+          "detail": "file=maaslin3_all.tsv, assoc_rows=694, min_req=1"
         },
         {
           "output": "MaAsLin3 significant features (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=123, min_req=0"
+          "detail": "file=maaslin3_taxrank_significant.tsv, assoc_rows=129, min_req=0"
         },
         {
           "output": "MaAsLin3 all results (taxonomic level)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=225, min_req=1"
+          "detail": "file=maaslin3_taxrank_all.tsv, assoc_rows=223, min_req=1"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) abundance",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) abundance) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "MaAsLin3 volcano plot (ASV level) prevalence",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (MaAsLin3 volcano plot (ASV level) prevalence) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Decontam prevalence plot",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Decontam prevalence plot) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (Decontam prevalence plot) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Decontam library size vs control plot",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Decontam library size vs control plot) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (Decontam library size vs control plot) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Negative-control heatmap ",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Negative-control heatmap ) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (Negative-control heatmap ) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Post-decontamination heatmap by negative controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by negative controls) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by negative controls) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Post-decontamination ordination by negative controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by negative controls) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by negative controls) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Positive-control heatmap ",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Positive-control heatmap ) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (Positive-control heatmap ) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Post-decontamination heatmap by positive controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by positive controls) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination heatmap by positive controls) -> self-contained MetaLoop HTML report (12732 B)"
         },
         {
           "output": "Post-decontamination ordination by positive controls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by positive controls) -> self-contained MetaLoop HTML report (12065 B)"
+          "detail": "Legacy wrapper visualization/log (Post-decontamination ordination by positive controls) -> self-contained MetaLoop HTML report (12732 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 26,
+        "n_discovery_samples": 30,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 603,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.281
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.313
       }
     },
     {
@@ -1315,7 +1509,7 @@
       "doc": "Test outline for QIIME2-Ia:-Demultiplexing-(single-end)",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 9,
-      "wall_seconds": 21.65,
+      "wall_seconds": 33.89,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -1325,7 +1519,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=405352, bam_bytes=0"
+          "detail": "state_bytes=365763, bam_bytes=0"
         },
         {
           "output": "Demultiplexed single-end data",
@@ -1337,14 +1531,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 34,
-        "n_features": 3018,
+        "n_discovery_samples": 34,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "subject",
+        "n_features": 3689,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu",
-        "wall_seconds": 21.604
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 33.68
       }
     },
     {
@@ -1354,7 +1559,7 @@
       "doc": "Test outline for QIIME2-Ib:-Demultiplexing-(paired-end)",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 10,
-      "wall_seconds": 52.81,
+      "wall_seconds": 298.24,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -1364,7 +1569,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=784873, bam_bytes=0"
+          "detail": "state_bytes=2249105, bam_bytes=0"
         },
         {
           "output": "Demultiplexed paired-end output",
@@ -1376,14 +1581,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 75,
-        "n_features": 3546,
+        "n_discovery_samples": 75,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 6222,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu",
-        "wall_seconds": 52.625
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 296.424
       }
     },
     {
@@ -1393,7 +1609,7 @@
       "doc": "Test outline for QIIME2-Ic-demultiplexed-data-single-end",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 6,
-      "wall_seconds": 39.61,
+      "wall_seconds": 60.81,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -1403,7 +1619,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=55104, bam_bytes=0"
+          "detail": "state_bytes=59028, bam_bytes=0"
         },
         {
           "output": "Demultiplexed data",
@@ -1415,14 +1631,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 3,
-        "n_features": 437,
+        "n_discovery_samples": 3,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 464,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu",
-        "wall_seconds": 39.595
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "exhausted_stream",
+        "waves_executed": 2,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 60.803
       }
     },
     {
@@ -1432,7 +1659,7 @@
       "doc": "Test outline for QIIME2-Id:-Demultiplexed-data-(paired-end)",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 6,
-      "wall_seconds": 43.74,
+      "wall_seconds": 66.09,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -1442,7 +1669,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=107453, bam_bytes=0"
+          "detail": "state_bytes=118093, bam_bytes=0"
         },
         {
           "output": "Demultiplexed data",
@@ -1454,14 +1681,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 6,
-        "n_features": 884,
+        "n_discovery_samples": 6,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 928,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu",
-        "wall_seconds": 43.72
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "exhausted_stream",
+        "waves_executed": 2,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 66.01
       }
     },
     {
@@ -1471,7 +1709,7 @@
       "doc": "Test outline for QIIME2-IIa-denoising--and-feature-table-creation-single-end",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 8,
-      "wall_seconds": 7.48,
+      "wall_seconds": 13.78,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 4,
@@ -1481,19 +1719,19 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=128293, bam_bytes=0"
+          "detail": "state_bytes=151767, bam_bytes=0"
         },
         {
           "output": "Denoising output table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=763, samples=34, sum=155242.0"
+          "detail": "features=921, samples=34, sum=152301.0"
         },
         {
           "output": "Representative denoised sequences",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=763, samples=34, sum=155242.0"
+          "detail": "features=921, samples=34, sum=152301.0"
         },
         {
           "output": "Denoising statistics",
@@ -1505,20 +1743,31 @@
           "output": "DADA2 output table",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (DADA2 output table) -> self-contained MetaLoop HTML report (7527 B)"
+          "detail": "Legacy wrapper visualization/log (DADA2 output table) -> self-contained MetaLoop HTML report (8287 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 34,
-        "n_features": 763,
+        "n_discovery_samples": 34,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "subject",
+        "n_features": 921,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu",
-        "wall_seconds": 7.472
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 13.734
       }
     },
     {
@@ -1528,7 +1777,7 @@
       "doc": "Test outline for QIIME2-IIb-and-feature-table-creation-paired-end",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 10,
-      "wall_seconds": 159.62,
+      "wall_seconds": 334.35,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 4,
@@ -1538,19 +1787,19 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=503172, bam_bytes=0"
+          "detail": "state_bytes=518202, bam_bytes=0"
         },
         {
           "output": "Denoising output table",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=777, samples=41, sum=1370307.0"
+          "detail": "features=812, samples=41, sum=1559278.0"
         },
         {
           "output": "Representative denoised sequences",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "features=777, samples=41, sum=1370307.0"
+          "detail": "features=812, samples=41, sum=1559278.0"
         },
         {
           "output": "Denoising statistics",
@@ -1562,20 +1811,31 @@
           "output": "DADA2 output table visualisation",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (DADA2 output table visualisation) -> self-contained MetaLoop HTML report (7571 B)"
+          "detail": "Legacy wrapper visualization/log (DADA2 output table visualisation) -> self-contained MetaLoop HTML report (8348 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 41,
-        "n_features": 777,
+        "n_discovery_samples": 41,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 812,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu",
-        "wall_seconds": 159.587
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 334.284
       }
     },
     {
@@ -1585,7 +1845,7 @@
       "doc": "Test outline for QIIME2-III:-Phylogenetic-tree-for-diversity-analysis",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 26,
-      "wall_seconds": 1.19,
+      "wall_seconds": 1.34,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 5,
@@ -1595,7 +1855,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=129003, bam_bytes=0"
+          "detail": "state_bytes=130989, bam_bytes=0"
         },
         {
           "output": "Rooted tree",
@@ -1619,7 +1879,7 @@
           "output": "Taxa barplot",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Taxa barplot) -> self-contained MetaLoop HTML report (7660 B)"
+          "detail": "Legacy wrapper visualization/log (Taxa barplot) -> self-contained MetaLoop HTML report (8368 B)"
         },
         {
           "output": "Taxonomy classification table",
@@ -1631,14 +1891,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 48,
+        "n_discovery_samples": 48,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 288,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:ssu",
-        "wall_seconds": 1.182
+        "db_tier": "bundled_compact:bundled:compact_silva_138.2_ssu",
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 1.32
       }
     },
     {
@@ -1658,7 +1929,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=113019, bam_bytes=0"
+          "detail": "state_bytes=115738, bam_bytes=0"
         },
         {
           "output": "Alpha diversity - Pielou's evenness",
@@ -1724,14 +1995,25 @@
       "focaloop_summary": {
         "effective_mode": "amplicon",
         "n_samples": 48,
+        "n_discovery_samples": 48,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 288,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.065
+        "holdout_kind": "technical_split",
+        "stop_reason": "precomputed_table",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.061
       }
     },
     {
@@ -1741,7 +2023,7 @@
       "doc": "Test outline for MAGs-binning-evaluation",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 77,
-      "wall_seconds": 12.83,
+      "wall_seconds": 28.22,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 5,
@@ -1751,7 +2033,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=4327607, bam_bytes=0"
+          "detail": "state_bytes=4333562, bam_bytes=0"
         },
         {
           "output": "AMBER HTML Report",
@@ -1781,14 +2063,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 3,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 36,
         "n_strain_events": 0,
         "n_mags": 3,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 12.787
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 28.17
       }
     },
     {
@@ -1798,7 +2091,7 @@
       "doc": "Test outline for host-or-contamination-removal-on-long-reads",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 9,
-      "wall_seconds": 15.77,
+      "wall_seconds": 24.41,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 3,
@@ -1808,7 +2101,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=12027, bam_bytes=0"
+          "detail": "state_bytes=11753, bam_bytes=0"
         },
         {
           "output": "QualiMap Statistics",
@@ -1820,7 +2113,7 @@
           "output": "MultiQC HTML Report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MultiQC HTML Report) -> self-contained MetaLoop HTML report (13351 B)"
+          "detail": "Legacy wrapper visualization/log (MultiQC HTML Report) -> self-contained MetaLoop HTML report (13650 B)"
         },
         {
           "output": "Reads without Host or Contamination",
@@ -1832,14 +2125,25 @@
       "focaloop_summary": {
         "effective_mode": "shotgun",
         "n_samples": 2,
-        "n_features": 8,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 2,
         "n_pathways": 19,
-        "n_amr_hits": 80,
+        "n_marker_categories": 19,
+        "n_amr_hits": 60,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:microbial_markers",
-        "wall_seconds": 15.763
+        "db_tier": "bundled_compact:bundled:compact_refseq_markers_73sp",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 24.407
       }
     },
     {
@@ -1849,7 +2153,7 @@
       "doc": "Test outline for Host-or-Contamination-removal-on-short-reads with a built-in genome index",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 11,
-      "wall_seconds": 3.0,
+      "wall_seconds": 84.07,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -1859,13 +2163,13 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=3475, bam_bytes=0"
+          "detail": "state_bytes=4536, bam_bytes=0"
         },
         {
           "output": "MultiQC HTML Report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MultiQC HTML Report) -> self-contained MetaLoop HTML report (3944 B)"
+          "detail": "Legacy wrapper visualization/log (MultiQC HTML Report) -> self-contained MetaLoop HTML report (4753 B)"
         },
         {
           "output": "Bowtie2 Mapping Statistics from Local Index",
@@ -1877,14 +2181,25 @@
       "focaloop_summary": {
         "effective_mode": "shotgun",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 1,
         "n_pathways": 1,
+        "n_marker_categories": 1,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:microbial_markers",
-        "wall_seconds": 2.999
+        "db_tier": "bundled_compact:bundled:compact_refseq_markers_73sp",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 84.067
       }
     },
     {
@@ -1894,7 +2209,7 @@
       "doc": "Test outline for Host-or-Contamination-Removal-on-Short-Reads with a reference genome from the history",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 11,
-      "wall_seconds": 2.21,
+      "wall_seconds": 9.59,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -1904,13 +2219,13 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=3490, bam_bytes=0"
+          "detail": "state_bytes=4550, bam_bytes=0"
         },
         {
           "output": "MultiQC HTML Report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MultiQC HTML Report) -> self-contained MetaLoop HTML report (3944 B)"
+          "detail": "Legacy wrapper visualization/log (MultiQC HTML Report) -> self-contained MetaLoop HTML report (4752 B)"
         },
         {
           "output": "Bowtie2 Mapping Statistics from Reference Input",
@@ -1922,14 +2237,25 @@
       "focaloop_summary": {
         "effective_mode": "shotgun",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 1,
         "n_pathways": 1,
+        "n_marker_categories": 1,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:microbial_markers",
-        "wall_seconds": 2.209
+        "db_tier": "bundled_compact:bundled:compact_refseq_markers_73sp",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 9.589
       }
     },
     {
@@ -1939,7 +2265,7 @@
       "doc": "Test outline for MAG-Genome-Annotation-Parallel",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 32,
-      "wall_seconds": 0.64,
+      "wall_seconds": 0.81,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 3,
@@ -1949,25 +2275,25 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=4325, bam_bytes=0"
+          "detail": "state_bytes=4705, bam_bytes=0"
         },
         {
           "output": "multiqc html report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (multiqc html report) -> self-contained MetaLoop HTML report (3672 B)"
+          "detail": "Legacy wrapper visualization/log (multiqc html report) -> self-contained MetaLoop HTML report (4340 B)"
         },
         {
           "output": "ISEScan Merged Output",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (ISEScan Merged Output) -> self-contained MetaLoop HTML report (3672 B)"
+          "detail": "Legacy wrapper visualization/log (ISEScan Merged Output) -> self-contained MetaLoop HTML report (4340 B)"
         },
         {
           "output": "Integron Finder Merged Output",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Integron Finder Merged Output) -> self-contained MetaLoop HTML report (3672 B)"
+          "detail": "Legacy wrapper visualization/log (Integron Finder Merged Output) -> self-contained MetaLoop HTML report (4340 B)"
         },
         {
           "output": "bakta cut annotation summary",
@@ -1985,14 +2311,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 1,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 1,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.64
+        "holdout_kind": "technical_split",
+        "stop_reason": "assemblies_only",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.808
       }
     },
     {
@@ -2002,7 +2339,7 @@
       "doc": "Test MAG-Genome-Annotation-Parallel with ToolDistillator disabled",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 32,
-      "wall_seconds": 0.67,
+      "wall_seconds": 0.79,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 3,
@@ -2012,25 +2349,25 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=4326, bam_bytes=0"
+          "detail": "state_bytes=4705, bam_bytes=0"
         },
         {
           "output": "multiqc html report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (multiqc html report) -> self-contained MetaLoop HTML report (3672 B)"
+          "detail": "Legacy wrapper visualization/log (multiqc html report) -> self-contained MetaLoop HTML report (4340 B)"
         },
         {
           "output": "ISEScan Merged Output",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (ISEScan Merged Output) -> self-contained MetaLoop HTML report (3672 B)"
+          "detail": "Legacy wrapper visualization/log (ISEScan Merged Output) -> self-contained MetaLoop HTML report (4340 B)"
         },
         {
           "output": "Integron Finder Merged Output",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Integron Finder Merged Output) -> self-contained MetaLoop HTML report (3672 B)"
+          "detail": "Legacy wrapper visualization/log (Integron Finder Merged Output) -> self-contained MetaLoop HTML report (4340 B)"
         },
         {
           "output": "bakta cut annotation summary",
@@ -2048,14 +2385,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 1,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 1,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 0.667
+        "holdout_kind": "technical_split",
+        "stop_reason": "assemblies_only",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 0.793
       }
     },
     {
@@ -2065,7 +2413,7 @@
       "doc": "Defaults (original samples, single coverage, Binette) with custom assemblies and nanopore reads",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 254,
-      "wall_seconds": 9.97,
+      "wall_seconds": 18.67,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 5,
@@ -2075,13 +2423,13 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=2880301, bam_bytes=0"
+          "detail": "state_bytes=2913048, bam_bytes=0"
         },
         {
           "output": "Single-coverage binning (own/merged reads) \u2014 coverage depths",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "jgi_files=2, ncols=5, zero_bam=True"
+          "detail": "jgi_files=3, ncols=5, zero_bam=True"
         },
         {
           "output": "Merged refined bins (all branches)",
@@ -2105,20 +2453,31 @@
           "output": "Full MultiQC Report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Full MultiQC Report) -> self-contained MetaLoop HTML report (7945 B)"
+          "detail": "Legacy wrapper visualization/log (Full MultiQC Report) -> self-contained MetaLoop HTML report (13786 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 2,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 7,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 185,
         "n_strain_events": 0,
         "n_mags": 7,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 9.879
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 18.183
       }
     },
     {
@@ -2128,7 +2487,7 @@
       "doc": "Grouped samples with a custom assembly, both coverage strategies and both refiners",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 254,
-      "wall_seconds": 7.27,
+      "wall_seconds": 12.45,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 6,
@@ -2138,7 +2497,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=1463606, bam_bytes=0"
+          "detail": "state_bytes=1489594, bam_bytes=0"
         },
         {
           "output": "Single-coverage binning (own/merged reads) \u2014 coverage depths",
@@ -2150,7 +2509,7 @@
           "output": "Multi-coverage binning (all samples) \u2014 coverage depths",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "jgi_files=1, ncols=7, zero_bam=True"
+          "detail": "jgi_files=2, ncols=7, zero_bam=True"
         },
         {
           "output": "Merged refined bins (all branches)",
@@ -2174,20 +2533,31 @@
           "output": "Full MultiQC Report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Full MultiQC Report) -> self-contained MetaLoop HTML report (6887 B)"
+          "detail": "Legacy wrapper visualization/log (Full MultiQC Report) -> self-contained MetaLoop HTML report (12917 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 2,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 4,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 86,
         "n_strain_events": 0,
         "n_mags": 4,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 7.204
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 12.383
       }
     },
     {
@@ -2197,7 +2567,7 @@
       "doc": "Test outline for MAGs-taxonomy-annotation",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 34,
-      "wall_seconds": 1.63,
+      "wall_seconds": 1.85,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 5,
@@ -2207,13 +2577,13 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=4894, bam_bytes=0"
+          "detail": "state_bytes=5294, bam_bytes=0"
         },
         {
           "output": "MultiQC HTML report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MultiQC HTML report) -> self-contained MetaLoop HTML report (5516 B)"
+          "detail": "Legacy wrapper visualization/log (MultiQC HTML report) -> self-contained MetaLoop HTML report (6184 B)"
         },
         {
           "output": "GTDB-Tk summary files",
@@ -2243,14 +2613,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 4,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 0,
         "n_mags": 4,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 1.63
+        "holdout_kind": "technical_split",
+        "stop_reason": "assemblies_only",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 1.848
       }
     },
     {
@@ -2260,7 +2641,7 @@
       "doc": "MEGAHIT ignores long reads with unrelated identifiers and different group counts",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 32,
-      "wall_seconds": 8.72,
+      "wall_seconds": 13.67,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 4,
@@ -2270,7 +2651,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=582825, bam_bytes=0"
+          "detail": "state_bytes=595901, bam_bytes=0"
         },
         {
           "output": "Quast HTML report",
@@ -2294,14 +2675,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 2,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 22,
         "n_strain_events": 0,
         "n_mags": 2,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 8.709
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 13.664
       }
     },
     {
@@ -2311,7 +2703,7 @@
       "doc": "Test for Metagenomic Assembly long read test",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 32,
-      "wall_seconds": 36.69,
+      "wall_seconds": 55.96,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 7,
@@ -2321,7 +2713,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=578408, bam_bytes=0"
+          "detail": "state_bytes=582994, bam_bytes=0"
         },
         {
           "output": "Quast HTML report",
@@ -2363,14 +2755,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 2,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 23,
         "n_strain_events": 0,
         "n_mags": 2,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 36.686
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 55.95
       }
     },
     {
@@ -2380,7 +2783,7 @@
       "doc": "Test for Metagenomic Assembly with a custom assembly",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 32,
-      "wall_seconds": 14.56,
+      "wall_seconds": 29.41,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 3,
@@ -2390,7 +2793,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=4326383, bam_bytes=0"
+          "detail": "state_bytes=4333822, bam_bytes=0"
         },
         {
           "output": "Final assemblies",
@@ -2408,14 +2811,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 6,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 36,
         "n_strain_events": 0,
         "n_mags": 6,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 14.524
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 29.367
       }
     },
     {
@@ -2425,7 +2839,7 @@
       "doc": "Custom assemblies are matched by identifier even when their collection order is reversed; unused long reads are ignored",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 32,
-      "wall_seconds": 15.16,
+      "wall_seconds": 30.29,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 3,
@@ -2435,7 +2849,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=4328054, bam_bytes=0"
+          "detail": "state_bytes=4336021, bam_bytes=0"
         },
         {
           "output": "Final assemblies",
@@ -2453,14 +2867,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 2,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 6,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 36,
         "n_strain_events": 0,
         "n_mags": 6,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 15.112
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 30.238
       }
     },
     {
@@ -2470,7 +2895,7 @@
       "doc": "metaSPAdes accepts long reads for a subset of sample groups",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 32,
-      "wall_seconds": 43.05,
+      "wall_seconds": 64.1,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -2480,7 +2905,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=1163774, bam_bytes=0"
+          "detail": "state_bytes=1178601, bam_bytes=0"
         },
         {
           "output": "Final assemblies",
@@ -2492,14 +2917,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 2,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 5,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 46,
         "n_strain_events": 0,
         "n_mags": 5,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 43.027
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 64.088
       }
     },
     {
@@ -2509,7 +2945,7 @@
       "doc": "Test outline for Genes_catalogue_paired_collection_metaG_ABRomics",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 70,
-      "wall_seconds": 13.69,
+      "wall_seconds": 19.34,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 7,
@@ -2519,13 +2955,13 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=892469, bam_bytes=0"
+          "detail": "state_bytes=913277, bam_bytes=0"
         },
         {
           "output": "MMseqs2 Taxonomy Tabular",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy.tsv, classified_features=1"
+          "detail": "file=taxonomy.tsv, classified_features=2"
         },
         {
           "output": "Eggnog Annotations",
@@ -2537,44 +2973,55 @@
           "output": "MMseqs2 Taxonomy Kraken",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy.tsv, classified_features=1"
+          "detail": "file=taxonomy.tsv, classified_features=2"
         },
         {
           "output": "Argnorm AMRfinderplus Concatenated Reports",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "amr_bytes=277"
+          "detail": "amr_bytes=321"
         },
         {
           "output": "Resfinder",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "amr_bytes=277"
+          "detail": "amr_bytes=321"
         },
         {
           "output": "ABRicate Virulence Concatenated Reports",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "amr_bytes=277"
+          "detail": "amr_bytes=321"
         },
         {
           "output": "MultiQC Report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MultiQC Report) -> self-contained MetaLoop HTML report (5885 B)"
+          "detail": "Legacy wrapper visualization/log (MultiQC Report) -> self-contained MetaLoop HTML report (7280 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 1,
-        "n_features": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 2,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 2,
         "n_strain_events": 0,
-        "n_mags": 1,
+        "n_mags": 2,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 13.679
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 19.327
       }
     },
     {
@@ -2584,7 +3031,7 @@
       "doc": "Test outline for metagenomic-raw-reads-amr-analysis workflow",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 29,
-      "wall_seconds": 4.81,
+      "wall_seconds": 10.61,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 7,
@@ -2594,68 +3041,79 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=8889, bam_bytes=0"
+          "detail": "state_bytes=9632, bam_bytes=0"
         },
         {
           "output": "Sylph Taxonomy Profiling",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy.tsv, classified_features=13"
+          "detail": "file=taxonomy.tsv, classified_features=8"
         },
         {
           "output": "Sylph Merge Taxonomy",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "file=taxonomy.tsv, classified_features=13"
+          "detail": "file=taxonomy.tsv, classified_features=8"
         },
         {
           "output": "DeepARG Mapping ARG (>min probability)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "amr_bytes=2650"
+          "detail": "amr_bytes=596"
         },
         {
           "output": "Groot Report",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "amr_bytes=2650"
+          "detail": "amr_bytes=596"
         },
         {
           "output": "argNorm Groot Report",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "amr_bytes=2650"
+          "detail": "amr_bytes=596"
         },
         {
           "output": "argNorm DeepARG Report",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "amr_bytes=2650"
+          "detail": "amr_bytes=596"
         },
         {
           "output": "Tooldistillator Summarize",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (Tooldistillator Summarize) -> self-contained MetaLoop HTML report (13008 B)"
+          "detail": "Legacy wrapper visualization/log (Tooldistillator Summarize) -> self-contained MetaLoop HTML report (10873 B)"
         },
         {
           "output": "MultiQC report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper visualization/log (MultiQC report) -> self-contained MetaLoop HTML report (13008 B)"
+          "detail": "Legacy wrapper visualization/log (MultiQC report) -> self-contained MetaLoop HTML report (10873 B)"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "shotgun",
         "n_samples": 1,
-        "n_features": 13,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 8,
         "n_pathways": 19,
-        "n_amr_hits": 23,
+        "n_marker_categories": 19,
+        "n_amr_hits": 4,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:microbial_markers",
-        "wall_seconds": 4.811
+        "db_tier": "bundled_compact:bundled:compact_refseq_markers_73sp",
+        "holdout_kind": "technical_split",
+        "stop_reason": "exhausted_stream",
+        "waves_executed": 4,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 10.6
       }
     },
     {
@@ -2665,7 +3123,7 @@
       "doc": "Test for multi-sample-binning (Both)",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 56,
-      "wall_seconds": 11.12,
+      "wall_seconds": 21.39,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 14,
@@ -2675,7 +3133,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=2927746, bam_bytes=0"
+          "detail": "state_bytes=2985533, bam_bytes=0"
         },
         {
           "output": "SemiBin bins",
@@ -2747,26 +3205,37 @@
           "output": "Coverage depth matrices",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "jgi_files=2, ncols=7, zero_bam=True"
+          "detail": "jgi_files=3, ncols=7, zero_bam=True"
         },
         {
           "output": "MaxBin2 abundance files",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "jgi_files=2, ncols=7, zero_bam=True"
+          "detail": "jgi_files=3, ncols=7, zero_bam=True"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 2,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 8,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 185,
         "n_strain_events": 0,
         "n_mags": 8,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 11.084
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 21.351
       }
     },
     {
@@ -2776,7 +3245,7 @@
       "doc": "Test outline for Nanopore-Pre-Processing",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 28,
-      "wall_seconds": 15.74,
+      "wall_seconds": 20.67,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -2786,7 +3255,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=12236, bam_bytes=0"
+          "detail": "state_bytes=11971, bam_bytes=0"
         },
         {
           "output": "nanoplot_qc_on_reads_after_preprocessing_nanostats",
@@ -2798,14 +3267,25 @@
       "focaloop_summary": {
         "effective_mode": "shotgun",
         "n_samples": 2,
-        "n_features": 8,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 2,
         "n_pathways": 19,
-        "n_amr_hits": 80,
+        "n_marker_categories": 19,
+        "n_amr_hits": 60,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:microbial_markers",
-        "wall_seconds": 15.707
+        "db_tier": "bundled_compact:bundled:compact_refseq_markers_73sp",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 20.345
       }
     },
     {
@@ -2815,7 +3295,7 @@
       "doc": "Test outline for Pathogen-Detection-PathoGFAIR-Samples-Aggregation-and-Visualisation",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 71,
-      "wall_seconds": 7.81,
+      "wall_seconds": 10.37,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -2825,7 +3305,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=9220, bam_bytes=0"
+          "detail": "state_bytes=9541, bam_bytes=0"
         },
         {
           "output": "adjusted_abricate_vfs_tabular_part1",
@@ -2837,14 +3317,25 @@
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 1,
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 2,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 37,
         "n_strain_events": 0,
         "n_mags": 2,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 7.807
+        "holdout_kind": "technical_split",
+        "stop_reason": "assemblies_only",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 10.36
       }
     },
     {
@@ -2854,7 +3345,7 @@
       "doc": "Test outline for Taxonomy-Profiling-and-Visualization-with-Krona",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 5,
-      "wall_seconds": 10.92,
+      "wall_seconds": 9.11,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 2,
@@ -2864,26 +3355,37 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=11729, bam_bytes=0"
+          "detail": "state_bytes=11319, bam_bytes=0"
         },
         {
           "output": "converted_kraken_report",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "Salmonella_enterica_max_pct=84.98%"
+          "detail": "Salmonella_enterica_max_pct=100.00%"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "shotgun",
         "n_samples": 2,
-        "n_features": 8,
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
+        "n_features": 2,
         "n_pathways": 19,
-        "n_amr_hits": 68,
+        "n_marker_categories": 19,
+        "n_amr_hits": 44,
         "n_strain_events": 0,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:microbial_markers",
-        "wall_seconds": 10.897
+        "db_tier": "bundled_compact:bundled:compact_refseq_markers_73sp",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 8.92
       }
     },
     {
@@ -2893,7 +3395,7 @@
       "doc": "Synthetic FMT case (simulate_reads.py, https://doi.org/10.5281/zenodo.23236298) against the MetaPhlAn TOY database: the donor's Eubacterium rectale strain (t__SGB4933_group) is transferred to the patient and replaces the pre-FMT strain, and the patient's Parabacteroides distasonis strain (t__SGB1934) persists from pre- to post-FMT. The Post_FMT sample identifier contains an underscore to check that sample names survive into the SameStr clade identifiers.",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 40,
-      "wall_seconds": 9.6,
+      "wall_seconds": 11.15,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 6,
@@ -2903,7 +3405,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=5923, bam_bytes=0"
+          "detail": "state_bytes=6726, bam_bytes=0"
         },
         {
           "output": "Taxonomic profile",
@@ -2939,14 +3441,25 @@
       "focaloop_summary": {
         "effective_mode": "shotgun",
         "n_samples": 3,
+        "n_discovery_samples": 3,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 2,
         "n_pathways": 0,
+        "n_marker_categories": 0,
         "n_amr_hits": 0,
         "n_strain_events": 4,
         "n_mags": 0,
         "intermediate_bam_bytes": 0,
-        "db_tier": "bundled_compact:bundled:microbial_markers",
-        "wall_seconds": 9.599
+        "db_tier": "bundled_compact:bundled:compact_refseq_markers_73sp",
+        "holdout_kind": "technical_split",
+        "stop_reason": "below_saturation_floor_full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 11.142
       }
     },
     {
@@ -2956,7 +3469,7 @@
       "doc": "Test for single-sample-binning (Binette only)",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 54,
-      "wall_seconds": 19.93,
+      "wall_seconds": 42.04,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 10,
@@ -2966,7 +3479,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=7208075, bam_bytes=0"
+          "detail": "state_bytes=7256241, bam_bytes=0"
         },
         {
           "output": "SemiBin bins",
@@ -3020,20 +3533,31 @@
           "output": "Coverage depth matrices",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "jgi_files=5, ncols=5, zero_bam=True"
+          "detail": "jgi_files=6, ncols=5, zero_bam=True"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 5,
+        "n_discovery_samples": 5,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 20,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 449,
         "n_strain_events": 0,
         "n_mags": 20,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 19.861
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 41.957
       }
     },
     {
@@ -3043,7 +3567,7 @@
       "doc": "Test for single-sample-binning (DAS Tool only)",
       "target_loop": "MetaLoop",
       "iwc_steps_condensed": 54,
-      "wall_seconds": 19.81,
+      "wall_seconds": 45.38,
       "intermediate_bam_bytes": 0,
       "passed": true,
       "n_biological_assertions": 9,
@@ -3053,7 +3577,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=7208075, bam_bytes=0"
+          "detail": "state_bytes=7256208, bam_bytes=0"
         },
         {
           "output": "SemiBin bins",
@@ -3101,20 +3625,31 @@
           "output": "Coverage depth matrices",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "jgi_files=5, ncols=5, zero_bam=True"
+          "detail": "jgi_files=6, ncols=5, zero_bam=True"
         }
       ],
       "focaloop_summary": {
         "effective_mode": "mag",
         "n_samples": 5,
+        "n_discovery_samples": 5,
+        "n_holdout_samples": 0,
+        "holdout_sample_ids": [],
+        "enable_bio_holdout": false,
+        "subject_col": "",
         "n_features": 20,
         "n_pathways": 0,
-        "n_amr_hits": 0,
+        "n_marker_categories": 0,
+        "n_amr_hits": 449,
         "n_strain_events": 0,
         "n_mags": 20,
         "intermediate_bam_bytes": 0,
         "db_tier": "bundled_compact",
-        "wall_seconds": 19.734
+        "holdout_kind": "technical_split",
+        "stop_reason": "full_stream",
+        "waves_executed": 1,
+        "pct_streamed": 100.0,
+        "warnings": [],
+        "wall_seconds": 45.276
       }
     }
   ]

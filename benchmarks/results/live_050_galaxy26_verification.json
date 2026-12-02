@@ -1,140 +1,348 @@
 {
+  "benchmark": "Live_Galaxy26_Focaloop_All8Tools_14Jobs_Verification",
+  "focaloop_version": "0.5.1",
+  "git_commit": "d23ebf6b8de063f42e17cc44a1a058c704ba32ab",
+  "sif_sha256": "db890d91cb27c8bfc7c0452add7a42603e71b054432e1f56a017b2b37e690fa5",
+  "provenance": {
+    "focaloop_version": "0.5.1",
+    "git_commit": "d23ebf6b8de063f42e17cc44a1a058c704ba32ab",
+    "base_git_commit": "d23ebf6b8de063f42e17cc44a1a058c704ba32ab",
+    "git_dirty": false,
+    "git_status_summary": "clean",
+    "container_image": "ghcr.io/nekrut/focaloop:0.5.1",
+    "container_digest": "ghcr.io/nekrut/focaloop@sha256:97db06b299cd43df0fae040f7048506f22f711fd13d76dcc0386b8eb162f3581 sha256:97db06b299cd43df0fae040f7048506f22f711fd13d76dcc0386b8eb162f3581",
+    "timestamp_utc": "2026-12-02T00:50:17Z",
+    "sanitized_argv": [
+      "<FOCALOOP_REPO>/benchmarks/scripts/run_live_galaxy26_050_suite.py",
+      "--galaxy-url",
+      "http://127.0.0.1:8088",
+      "--focaloop-repo",
+      "<FOCALOOP_REPO>",
+      "--live-datasets-dir",
+      "<LOCAL_BENCH_ROOT>/wd4tb/focaloops_desk/scratch_work/live_test_datasets",
+      "--sif-path",
+      "<LOCAL_BENCH_ROOT>/wd4tb/focaloops_desk/scratch_work/containers/focaloop_0.5.1.sif",
+      "--container-image",
+      "ghcr.io/nekrut/focaloop:0.5.1",
+      "--require-clean-git",
+      "--out-json",
+      "<LOCAL_BENCH_ROOT>/wd4tb/focaloops_desk/scratch_work/v051_results/live_050_galaxy26_verification.json"
+    ],
+    "tool_versions": {
+      "python": "3.12.16",
+      "focaloop": "0.5.1",
+      "pydeseq2": "0.7.0",
+      "bcftools": "1.25",
+      "bowtie2": "2.5.5",
+      "fastga": "1.5.20260729",
+      "kraken2": "2.1.3",
+      "megahit": "1.2.9",
+      "minimap2": "2.31",
+      "samtools": "1.25"
+    },
+    "sif_sha256": "db890d91cb27c8bfc7c0452add7a42603e71b054432e1f56a017b2b37e690fa5"
+  },
   "galaxy_version": {
     "version_major": "26.1",
     "version_minor": "dev0"
   },
   "galaxy_url": "http://127.0.0.1:8088",
   "history_id": "20a0c4e508d9fa2d",
+  "loaded_tool_versions": {
+    "focaloop_expressionloop": "0.5.1+galaxy0",
+    "focaloop_variationloop": "0.5.1+galaxy0",
+    "focaloop_geneloop": "0.5.1+galaxy0",
+    "focaloop_assemblyloop": "0.5.1+galaxy0",
+    "focaloop_chrom_align": "0.5.1+galaxy0",
+    "focaloop_chromatinloop": "0.5.1+galaxy0",
+    "focaloop_metaloop": "0.5.1+galaxy0",
+    "focaloop_query": "0.5.1+galaxy0"
+  },
   "tools_verified": 8,
   "total_jobs_verified": 14,
   "all_passed": true,
   "metaloop_host_depleted_collection_elements": 8,
+  "assemblyloop_decon_query_holdout_kind": null,
   "jobs": {
     "expressionloop_dup_ids": {
-      "job_id": "469b6388e8623685",
+      "job_id": "c1dce3e099d454ce",
       "tool_id": "focaloop_expressionloop",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:01:53.158767",
-      "update_time": "2026-12-01T05:02:12.663062"
+      "runtime_seconds": 37.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "de_results": 2129,
+        "focaloop_report": 13839,
+        "expression_state": 25153
+      },
+      "create_time": "2026-12-02T00:50:22.224983",
+      "update_time": "2026-12-02T00:51:01.761737"
     },
     "variationloop_cohort": {
-      "job_id": "47631a44bc52f389",
+      "job_id": "a2df8844f434070e",
       "tool_id": "focaloop_variationloop",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:01:53.660344",
-      "update_time": "2026-12-01T05:02:11.774985"
+      "runtime_seconds": 36.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "variants_vcf": 1385,
+        "variants_summary": 297,
+        "variationloop_report": 6839,
+        "variationloop_state": 10809
+      },
+      "create_time": "2026-12-02T00:50:22.508649",
+      "update_time": "2026-12-02T00:51:02.030049"
     },
     "geneloop_fungi": {
-      "job_id": "79e3bfa1b6c7fd8b",
+      "job_id": "dfe0065baadab1b9",
       "tool_id": "focaloop_geneloop",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:01:53.989528",
-      "update_time": "2026-12-01T05:02:12.152645"
+      "runtime_seconds": 34.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "annotation_gff3": 1324,
+        "proteins_faa": 374,
+        "transcripts_gtf": 2906,
+        "summary_tsv": 1159,
+        "geneloop_report": 8245,
+        "geneloop_state": 9489
+      },
+      "create_time": "2026-12-02T00:50:23.057919",
+      "update_time": "2026-12-02T00:51:01.589052"
     },
     "chrom_align_nonself": {
-      "job_id": "87dbba00d023094e",
+      "job_id": "75004452c2d37d72",
       "tool_id": "focaloop_chrom_align",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:01:54.546938",
-      "update_time": "2026-12-01T05:02:25.282008"
+      "runtime_seconds": 7.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "chrom_align_tsv": 408,
+        "synteny_svg": 2000,
+        "summary_json": 1684,
+        "chrom_align_report": 4003
+      },
+      "create_time": "2026-12-02T00:50:23.723328",
+      "update_time": "2026-12-02T00:51:10.198442"
     },
     "metaloop_amplicon": {
-      "job_id": "dea8d16740adeae8",
+      "job_id": "f62b5ff7486c477c",
       "tool_id": "focaloop_metaloop",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:01:59.833975",
-      "update_time": "2026-12-01T05:03:04.697957"
+      "runtime_seconds": 17.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "abundance_table": 41697,
+        "taxonomy_table": 48926,
+        "assoc_or_diversity": 14406,
+        "phylo_tree": 42371,
+        "html_report": 12580,
+        "state_bundle": 25700
+      },
+      "create_time": "2026-12-02T00:50:27.077044",
+      "update_time": "2026-12-02T00:51:28.005530"
     },
     "chromatinloop_3d": {
-      "job_id": "3ecb64a29eb1b9bb",
+      "job_id": "def88957d1aaf428",
       "tool_id": "focaloop_chromatinloop",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:01:59.187914",
-      "update_time": "2026-12-01T05:03:29.927514"
-    },
-    "chromatinloop_1d": {
-      "job_id": "8be0fc88dc5ee872",
-      "tool_id": "focaloop_chromatinloop",
-      "tool_version": null,
-      "state": "ok",
-      "exit_code": 0,
-      "create_time": "2026-12-01T05:01:56.070723",
-      "update_time": "2026-12-01T05:06:17.037973"
-    },
-    "metaloop_shotgun_hostdep": {
-      "job_id": "d4f6697501dacb95",
-      "tool_id": "focaloop_metaloop",
-      "tool_version": null,
-      "state": "ok",
-      "exit_code": 0,
-      "create_time": "2026-12-01T05:02:00.364610",
-      "update_time": "2026-12-01T05:06:38.305677"
+      "runtime_seconds": 41.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "hic_cool": 53800,
+        "hic_mcool": 163435,
+        "hic_pairs": 18544,
+        "chromatin_report": 5492,
+        "chromatin_state": 57283
+      },
+      "create_time": "2026-12-02T00:50:26.133892",
+      "update_time": "2026-12-02T00:51:43.776692"
     },
     "assemblyloop_yeast": {
-      "job_id": "1c2c6374af9726b8",
+      "job_id": "5559b044043ceb51",
       "tool_id": "focaloop_assemblyloop",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:01:54.281418",
-      "update_time": "2026-12-01T05:08:39.741926"
+      "runtime_seconds": 157.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "primary_fasta": 12226453,
+        "organelle_fasta": 16017,
+        "summary_tsv": 1153,
+        "chrom_alignability": 2314,
+        "assembly_report": 52275,
+        "assembly_state": 7393502,
+        "__new_primary_file_haplotypes|alternate__": 149545,
+        "__new_primary_file_haplotypes|primary__": 12226453
+      },
+      "create_time": "2026-12-02T00:50:23.416716",
+      "update_time": "2026-12-02T00:53:04.057699"
     },
-    "query_assemblyloop_curate": {
-      "job_id": "8bfd87dd5e430b3b",
-      "tool_id": "focaloop_query",
-      "tool_version": null,
+    "metaloop_shotgun_hostdep": {
+      "job_id": "59fc16336916c0a1",
+      "tool_id": "focaloop_metaloop",
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:08:42.278215",
-      "update_time": "2026-12-01T05:08:56.697093"
+      "runtime_seconds": 97.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "abundance_table": 895,
+        "taxonomy_table": 964,
+        "assoc_or_diversity": 91,
+        "pathway_table": 2303,
+        "amr_or_strains": 19857,
+        "html_report": 22310,
+        "state_bundle": 23588,
+        "__new_primary_file_host_depleted_reads|zymo_d6300_rep1_R1__": 8987448,
+        "__new_primary_file_host_depleted_reads|zymo_d6300_rep1_R2__": 8937279,
+        "__new_primary_file_host_depleted_reads|zymo_d6300_rep2_R1__": 8904215,
+        "__new_primary_file_host_depleted_reads|zymo_d6300_rep2_R2__": 8881860,
+        "__new_primary_file_host_depleted_reads|zymo_d6331_rep1_R1__": 8945067,
+        "__new_primary_file_host_depleted_reads|zymo_d6331_rep1_R2__": 8856191,
+        "__new_primary_file_host_depleted_reads|zymo_d6331_rep2_hg002_spiked_R1__": 8197539,
+        "__new_primary_file_host_depleted_reads|zymo_d6331_rep2_hg002_spiked_R2__": 8181500
+      },
+      "create_time": "2026-12-02T00:50:30.642037",
+      "update_time": "2026-12-02T00:53:06.206094"
     },
-    "query_assemblyloop_decon": {
-      "job_id": "4eb7c0916489071f",
-      "tool_id": "focaloop_query",
-      "tool_version": null,
+    "chromatinloop_1d": {
+      "job_id": "8809fbf5e2a7c674",
+      "tool_id": "focaloop_chromatinloop",
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:08:43.022385",
-      "update_time": "2026-12-01T05:08:56.197097"
+      "runtime_seconds": 126.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "consensus_peaks": 17681,
+        "peak_counts": 15047,
+        "diff_peaks": 27457,
+        "chromatin_report": 32923,
+        "chromatin_state": 82944,
+        "__new_primary_file_normalized_bigwigs|hg001_ctcf__rep1.bw__": 163968,
+        "__new_primary_file_normalized_bigwigs|hg001_ctcf__rep2.bw__": 308841,
+        "__new_primary_file_normalized_bigwigs|hg002_atac__rep1.bw__": 274970,
+        "__new_primary_file_normalized_bigwigs|hg002_atac__rep2.bw__": 314367,
+        "__new_primary_file_normalized_bigwigs|mean_hg001_ctcf.bw__": 393748,
+        "__new_primary_file_normalized_bigwigs|mean_hg002_atac.bw__": 488905
+      },
+      "create_time": "2026-12-02T00:50:25.652650",
+      "update_time": "2026-12-02T00:53:08.974048"
     },
     "query_expressionloop": {
-      "job_id": "95ae6508dab6f1bf",
+      "job_id": "8433a9ea538e0a95",
       "tool_id": "focaloop_query",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:08:41.957216",
-      "update_time": "2026-12-01T05:08:58.476406"
+      "runtime_seconds": 8.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "query_table": 2129,
+        "verdict": 1728,
+        "query_report": 8927,
+        "state_out": 25845
+      },
+      "create_time": "2026-12-02T00:53:11.163059",
+      "update_time": "2026-12-02T00:53:20.617650"
+    },
+    "query_assemblyloop_decon": {
+      "job_id": "95bb7ff338ecd22b",
+      "tool_id": "focaloop_query",
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
+      "state": "ok",
+      "exit_code": 0,
+      "runtime_seconds": 7.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "query_table": 3242,
+        "verdict": 1036,
+        "curated_fasta": 12226453,
+        "query_report": 11601,
+        "state_out": 7395465
+      },
+      "create_time": "2026-12-02T00:53:11.983296",
+      "update_time": "2026-12-02T00:53:20.332909"
+    },
+    "query_assemblyloop_curate": {
+      "job_id": "8862b186023cd99f",
+      "tool_id": "focaloop_query",
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
+      "state": "ok",
+      "exit_code": 0,
+      "runtime_seconds": 8.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "query_table": 167,
+        "verdict": 1047,
+        "curated_fasta": 12226453,
+        "query_report": 4842,
+        "state_out": 7395457
+      },
+      "create_time": "2026-12-02T00:53:11.602232",
+      "update_time": "2026-12-02T00:53:21.257298"
     },
     "query_chromatinloop": {
-      "job_id": "9eb4aeb0be73c842",
+      "job_id": "c7bef779fffb868d",
       "tool_id": "focaloop_query",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:08:44.009113",
-      "update_time": "2026-12-01T05:08:58.831941"
+      "runtime_seconds": 9.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "query_table": 27495,
+        "verdict": 1667,
+        "query_report": 12141,
+        "state_out": 83144
+      },
+      "create_time": "2026-12-02T00:53:12.311280",
+      "update_time": "2026-12-02T00:53:22.939543"
     },
     "query_metaloop_diversity": {
-      "job_id": "103b9337ff7a5126",
+      "job_id": "400313f4b1ff6b80",
       "tool_id": "focaloop_query",
-      "tool_version": null,
+      "tool_version": "0.5.1+galaxy0",
+      "command_version": "focaloop 0.5.1",
       "state": "ok",
       "exit_code": 0,
-      "create_time": "2026-12-01T05:08:44.237158",
-      "update_time": "2026-12-01T05:09:05.228364"
+      "runtime_seconds": 7.0,
+      "runtime_source": "galaxy_job_metrics",
+      "output_bytes": {
+        "query_table": 370,
+        "verdict": 1465,
+        "query_report": 5372,
+        "state_out": 25930
+      },
+      "create_time": "2026-12-02T00:53:12.523972",
+      "update_time": "2026-12-02T00:53:27.873495"
     }
   }
 }

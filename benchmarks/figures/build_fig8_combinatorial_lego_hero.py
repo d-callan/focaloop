@@ -12,8 +12,8 @@
     and downstream 5-kb border readthrough across disrupted Q1 vs least-disrupted Q4 (including negative
     human colon log2FC values).
   - Column C (syn2_progress.json): Human FMT In Vivo Bacterial Strain Tracking
-    (MetaLoop + VariationLoop, 12/14 donor batches, 109 metagenomes) — 9.0x clonal donor strain engraftment
-    (1.89% to 17.07%) and purifying selection (pN/pS = 0.438, 49N/35S) with exact (N=.../S=...) counts on every bar.
+    (MetaLoop + VariationLoop, 14/14 donor batches, 151 metagenomes) — 9.6x clonal donor strain engraftment
+    (1.82% to 17.56%) and purifying selection (pN/pS = 0.309, 77N/77S) with exact (N=.../S=...) counts on every bar.
 """
 
 from __future__ import annotations

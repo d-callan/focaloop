@@ -302,11 +302,12 @@ def build_hero_fig2() -> None:
     n_pa_samps = int(pa_obj["n_samples_quantified"])
 
     live_by_contrast: dict[str, dict] = {q["contrast"]: q for q in pa_live["queries"]}
+    prim_otg = pa_live["primary_on_target_gene"]
     live_by_contrast[pa_live["primary_contrast"]] = {
-        "target_log2FC": pa_live["target_log2FC"],
-        "target_padj": pa_live["target_padj"],
-        "target_rank_by_padj": pa_live["target_rank_by_padj"],
-        "target_sig_kd_fdr05": pa_live["target_sig_kd_fdr05"],
+        "target_log2FC": prim_otg["log2fc"],
+        "target_padj": prim_otg["padj"],
+        "target_rank_by_padj": prim_otg["rank_by_padj"],
+        "target_sig_kd_fdr05": prim_otg["sig_kd_fdr05"],
     }
 
     act_x, act_y, inact_x, inact_y = [], [], [], []

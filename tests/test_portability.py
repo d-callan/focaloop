@@ -96,6 +96,7 @@ def test_galaxy_wrappers_biologist_hygiene_and_iuc_standards():
         "variationloop.xml": "Focaloop VariationLoop",
         "geneloop.xml": "Focaloop GeneLoop",
         "assemblyloop.xml": "Focaloop AssemblyLoop",
+        "chrom_align.xml": "Focaloop ChromAlign",
         "chromatinloop.xml": "Focaloop ChromatinLoop",
         "metaloop.xml": "Focaloop MetaLoop",
         "focaloop_query.xml": "Focaloop Query",

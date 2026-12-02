@@ -6,7 +6,7 @@ This directory separates **clean-SHA reproducible benchmark outputs** (`results/
 
 - **`results/` — Tracked Driver, Census, and IWC Outputs:**
   Contains ONLY JSON artifacts produced by tracked drivers in `scripts/` and `../scripts/iwc_*_harness.py`. Every driver stamps a full `provenance` block (`git_commit`, `git_dirty`, `git_status_summary`, `container_image`, `container_digest`, runtime `focaloop_version`, `timestamp_utc`, and `sanitized_argv`) and supports `--require-clean-git` (aborting immediately if `git status --porcelain --untracked-files=no` is non-empty so container runs never execute unrecorded working-tree diffs).
-  - *Note on version stamps:* Check each file's `focaloop_version` and `provenance` fields directly rather than assuming a blanket tag. Files generated prior to the Phase-2 clean-SHA `0.5.1` container pass retain their recorded `0.5.0` provenance until overwritten by clean-commit `0.5.1` runs.
+  - *Clean-SHA `0.5.1` provenance:* Every one of the `15` JSON artifacts in `results/` was executed inside `ghcr.io/nekrut/focaloop:0.5.1` against clean committed `0.5.1` git trees (`d23ebf6b8d`, `de8f744135`, `f8cb9d4edd`, and `d460c10144`) with `git_dirty: false` and runtime `focaloop_version: "0.5.1"`, enforced continuously by `tests/test_benchmarks_reproducibility.py`.
 - **`historical_pre051/` — Archived Pre-`0.5.1` Multi-Day Campaigns:**
   Contains multi-day, multi-cohort, and public-cloud campaign summaries generated between `2026-11-11` and `2026-11-29` under `panexpr 2.4.0`, `varloop 0.3.0`, standalone VGP prototypes (`ceae485`, `f38a575`, `d416ec0`), and `focaloop 0.4.0`. Full per-file version, date, hardware, and comparator provenance is documented in [`historical_pre051/PROVENANCE.md`](historical_pre051/PROVENANCE.md).
 - **`manifests/` — Portable Cohort Specs & Reference Panels:**
@@ -25,7 +25,7 @@ All benchmark drivers accept `--container-image ghcr.io/nekrut/focaloop:0.5.1` a
 4. **`../scripts/iwc_microbiome_harness.py` -> `results/iwc_metaloop_45cases.json`**
    Executes all `45` IWC microbiome workflow test cases (16S/ITS amplicon, taxonomic profiling, AMR, MAG binning, plasmid reconstruction) with `--require-clean-git` provenance.
 5. **`scripts/run_live_galaxy26_050_suite.py` -> `results/live_050_galaxy26_verification.json`**
-   Executes all `8` Focaloop tool wrappers + `6` warm state-bundle queries (`14` Galaxy jobs) on a live Galaxy `26.1` server, recording job-derived `command_version` and `/api/jobs/<id>/metrics` `runtime_seconds`.
+   Executes all `8` Focaloop tool wrappers (`9` primary engine/alignment runs + `5` warm state-bundle queries = `14` Galaxy jobs) on a live Galaxy `26.1` server, recording job-derived `command_version` and `/api/jobs/<id>/metrics` `runtime_seconds`.
 6. **`scripts/run_expressionloop_v050_cohorts_and_ablation.py` -> `results/expressionloop_v050_13cohorts_79queries.json`**
    Runs `ExpressionLoop` across `13` bacterial antibiotic/CRISPRi cohorts (`79` warm state-bundle queries with per-query `n_degs_fdr05` and target statistics), Logan-vs-raw concordance, and matched-library 3-arm stopping ablation.
 7. **`scripts/run_variationloop_v050_crai_and_queries.py` -> `results/variationloop_v050_crai_and_fst.json`**
@@ -33,19 +33,19 @@ All benchmark drivers accept `--container-image ghcr.io/nekrut/focaloop:0.5.1` a
 8. **`scripts/run_hg002_chr20_cmrg_v051.py` -> `results/hg002_chr20_cmrg_v051.json`**
    Clean-SHA containerized human GIAB `chr20` benchmark (`wgs_stream` and `focused_cram`) vs `bwa-mem2 + samtools + bcftools` evaluated with `rtg vcfeval` against NIST `v4.2.1` and CMRG `v1.00`.
 9. **`scripts/run_pf8_200_v051.py` -> `results/pf8_200_v051.json`**
-   Clean-SHA containerized 200-isolate *P. falciparum* Pf8 benchmark (`wgs_stream` and `focused_cram`) vs batch `bwa-mem2 + bcftools` and Pf8 GATK4 truth VCFs.
+   Clean-SHA containerized *P. falciparum* Pf8 benchmark across all `108` monoclonal QC-passing isolates in `pf8_truth_200.parquet` (`focused_cram` vs thread-matched 12-worker `.crai` `samtools view + bcftools` evaluated against Pf8 GATK4 sentinel truth genotypes).
 10. **`scripts/run_taxon1_yeast_v050_geneloop_and_compleasm.py` -> `results/taxon1_yeast_v050_geneloop_and_compleasm.json`**
     Runs `GeneLoop` and `Compleasm` on both the *S. cerevisiae* `S288C` reference and the chained `AssemblyLoop` `scer_primary.fa` de novo assembly, including `gffcompare` evaluation on `S288C` AND liftover/projection of `scer_primary` predictions onto `S288C` RefSeq `R64`.
 11. **`scripts/run_geneloop_human_chr1_19_22_v051.py` -> `results/geneloop_human_chr1_19_22_v051.json`**
     Clean-SHA containerized `GeneLoop` + `Compleasm` + `gffcompare` benchmark on human GRCh38 `chr1+19+22` (`358.9 Mbp`, 10 RNA-seq runs).
 12. **`scripts/run_assemblyloop_v051_audit.py` -> `results/assemblyloop_v051_audit.json`**
-    Clean-SHA containerized `AssemblyLoop` + `ChromAlign` + `Compleasm` cgroup-bounded verification on yeast ONT (`137x`) and zebra finch HiFi + Hi-C.
+    Clean-SHA containerized cold full-stream `AssemblyLoop` + `ChromAlign` + `Compleasm` cgroup-bounded verification on yeast ONT (`136.7x`, `--memory=32g`, also supporting `--taxon finch` for HiFi + Hi-C).
 13. **`scripts/run_chromatinloop_v050_benchmarks.py` -> `results/chromatinloop_v050_32g_benchmarks.json`**
     Benchmarks `ChromatinLoop` under `MemoryMax=32G` vs conventional `bowtie2 + samtools + MACS3 + bedtools multicov -p + PyDESeq2` (fragment-counted paired-end legacy matrix + active-contrast DAR precision/recall/F1 + matched-byte stopping ablation).
 14. **`scripts/run_metaloop_v050_public_32g.py` -> `results/metaloop_v050_public_cohorts_32g.json`**
-    Benchmarks `MetaLoop` under `MemoryMax=32G` across 16S, Crohn's shotgun (paired with a conventional `bowtie2 + kraken2 + samtools sort` 32G baseline), and 5-sample MAG cohorts, plus unstratified vs subject-blocked Anderson PERMANOVA on the `176`-biopsy / `81`-patient Lloyd-Price et al. (2019) iHMP IBD cohort.
+    Benchmarks `MetaLoop` under `MemoryMax=32G` across 16S (`48` mouse samples), Crohn's shotgun (`6` surgical-resection runs paired with a conventional `bowtie2 + samtools` 32G baseline), and `5`-sample `4`-genome MAG cohorts (paired with a `megahit + minimap2 + samtools` 32G baseline), plus unstratified vs subject-blocked Anderson PERMANOVA on the `176`-biopsy / `81`-patient Lloyd-Price et al. (2019) iHMP IBD cohort.
 15. **`scripts/run_metaloop_v050_zymo_and_cohorts.py` -> `results/zymo_v050_metrology_summary.json`**
-    Benchmarks ZymoBIOMICS `D6300` (16S strict synonym evaluation — `3/8` genera under the compact bundled V3-V4 seed catalog — plus `7/8` (`87.5%`, `7/7` in DB) shotgun species under the 73-species marker DB, MAG FastGA alignment, and conventional `minimap2 + samtools sort + kraken2` 32G baseline) and `D6331` gut standard.
+    Benchmarks ZymoBIOMICS `D6300` (`8/8` [`100.0%`] strict 16S genus recall across `4` replicates under the bundled official SILVA `138.2` SSU Ref NR99 `4,052`-genus catalog, `7/8` [`87.5%`, `7/7` in DB] shotgun species with `0` FP at `80%` online saturation stopping under the 73-species marker DB, `4/8` MAGs at `99.985%` FastGA identity, and conventional `minimap2 + samtools sort + kraken2` 32G baseline) and `5`-sample `D6331 + HCT116` human host-depletion titration (`86.3%` pure human flagged with `0` FP species, `r = 0.980` at `50%` host and `r = 0.978` at `80%` host).
 
 ## 3. Rebuilding All Publication Figures (`figures/`)
 

@@ -1,4 +1,41 @@
 {
+  "focaloop_version": "0.5.1",
+  "provenance": {
+    "focaloop_version": "0.5.1",
+    "git_commit": "d23ebf6b8de063f42e17cc44a1a058c704ba32ab",
+    "base_git_commit": "d23ebf6b8de063f42e17cc44a1a058c704ba32ab",
+    "git_dirty": false,
+    "git_status_summary": "clean",
+    "container_image": "ghcr.io/nekrut/focaloop:0.5.1",
+    "container_digest": "ghcr.io/nekrut/focaloop@sha256:97db06b299cd43df0fae040f7048506f22f711fd13d76dcc0386b8eb162f3581 sha256:97db06b299cd43df0fae040f7048506f22f711fd13d76dcc0386b8eb162f3581",
+    "timestamp_utc": "2026-12-02T00:24:47Z",
+    "sanitized_argv": [
+      "<FOCALOOP_REPO>/scripts/iwc_epigenetics_harness.py",
+      "--iwc-root",
+      "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/iwc_repo/workflows",
+      "--mapping-json",
+      "<LOCAL_BENCH_ROOT>/wd4tb/focaloops_desk/scratch_work/v051_results/iwc_focaloop_mapping.json",
+      "--cache-dir",
+      "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/data/iwc_test_cache",
+      "--container-image",
+      "ghcr.io/nekrut/focaloop:0.5.1",
+      "--require-clean-git",
+      "--threads",
+      "8",
+      "--out-json",
+      "<LOCAL_BENCH_ROOT>/wd4tb/focaloops_desk/scratch_work/v051_results/iwc_chromatinloop_14cases.json"
+    ],
+    "tool_versions": {
+      "python": "3.12.16",
+      "focaloop": "0.5.1",
+      "pydeseq2": "0.7.0",
+      "bedtools": "2.31.1",
+      "bowtie2": "2.5.5",
+      "minimap2": "2.31",
+      "samtools": "1.25"
+    }
+  },
+  "suite": "epigenetics",
   "engine_filter": "ChromatinLoop",
   "workflows_tested": 13,
   "cases_total": 14,
@@ -14,7 +51,7 @@
       "doc": "Test outline for ATACseq",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 42,
-      "wall_seconds": 53.62,
+      "wall_seconds": 233.81,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -25,7 +62,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=15893, bam_bytes=0"
+          "detail": "state_bytes=17206, bam_bytes=0"
         },
         {
           "output": "mapping stats",
@@ -67,13 +104,13 @@
           "output": "MACS2 report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MACS2 report) -> self-contained Focaloop HTML report (14062 B)"
+          "detail": "Legacy wrapper report (MACS2 report) -> self-contained Focaloop HTML report (14377 B)"
         },
         {
           "output": "Coverage from MACS2 (bigwig)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "bigwigs=['SRR891268_chr22_enriched.bw'], totalSummary_covered_bp=[27534669]"
+          "detail": "bigwigs=['SRR891268_chr22_enriched.bw'], totalSummary_covered_bp=[27534412]"
         },
         {
           "output": "1kb around summits",
@@ -85,44 +122,72 @@
           "output": "Nb of reads in summits +-500bp",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "mean_frip=0.0205, discovery_in_peak_fragments=3243"
+          "detail": "mean_frip=0.0205, discovery_in_peak_fragments=3576"
         },
         {
           "output": "bigwig_norm",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "bigwigs=['SRR891268_chr22_enriched.bw'], totalSummary_covered_bp=[27534669]"
+          "detail": "bigwigs=['SRR891268_chr22_enriched.bw'], totalSummary_covered_bp=[27534412]"
         },
         {
           "output": "bigwig_norm2",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "bigwigs=['SRR891268_chr22_enriched.bw'], totalSummary_covered_bp=[27534669]"
+          "detail": "bigwigs=['SRR891268_chr22_enriched.bw'], totalSummary_covered_bp=[27534412]"
         },
         {
           "output": "MultiQC on input dataset(s): Stats",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MultiQC on input dataset(s): Stats) -> self-contained Focaloop HTML report (14062 B)"
+          "detail": "Legacy wrapper report (MultiQC on input dataset(s): Stats) -> self-contained Focaloop HTML report (14377 B)"
         },
         {
           "output": "MultiQC webpage",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MultiQC webpage) -> self-contained Focaloop HTML report (14062 B)"
+          "detail": "Legacy wrapper report (MultiQC webpage) -> self-contained Focaloop HTML report (14377 B)"
         }
       ],
       "focaloop_summary": {
         "assay": "atac",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "atac",
+          "assay": "atac",
+          "detected_assay": "atac",
+          "input_kind": "fastq_pe",
+          "junction_chemistry": "arima_v2",
+          "pilot_dedup_fragments": 3452,
+          "nfr_lt120_fraction": 0.3844,
+          "mononucleosome_fraction": 0.2364,
+          "trans_plus_gt1kb_fraction": 0.0142,
+          "non_fr_cis_fraction": 0.0
+        },
         "cutandrun_class": "all",
         "aligner": "bowtie2",
+        "aligner_version": "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
         "normalization": "spmr",
+        "size_factor_mode": "library",
+        "size_factors": {
+          "SRR891268_chr22_enriched": 1.0
+        },
         "diff_method": "None",
+        "peak_set_kind": "single_sample_peaks",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "enable_bio_holdout": false,
+        "adaptive_stop": true,
+        "holdout_kind": "technical_split",
+        "holdout_sample_ids": [],
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
         "broad_domains": false,
         "qval": 0.05,
-        "waves": 2,
+        "waves": 4,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 52.03,
+        "effective_archive_pct": 100.0,
+        "effective_archive_fraction": 1.0,
+        "wall_seconds": 231.86,
         "n_samples": 1,
         "n_consensus_peaks": 184,
         "n_dar_fdr05": 0,
@@ -131,24 +196,54 @@
         "contrast": "",
         "contrast_pretty": "",
         "design": "~condition",
+        "warnings": [],
         "telemetry": [
           {
             "wave": 1,
-            "pct_streamed": 45.0,
-            "n_consensus_peaks": 42,
-            "mean_frip": 0.0086,
+            "pct_streamed": 25.05,
+            "staged_pct_streamed": 25.05,
+            "target_pct": 25.0,
+            "bytes_read": 6602752,
+            "n_consensus_peaks": 11,
+            "mean_frip": 0.00321,
             "jaccard": null,
             "median_abs_delta_lfc": null
           },
           {
             "wave": 2,
+            "pct_streamed": 50.04,
+            "staged_pct_streamed": 50.04,
+            "target_pct": 50.0,
+            "bytes_read": 13189120,
+            "n_consensus_peaks": 52,
+            "mean_frip": 0.0097,
+            "jaccard": 0.2115,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 3,
+            "pct_streamed": 74.97,
+            "staged_pct_streamed": 74.97,
+            "target_pct": 75.0,
+            "bytes_read": 19759104,
+            "n_consensus_peaks": 101,
+            "mean_frip": 0.01509,
+            "jaccard": 0.5149,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 4,
             "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "bytes_read": 26354756,
             "n_consensus_peaks": 184,
             "mean_frip": 0.02051,
-            "jaccard": 0.2283,
-            "median_abs_delta_lfc": 0.0
+            "jaccard": 0.5489,
+            "median_abs_delta_lfc": null
           }
-        ]
+        ],
+        "verdict_q0001": null
       }
     },
     {
@@ -158,7 +253,7 @@
       "doc": "Test outline for average-bigwig-between-replicates.ga",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 4,
-      "wall_seconds": 149.93,
+      "wall_seconds": 60.15,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -169,7 +264,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=456, bam_bytes=0"
+          "detail": "state_bytes=622, bam_bytes=0"
         },
         {
           "output": "average_bigwigs",
@@ -181,13 +276,15 @@
       "focaloop_summary": {
         "assay": "atac",
         "aligner": "bigwig_average",
+        "aligner_version": "none",
         "normalization": "replicate_mean",
+        "size_factor_mode": "replicate_mean",
         "diff_method": "None",
         "broad_domains": false,
         "qval": 0.05,
         "waves": 1,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 145.77,
+        "wall_seconds": 55.52,
         "n_samples": 4,
         "n_groups_averaged": 2,
         "averaged_groups": [
@@ -208,7 +305,7 @@
       "doc": "Test outline for ChIPseq_PE",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 12,
-      "wall_seconds": 42.15,
+      "wall_seconds": 204.2,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -219,19 +316,19 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=4878, bam_bytes=0"
+          "detail": "state_bytes=6096, bam_bytes=0"
         },
         {
           "output": "MultiQC webpage",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MultiQC webpage) -> self-contained Focaloop HTML report (10464 B)"
+          "detail": "Legacy wrapper report (MultiQC webpage) -> self-contained Focaloop HTML report (10850 B)"
         },
         {
           "output": "MultiQC on input dataset(s): Stats",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MultiQC on input dataset(s): Stats) -> self-contained Focaloop HTML report (10464 B)"
+          "detail": "Legacy wrapper report (MultiQC on input dataset(s): Stats) -> self-contained Focaloop HTML report (10850 B)"
         },
         {
           "output": "filtered BAM",
@@ -249,7 +346,7 @@
           "output": "MACS2 peaks",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MACS2 peaks) -> self-contained Focaloop HTML report (10464 B)"
+          "detail": "Legacy wrapper report (MACS2 peaks) -> self-contained Focaloop HTML report (10850 B)"
         },
         {
           "output": "MACS2 narrowPeak",
@@ -261,7 +358,7 @@
           "output": "MACS2 report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MACS2 report) -> self-contained Focaloop HTML report (10464 B)"
+          "detail": "Legacy wrapper report (MACS2 report) -> self-contained Focaloop HTML report (10850 B)"
         },
         {
           "output": "coverage from MACS2",
@@ -278,15 +375,43 @@
       ],
       "focaloop_summary": {
         "assay": "chip",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "chip",
+          "assay": "chip",
+          "detected_assay": "chip",
+          "input_kind": "fastq_pe",
+          "junction_chemistry": "arima_v2",
+          "pilot_dedup_fragments": 7360,
+          "nfr_lt120_fraction": 0.0493,
+          "mononucleosome_fraction": 0.563,
+          "trans_plus_gt1kb_fraction": 0.0084,
+          "non_fr_cis_fraction": 0.0008
+        },
         "cutandrun_class": "all",
         "aligner": "bowtie2",
+        "aligner_version": "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
         "normalization": "spmr",
+        "size_factor_mode": "library",
+        "size_factors": {
+          "wt_H3K4me3": 1.0
+        },
         "diff_method": "None",
+        "peak_set_kind": "single_sample_peaks",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "enable_bio_holdout": false,
+        "adaptive_stop": true,
+        "holdout_kind": "technical_split",
+        "holdout_sample_ids": [],
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
         "broad_domains": false,
         "qval": 0.05,
-        "waves": 1,
+        "waves": 4,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 42.1,
+        "effective_archive_pct": 100.0,
+        "effective_archive_fraction": 1.0,
+        "wall_seconds": 204.15,
         "n_samples": 1,
         "n_consensus_peaks": 10,
         "n_dar_fdr05": 0,
@@ -295,16 +420,54 @@
         "contrast": "",
         "contrast_pretty": "",
         "design": "~condition",
+        "warnings": [],
         "telemetry": [
           {
             "wave": 1,
-            "pct_streamed": 100.0,
-            "n_consensus_peaks": 10,
-            "mean_frip": 0.00208,
+            "pct_streamed": 25.44,
+            "staged_pct_streamed": 25.44,
+            "target_pct": 25.0,
+            "bytes_read": 1441792,
+            "n_consensus_peaks": 0,
+            "mean_frip": 0.0,
             "jaccard": null,
             "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 2,
+            "pct_streamed": 50.31,
+            "staged_pct_streamed": 50.31,
+            "target_pct": 50.0,
+            "bytes_read": 2850816,
+            "n_consensus_peaks": 0,
+            "mean_frip": 0.0,
+            "jaccard": 1.0,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 3,
+            "pct_streamed": 75.18,
+            "staged_pct_streamed": 75.18,
+            "target_pct": 75.0,
+            "bytes_read": 4259840,
+            "n_consensus_peaks": 1,
+            "mean_frip": 0.00023,
+            "jaccard": 0.0,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 4,
+            "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "bytes_read": 5666561,
+            "n_consensus_peaks": 10,
+            "mean_frip": 0.00208,
+            "jaccard": 0.1,
+            "median_abs_delta_lfc": null
           }
-        ]
+        ],
+        "verdict_q0001": null
       }
     },
     {
@@ -314,7 +477,7 @@
       "doc": "Test outline for ChIPseq_SR",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 13,
-      "wall_seconds": 41.41,
+      "wall_seconds": 122.09,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -325,19 +488,19 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=4743, bam_bytes=0"
+          "detail": "state_bytes=5873, bam_bytes=0"
         },
         {
           "output": "MultiQC webpage",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MultiQC webpage) -> self-contained Focaloop HTML report (10251 B)"
+          "detail": "Legacy wrapper report (MultiQC webpage) -> self-contained Focaloop HTML report (10637 B)"
         },
         {
           "output": "MultiQC on input dataset(s): Stats",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MultiQC on input dataset(s): Stats) -> self-contained Focaloop HTML report (10251 B)"
+          "detail": "Legacy wrapper report (MultiQC on input dataset(s): Stats) -> self-contained Focaloop HTML report (10637 B)"
         },
         {
           "output": "filtered BAM",
@@ -355,7 +518,7 @@
           "output": "MACS2 peaks",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MACS2 peaks) -> self-contained Focaloop HTML report (10251 B)"
+          "detail": "Legacy wrapper report (MACS2 peaks) -> self-contained Focaloop HTML report (10637 B)"
         },
         {
           "output": "MACS2 narrowPeak",
@@ -367,13 +530,13 @@
           "output": "MACS2 report",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MACS2 report) -> self-contained Focaloop HTML report (10251 B)"
+          "detail": "Legacy wrapper report (MACS2 report) -> self-contained Focaloop HTML report (10637 B)"
         },
         {
           "output": "coverage from MACS2",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "bigwigs=['wt_H3K4me3.bw'], totalSummary_covered_bp=[6709058]"
+          "detail": "bigwigs=['wt_H3K4me3.bw'], totalSummary_covered_bp=[6709258]"
         },
         {
           "output": "mapping stats",
@@ -384,33 +547,93 @@
       ],
       "focaloop_summary": {
         "assay": "chip",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "chip",
+          "assay": "chip",
+          "detected_assay": "chip",
+          "input_kind": "fastq_se"
+        },
         "cutandrun_class": "all",
         "aligner": "bowtie2",
+        "aligner_version": "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
         "normalization": "spmr",
+        "size_factor_mode": "library",
+        "size_factors": {
+          "wt_H3K4me3": 1.0
+        },
         "diff_method": "None",
+        "peak_set_kind": "single_sample_peaks",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "enable_bio_holdout": false,
+        "adaptive_stop": true,
+        "holdout_kind": "technical_split",
+        "holdout_sample_ids": [],
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
         "broad_domains": false,
         "qval": 0.05,
-        "waves": 1,
+        "waves": 4,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 41.41,
+        "effective_archive_pct": 100.0,
+        "effective_archive_fraction": 1.0,
+        "wall_seconds": 122.05,
         "n_samples": 1,
         "n_consensus_peaks": 9,
         "n_dar_fdr05": 0,
-        "mean_frip": 0.002812,
+        "mean_frip": 0.002787,
         "mean_tss_enrichment": 0.0,
         "contrast": "",
         "contrast_pretty": "",
         "design": "~condition",
+        "warnings": [],
         "telemetry": [
           {
             "wave": 1,
-            "pct_streamed": 100.0,
-            "n_consensus_peaks": 9,
-            "mean_frip": 0.00281,
+            "pct_streamed": 25.52,
+            "staged_pct_streamed": 25.52,
+            "target_pct": 25.0,
+            "bytes_read": 720896,
+            "n_consensus_peaks": 0,
+            "mean_frip": 0.0,
             "jaccard": null,
             "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 2,
+            "pct_streamed": 50.47,
+            "staged_pct_streamed": 50.47,
+            "target_pct": 50.0,
+            "bytes_read": 1425408,
+            "n_consensus_peaks": 1,
+            "mean_frip": 0.00105,
+            "jaccard": 0.0,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 3,
+            "pct_streamed": 75.41,
+            "staged_pct_streamed": 75.41,
+            "target_pct": 75.0,
+            "bytes_read": 2129920,
+            "n_consensus_peaks": 1,
+            "mean_frip": 0.001,
+            "jaccard": 1.0,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 4,
+            "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "bytes_read": 2824478,
+            "n_consensus_peaks": 9,
+            "mean_frip": 0.00279,
+            "jaccard": 0.1111,
+            "median_abs_delta_lfc": null
           }
-        ]
+        ],
+        "verdict_q0001": null
       }
     },
     {
@@ -420,7 +643,7 @@
       "doc": "Test for consensus-peaks-chip-sr.ga",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 26,
-      "wall_seconds": 0.12,
+      "wall_seconds": 0.33,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -431,7 +654,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=5159, bam_bytes=0"
+          "detail": "state_bytes=6451, bam_bytes=0"
         },
         {
           "output": "individual_macs2_narrowPeaks",
@@ -455,7 +678,7 @@
           "output": "multiqc_output",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (multiqc_output) -> self-contained Focaloop HTML report (10054 B)"
+          "detail": "Legacy wrapper report (multiqc_output) -> self-contained Focaloop HTML report (10126 B)"
         },
         {
           "output": "shared_narrowPeak",
@@ -466,15 +689,47 @@
       ],
       "focaloop_summary": {
         "assay": "chip",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "chip",
+          "assay": "chip",
+          "detected_assay": "chip",
+          "input_kind": "bam",
+          "sampled_mapped_reads": 300,
+          "paired_fraction": 0.0,
+          "trans_plus_gt1kb_fraction": 0.0,
+          "trans_plus_gt10kb_fraction": 0.0,
+          "non_fr_cis_fraction": 0.0,
+          "nfr_lt120_fraction": 0.0,
+          "mononucleosome_fraction": 0.0,
+          "unimodal_135_320_fraction": 0.0
+        },
         "cutandrun_class": "all",
         "aligner": "samtools",
+        "aligner_version": "samtools 1.25",
         "normalization": "spmr",
+        "size_factor_mode": "library",
+        "size_factors": {
+          "rep1": 0.37812198,
+          "rep2": 2.80988471,
+          "rep3": 0.94119493
+        },
         "diff_method": "None",
+        "peak_set_kind": "replicate_consensus_peaks",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "enable_bio_holdout": false,
+        "adaptive_stop": true,
+        "holdout_kind": "technical_split",
+        "holdout_sample_ids": [],
+        "n_discovery_samples": 3,
+        "n_holdout_samples": 0,
         "broad_domains": false,
         "qval": 0.05,
         "waves": 1,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 0.09,
+        "effective_archive_pct": 100.0,
+        "effective_archive_fraction": 1.0,
+        "wall_seconds": 0.32,
         "n_samples": 3,
         "n_consensus_peaks": 3,
         "n_dar_fdr05": 0,
@@ -483,16 +738,21 @@
         "contrast": "",
         "contrast_pretty": "",
         "design": "~condition",
+        "warnings": [],
         "telemetry": [
           {
             "wave": 1,
             "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "bytes_read": 59022,
             "n_consensus_peaks": 3,
             "mean_frip": 0.98342,
             "jaccard": null,
             "median_abs_delta_lfc": null
           }
-        ]
+        ],
+        "verdict_q0001": null
       }
     },
     {
@@ -502,7 +762,7 @@
       "doc": "Test for consensus-peaks-chip-pe.ga",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 26,
-      "wall_seconds": 0.09,
+      "wall_seconds": 0.17,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -513,7 +773,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=5148, bam_bytes=0"
+          "detail": "state_bytes=6461, bam_bytes=0"
         },
         {
           "output": "individual_macs2_narrowPeaks",
@@ -537,7 +797,7 @@
           "output": "multiqc_output",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (multiqc_output) -> self-contained Focaloop HTML report (10044 B)"
+          "detail": "Legacy wrapper report (multiqc_output) -> self-contained Focaloop HTML report (10112 B)"
         },
         {
           "output": "shared_narrowPeak",
@@ -548,15 +808,47 @@
       ],
       "focaloop_summary": {
         "assay": "chip",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "chip",
+          "assay": "chip",
+          "detected_assay": "chip",
+          "input_kind": "bam",
+          "sampled_mapped_reads": 600,
+          "paired_fraction": 1.0,
+          "trans_plus_gt1kb_fraction": 0.0,
+          "trans_plus_gt10kb_fraction": 0.0,
+          "non_fr_cis_fraction": 0.0,
+          "nfr_lt120_fraction": 0.01,
+          "mononucleosome_fraction": 0.2233,
+          "unimodal_135_320_fraction": 0.58
+        },
         "cutandrun_class": "all",
         "aligner": "samtools",
+        "aligner_version": "samtools 1.25",
         "normalization": "spmr",
+        "size_factor_mode": "library",
+        "size_factors": {
+          "rep1": 0.27296921,
+          "rep2": 4.49853266,
+          "rep3": 0.81435816
+        },
         "diff_method": "None",
+        "peak_set_kind": "replicate_consensus_peaks",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "enable_bio_holdout": false,
+        "adaptive_stop": true,
+        "holdout_kind": "technical_split",
+        "holdout_sample_ids": [],
+        "n_discovery_samples": 3,
+        "n_holdout_samples": 0,
         "broad_domains": false,
         "qval": 0.05,
         "waves": 1,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 0.08,
+        "effective_archive_pct": 100.0,
+        "effective_archive_fraction": 1.0,
+        "wall_seconds": 0.14,
         "n_samples": 3,
         "n_consensus_peaks": 3,
         "n_dar_fdr05": 0,
@@ -565,16 +857,21 @@
         "contrast": "",
         "contrast_pretty": "",
         "design": "~condition",
+        "warnings": [],
         "telemetry": [
           {
             "wave": 1,
             "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "bytes_read": 166085,
             "n_consensus_peaks": 3,
             "mean_frip": 1.0,
             "jaccard": null,
             "median_abs_delta_lfc": null
           }
-        ]
+        ],
+        "verdict_q0001": null
       }
     },
     {
@@ -584,7 +881,7 @@
       "doc": "Test for consensus-peaks-atac-cutandrun.ga",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 28,
-      "wall_seconds": 0.09,
+      "wall_seconds": 0.15,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -595,7 +892,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=5381, bam_bytes=0"
+          "detail": "state_bytes=6800, bam_bytes=0"
         },
         {
           "output": "individual_macs2_narrowPeaks",
@@ -619,7 +916,7 @@
           "output": "multiqc_output",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (multiqc_output) -> self-contained Focaloop HTML report (10038 B)"
+          "detail": "Legacy wrapper report (multiqc_output) -> self-contained Focaloop HTML report (10377 B)"
         },
         {
           "output": "shared_narrowPeak",
@@ -630,15 +927,48 @@
       ],
       "focaloop_summary": {
         "assay": "atac",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "atac",
+          "assay": "atac",
+          "detected_assay": "chip",
+          "input_kind": "bam",
+          "sampled_mapped_reads": 600,
+          "paired_fraction": 1.0,
+          "trans_plus_gt1kb_fraction": 0.0,
+          "trans_plus_gt10kb_fraction": 0.0,
+          "non_fr_cis_fraction": 0.0,
+          "nfr_lt120_fraction": 0.01,
+          "mononucleosome_fraction": 0.2233,
+          "unimodal_135_320_fraction": 0.58,
+          "contradiction": "Wave-0 pilot detected unimodal non-NFR fragments (nfr_lt120_fraction=0.01) characteristic of ChIP-seq while assay='atac' was requested"
+        },
         "cutandrun_class": "all",
         "aligner": "samtools",
+        "aligner_version": "samtools 1.25",
         "normalization": "spmr",
+        "size_factor_mode": "library",
+        "size_factors": {
+          "rep1": 0.27296921,
+          "rep2": 4.49853266,
+          "rep3": 0.81435816
+        },
         "diff_method": "None",
+        "peak_set_kind": "replicate_consensus_peaks",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "enable_bio_holdout": false,
+        "adaptive_stop": true,
+        "holdout_kind": "technical_split",
+        "holdout_sample_ids": [],
+        "n_discovery_samples": 3,
+        "n_holdout_samples": 0,
         "broad_domains": false,
         "qval": 0.05,
         "waves": 1,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 0.09,
+        "effective_archive_pct": 100.0,
+        "effective_archive_fraction": 1.0,
+        "wall_seconds": 0.15,
         "n_samples": 3,
         "n_consensus_peaks": 3,
         "n_dar_fdr05": 0,
@@ -647,16 +977,23 @@
         "contrast": "",
         "contrast_pretty": "",
         "design": "~condition",
+        "warnings": [
+          "Wave-0 pilot detected unimodal non-NFR fragments (nfr_lt120_fraction=0.01) characteristic of ChIP-seq while assay='atac' was requested"
+        ],
         "telemetry": [
           {
             "wave": 1,
             "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "bytes_read": 166085,
             "n_consensus_peaks": 3,
             "mean_frip": 0.90359,
             "jaccard": null,
             "median_abs_delta_lfc": null
           }
-        ]
+        ],
+        "verdict_q0001": null
       }
     },
     {
@@ -666,7 +1003,7 @@
       "doc": "Test outline for correlation-of-samples-on-peaks",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 8,
-      "wall_seconds": 0.05,
+      "wall_seconds": 0.09,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -677,7 +1014,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=4969, bam_bytes=0"
+          "detail": "state_bytes=6048, bam_bytes=0"
         },
         {
           "output": "Correlation plot",
@@ -689,7 +1026,7 @@
           "output": "deepTools raw counts",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "matched_intervals=20/20, r_sample1=0.9883, r_sample2=0.9857"
+          "detail": "matched_intervals=20/20, r_sample1=0.9969, r_sample2=0.9946"
         },
         {
           "output": "deepTools coverage matrix",
@@ -700,15 +1037,46 @@
       ],
       "focaloop_summary": {
         "assay": "chip",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "chip",
+          "assay": "chip",
+          "detected_assay": "chip",
+          "input_kind": "bam",
+          "sampled_mapped_reads": 1500,
+          "paired_fraction": 0.0,
+          "trans_plus_gt1kb_fraction": 0.0,
+          "trans_plus_gt10kb_fraction": 0.0,
+          "non_fr_cis_fraction": 0.0,
+          "nfr_lt120_fraction": 0.0,
+          "mononucleosome_fraction": 0.0,
+          "unimodal_135_320_fraction": 0.0
+        },
         "cutandrun_class": "all",
         "aligner": "samtools",
+        "aligner_version": "samtools 1.25",
         "normalization": "spmr",
+        "size_factor_mode": "library",
+        "size_factors": {
+          "sample2": 0.99899883,
+          "sample1": 1.00100217
+        },
         "diff_method": "None",
+        "peak_set_kind": "user_input_peaks",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "enable_bio_holdout": false,
+        "adaptive_stop": true,
+        "holdout_kind": "technical_split",
+        "holdout_sample_ids": [],
+        "n_discovery_samples": 2,
+        "n_holdout_samples": 0,
         "broad_domains": false,
         "qval": 0.05,
         "waves": 1,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 0.05,
+        "effective_archive_pct": 100.0,
+        "effective_archive_fraction": 1.0,
+        "wall_seconds": 0.09,
         "n_samples": 2,
         "n_consensus_peaks": 20,
         "n_dar_fdr05": 0,
@@ -717,16 +1085,21 @@
         "contrast": "",
         "contrast_pretty": "",
         "design": "~condition",
+        "warnings": [],
         "telemetry": [
           {
             "wave": 1,
             "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "bytes_read": 76866,
             "n_consensus_peaks": 20,
             "mean_frip": 0.09019,
             "jaccard": null,
             "median_abs_delta_lfc": null
           }
-        ]
+        ],
+        "verdict_q0001": null
       }
     },
     {
@@ -736,7 +1109,7 @@
       "doc": "Test outline for CUT&RUN (hg38 bigwig conversion fails for memory issues)",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 15,
-      "wall_seconds": 41.53,
+      "wall_seconds": 192.18,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -747,7 +1120,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=107515, bam_bytes=0"
+          "detail": "state_bytes=109094, bam_bytes=0"
         },
         {
           "output": "Mapping stats",
@@ -783,46 +1156,104 @@
           "output": "MACS2 peaks xls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MACS2 peaks xls) -> self-contained Focaloop HTML report (14052 B)"
+          "detail": "Legacy wrapper report (MACS2 peaks xls) -> self-contained Focaloop HTML report (14360 B)"
         }
       ],
       "focaloop_summary": {
         "assay": "cutandrun",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "cutandrun",
+          "assay": "cutandrun",
+          "detected_assay": "cutandrun",
+          "input_kind": "fastq_pe",
+          "junction_chemistry": "arima_v2",
+          "pilot_dedup_fragments": 1616,
+          "nfr_lt120_fraction": 0.9839,
+          "mononucleosome_fraction": 0.0012,
+          "trans_plus_gt1kb_fraction": 0.0,
+          "non_fr_cis_fraction": 0.0
+        },
         "cutandrun_class": "all",
         "aligner": "bowtie2",
+        "aligner_version": "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
         "normalization": "spmr",
+        "size_factor_mode": "library",
+        "size_factors": {
+          "Rep1": 1.0
+        },
         "diff_method": "None",
+        "peak_set_kind": "single_sample_peaks",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "enable_bio_holdout": false,
+        "adaptive_stop": true,
+        "holdout_kind": "technical_split",
+        "holdout_sample_ids": [],
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
         "broad_domains": false,
         "qval": 0.05,
-        "waves": 2,
+        "waves": 4,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 41.1,
+        "effective_archive_pct": 100.0,
+        "effective_archive_fraction": 1.0,
+        "wall_seconds": 191.7,
         "n_samples": 1,
         "n_consensus_peaks": 3144,
         "n_dar_fdr05": 0,
-        "mean_frip": 0.194197,
+        "mean_frip": 0.194199,
         "mean_tss_enrichment": 0.0,
         "contrast": "",
         "contrast_pretty": "",
         "design": "~condition",
+        "warnings": [],
         "telemetry": [
           {
             "wave": 1,
-            "pct_streamed": 45.0,
-            "n_consensus_peaks": 634,
-            "mean_frip": 0.08156,
+            "pct_streamed": 25.0,
+            "staged_pct_streamed": 25.0,
+            "target_pct": 25.0,
+            "bytes_read": 19244744,
+            "n_consensus_peaks": 63,
+            "mean_frip": 0.02287,
             "jaccard": null,
             "median_abs_delta_lfc": null
           },
           {
             "wave": 2,
+            "pct_streamed": 50.0,
+            "staged_pct_streamed": 50.0,
+            "target_pct": 50.0,
+            "bytes_read": 38489354,
+            "n_consensus_peaks": 910,
+            "mean_frip": 0.10326,
+            "jaccard": 0.0692,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 3,
+            "pct_streamed": 75.0,
+            "staged_pct_streamed": 75.0,
+            "target_pct": 75.0,
+            "bytes_read": 57734102,
+            "n_consensus_peaks": 1888,
+            "mean_frip": 0.1498,
+            "jaccard": 0.475,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 4,
             "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "bytes_read": 76978596,
             "n_consensus_peaks": 3144,
             "mean_frip": 0.1942,
-            "jaccard": 0.1994,
-            "median_abs_delta_lfc": 0.0
+            "jaccard": 0.5934,
+            "median_abs_delta_lfc": null
           }
-        ]
+        ],
+        "verdict_q0001": null
       }
     },
     {
@@ -832,7 +1263,7 @@
       "doc": "Test outline for CUT&RUN (dm6)",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 15,
-      "wall_seconds": 11.19,
+      "wall_seconds": 25.64,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -843,7 +1274,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=380138, bam_bytes=0"
+          "detail": "state_bytes=401501, bam_bytes=0"
         },
         {
           "output": "Mapping stats",
@@ -879,52 +1310,110 @@
           "output": "MACS2 peaks xls",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (MACS2 peaks xls) -> self-contained Focaloop HTML report (14040 B)"
+          "detail": "Legacy wrapper report (MACS2 peaks xls) -> self-contained Focaloop HTML report (14347 B)"
         },
         {
           "output": "Coverage from MACS2 (bigwig)",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "bigwigs=['Rep1.bw'], totalSummary_covered_bp=[36612672]"
+          "detail": "bigwigs=['Rep1.bw'], totalSummary_covered_bp=[36611829]"
         }
       ],
       "focaloop_summary": {
         "assay": "cutandrun",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "cutandrun",
+          "assay": "cutandrun",
+          "detected_assay": "chip",
+          "input_kind": "fastq_pe",
+          "junction_chemistry": "arima_v2",
+          "pilot_dedup_fragments": 5912,
+          "nfr_lt120_fraction": 0.1235,
+          "mononucleosome_fraction": 0.5279,
+          "trans_plus_gt1kb_fraction": 0.002,
+          "non_fr_cis_fraction": 0.0
+        },
         "cutandrun_class": "all",
         "aligner": "bowtie2",
+        "aligner_version": "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
         "normalization": "spmr",
+        "size_factor_mode": "library",
+        "size_factors": {
+          "Rep1": 1.0
+        },
         "diff_method": "None",
+        "peak_set_kind": "single_sample_peaks",
+        "count_matrix_read_scope": "full_dedup_fragments",
+        "enable_bio_holdout": false,
+        "adaptive_stop": true,
+        "holdout_kind": "technical_split",
+        "holdout_sample_ids": [],
+        "n_discovery_samples": 1,
+        "n_holdout_samples": 0,
         "broad_domains": false,
         "qval": 0.05,
-        "waves": 2,
+        "waves": 4,
         "stop_reason": "all_streams_exhausted",
-        "wall_seconds": 11.02,
+        "effective_archive_pct": 100.0,
+        "effective_archive_fraction": 1.0,
+        "wall_seconds": 25.35,
         "n_samples": 1,
         "n_consensus_peaks": 6320,
         "n_dar_fdr05": 0,
-        "mean_frip": 0.200841,
+        "mean_frip": 0.200845,
         "mean_tss_enrichment": 0.0,
         "contrast": "",
         "contrast_pretty": "",
         "design": "~condition",
+        "warnings": [],
         "telemetry": [
           {
             "wave": 1,
-            "pct_streamed": 45.0,
-            "n_consensus_peaks": 1604,
-            "mean_frip": 0.08627,
+            "pct_streamed": 25.04,
+            "staged_pct_streamed": 25.04,
+            "target_pct": 25.0,
+            "bytes_read": 5406720,
+            "n_consensus_peaks": 547,
+            "mean_frip": 0.03988,
             "jaccard": null,
             "median_abs_delta_lfc": null
           },
           {
             "wave": 2,
+            "pct_streamed": 50.08,
+            "staged_pct_streamed": 50.08,
+            "target_pct": 50.0,
+            "bytes_read": 10813440,
+            "n_consensus_peaks": 2058,
+            "mean_frip": 0.10121,
+            "jaccard": 0.2145,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 3,
+            "pct_streamed": 75.04,
+            "staged_pct_streamed": 75.04,
+            "target_pct": 75.0,
+            "bytes_read": 16203776,
+            "n_consensus_peaks": 4166,
+            "mean_frip": 0.15779,
+            "jaccard": 0.4434,
+            "median_abs_delta_lfc": null
+          },
+          {
+            "wave": 4,
             "pct_streamed": 100.0,
+            "staged_pct_streamed": 100.0,
+            "target_pct": 100.0,
+            "bytes_read": 21592379,
             "n_consensus_peaks": 6320,
             "mean_frip": 0.20084,
-            "jaccard": 0.2354,
-            "median_abs_delta_lfc": 0.0
+            "jaccard": 0.5893,
+            "median_abs_delta_lfc": null
           }
-        ]
+        ],
+        "verdict_q0001": null
       }
     },
     {
@@ -934,7 +1423,7 @@
       "doc": "Test outline for Hi-C_fastqToCool_hicup_cooler",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 28,
-      "wall_seconds": 48.26,
+      "wall_seconds": 156.5,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -945,7 +1434,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=1399706, bam_bytes=0"
+          "detail": "state_bytes=1401182, bam_bytes=0"
         },
         {
           "output": "HiCUP report (html)",
@@ -993,7 +1482,7 @@
           "output": "plot with pyGenomeTracks",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (plot with pyGenomeTracks) -> self-contained Focaloop HTML report (5480 B)"
+          "detail": "Legacy wrapper report (plot with pyGenomeTracks) -> self-contained Focaloop HTML report (5540 B)"
         }
       ],
       "focaloop_summary": {
@@ -1001,7 +1490,7 @@
         "chemistry": "hindiii",
         "aligner": "bowtie2",
         "cis_only": false,
-        "waves": 2,
+        "waves": 3,
         "stop_reason": "all_streams_exhausted",
         "total_pairs": 99742,
         "dedup_valid_pairs": 59835,
@@ -1057,28 +1546,59 @@
         "telemetry": [
           {
             "wave": 1,
-            "pct_streamed": 40.0,
-            "delta_pairs_aligned": 40208,
-            "total_pairs": 40208,
-            "valid_pairs": 24057,
-            "cis_pairs": 15535,
-            "trans_pairs": 8522,
-            "dup_rate": 3.1e-05,
+            "pct_streamed": 30.0,
+            "target_pct": 30.0,
+            "bytes_read": 12265976,
+            "delta_pairs_aligned": 30194,
+            "total_pairs": 30194,
+            "valid_pairs": 18123,
+            "cis_pairs": 11683,
+            "trans_pairs": 6440,
+            "dup_rate": 0.0,
             "matrix_r": null
           },
           {
             "wave": 2,
+            "pct_streamed": 60.0,
+            "target_pct": 60.0,
+            "bytes_read": 24531328,
+            "delta_pairs_aligned": 30038,
+            "total_pairs": 60232,
+            "valid_pairs": 36126,
+            "cis_pairs": 23412,
+            "trans_pairs": 12714,
+            "dup_rate": 4.2e-05,
+            "matrix_r": 0.71238
+          },
+          {
+            "wave": 3,
             "pct_streamed": 100.0,
-            "delta_pairs_aligned": 59534,
+            "target_pct": 100.0,
+            "bytes_read": 40885296,
+            "delta_pairs_aligned": 39510,
             "total_pairs": 99742,
             "valid_pairs": 59835,
             "cis_pairs": 38817,
             "trans_pairs": 21018,
             "dup_rate": 8.8e-05,
-            "matrix_r": 0.73292
+            "matrix_r": null
           }
         ],
-        "wall_seconds": 47.97
+        "aligner_version": "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "hic",
+          "assay": "hic",
+          "detected_assay": "hic",
+          "input_kind": "fastq_pe",
+          "junction_chemistry": "hindiii",
+          "pilot_pairs": 1667,
+          "trans_plus_gt1kb_fraction": 0.6677,
+          "trans_plus_gt10kb_fraction": 0.6395,
+          "non_fr_cis_fraction": 0.3654
+        },
+        "warnings": [],
+        "wall_seconds": 156.17
       }
     },
     {
@@ -1088,7 +1608,7 @@
       "doc": "Test outline for Hi-C_fastqToCool_hicup_cooler",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 33,
-      "wall_seconds": 36.28,
+      "wall_seconds": 156.53,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -1099,7 +1619,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=1399692, bam_bytes=0"
+          "detail": "state_bytes=1401171, bam_bytes=0"
         },
         {
           "output": "HiCUP report (html)",
@@ -1147,7 +1667,7 @@
           "output": "plot with pyGenomeTracks",
           "layer": "legacy_plumbing_mapped",
           "passed": true,
-          "detail": "Legacy wrapper report (plot with pyGenomeTracks) -> self-contained Focaloop HTML report (5432 B)"
+          "detail": "Legacy wrapper report (plot with pyGenomeTracks) -> self-contained Focaloop HTML report (5492 B)"
         }
       ],
       "focaloop_summary": {
@@ -1155,7 +1675,7 @@
         "chemistry": "hindiii",
         "aligner": "bowtie2",
         "cis_only": true,
-        "waves": 2,
+        "waves": 3,
         "stop_reason": "all_streams_exhausted",
         "total_pairs": 99742,
         "dedup_valid_pairs": 322,
@@ -1211,28 +1731,59 @@
         "telemetry": [
           {
             "wave": 1,
-            "pct_streamed": 40.0,
-            "delta_pairs_aligned": 40208,
-            "total_pairs": 40208,
-            "valid_pairs": 24057,
-            "cis_pairs": 15535,
-            "trans_pairs": 8522,
-            "dup_rate": 3.1e-05,
+            "pct_streamed": 30.0,
+            "target_pct": 30.0,
+            "bytes_read": 12265976,
+            "delta_pairs_aligned": 30194,
+            "total_pairs": 30194,
+            "valid_pairs": 18123,
+            "cis_pairs": 11683,
+            "trans_pairs": 6440,
+            "dup_rate": 0.0,
             "matrix_r": null
           },
           {
             "wave": 2,
+            "pct_streamed": 60.0,
+            "target_pct": 60.0,
+            "bytes_read": 24531328,
+            "delta_pairs_aligned": 30038,
+            "total_pairs": 60232,
+            "valid_pairs": 36126,
+            "cis_pairs": 23412,
+            "trans_pairs": 12714,
+            "dup_rate": 4.2e-05,
+            "matrix_r": 0.71238
+          },
+          {
+            "wave": 3,
             "pct_streamed": 100.0,
-            "delta_pairs_aligned": 59534,
+            "target_pct": 100.0,
+            "bytes_read": 40885296,
+            "delta_pairs_aligned": 39510,
             "total_pairs": 99742,
             "valid_pairs": 59835,
             "cis_pairs": 38817,
             "trans_pairs": 21018,
             "dup_rate": 8.8e-05,
-            "matrix_r": 0.73292
+            "matrix_r": null
           }
         ],
-        "wall_seconds": 36.13
+        "aligner_version": "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "hic",
+          "assay": "hic",
+          "detected_assay": "hic",
+          "input_kind": "fastq_pe",
+          "junction_chemistry": "hindiii",
+          "pilot_pairs": 1667,
+          "trans_plus_gt1kb_fraction": 0.6677,
+          "trans_plus_gt10kb_fraction": 0.6395,
+          "non_fr_cis_fraction": 0.3654
+        },
+        "warnings": [],
+        "wall_seconds": 156.15
       }
     },
     {
@@ -1242,7 +1793,7 @@
       "doc": "Test outline for Hi-C_fastqToCool_hicup_cooler",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 7,
-      "wall_seconds": 16.61,
+      "wall_seconds": 22.15,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -1253,7 +1804,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=2402, bam_bytes=0"
+          "detail": "state_bytes=2743, bam_bytes=0"
         },
         {
           "output": "matrix with raw values",
@@ -1275,6 +1826,9 @@
         "cis_only": true,
         "waves": 1,
         "stop_reason": "pairs_input_complete",
+        "raw_pair_rows": 43,
+        "malformed_pairs": 0,
+        "malformed_rate": 0.0,
         "total_pairs": 43,
         "dedup_valid_pairs": 43,
         "cis_pairs": 43,
@@ -1333,7 +1887,15 @@
             "matrix_r": 1.0
           }
         ],
-        "wall_seconds": 16.59
+        "aligner_version": "none",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "hic",
+          "assay": "hic",
+          "input_kind": "pairs"
+        },
+        "warnings": [],
+        "wall_seconds": 22.11
       }
     },
     {
@@ -1343,7 +1905,7 @@
       "doc": "Test outline for Hi-C_fastqToPairs_hicup",
       "target_loop": "ChromatinLoop",
       "iwc_steps_condensed": 9,
-      "wall_seconds": 33.4,
+      "wall_seconds": 152.37,
       "intermediate_bam_bytes": 0,
       "status": "passed",
       "passed": true,
@@ -1354,7 +1916,7 @@
           "output": "_focaloop_state_and_zero_bam",
           "layer": "biological_endpoint",
           "passed": true,
-          "detail": "state_bytes=1399705, bam_bytes=0"
+          "detail": "state_bytes=1401181, bam_bytes=0"
         },
         {
           "output": "HiCUP report (HTML)",
@@ -1386,7 +1948,7 @@
         "chemistry": "hindiii",
         "aligner": "bowtie2",
         "cis_only": false,
-        "waves": 2,
+        "waves": 3,
         "stop_reason": "all_streams_exhausted",
         "total_pairs": 99742,
         "dedup_valid_pairs": 59835,
@@ -1442,28 +2004,59 @@
         "telemetry": [
           {
             "wave": 1,
-            "pct_streamed": 40.0,
-            "delta_pairs_aligned": 40208,
-            "total_pairs": 40208,
-            "valid_pairs": 24057,
-            "cis_pairs": 15535,
-            "trans_pairs": 8522,
-            "dup_rate": 3.1e-05,
+            "pct_streamed": 30.0,
+            "target_pct": 30.0,
+            "bytes_read": 12265976,
+            "delta_pairs_aligned": 30194,
+            "total_pairs": 30194,
+            "valid_pairs": 18123,
+            "cis_pairs": 11683,
+            "trans_pairs": 6440,
+            "dup_rate": 0.0,
             "matrix_r": null
           },
           {
             "wave": 2,
+            "pct_streamed": 60.0,
+            "target_pct": 60.0,
+            "bytes_read": 24531328,
+            "delta_pairs_aligned": 30038,
+            "total_pairs": 60232,
+            "valid_pairs": 36126,
+            "cis_pairs": 23412,
+            "trans_pairs": 12714,
+            "dup_rate": 4.2e-05,
+            "matrix_r": 0.71238
+          },
+          {
+            "wave": 3,
             "pct_streamed": 100.0,
-            "delta_pairs_aligned": 59534,
+            "target_pct": 100.0,
+            "bytes_read": 40885296,
+            "delta_pairs_aligned": 39510,
             "total_pairs": 99742,
             "valid_pairs": 59835,
             "cis_pairs": 38817,
             "trans_pairs": 21018,
             "dup_rate": 8.8e-05,
-            "matrix_r": 0.73292
+            "matrix_r": null
           }
         ],
-        "wall_seconds": 33.25
+        "aligner_version": "<LOCAL_BENCH_ROOT>/wd4tb/iwc_focaloops_desk/tmp/bench_conda/bin/bowtie2-align-s-v256 version 2.5.5",
+        "assay_detection": {
+          "mode": "explicit",
+          "requested_assay": "hic",
+          "assay": "hic",
+          "detected_assay": "hic",
+          "input_kind": "fastq_pe",
+          "junction_chemistry": "hindiii",
+          "pilot_pairs": 1667,
+          "trans_plus_gt1kb_fraction": 0.6677,
+          "trans_plus_gt10kb_fraction": 0.6395,
+          "non_fr_cis_fraction": 0.3654
+        },
+        "warnings": [],
+        "wall_seconds": 152.02
       }
     }
   ]

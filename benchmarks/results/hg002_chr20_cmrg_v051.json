@@ -1,0 +1,212 @@
+{
+  "benchmark": "VariationLoop_GIAB_chr20_NISTv421_and_CMRGv100_Controlled_Gate",
+  "focaloop_version": "0.5.1",
+  "provenance": {
+    "focaloop_version": "0.5.1",
+    "git_commit": "f8cb9d4edd173da6ff0c6b5605156d7998b70826",
+    "base_git_commit": "f8cb9d4edd173da6ff0c6b5605156d7998b70826",
+    "git_dirty": false,
+    "git_status_summary": "clean",
+    "container_image": "ghcr.io/nekrut/focaloop:0.5.1",
+    "container_digest": "ghcr.io/nekrut/focaloop@sha256:9225ea6adf50a9b4fff8c3979cae5c8ffe2679a885da2438c74dbf3c4d96e546 sha256:9225ea6adf50a9b4fff8c3979cae5c8ffe2679a885da2438c74dbf3c4d96e546",
+    "timestamp_utc": "2026-12-02T02:45:28Z",
+    "sanitized_argv": [
+      "<FOCALOOP_REPO>/benchmarks/scripts/run_hg002_chr20_cmrg_v051.py",
+      "--focaloop-repo",
+      "<FOCALOOP_REPO>",
+      "--container-image",
+      "ghcr.io/nekrut/focaloop:0.5.1",
+      "--extra-bin-dir",
+      "/mnt/vgp_inputs/v051_inputs/eval_tools_env/bin",
+      "--require-clean-git",
+      "--ref-fasta",
+      "/mnt/vgp_inputs/v051_inputs/hg002_chr20/chr20.fa",
+      "--reads-r1",
+      "/mnt/vgp_inputs/v051_inputs/hg002_chr20/chr20_R1.fastq.gz",
+      "--reads-r2",
+      "/mnt/vgp_inputs/v051_inputs/hg002_chr20/chr20_R2.fastq.gz",
+      "--cram-path",
+      "/mnt/vgp_inputs/v051_inputs/hg002_chr20/chr20.cram",
+      "--nist-vcf",
+      "/mnt/vgp_inputs/v051_inputs/hg002_chr20/nist_chr20.vcf.gz",
+      "--nist-bed",
+      "/mnt/vgp_inputs/v051_inputs/hg002_chr20/nist_chr20.bed",
+      "--cmrg-vcf",
+      "/mnt/vgp_inputs/v051_inputs/hg002_chr20/cmrg_chr20.vcf.gz",
+      "--cmrg-bed",
+      "/mnt/vgp_inputs/v051_inputs/hg002_chr20/cmrg_chr20.bed",
+      "--work-dir",
+      "/mnt/vgp_work/v051_bench/f4_hg002/hg002_chr20",
+      "--threads",
+      "48",
+      "--out-json",
+      "/mnt/vgp_inputs/v051_results/hg002_chr20_cmrg_v051.json"
+    ],
+    "tool_versions": {
+      "python": "3.12.16",
+      "focaloop": "0.5.1",
+      "pydeseq2": "0.7.0",
+      "bcftools": "1.25",
+      "bwa-mem2": "2.3",
+      "minimap2": "2.31",
+      "samtools": "1.25",
+      "rtg-tools": "Product: RTG Tools 3.13"
+    }
+  },
+  "arms": {
+    "variationloop_wgs_stream": {
+      "wall_seconds": 987.426,
+      "cpu_seconds": 6069.41,
+      "peak_rss_gib": 4.429,
+      "cgroup_memory_peak_gib": 9.254,
+      "peak_scratch_bytes": 87302677,
+      "intermediate_bam_bytes": 0,
+      "nist_v4_2_1": {
+        "overall": {
+          "tp": 81317.0,
+          "fp": 2975.0,
+          "fn": 1272.0,
+          "precision": 0.9647,
+          "recall": 0.9846,
+          "f1": 0.9745
+        },
+        "snp": {
+          "tp": 68709.0,
+          "fp": 1671.0,
+          "fn": 2653.0,
+          "precision": 0.9763,
+          "recall": 0.9628,
+          "f1": 0.9695
+        },
+        "indel": {
+          "tp": 10465.0,
+          "fp": 969.0,
+          "fn": 791.0,
+          "precision": 0.9181,
+          "recall": 0.9297,
+          "f1": 0.9239
+        }
+      },
+      "cmrg_v1_00": {
+        "overall": {
+          "tp": 407.0,
+          "fp": 111.0,
+          "fn": 33.0,
+          "precision": 0.7857,
+          "recall": 0.925,
+          "f1": 0.8497
+        },
+        "snp": {
+          "tp": 339.0,
+          "fp": 50.0,
+          "fn": 27.0,
+          "precision": 0.8715,
+          "recall": 0.9262,
+          "f1": 0.898
+        },
+        "indel": {
+          "tp": 48.0,
+          "fp": 22.0,
+          "fn": 27.0,
+          "precision": 0.6857,
+          "recall": 0.64,
+          "f1": 0.6621
+        }
+      }
+    },
+    "bwa_mem2_bcftools": {
+      "wall_seconds": 1037.839,
+      "cpu_seconds": 6745.03,
+      "peak_rss_gib": 8.034,
+      "cgroup_memory_peak_gib": 14.233,
+      "peak_scratch_bytes": 6052707619,
+      "intermediate_bam_bytes": 5632765642,
+      "nist_v4_2_1": {
+        "overall": {
+          "tp": 81330.0,
+          "fp": 2021.0,
+          "fn": 1259.0,
+          "precision": 0.9759,
+          "recall": 0.9848,
+          "f1": 0.9803
+        },
+        "snp": {
+          "tp": 71007.0,
+          "fp": 1148.0,
+          "fn": 355.0,
+          "precision": 0.9841,
+          "recall": 0.995,
+          "f1": 0.9895
+        },
+        "indel": {
+          "tp": 10234.0,
+          "fp": 1001.0,
+          "fn": 1022.0,
+          "precision": 0.9141,
+          "recall": 0.9092,
+          "f1": 0.9116
+        }
+      },
+      "cmrg_v1_00": {
+        "overall": {
+          "tp": 411.0,
+          "fp": 87.0,
+          "fn": 29.0,
+          "precision": 0.826,
+          "recall": 0.9341,
+          "f1": 0.8767
+        },
+        "snp": {
+          "tp": 360.0,
+          "fp": 78.0,
+          "fn": 6.0,
+          "precision": 0.8219,
+          "recall": 0.9836,
+          "f1": 0.8955
+        },
+        "indel": {
+          "tp": 50.0,
+          "fp": 11.0,
+          "fn": 25.0,
+          "precision": 0.8226,
+          "recall": 0.6667,
+          "f1": 0.7365
+        }
+      }
+    },
+    "variationloop_focused_cram_cmrg": {
+      "wall_seconds": 22.003,
+      "cpu_seconds": 30.89,
+      "peak_rss_gib": 0.464,
+      "cgroup_memory_peak_gib": 0.388,
+      "peak_scratch_bytes": 66044821,
+      "intermediate_bam_bytes": 0,
+      "cmrg_v1_00": {
+        "overall": {
+          "tp": 403.0,
+          "fp": 83.0,
+          "fn": 37.0,
+          "precision": 0.8292,
+          "recall": 0.9159,
+          "f1": 0.8704
+        },
+        "snp": {
+          "tp": 332.0,
+          "fp": 21.0,
+          "fn": 34.0,
+          "precision": 0.9405,
+          "recall": 0.9071,
+          "f1": 0.9235
+        },
+        "indel": {
+          "tp": 48.0,
+          "fp": 19.0,
+          "fn": 27.0,
+          "precision": 0.7164,
+          "recall": 0.64,
+          "f1": 0.6761
+        }
+      }
+    }
+  }
+}

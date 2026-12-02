@@ -1,18 +1,37 @@
 {
   "provenance": {
     "focaloop_version": "0.5.1",
-    "git_commit": "2db5e01847ce65893a85fee05a43215da5e40911",
-    "base_git_commit": "2db5e01847ce65893a85fee05a43215da5e40911",
-    "git_dirty": true,
-    "git_status_summary": "dirty (140 tracked paths modified: .github/workflows/ci-release.yml, DATA_LICENSES.md, README.md, benchmarks/README.md, benchmarks/figures/build_fig1_gdraw.py, benchmarks/figures/build_fig2_expressionloop_hero.py, benchmarks/figures/build_fig3_variationloop_hero.py, benchmarks/figures/build_fig4_geneloop_hero.py (+132 more), diff_sha256=d2bb10533a12)",
-    "container_image": "host_uncontainerized",
-    "container_digest": "host_uncontainerized",
-    "timestamp_utc": "2026-12-01T22:01:15Z",
+    "git_commit": "d23ebf6b8de063f42e17cc44a1a058c704ba32ab",
+    "base_git_commit": "d23ebf6b8de063f42e17cc44a1a058c704ba32ab",
+    "git_dirty": false,
+    "git_status_summary": "clean",
+    "container_image": "ghcr.io/nekrut/focaloop:0.5.1",
+    "container_digest": "ghcr.io/nekrut/focaloop@sha256:97db06b299cd43df0fae040f7048506f22f711fd13d76dcc0386b8eb162f3581 sha256:97db06b299cd43df0fae040f7048506f22f711fd13d76dcc0386b8eb162f3581",
+    "timestamp_utc": "2026-12-02T00:24:45Z",
     "sanitized_argv": [
       "<FOCALOOP_REPO>/benchmarks/scripts/query_insdc_archive_census.py",
-      "--recompute-derived-only"
+      "--recompute-derived-only",
+      "--container-image",
+      "ghcr.io/nekrut/focaloop:0.5.1",
+      "--require-clean-git",
+      "--out-json",
+      "<LOCAL_BENCH_ROOT>/wd4tb/focaloops_desk/scratch_work/v051_results/insdc_archive_census.json"
     ],
-    "tool_versions": {}
+    "tool_versions": {
+      "python": "3.12.16",
+      "focaloop": "0.5.1",
+      "pydeseq2": "0.7.0",
+      "bcftools": "1.25",
+      "bedtools": "2.31.1",
+      "bowtie2": "2.5.5",
+      "bwa-mem2": "2.3",
+      "fastga": "1.5.20260729",
+      "gffcompare": "0.12.10",
+      "kraken2": "2.1.3",
+      "megahit": "1.2.9",
+      "minimap2": "2.31",
+      "samtools": "1.25"
+    }
   },
   "queried_at_utc": "2026-12-01T02:43:36Z",
   "endpoint": "https://www.ebi.ac.uk/ena/portal/api/count",

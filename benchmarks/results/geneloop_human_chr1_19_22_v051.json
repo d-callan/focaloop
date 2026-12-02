@@ -1,0 +1,188 @@
+{
+  "benchmark": "GeneLoop_Human_GRCh38_chr1_19_22_SameNode_Gate",
+  "focaloop_version": "0.5.1",
+  "provenance": {
+    "focaloop_version": "0.5.1",
+    "git_commit": "de8f744135ed1fd50eec62d09aa850c0c8c0ca2b",
+    "base_git_commit": "de8f744135ed1fd50eec62d09aa850c0c8c0ca2b",
+    "git_dirty": false,
+    "git_status_summary": "clean",
+    "container_image": "ghcr.io/nekrut/focaloop:0.5.1",
+    "container_digest": "ghcr.io/nekrut/focaloop@sha256:33e58cb0dad4fa239e1c5e5941039350deca8de8a1077aa67d22fb7502a6ec8f sha256:33e58cb0dad4fa239e1c5e5941039350deca8de8a1077aa67d22fb7502a6ec8f",
+    "timestamp_utc": "2026-12-02T00:45:26Z",
+    "sanitized_argv": [
+      "<FOCALOOP_REPO>/benchmarks/scripts/run_geneloop_human_chr1_19_22_v051.py",
+      "--focaloop-repo",
+      "<FOCALOOP_REPO>",
+      "--container-image",
+      "ghcr.io/nekrut/focaloop:0.5.1",
+      "--require-clean-git",
+      "--genome-fasta",
+      "/mnt/vgp_inputs/v051_inputs/hsap_chr1_19_22/chr1_19_22.fa",
+      "--refseq-gff3",
+      "/mnt/vgp_inputs/v051_inputs/hsap_chr1_19_22/chr1_19_22_refseq.gff3",
+      "--protein-fasta",
+      "/mnt/vgp_inputs/v051_inputs/hsap_chr1_19_22/proteins_no_Homo.faa",
+      "--work-dir",
+      "/mnt/vgp_work/v051_bench/f3_geneloop/geneloop_hsap",
+      "--threads",
+      "56",
+      "--out-json",
+      "/mnt/vgp_inputs/v051_results/geneloop_human_chr1_19_22_v051.json"
+    ],
+    "tool_versions": {
+      "python": "3.12.16",
+      "focaloop": "0.5.1",
+      "pydeseq2": "0.7.0",
+      "gffcompare": "0.12.10",
+      "minimap2": "2.31",
+      "miniprot": "0.18",
+      "samtools": "1.25",
+      "stringtie": "2.1.7"
+    }
+  },
+  "manifest": {
+    "species": "Homo sapiens",
+    "taxid": 9606,
+    "refseq_assembly": "GCF_000001405.40",
+    "chromosomes": {
+      "chr1": "NC_000001.11",
+      "chr19": "NC_000019.10",
+      "chr22": "NC_000022.11"
+    },
+    "rnaseq_sra_runs": [
+      "ERR315331",
+      "ERR315338",
+      "ERR315341",
+      "ERR315352",
+      "ERR315383",
+      "ERR315391",
+      "ERR315402",
+      "ERR315414",
+      "ERR315455",
+      "ERR315477"
+    ]
+  },
+  "geneloop": {
+    "wall_seconds": 1124.94,
+    "wall_hours": 0.3125,
+    "cpu_seconds": 40379.44,
+    "cpu_hours": 11.2165,
+    "peak_rss_gib": 24.234,
+    "cgroup_memory_peak_gib": 28.248,
+    "peak_work_plus_output_disk_bytes": 2074738167,
+    "peak_work_plus_output_disk_gb": 2.0747,
+    "isoform_counts": {
+      "n_all_transcript_proteins": 7302,
+      "n_unique_coding_genes_longest_isoform": 4158
+    },
+    "compleasm_longest_isoform_primates_odb12": {
+      "S": 18.95,
+      "D": 0.31,
+      "F": 0.63,
+      "M": 80.11,
+      "N": 11834,
+      "C": 19.26
+    },
+    "gffcompare_vs_GRCh38_RefSeq": {
+      "all_features": {
+        "levels": {
+          "base": {
+            "sensitivity_pct": 37.6,
+            "precision_pct": 91.2,
+            "f1_pct": 53.25
+          },
+          "exon": {
+            "sensitivity_pct": 48.0,
+            "precision_pct": 79.7,
+            "f1_pct": 59.92
+          },
+          "intron": {
+            "sensitivity_pct": 52.6,
+            "precision_pct": 96.3,
+            "f1_pct": 68.04
+          },
+          "intron_chain": {
+            "sensitivity_pct": 8.6,
+            "precision_pct": 38.7,
+            "f1_pct": 14.07
+          },
+          "transcript": {
+            "sensitivity_pct": 8.8,
+            "precision_pct": 36.0,
+            "f1_pct": 14.14
+          },
+          "locus": {
+            "sensitivity_pct": 33.7,
+            "precision_pct": 57.8,
+            "f1_pct": 42.58
+          }
+        },
+        "counts_summary": {
+          "matching_intron_chains": "2533",
+          "matching_transcripts": "2776",
+          "matching_loci": "2612",
+          "missed_exons": "23265/65037\t( 35.8%)",
+          "novel_exons": "951/39408\t(  2.4%)",
+          "missed_introns": "14443/58863\t( 24.5%)",
+          "novel_introns": "479/32184\t(  1.5%)",
+          "missed_loci": "3669/7754\t( 47.3%)",
+          "novel_loci": "350/4557\t(  7.7%)"
+        }
+      },
+      "protein_coding_loci": {
+        "levels": {
+          "base": {
+            "sensitivity_pct": 49.5,
+            "precision_pct": 89.9,
+            "f1_pct": 63.85
+          },
+          "exon": {
+            "sensitivity_pct": 59.2,
+            "precision_pct": 79.6,
+            "f1_pct": 67.9
+          },
+          "intron": {
+            "sensitivity_pct": 60.7,
+            "precision_pct": 95.9,
+            "f1_pct": 74.34
+          },
+          "intron_chain": {
+            "sensitivity_pct": 10.1,
+            "precision_pct": 39.2,
+            "f1_pct": 16.06
+          },
+          "transcript": {
+            "sensitivity_pct": 10.3,
+            "precision_pct": 35.2,
+            "f1_pct": 15.94
+          },
+          "locus": {
+            "sensitivity_pct": 63.2,
+            "precision_pct": 58.4,
+            "f1_pct": 60.71
+          }
+        },
+        "counts_summary": {
+          "matching_intron_chains": "2509",
+          "matching_transcripts": "2568",
+          "matching_loci": "2411",
+          "missed_exons": "11270/51835\t( 21.7%)",
+          "novel_exons": "1355/38719\t(  3.5%)",
+          "missed_introns": "6692/50389\t( 13.3%)",
+          "novel_introns": "783/31897\t(  2.5%)",
+          "missed_loci": "220/3812\t(  5.8%)",
+          "novel_loci": "457/4156\t( 11.0%)"
+        },
+        "reference_counts": {
+          "coding_genes": 3898,
+          "coding_transcripts": 25061
+        },
+        "predicted_counts": {
+          "coding_genes": 4158,
+          "coding_transcripts": 7302
+        }
+      }
+    }
+  }
+}
