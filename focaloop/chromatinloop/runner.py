@@ -1139,7 +1139,7 @@ def run_chromatinloop_galaxy(
             )
             state_meta = {
                 "engine": "chromatinloop",
-                "version": "0.5.1",
+                "version": "0.5.2",
                 "blueprint_id": "chromatinloop",
                 "assay": "atac",
                 "aligner": "bigwig_average",
@@ -1724,7 +1724,7 @@ def run_chromatinloop_galaxy(
             _inject_report_banners(out_report, warnings_list, [], len(treat_samples))
             state_meta = {
                 "engine": "chromatinloop",
-                "version": "0.5.1",
+                "version": "0.5.2",
                 "blueprint_id": "chromatinloop",
                 "assay": "hic",
                 "aligner": hic_aln_used,
@@ -2787,7 +2787,7 @@ def run_chromatinloop_galaxy(
 
         state_meta = {
             "engine": "chromatinloop",
-            "version": "0.5.1",
+            "version": "0.5.2",
             "blueprint_id": "chromatinloop",
             "assay": eff_assay,
             "aligner": chosen_aln,

@@ -22,7 +22,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-from scipy.stats import norm
+from scipy.stats import f as f_dist, norm
 from statsmodels.stats.multitest import multipletests
 
 from ._fast_c import c_em_sparse
@@ -1126,8 +1126,9 @@ def run_pydeseq2(
     n_cpus: int | None = None,
     *,
     cooks_filter: bool = True,
-) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
-    """Negative-binomial GLM (PyDESeq2). counts: sample x gene. Returns (results, dispersions, size_factors)."""
+    return_replaced_counts: bool = False,
+) -> tuple[pd.DataFrame, pd.Series, pd.Series] | tuple[pd.DataFrame, pd.Series, pd.Series, pd.DataFrame]:
+    """Negative-binomial GLM (PyDESeq2). counts: sample x gene. Returns (results, dispersions, size_factors[, replaced_counts])."""
     import inspect
     from pydeseq2.dds import DeseqDataSet
     from pydeseq2.default_inference import DefaultInference
@@ -1230,7 +1231,26 @@ def run_pydeseq2(
     disp = pd.Series(raw_disp, index=dds.var_names)
     raw_sf = dds.obs["size_factors"] if "size_factors" in dds.obs else np.asarray(dds.obsm["size_factors"]).ravel()
     sf = pd.Series(np.asarray(raw_sf, dtype=np.float64), index=dds.obs_names).reindex(counts.index).fillna(1.0)
-    return ds.results_df.copy(), disp, sf
+    if not return_replaced_counts:
+        return ds.results_df.copy(), disp, sf
+
+    eff_counts = counts.astype(np.float64).copy()
+    ctr = getattr(dds, "counts_to_refit", None)
+    if ctr is not None and getattr(ctr, "n_vars", 0) > 0:
+        ref_cols = [g for g in ctr.var_names if g in eff_counts.columns]
+        if ref_cols:
+            ref_df = pd.DataFrame(
+                np.asarray(ctr[:, ref_cols].X, dtype=np.float64),
+                index=ctr.obs_names,
+                columns=ref_cols,
+            )
+            eff_counts.loc[ref_df.index, ref_cols] = ref_df
+    zero_genes = getattr(dds, "new_all_zeroes_genes", None)
+    if zero_genes is not None and len(zero_genes) > 0:
+        z_cols = [g for g in zero_genes if g in eff_counts.columns]
+        if z_cols:
+            eff_counts.loc[dds.obs_names, z_cols] = 0.0
+    return ds.results_df.copy(), disp, sf, eff_counts
 
 
 def _assemble_de_dataframe(
@@ -1252,6 +1272,7 @@ def _assemble_de_dataframe(
     asm_counts: pd.DataFrame | None = None,
     group_asms: dict[str, set[str]] | None = None,
     core_asm_counts: pd.DataFrame | None = None,
+    replaced_counts: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Vectorized uncertainty propagation, tech-vs-bio variance fraction, and exact BH adjustment."""
     factor, lvl_a, lvl_b = contrast
@@ -1265,7 +1286,8 @@ def _assemble_de_dataframe(
             "se_source", "present_in_all_strains", "status",
         ])
     sf_s = sf.reindex(counts.index)
-    norm_c = counts.div(sf_s, axis=0)
+    counts_for_norm = replaced_counts.reindex(index=counts.index, columns=cols) if replaced_counts is not None else counts
+    norm_c = counts_for_norm.div(sf_s, axis=0)
     norm_v = avar.reindex(index=counts.index, columns=cols).fillna(0.0).div(sf_s ** 2, axis=0)
     cond_col = meta.loc[counts.index, factor].astype(str)
     a_s = [s for s in counts.index if cond_col.loc[s] == str(lvl_a)]
@@ -1738,7 +1760,7 @@ def de_with_uncertainty(
     Also returns the technical (Poisson read-sampling) vs biological (NB dispersion)
     variance fraction per gene and a demand score peaking at the decision boundary.
     """
-    res, disp, sf = run_pydeseq2(counts, meta, contrast, design)
+    res, disp, sf, eff_counts = run_pydeseq2(counts, meta, contrast, design, return_replaced_counts=True)
     df = _assemble_de_dataframe(
         counts, avar, meta, contrast, res, disp, sf,
         dna_prob, symbols, gene_ids, iteration, min_expressed_reads,
@@ -1747,6 +1769,7 @@ def de_with_uncertainty(
         asm_counts=asm_counts,
         group_asms=group_asms,
         core_asm_counts=core_asm_counts,
+        replaced_counts=eff_counts,
     )
     return (df, disp, sf) if return_fit else df
 
@@ -2010,6 +2033,108 @@ def combine_zoom_gene_tables(
     return counts_scaled, combined_scaled, avar_comb
 
 
+def _deseq2_trimmed_mean_1d(x: np.ndarray, trim: float) -> float:
+    n = len(x)
+    if n == 0:
+        return 0.0
+    s = np.sort(x)
+    ntrim = int(math.floor(n * trim))
+    if n - 2 * ntrim <= 0:
+        return float(s.mean())
+    return float(s[ntrim : n - ntrim].mean())
+
+
+def _cooks_sanitize_zoom_gene(
+    y: np.ndarray,
+    X: np.ndarray,
+    off: np.ndarray,
+    min_replicates: int = 7,
+) -> tuple[np.ndarray, bool, bool]:
+    """DESeq2/PyDESeq2-consistent Cook's outlier replacement (n_cell >= 7) and masking (3 <= n_cell < 7).
+
+    Prevents a count-assay split between PyDESeq2's outlier-replaced dispersions (fitted on
+    trimmed-mean replaced counts when n_cell >= 7) and raw zoomed counts ``y`` during Stage-5
+    post-zoom refits and warm follow-up queries. Returns ``(y_clean, is_cooks_masked, any_replaced)``.
+    """
+    y_arr = np.asarray(y, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    off_arr = np.asarray(off, dtype=np.float64)
+    n, p = X_arr.shape
+    if n <= p or float(y_arr.sum()) <= 0.0:
+        return y_arr, False, False
+
+    cell_keys = [tuple(np.round(row, 8).tolist()) for row in X_arr]
+    counts_by_key: dict[tuple[float, ...], int] = {}
+    groups_by_key: dict[tuple[float, ...], list[int]] = {}
+    for idx_i, k in enumerate(cell_keys):
+        counts_by_key[k] = counts_by_key.get(k, 0) + 1
+        groups_by_key.setdefault(k, []).append(idx_i)
+
+    cell_n = np.array([counts_by_key[k] for k in cell_keys], dtype=np.int64)
+    use_for_max = cell_n >= 3
+    replaceable = cell_n >= min_replicates
+    if not (bool(use_for_max.any()) or bool(replaceable.any())):
+        return y_arr, False, False
+
+    exp_off = np.exp(off_arr)
+    q = y_arr / np.maximum(exp_off, 1e-12)
+    m = float(q.mean())
+    if m <= 0.0:
+        return y_arr, False, False
+
+    trimratios = (1.0 / 3.0, 1.0 / 4.0, 1.0 / 8.0)
+    scales = (2.04, 1.86, 1.51)
+    if bool(use_for_max.any()):
+        v_max = 0.0
+        for idxs in groups_by_key.values():
+            nc = len(idxs)
+            if nc < 3:
+                continue
+            b = 2 if nc >= 23.5 else (1 if nc >= 3.5 else 0)
+            qc = q[idxs]
+            cm = _deseq2_trimmed_mean_1d(qc, trimratios[b])
+            sq = (qc - cm) ** 2
+            vc = scales[b] * _deseq2_trimmed_mean_1d(sq, trimratios[b])
+            if vc > v_max:
+                v_max = vc
+        v = v_max
+    else:
+        cm = _deseq2_trimmed_mean_1d(q, 0.125)
+        v = 1.51 * _deseq2_trimmed_mean_1d((q - cm) ** 2, 0.125)
+    alpha_rob = max(0.04, (v - m) / (m * m))
+
+    var_raw = float(np.var(q, ddof=1)) if n > 1 else 0.0
+    alpha_fit = max(0.04, (var_raw - m) / (m * m))
+    beta_hat, _ = nb_glm_wald(y_arr, X_arr, off_arr, alpha_fit, prior_sd_log2=1e6)
+    mu = np.exp(np.clip(X_arr @ beta_hat + off_arr, -30.0, 30.0))
+    w = mu / (1.0 + alpha_fit * mu)
+    xtwx_inv = np.linalg.pinv((X_arr.T * w) @ X_arr)
+    h = np.clip(w * np.einsum("ij,jk,ik->i", X_arr, xtwx_inv, X_arr), 0.0, 1.0 - 1e-6)
+
+    v_cooks = mu * (1.0 + alpha_rob * mu)
+    cooks = ((y_arr - mu) ** 2 / np.maximum(v_cooks * p, 1e-12)) * (h / ((1.0 - h) ** 2))
+    cooks_cutoff = float(f_dist.ppf(0.99, p, n - p))
+    over = cooks > cooks_cutoff
+
+    y_clean = y_arr.copy()
+    rep_mask = replaceable & over
+    any_rep = bool(np.any(rep_mask))
+    if any_rep:
+        trim_bm = _deseq2_trimmed_mean_1d(q, 0.2)
+        y_clean[rep_mask] = np.floor(trim_bm * exp_off[rep_mask])
+
+    rem_cooks = cooks.copy()
+    if any_rep:
+        rem_cooks[replaceable] = 0.0
+    cooks_masked = bool(np.any(rem_cooks[use_for_max] > cooks_cutoff))
+    if cooks_masked and p == 2 and len(groups_by_key) == 2:
+        max_pos = int(np.argmax(cooks))
+        if int(np.sum(y_arr > y_arr[max_pos])) >= 3:
+            cooks_masked = False
+
+    return y_clean, cooks_masked, any_rep
+
+
 def refit_genes_with_depth_offsets(
     de: pd.DataFrame,
     counts_global: pd.DataFrame,
@@ -2026,8 +2151,8 @@ def refit_genes_with_depth_offsets(
     """Replace the DE rows of ``genes`` using (global + zoom) counts with per-sample depth offsets.
 
     depth_scale[s] = global_bytes_s / (global_bytes_s + zoom_bytes_s), i.e. the zoomed gene was
-    observed at 1/depth_scale times the global depth in sample s.  Dispersions and size factors
-    come from the global PyDESeq2 fit under ``design``; BH is recomputed over all genes.
+    observed at 1/depth_scale times the global depth in sample s. Dispersions and size factors
+    come from the global PyDESeq2 fit under ``design`` and BH is recomputed over all genes.
     """
     factor, lvl_a, lvl_b = contrast
     if disp is None or sf is None:
@@ -2091,15 +2216,33 @@ def refit_genes_with_depth_offsets(
         # Preserve unexpressed status when a 0-count candidate received zero reads in both global and zoom passes
         if float(y[keep].sum()) < 1.0 and status_arr[ri] == "unexpressed":
             continue
+        y_k_clean, cooks_masked_z, any_rep_z = _cooks_sanitize_zoom_gene(
+            y[keep], X[keep], off[keep]
+        )
+        if cooks_masked_z:
+            pval_arr[ri] = np.nan
+            sr_arr[ri] = float(y[ab_mask].sum())
+            status_arr[ri] = "cooks_outlier"
+            continue
+        if any_rep_z and float(y_k_clean.sum()) < 1.0:
+            lfc_arr[ri] = 0.0
+            bm_arr[ri] = 0.0
+            pval_arr[ri] = np.nan
+            sr_arr[ri] = float(y[ab_mask].sum())
+            status_arr[ri] = "low_depth"
+            continue
         alpha = float(disp.get(g, np.nan))
         if not np.isfinite(alpha):
             alpha = med_disp
-        beta, _se, cov = nb_glm_wald(y[keep], X[keep], off[keep], alpha, return_cov=True)
+        beta, _se, cov = nb_glm_wald(y_k_clean, X[keep], off[keep], alpha, return_cov=True)
         lfc = float((c_vec @ beta) / math.log(2.0))
         se_l = float(math.sqrt(max(0.0, float(c_vec @ cov @ c_vec))) / math.log(2.0))
         pv = float(pv_a_arr[ri]) if np.isfinite(pv_a_arr[ri]) else 0.0
         if av_vals is not None and g in av_col_idx and has_ab:
-            norm_y = y / exp_off
+            y_eff = y.copy()
+            if any_rep_z:
+                y_eff[keep] = y_k_clean
+            norm_y = y_eff / exp_off
             v = av_vals[:, av_col_idx[g]] / exp_off_sq
             ma = float(norm_y[is_a].mean()) + 0.5
             mb = float(norm_y[is_b].mean()) + 0.5
@@ -2114,7 +2257,7 @@ def refit_genes_with_depth_offsets(
         ci_hi_arr[ri] = lfc + 1.96 * se_tot
         pval_arr[ri] = float(2.0 * norm.sf(z))
         sr_arr[ri] = float(y[ab_mask].sum())
-        bm_arr[ri] = float(np.mean(y[keep] / exp_off[keep]))
+        bm_arr[ri] = float(np.mean(y_k_clean / exp_off[keep]))
         status_arr[ri] = "zoomed"
         se_src_arr[ri] = "nb_glm_wald_ridge"
 

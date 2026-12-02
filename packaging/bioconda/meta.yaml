@@ -1,5 +1,5 @@
 {% set name = "focaloop" %}
-{% set version = "0.5.1" %}
+{% set version = "0.5.2" %}
 
 package:
   name: {{ name|lower }}
@@ -7,16 +7,15 @@ package:
 
 source:
   url: https://github.com/nekrut/focaloop/archive/refs/tags/v{{ version }}.tar.gz
-  # Populate with `curl -sL .../v0.5.1.tar.gz | sha256sum` when tagging v0.5.1 for bioconda-recipes PR
   sha256: 0000000000000000000000000000000000000000000000000000000000000000
 
 build:
   number: 0
-  skip: True  # [py < 310 or win]
-  run_exports:
-    - {{ pin_subpackage('focaloop', max_pin="x.x") }}
+  skip: true  # [py < 310 or win]
   entry_points:
     - focaloop = focaloop.cli:main
+  run_exports:
+    - {{ pin_subpackage('focaloop', max_pin="x.x") }}
 
 requirements:
   build:
@@ -30,10 +29,6 @@ requirements:
     - pip
     - setuptools >=77
   run:
-    # xsra (0.2.29, crates.io) and standalone kallisto (v0.51.1) are bundled in the container image
-    # and optional under conda (ExpressionLoop uses piscem and salmon by default while bioconda
-    # kallisto pulls hdf5 1.14.3 which conflicts with h5py >=3.16.0, and archive streaming falls back
-    # automatically to ENA HTTPS byte-range slices when xsra is absent)
     - python
     - numpy >=1.24
     - pandas >=2.0
@@ -93,6 +88,8 @@ requirements:
     - bzip2 >=1.0.8
     - hifiasm >=0.25.0
     - compleasm >=0.2.6
+    - seqkit
+    - curl
 
 test:
   imports:
@@ -114,11 +111,18 @@ test:
     - focaloop chromatinloop --help >/dev/null
     - focaloop metaloop --help >/dev/null
     - focaloop query --help >/dev/null
-    - test -x "$PREFIX/bin/glcore"
-    - test -x "$PREFIX/bin/chrom_core"
-    - test -x "$PREFIX/bin/asm_trim_core"
-    - test -x "$PREFIX/bin/asm_logan_yak_core"
-    - test -x "$PREFIX/bin/meta_depth_stream"
+    - '(glcore 2>&1 || true) | grep -q "usage: glcore"'
+    - 'prep_unitigs_filt_adapt < /dev/null'
+    - '(logan_var_pileup 2>&1 || true) | grep -q "usage: logan_var_pileup"'
+    - 'prep_expr_unitigs < /dev/null'
+    - '(expr_sam_ec_v2 2>&1 || true) | grep -q "usage: expr_sam_ec_v2"'
+    - 'asm_hic_core < /dev/null'
+    - 'asm_trim_core < /dev/null'
+    - 'asm_decon_core < /dev/null'
+    - '(chrom_core 2>&1 || true) | grep -q "Usage: chrom_core"'
+    - '(meta_depth_stream 2>&1 || true) | grep -q "Usage: meta_depth_stream"'
+    - 'printf ">u ka:f:5.0\nACGTACGTACGTACGTACGTACGTACGTACG\n" | asm_logan_yak_core >/dev/null'
+    - python -c "assert len(__import__('focaloop.galaxy_runners', fromlist=['prebuild_all_native_libs']).prebuild_all_native_libs()) == 23"
 
 about:
   home: https://github.com/nekrut/focaloop
@@ -127,11 +131,13 @@ about:
   license_file:
     - LICENSE
     - DATA_LICENSES.md
-  summary: "Stateful streaming genomics suite across ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query."
+  summary: "Adaptive streaming genomics suite for expression, variation, annotation, assembly, chromatin, and metagenomics"
+  description: |
+    Focaloop unifies six adaptive byte-budgeted streaming genomics engines
+    (ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, and
+    MetaLoop) with Focaloop ChromAlign and Focaloop Query.
   dev_url: https://github.com/nekrut/focaloop
 
 extra:
   recipe-maintainers:
     - nekrut
-  identifiers:
-    - biotools:focaloop

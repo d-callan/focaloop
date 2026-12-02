@@ -51,13 +51,13 @@ def _ensure_writable_xdg_cache() -> None:
 
 
 def test_macros_conda_pins_external_requirements_and_decision_a4() -> None:
-    """Verify 0.5.1 version, xsra removal, 100% version parity with container/environment.yml, external binaries, and Decision A4."""
+    """Verify 0.5.2 version, xsra removal, 100% version parity with container/environment.yml, external binaries, and Decision A4."""
     macros_path = TOOLS_DIR / "macros.xml"
     raw = macros_path.read_text(encoding="utf-8")
     root = ET.parse(macros_path).getroot()
 
     tokens = {t.attrib.get("name"): (t.text or "").strip() for t in root.findall("./token")}
-    assert tokens.get("@TOOL_VERSION@") == "0.5.1"
+    assert tokens.get("@TOOL_VERSION@") == "0.5.2"
     assert tokens.get("@VERSION_SUFFIX@") == "0"
 
     # 1. Nonexistent xsra package and stale pins eliminated across macros.xml and all 8 wrappers
@@ -79,7 +79,7 @@ def test_macros_conda_pins_external_requirements_and_decision_a4() -> None:
 
     # Container-built packages whose Bioconda release versions are pinned explicitly
     container_built_bioconda_pins = {
-        "focaloop": "0.5.1",
+        "focaloop": "0.5.2",
         "hifiasm": "0.25.0",
         "compleasm": "0.2.10",
         "kallisto": "0.51.1",

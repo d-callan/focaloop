@@ -87,7 +87,9 @@ def test_benchmark_docs_hygiene_and_strict_json() -> None:
         rdoc = json.loads(rj.read_text(encoding="utf-8"))
         prov_blk = rdoc["provenance"]
         assert prov_blk["git_dirty"] is False, f"Dirty git provenance in {rj.name}: {prov_blk}"
-        assert rdoc.get("focaloop_version", prov_blk["focaloop_version"]) == "0.5.1", f"Non-0.5.1 version in {rj.name}"
+        assert rdoc.get("focaloop_version", prov_blk["focaloop_version"]) in {"0.5.1", "0.5.2"}, (
+            f"Unexpected benchmark version in {rj.name}"
+        )
 
     json_files = sorted((BENCH_DIR / "results").rglob("*.json")) + sorted(
         (BENCH_DIR / "historical_pre051").rglob("*.json")

@@ -455,7 +455,7 @@ def test_g5_all_27_c_sources_compile_and_run_under_asan_ubsan(tmp_path: Path) ->
 
 
 def test_g8_galaxy25_config_upload_routing_setup_and_legacy_blueprints(tmp_path: Path) -> None:
-    """4. Verify `galaxy_25_focaloop.yml` upload/assembly destinations, SQLite single-worker safety, CVMFS bind, and 0.5.1 metadata."""
+    """4. Verify `galaxy_25_focaloop.yml` upload/assembly destinations, SQLite single-worker safety, CVMFS bind, and 0.5.2 metadata."""
     gx_cfg = yaml.safe_load((REPO_ROOT / "galaxy" / "galaxy_25_focaloop.yml").read_text(encoding="utf-8"))
     gx = gx_cfg["galaxy"]
 
@@ -495,11 +495,11 @@ def test_g8_galaxy25_config_upload_routing_setup_and_legacy_blueprints(tmp_path:
     assert "/cvmfs:/cvmfs:ro" in setup_txt
     assert "config/tool_data_table_conf.xml" in setup_txt
     assert "GALAXY_ASSEMBLY_MEMORY_MB" in setup_txt
-    assert "0.5.1" in setup_txt and "0.5.0" not in setup_txt
+    assert "0.5.2" in setup_txt and "0.5.0" not in setup_txt
 
-    # Deploy README checks: accurate 0.5.1 docs, no galaxyproject:0.3.0, no Galaxy 27.0 claims, no max_upload_size
+    # Deploy README checks: accurate 0.5.2 docs, no galaxyproject:0.3.0, no Galaxy 27.0 claims, no max_upload_size
     deploy_md = (REPO_ROOT / "galaxy" / "README_galaxy25_deploy.md").read_text(encoding="utf-8")
-    assert "ghcr.io/nekrut/focaloop:0.5.1" in deploy_md
+    assert "ghcr.io/nekrut/focaloop:0.5.2" in deploy_md
     assert "galaxyproject/focaloop" not in deploy_md
     assert "Galaxy 27.0" not in deploy_md
     assert "max_upload_size" not in deploy_md
@@ -526,7 +526,7 @@ def test_g8_galaxy25_config_upload_routing_setup_and_legacy_blueprints(tmp_path:
     except ImportError:
         import tomli as tomllib  # type: ignore[no-redef]
     pyproj = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproj["project"]["version"] == "0.5.1"
+    assert pyproj["project"]["version"] == "0.5.2"
     assert pyproj["project"]["license"] == "LicenseRef-Mixed-MIT-CCBY-NC"
     assert set(pyproj["project"]["license-files"]) >= {"LICENSE", "DATA_LICENSES.md"}
     assert "pydeseq2>=0.7.0" in pyproj["project"]["optional-dependencies"]["engines"]
@@ -539,7 +539,7 @@ def test_g8_galaxy25_config_upload_routing_setup_and_legacy_blueprints(tmp_path:
 
 def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
     """5. Verify `ci-release.yml` strict tag guard, `environment.yml`==`macros.xml` parity, `DATA_LICENSES.md` SHA-256s, and `meta.yaml`."""
-    # A. ci-release.yml: dynamic pyproject version, strict tag-only :0.5.1 publish guard, HIFIASM_STREAM_BIN + HIFIASM_VANILLA_BIN, full pytest suite, Galaxy XSD/lint WARN
+    # A. ci-release.yml: dynamic pyproject version, strict tag-only :0.5.2 publish guard, HIFIASM_STREAM_BIN + HIFIASM_VANILLA_BIN, full pytest suite, Galaxy XSD/lint WARN
     ci_path = REPO_ROOT / ".github" / "workflows" / "ci-release.yml"
     ci_raw = ci_path.read_text(encoding="utf-8")
     assert "0.4.1" not in ci_raw and "0.5.0" not in ci_raw
@@ -575,10 +575,10 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
     assert "fastga" in dep_map and tuple(int(x) for x in dep_map["fastga"].split(".")[:2]) >= (1, 5)
 
     macros_root = ET.parse(REPO_ROOT / "tools" / "focaloop" / "macros.xml").getroot()
-    container_only = {"focaloop": "0.5.1", "hifiasm": "0.25.0", "compleasm": "0.2.10", "kallisto": "0.51.1"}
+    container_only = {"focaloop": "0.5.2", "hifiasm": "0.25.0", "compleasm": "0.2.10", "kallisto": "0.51.1"}
     for req_el in macros_root.findall(".//requirement[@type='package']"):
         rpkg = (req_el.text or "").strip()
-        rver = (req_el.attrib.get("version") or "").strip().replace("@TOOL_VERSION@", "0.5.1")
+        rver = (req_el.attrib.get("version") or "").strip().replace("@TOOL_VERSION@", "0.5.2")
         assert rpkg != "xsra", "Nonexistent Bioconda package 'xsra' must not appear in macros.xml"
         if rpkg in container_only:
             assert rver == container_only[rpkg]
@@ -615,14 +615,14 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
     build_sh_path = REPO_ROOT / "packaging" / "bioconda" / "build.sh"
     assert meta_path.is_file() and build_sh_path.is_file()
     meta_raw = meta_path.read_text(encoding="utf-8")
-    assert '{% set version = "0.5.1" %}' in meta_raw
+    assert '{% set version = "0.5.2" %}' in meta_raw
     assert "stdlib('c')" in meta_raw
     rendered = re.sub(r"\{%.*?%\}", "", meta_raw)
-    rendered = rendered.replace("{{ name|lower }}", "focaloop").replace("{{ version }}", "0.5.1")
+    rendered = rendered.replace("{{ name|lower }}", "focaloop").replace("{{ version }}", "0.5.2")
     rendered = re.sub(r"\{\{.*?\}\}", "conda_macro", rendered)
     meta_doc = yaml.safe_load(rendered)
     assert meta_doc["package"]["name"] == "focaloop"
-    assert meta_doc["package"]["version"] == "0.5.1"
+    assert meta_doc["package"]["version"] == "0.5.2"
     assert meta_doc["about"]["license"] == "LicenseRef-Mixed-MIT-GPL-CCBY-NC"
 
     run_pkgs = {str(item).split()[0].strip() for item in meta_doc["requirements"]["run"]}
