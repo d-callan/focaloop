@@ -9,8 +9,9 @@ all: install-native
 install-native:
 	FOCALOOP_PORTABLE_ISA=$(FOCALOOP_PORTABLE_ISA) "$(PYTHON)" scripts/build_native.py --prefix "$(PREFIX)"
 
-install: install-native
+install:
 	"$(PYTHON)" -m pip install . --no-deps --no-build-isolation -vv
+	$(MAKE) install-native PREFIX="$(PREFIX)" PYTHON="$(PYTHON)" FOCALOOP_PORTABLE_ISA="$(FOCALOOP_PORTABLE_ISA)"
 
 clean:
 	rm -rf build dist *.egg-info

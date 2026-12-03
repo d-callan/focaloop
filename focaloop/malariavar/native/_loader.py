@@ -165,9 +165,21 @@ def ensure_shared_lib(
                     if cand_name == unhashed_fname and not has_artifact_stamp(cand):
                         rparent = cand.resolve().parent
                         if min_mtime is not None and cand.stat().st_mtime < min_mtime and not _is_under_container_root(rparent):
-                            continue
-                        if not _is_under_container_root(rparent) and os.access(rparent, os.W_OK):
-                            continue
+                            try:
+                                _detect_cc()
+                                continue
+                            except RuntimeError:
+                                pass
+                        if (
+                            not _is_under_sys_prefix(rparent)
+                            and not _is_under_container_root(rparent)
+                            and os.access(rparent, os.W_OK)
+                        ):
+                            try:
+                                _detect_cc()
+                                continue
+                            except RuntimeError:
+                                pass
                     if not _has_expected_symbol(cand, lib_stem):
                         continue
                     return cand

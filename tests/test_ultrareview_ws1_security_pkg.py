@@ -892,3 +892,57 @@ def test_r2_ws1_native_cache_stat_build_dir_stamp_and_numba_0700(
     assert nc.verify_artifact_stamp(dst_stamp_dir / "glcore", "aaaaaaaaaaaaaaaa")
 
 
+def test_bioconda_prebuilt_prefix_loads_all_23_native_libs_without_c_compiler(tmp_path: Path) -> None:
+    """Verify `scripts/build_native.py --prefix` satisfies all 23 `prebuild_all_native_libs` lookups with zero C compiler on PATH."""
+    conda_prefix = tmp_path / "conda_test_env"
+    subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "build_native.py"), "--prefix", str(conda_prefix)],
+        check=True,
+    )
+
+    no_cc_bin = tmp_path / "no_cc_bin"
+    no_cc_bin.mkdir(mode=0o755)
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in (
+            "CC",
+            "CFLAGS",
+            "LDFLAGS",
+            "FOCALOOP_NATIVE_CACHE",
+            "FOCALOOP_NATIVE_DIR",
+            "FOCALOOP_BIN_CACHE",
+            "FOCALOOP_BUILD_NATIVE_DIR",
+        )
+    }
+    clean_env["PATH"] = str(no_cc_bin)
+    clean_env["FOCALOOP_PORTABLE_ISA"] = "1"
+    clean_env["XDG_CACHE_HOME"] = str(tmp_path / "isolated_xdg")
+
+    probe_code = (
+        "import sys; from pathlib import Path; import focaloop._native_cache as nc; "
+        f"pref = Path({str(conda_prefix)!r}).resolve(); "
+        "sys.prefix = str(pref); "
+        f"nc._CONTAINER_CACHE_ROOTS = (Path({str(tmp_path / 'no_container')!r}),); "
+        "from focaloop.galaxy_runners import prebuild_all_native_libs; "
+        "built = prebuild_all_native_libs(); "
+        "assert len(built) == 23, built; "
+        "outside = {k: v for k, v in built.items() if pref not in Path(v).resolve().parents}; "
+        "assert not outside, f'Artifacts missed prebuilt prefix: {outside}'"
+    )
+
+    # 1. Standard mtimes (artifacts newer than installed C sources)
+    subprocess.run([sys.executable, "-c", probe_code], env=clean_env, check=True)
+
+    # 2. Skewed mtimes (e.g. conda/pip unpacking C sources with mtime newer than prebuilt .so/binaries)
+    for art in (conda_prefix / "share" / "focaloop" / "native_cache").iterdir():
+        if art.is_file():
+            os.utime(art, (1_500_000_000, 1_500_000_000))
+    for art in (conda_prefix / "bin").iterdir():
+        if art.is_file():
+            os.utime(art, (1_500_000_000, 1_500_000_000))
+    subprocess.run([sys.executable, "-c", probe_code], env=clean_env, check=True)
+
+
+

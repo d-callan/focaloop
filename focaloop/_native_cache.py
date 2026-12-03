@@ -687,7 +687,11 @@ def find_prebuilt_artifact(
                     resolved_parent = cand.resolve().parent
                     if not _is_under_container_root(resolved_parent):
                         if cand.stat().st_mtime < min_mtime:
-                            continue
+                            try:
+                                pick_c_compiler()
+                                continue
+                            except RuntimeError:
+                                pass
                 return cand
             except (PermissionError, FileNotFoundError, OSError):
                 continue
