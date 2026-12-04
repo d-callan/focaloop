@@ -56,8 +56,9 @@ source, the source wins — note the discrepancy in the implementation log.
   and the dedicated `panexpr` / `malariavar` commands. `validate`/`run` serve the frozen
   legacy blueprint path — do not touch them.
 - `focaloop/cli.py` contains a `_call_supported` helper that filters kwargs against a runner's
-  signature via `inspect.signature`. This is a symptom of missing structure: every runner has
-  a different hand-written signature.
+  signature via `inspect.signature`. The helper exists because every runner currently exposes
+  a different hand-written signature — there is no shared configuration contract for it to
+  target.
 - `focaloop/galaxy_runners.py` contains dedicated runners for PanExpr and MalariaVar that
   overlap heavily with `focaloop/runners_expression.py` and `focaloop/runners_variation.py`.
 
@@ -66,7 +67,7 @@ source, the source wins — note the discrepancy in the implementation log.
 - `focaloop/runners_expression.py` (~2700 lines): ExpressionLoop. Imports implementation
   modules from `focaloop/panexpr/` (catalog, streamer, tournament, state). Hard-wires
   **PyDESeq2** for differential expression.
-- `focaloop/runners_variation.py` (~3400 lines): VariationLoop with multiple modes
+- `focaloop/runners_variation.py` (~4400 lines): VariationLoop with multiple modes
   (`auto`, `focused_cram`, `wgs_stream`, `diploid_wgs`, `logan_unitigs`). Its `pf3d7`
   surveillance path delegates into `focaloop/malariavar/` modules.
 - `focaloop/runners_geneloop.py`, `focaloop/runners_assemblyloop.py`,
@@ -103,8 +104,8 @@ Multiple modules independently implement byte-budgeted / range-request / prefetc
   Sanger CRAM, prefetching, byte accounting)
 - plus per-engine inline streaming logic in assembly/meta/chromatin runners.
 
-These share concepts (byte budgets, range caching, source validation) but not code. Any fix
-(e.g. SSRF hardening, retry policy) must currently be replicated.
+These share concepts (byte budgets, range caching, source validation) but not code, so any
+fix or hardening (e.g. SSRF validation, retry policy) has to be replicated across each copy.
 
 ### 2.5 Distribution surfaces that constrain the refactor
 
@@ -392,8 +393,9 @@ the code, not by speculation:
 
 **Anti-abstraction rule (binding):** no other categories in the first pass. A new category
 is created only when a real substitution demand exists for a real user, and it must be
-proposed using the four-artifact template above. Speculative abstraction of every component
-is how extensibility refactors die.
+proposed using the four-artifact template above. Abstracting every component speculatively,
+ahead of demonstrated demand, is a common failure mode of extensibility refactors — the
+framework should earn each seam.
 
 #### 4.5.3 The DE category, fully specified (worked example)
 
@@ -589,7 +591,8 @@ def build_parser() -> argparse.ArgumentParser:
 ```
 
 Dispatch: `engine.validate_inputs(cfg, ctx)` → `engine.run(cfg, ctx)` → write outputs/state.
-The `_call_supported` signature-sniffing hack is deleted; config construction is manifest-driven.
+The `_call_supported` signature-filtering shim is no longer needed; config construction is
+manifest-driven.
 
 The dedicated `panexpr`/`malariavar` commands: see open questions (§10). If confirmed as
 aliases, implement as manifest aliases. If they are genuinely distinct pipelines, they are
