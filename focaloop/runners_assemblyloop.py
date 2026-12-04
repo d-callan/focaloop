@@ -505,57 +505,68 @@ def _pump_paired_wave_fifos(
     fifo_r2: Path,
     result_box: dict[str, Any],
 ) -> None:
-    """Stream up to ``max_pairs`` validated FASTQ pairs into ``fifo_r1`` and ``fifo_r2`` for one alignment wave."""
-    pairs_sent = 0
-    hit_eof = False
-    f1_out: IO[bytes] | None = None
-    f2_out: IO[bytes] | None = None
+    """Stream up to ``max_pairs`` validated FASTQ pairs into ``fifo_r1`` and ``fifo_r2`` for one alignment wave.
 
-    def _open_f1() -> None:
-        nonlocal f1_out
-        f1_out = open(fifo_r1, "wb", buffering=1 << 18)
+    Uses two independent writer threads (one per FIFO) so waves larger than OS pipe capacity
+    never deadlock when downstream aligners (e.g. ``bwa-mem2 mem``) drain R1 and R2 asynchronously.
+    """
+    state: dict[str, dict[str, Any]] = {
+        "r1": {"sent": 0, "hit_eof": False, "error": None},
+        "r2": {"sent": 0, "hit_eof": False, "error": None},
+    }
 
-    def _open_f2() -> None:
-        nonlocal f2_out
-        f2_out = open(fifo_r2, "wb", buffering=1 << 18)
-
-    try:
-        # Open both FIFOs concurrently in helper threads so reader opening order never deadlocks
-        t1 = threading.Thread(target=_open_f1, daemon=True)
-        t2 = threading.Thread(target=_open_f2, daemon=True)
-        t1.start()
-        t2.start()
-        t1.join()
-        t2.join()
-        assert f1_out is not None and f2_out is not None
-
-        f1_out.write(first_r1)
-        f2_out.write(first_r2)
-        pairs_sent = 1
-
-        while pairs_sent < max_pairs:
-            rec1 = _read_one_fastq_record_bytes(r1_stream, "Hi-C R1")
-            rec2 = _read_one_fastq_record_bytes(r2_stream, "Hi-C R2")
-            if rec1 is None and rec2 is None:
-                hit_eof = True
-                break
-            if (rec1 is None) != (rec2 is None):
-                raise RuntimeError("Paired Hi-C R1 and R2 streams have mismatched read counts")
-            assert rec1 is not None and rec2 is not None
-            f1_out.write(rec1)
-            f2_out.write(rec2)
-            pairs_sent += 1
-    except Exception as exc:
-        result_box["error"] = exc
-    finally:
-        for fh in (f1_out, f2_out):
+    def _pump_one(
+        key: str,
+        in_stream: IO[bytes],
+        first_rec: bytes,
+        fifo_path: Path,
+        label: str,
+    ) -> None:
+        fh: IO[bytes] | None = None
+        sent = 0
+        hit_eof = False
+        try:
+            fh = open(fifo_path, "wb", buffering=1 << 16)
+            fh.write(first_rec)
+            sent = 1
+            while sent < max_pairs:
+                rec = _read_one_fastq_record_bytes(in_stream, label)
+                if rec is None:
+                    hit_eof = True
+                    break
+                fh.write(rec)
+                sent += 1
+        except Exception as exc:
+            state[key]["error"] = exc
+        finally:
             if fh is not None:
                 try:
                     fh.close()
                 except Exception:
                     pass
-        result_box["pairs_sent"] = pairs_sent
-        result_box["hit_eof"] = hit_eof
+            state[key]["sent"] = sent
+            state[key]["hit_eof"] = hit_eof
+
+    t1 = threading.Thread(target=_pump_one, args=("r1", r1_stream, first_r1, fifo_r1, "Hi-C R1"), daemon=True)
+    t2 = threading.Thread(target=_pump_one, args=("r2", r2_stream, first_r2, fifo_r2, "Hi-C R2"), daemon=True)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    err1 = state["r1"]["error"]
+    err2 = state["r2"]["error"]
+    sent1 = int(state["r1"]["sent"])
+    sent2 = int(state["r2"]["sent"])
+    if err1 is not None:
+        result_box["error"] = err1
+    elif err2 is not None:
+        result_box["error"] = err2
+    elif sent1 != sent2:
+        result_box["error"] = RuntimeError("Paired Hi-C R1 and R2 streams have mismatched read counts")
+
+    result_box["pairs_sent"] = min(sent1, sent2)
+    result_box["hit_eof"] = bool(state["r1"]["hit_eof"] or state["r2"]["hit_eof"])
 
 
 def _scaffold_one_haplotype_waves(
@@ -735,6 +746,13 @@ def _scaffold_one_haplotype_waves(
             try:
                 subprocess.run(["bash", "-c", wave_cmd], check=True)
             finally:
+                if pump_thr.is_alive():
+                    for fp in (fifo_r1, fifo_r2):
+                        try:
+                            fd = os.open(fp, os.O_RDONLY | os.O_NONBLOCK)
+                            os.close(fd)
+                        except OSError:
+                            pass
                 pump_thr.join(timeout=30)
                 err_flag = err_w1.is_file() or err_w2.is_file()
                 shutil.rmtree(fifo_dir, ignore_errors=True)

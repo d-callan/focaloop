@@ -935,3 +935,46 @@ def test_r3_diploid_low_het_extra_ref_competition_gfa_depth_and_yak_completeness
     assert "gaps_closed\t1" in sum_txt
     assert "gaps_filled_bp\t200" in sum_txt
 
+
+def test_pump_paired_wave_fifos_no_deadlock_above_pipe_capacity(tmp_path: Path) -> None:
+    """Two-thread paired FIFO pump must never deadlock even when R2 is fully drained before R1."""
+    import io
+    import os
+    import threading
+    from focaloop.runners_assemblyloop import _pump_paired_wave_fifos, _read_one_fastq_record_bytes
+
+    def _make_fq(n: int, tag: str, seqlen: int = 150) -> bytes:
+        seq = b"A" * seqlen
+        qual = b"I" * seqlen
+        return b"".join(f"@r{i}/{tag}\n".encode("ascii") + seq + b"\n+\n" + qual + b"\n" for i in range(n))
+
+    r1_io = io.BytesIO(_make_fq(3000, "1"))
+    r2_io = io.BytesIO(_make_fq(3000, "2"))
+    f1 = tmp_path / "r1.fifo"
+    f2 = tmp_path / "r2.fifo"
+    os.mkfifo(f1)
+    os.mkfifo(f2)
+
+    for wave_max, expected in ((2000, 2000), (2000, 1000)):
+        first1 = _read_one_fastq_record_bytes(r1_io, "R1")
+        first2 = _read_one_fastq_record_bytes(r2_io, "R2")
+        assert first1 is not None and first2 is not None
+        box: dict[str, object] = {}
+        thr = threading.Thread(
+            target=_pump_paired_wave_fifos,
+            args=(r1_io, r2_io, first1, first2, wave_max, f1, f2, box),
+            daemon=True,
+        )
+        thr.start()
+        with open(f1, "rb") as rd1, open(f2, "rb") as rd2:
+            # Drain 100% of R2 (>600 KB, ~10x Linux pipe buffer) before reading a single byte of R1
+            d2 = rd2.read()
+            d1 = rd1.read()
+        thr.join(timeout=10)
+        assert not thr.is_alive(), "Paired FIFO wave pump deadlocked above OS pipe buffer capacity"
+        assert "error" not in box, f"Unexpected pump error: {box.get('error')}"
+        assert box["pairs_sent"] == expected
+        assert len(d1.splitlines()) == expected * 4
+        assert len(d2.splitlines()) == expected * 4
+
+
