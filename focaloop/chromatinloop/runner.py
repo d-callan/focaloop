@@ -1087,6 +1087,7 @@ def _detect_assay_wave0(
     chrom_core_bin: Path,
     work_dir: Path,
     has_spikein: bool,
+    min_mapq: int = 10,
 ) -> tuple[str, dict[str, Any]]:
     """Auto-detect `hic | atac | cutandrun | chip` from pilot read/BAM alignment physics."""
     if first_sample["kind"] == "pairs":
@@ -1124,13 +1125,14 @@ def _detect_assay_wave0(
         s1_out = subprocess.run(cmd1, stdout=subprocess.PIPE, stderr=e1, text=True).stdout.splitlines()
         s2_out = subprocess.run(cmd2, stdout=subprocess.PIPE, stderr=e2, text=True).stdout.splitlines()
 
+    pilot_mq = min(10, max(0, int(min_mapq)))
     m1: dict[str, tuple[str, int, bool]] = {}
     for ln in s1_out:
         if not ln.startswith("@"):
             f = ln.split("\t", 6)
             if len(f) >= 5:
                 flg = int(f[1])
-                if not (flg & (0x4 | 0x100 | 0x800)) and int(f[4]) >= 10 and _is_primary_nuclear_contig(f[2]):
+                if not (flg & (0x4 | 0x100 | 0x800)) and int(f[4]) >= pilot_mq and _is_primary_nuclear_contig(f[2]):
                     m1[f[0].split("/")[0]] = (f[2], int(f[3]), bool(flg & 0x10))
 
     n_both = 0
@@ -1144,7 +1146,7 @@ def _detect_assay_wave0(
             f = ln.split("\t", 6)
             if len(f) >= 5:
                 flg = int(f[1])
-                if not (flg & (0x4 | 0x100 | 0x800)) and int(f[4]) >= 10 and _is_primary_nuclear_contig(f[2]):
+                if not (flg & (0x4 | 0x100 | 0x800)) and int(f[4]) >= pilot_mq and _is_primary_nuclear_contig(f[2]):
                     q = f[0].split("/")[0]
                     if q in m1:
                         n_both += 1
@@ -1201,11 +1203,25 @@ def _detect_assay_wave0(
     with tempfile.TemporaryFile(dir=work_dir) as aln_err_fh:
         p_a = subprocess.Popen(aln_cmd, stdout=subprocess.PIPE, stderr=aln_err_fh)
         assert p_a.stdout is not None
-        subprocess.run([str(chrom_core_bin), "stream", "--assay", "atac", "--skip-peaks", "--out-stats", str(st_json)], stdin=p_a.stdout, check=True)
+        res_cc = subprocess.run(
+            [str(chrom_core_bin), "stream", "--assay", "atac", "--min-mapq", str(max(0, int(min_mapq))), "--skip-peaks", "--out-stats", str(st_json)],
+            stdin=p_a.stdout,
+            capture_output=True,
+            text=True,
+        )
         p_a.stdout.close()
         p_a.wait()
     p1.unlink(missing_ok=True)
     p2.unlink(missing_ok=True)
+    if res_cc.returncode != 0 or not st_json.is_file():
+        return ("hic" if trans_1kb_frac >= 0.15 else "chip"), {
+            "input_kind": "fastq_pe",
+            "junction_chemistry": chem,
+            "pilot_pairs": n_both,
+            "trans_plus_gt1kb_fraction": round(trans_1kb_frac, 4),
+            "non_fr_cis_fraction": round(non_fr_frac, 4),
+            "pilot_1d_fallback_rc": int(res_cc.returncode),
+        }
     st = json.loads(st_json.read_text(encoding="utf-8"))
     nfr = float(st.get("nfr_fraction", 0.0))
     mono = float(st.get("mononucleosome_fraction", 0.0))
@@ -1891,7 +1907,7 @@ def run_chromatinloop_galaxy(
             if chosen_aln != "samtools":
                 _ensure_1d_aligner_index()
             eff_assay, assay_detection_info = _detect_assay_wave0(
-                treat_samples[0], idx_prefix, bwa_idx_fa, combined_fa, chosen_aln, chrom_core_bin, work_dir, has_spike
+                treat_samples[0], idx_prefix, bwa_idx_fa, combined_fa, chosen_aln, chrom_core_bin, work_dir, has_spike, min_mapq=min_mapq
             )
             assay_detection_info["mode"] = "auto"
             assay_detection_info["requested_assay"] = "auto"
@@ -1900,7 +1916,7 @@ def run_chromatinloop_galaxy(
             if chosen_aln != "samtools":
                 _ensure_1d_aligner_index()
             det_assay, det_ev = _detect_assay_wave0(
-                treat_samples[0], idx_prefix, bwa_idx_fa, combined_fa, chosen_aln, chrom_core_bin, work_dir, has_spike
+                treat_samples[0], idx_prefix, bwa_idx_fa, combined_fa, chosen_aln, chrom_core_bin, work_dir, has_spike, min_mapq=min_mapq
             )
             assay_detection_info = {
                 "mode": "explicit",
