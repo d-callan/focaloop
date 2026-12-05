@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .db_resolver import DATA_DIR, resolve_amr_vf_db, resolve_gtdbtk_db_dir
+from .db_resolver import resolve_amr_vf_db, resolve_gtdbtk_db_dir, resolve_metaloop_data_asset
 from .io_ingest import SampleReadInput, open_text_any, sanitize_identifier
 from .native import compile_meta_depth_stream_bin, load_meta_core
 from .resources import choose_assembly_memory_bytes, detect_memory_budget_bytes
@@ -412,13 +412,13 @@ def _load_prokaryote_scg_hmms() -> tuple[list[Any], dict[str, int], dict[str, fl
         return _SCG_HMM_CACHE
     import pyhmmer
 
-    hmm_gz = DATA_DIR / "prokaryote_scg.hmm.gz"
-    cut_tsv = DATA_DIR / "prokaryote_scg_cutoffs.tsv"
-    if not hmm_gz.is_file():
-        raise FileNotFoundError(f"Bundled universal prokaryotic SCG HMM file missing: {hmm_gz}")
+    hmm_gz = resolve_metaloop_data_asset("prokaryote_scg.hmm.gz", required=True)
+    cut_tsv = resolve_metaloop_data_asset("prokaryote_scg_cutoffs.tsv", required=False)
+    if hmm_gz is None or not hmm_gz.is_file():
+        raise FileNotFoundError(f"Universal prokaryotic SCG HMM file missing: {hmm_gz}")
 
     cutoffs: dict[str, float] = {}
-    if cut_tsv.is_file():
+    if cut_tsv is not None and cut_tsv.is_file():
         cdf = pd.read_csv(cut_tsv, sep="\t")
         for r in cdf.itertuples(index=False):
             cutoffs[str(r.marker_id)] = float(r.score_cutoff)
@@ -1120,8 +1120,8 @@ def classify_mags_gtdb_ncbi(
     lib, _ = load_meta_core()
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    bridge_path = DATA_DIR / "gtdb_ncbi_bridge.tsv.gz"
-    bridge_df = pd.read_csv(bridge_path, sep="\t") if bridge_path.is_file() else pd.DataFrame()
+    bridge_path = resolve_metaloop_data_asset("gtdb_ncbi_bridge.tsv.gz", required=False)
+    bridge_df = pd.read_csv(bridge_path, sep="\t") if (bridge_path is not None and bridge_path.is_file()) else pd.DataFrame()
     bridge_map: dict[str, dict[str, str]] = {}
     if not bridge_df.empty:
         for row in bridge_df.itertuples(index=False):
@@ -1158,7 +1158,7 @@ def classify_mags_gtdb_ncbi(
                     ani_s = str(getattr(r, "fastani_ani", getattr(r, "closest_genome_ani", "NA")))
                     gtdbtk_calls[orig_g] = (str(r.classification), ani_s)
 
-    marker_fa = DATA_DIR / "shotgun_species_markers.fasta.gz"
+    marker_fa = resolve_metaloop_data_asset("shotgun_species_markers.fasta.gz", required=False)
     rows: list[dict[str, Any]] = []
     for idx, (gname, gpath) in enumerate(mag_fastas.items()):
         seqs = _read_fasta_dict(gpath)
@@ -1180,7 +1180,7 @@ def classify_mags_gtdb_ncbi(
             else:
                 tax_rank = "genus" if not sp_lookup else "species"
                 ncbi_tid = "2"
-        elif tot_bp >= 4000 and marker_fa.is_file():
+        elif tot_bp >= 4000 and marker_fa is not None and marker_fa.is_file():
             hit_tsv = work_dir / f"mag_tax_{idx}_{sanitize_identifier(gname)}.tsv"
             rc = lib.meta_scan_amr_baits(
                 str(marker_fa).encode("utf-8"),

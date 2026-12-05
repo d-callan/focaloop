@@ -35,13 +35,20 @@ from focaloop.metaloop.amplicon import (
     permanova_test,
     run_maaslin3_models,
 )
+from focaloop.data_assets import resolve_data_asset
 from focaloop.metaloop.db_resolver import (
-    DATA_DIR,
     ResolvedReference,
     resolve_amplicon_taxonomy_db,
     resolve_amr_vf_db,
     resolve_shotgun_sketch_db,
 )
+
+
+def _meta_asset(filename: str) -> Path:
+    hit = resolve_data_asset(f"metaloop/{filename}", auto_download=False, required=False)
+    if hit is None:
+        pytest.skip(f"External focaloop-data asset {filename} not staged; set FOCALOOP_DATA_DIR or run focaloop fetch-data")
+    return hit
 from focaloop.metaloop.io_ingest import SampleReadInput, read_feature_table_any
 from focaloop.metaloop.mag import compute_coverm_relative_abundance, ensemble_bin_and_refine
 from focaloop.metaloop.native import MetaHostStatsC, load_meta_core
@@ -244,7 +251,7 @@ def test_3_bundled_shotgun_equal_5x_ecoli_bovatus_unbiased_and_zero_salmonella(t
     rng = np.random.default_rng(20260403)
     ec_seqs: list[str] = []
     bo_seqs: list[str] = []
-    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+    with gzip.open(_meta_asset("shotgun_species_markers.fasta.gz"), "rt", encoding="utf-8") as fh:
         cur_h: str | None = None
         chunks: list[str] = []
         for ln in fh:
@@ -286,7 +293,7 @@ def test_3_bundled_shotgun_equal_5x_ecoli_bovatus_unbiased_and_zero_salmonella(t
         abund_df, reads_df, _, tier_lbl = profile_shotgun_taxonomy(
             [SampleReadInput(sample_id="eq5x", r1=fq)],
             tmp_path / "sh_work",
-            explicit_db=DATA_DIR / "shotgun_species_markers.fasta.gz",
+            explicit_db=_meta_asset("shotgun_species_markers.fasta.gz"),
         )
 
     assert "compact_refseq_markers_73sp" in tier_lbl or "shotgun_species_markers" in tier_lbl
@@ -740,10 +747,10 @@ def test_10_short_se_75_100bp_host_depletion_and_unresolved_dbkey_error(tmp_path
     lib, _ = load_meta_core()
     ptr = ctypes.POINTER(ctypes.c_uint64)()
     cnt = ctypes.c_size_t()
-    assert lib.meta_load_syncmer_sketch(str(DATA_DIR / "host_phix_human_compact.msync").encode("utf-8"), ctypes.byref(ptr), ctypes.byref(cnt)) == 0
+    assert lib.meta_load_syncmer_sketch(str(_meta_asset("host_phix_human_compact.msync")).encode("utf-8"), ctypes.byref(ptr), ctypes.byref(cnt)) == 0
     try:
         bact_seqs: list[str] = []
-        with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+        with gzip.open(_meta_asset("shotgun_species_markers.fasta.gz"), "rt", encoding="utf-8") as fh:
             cur: list[str] = []
             for ln in fh:
                 if ln.startswith(">"):
@@ -893,7 +900,7 @@ def test_13_feature_table_validation_shotgun_decontam_and_prose_audit(tmp_path: 
     # Shotgun mode decontam with `extraction_blank` control label + HTML prose audit
     rng = np.random.default_rng(20260413)
     markers: list[tuple[str, str]] = []
-    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+    with gzip.open(_meta_asset("shotgun_species_markers.fasta.gz"), "rt", encoding="utf-8") as fh:
         cur_h, ch = None, []
         for ln in fh:
             if ln.startswith(">"):
@@ -991,7 +998,7 @@ def test_14_r2_shotgun_95pct_species_and_amr_recall_allele_harmony_and_kraken2_s
 
     # 1. Shotgun species markers at exact 95% nucleotide identity retain >85% read sensitivity with 0% false Salmonella
     markers: list[tuple[str, str]] = []
-    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+    with gzip.open(_meta_asset("shotgun_species_markers.fasta.gz"), "rt", encoding="utf-8") as fh:
         cur_h, ch = None, []
         for ln in fh:
             if ln.startswith(">"):
@@ -1037,7 +1044,7 @@ def test_14_r2_shotgun_95pct_species_and_amr_recall_allele_harmony_and_kraken2_s
 
     # 2. AMR 95%-identity recall on multi-allele tet(M) & blaCTX-M-15 at 20x + amr_min_identity modulation + order invariance
     amr_seqs: dict[str, str] = {}
-    with gzip.open(DATA_DIR / "amr_argnorm_compact.fasta.gz", "rt", encoding="utf-8") as fh:
+    with gzip.open(_meta_asset("amr_argnorm_compact.fasta.gz"), "rt", encoding="utf-8") as fh:
         cur_h, ch = None, []
         for ln in fh:
             if ln.startswith(">"):
@@ -1336,7 +1343,7 @@ def test_17_r2_host_depleted_export_100pct_denovo_holdout_asv_and_fixed_empty_sc
 
     # 1. Deep shotgun sample (52,000 microbial + 4,000 host reads) halts early (<80% streamed) yet exports 100% non-host reads!
     markers_ec: list[str] = []
-    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+    with gzip.open(_meta_asset("shotgun_species_markers.fasta.gz"), "rt", encoding="utf-8") as fh:
         cur_h, ch = None, []
         for ln in fh:
             if ln.startswith(">"):
@@ -1590,7 +1597,7 @@ def test_18_r3_silva_138_2_catalog_ont_5pct_indel_amplicons_and_8kb_gapped_amr_s
 
     # 3. 9.5 kb long reads (>4,096 bp!) + 12 kb contig with 5% indel/sub error recover AMR & species via both minimap2 and C kernel
     amr_seqs: dict[str, str] = {}
-    with gzip.open(DATA_DIR / "amr_argnorm_compact.fasta.gz", "rt", encoding="utf-8") as fh:
+    with gzip.open(_meta_asset("amr_argnorm_compact.fasta.gz"), "rt", encoding="utf-8") as fh:
         cur_h, ch = None, []
         for ln in fh:
             if ln.startswith(">"):
@@ -1607,7 +1614,7 @@ def test_18_r3_silva_138_2_catalog_ont_5pct_indel_amplicons_and_8kb_gapped_amr_s
     ctxm15_sq = next(sq for h, sq in amr_seqs.items() if h.startswith("blaCTX-M-15|"))
 
     ec_markers: list[str] = []
-    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+    with gzip.open(_meta_asset("shotgun_species_markers.fasta.gz"), "rt", encoding="utf-8") as fh:
         cur_h, ch = None, []
         for ln in fh:
             if ln.startswith(">"):
@@ -1807,7 +1814,7 @@ def test_19_r3_clinical_amr_subfamilies_ncbi_amr_cds_se_host_zero_leak_increment
     # 4. Incremental wave marker_state parity across 3 wave deltas vs single-pass cumulative
     ec_m: list[str] = []
     bo_m: list[str] = []
-    with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+    with gzip.open(_meta_asset("shotgun_species_markers.fasta.gz"), "rt", encoding="utf-8") as fh:
         cur_h, ch = None, []
         for ln in fh:
             if ln.startswith(">"):

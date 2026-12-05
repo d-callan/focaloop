@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "focaloop"
-version = "0.5.3"
-description = "Adaptive streaming genomics suite across ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query (MIT code with bundled reference terms in DATA_LICENSES.md)."
+version = "0.5.4"
+description = "Adaptive streaming genomics suite across ExpressionLoop, VariationLoop, GeneLoop, AssemblyLoop, ChromatinLoop, MetaLoop, and Focaloop Query."
 readme = "README.md"
 requires-python = ">=3.10"
-license = "LicenseRef-Mixed-MIT-CCBY-NC"
+license = "MIT"
 license-files = ["LICENSE", "DATA_LICENSES.md"]
 authors = [{ name = "Anton Nekrutenko", email = "anton@nekrut.org" }]
 dependencies = [
@@ -60,12 +60,10 @@ packages = [
     "focaloop.geneloop.data",
     "focaloop.assemblyloop",
     "focaloop.assemblyloop.csrc",
-    "focaloop.assemblyloop.data",
     "focaloop.chromatinloop",
     "focaloop.chromatinloop.csrc",
     "focaloop.metaloop",
     "focaloop.metaloop.csrc",
-    "focaloop.metaloop.data",
 ]
 
 [tool.setuptools.package-dir]
@@ -78,12 +76,10 @@ packages = [
 "focaloop.malariavar.native" = ["*.c", "*.h"]
 "focaloop.geneloop.glcore" = ["*.c", "*.h"]
 "focaloop.geneloop.csrc" = ["*.c", "*.h"]
-"focaloop.geneloop.data" = ["*.fa", "*.fasta", "*.tsv", "*.json"]
+"focaloop.geneloop.data" = ["*.fa", "*.fasta"]
 "focaloop.assemblyloop.csrc" = ["*.c", "*.h"]
-"focaloop.assemblyloop.data" = ["*.bin", "*.fa", "*.tsv", "*.json"]
 "focaloop.chromatinloop.csrc" = ["*.c", "*.h"]
 "focaloop.metaloop.csrc" = ["*.c", "*.h"]
-"focaloop.metaloop.data" = ["*.fa", "*.fasta", "*.gz", "*.tsv", "*.json", "*.msync", "*.hmm*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

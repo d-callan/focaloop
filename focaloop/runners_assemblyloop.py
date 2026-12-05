@@ -1724,7 +1724,12 @@ def run_assemblyloop_galaxy(
             write_json(fp_file, cur_fp)
 
         # Stage 2: 4-signal decontamination & organelle routing (using scaffold-lifted contacts, Compleasm, & Kraken2!)
-        sketch_default = Path(__file__).resolve().parent / "assemblyloop" / "data" / "hallmark_microbial_organelle.syncmers.bin"
+        from .data_assets import resolve_data_asset
+
+        sketch_default = resolve_data_asset(
+            "assemblyloop/hallmark_microbial_organelle.syncmers.bin",
+            required=False,
+        )
         decon_counts: dict[str, int] = {}
         final_hap_fastas: dict[str, Path] = {}
         zoom_summaries: dict[str, dict[str, Any]] = {}
@@ -1798,7 +1803,7 @@ def run_assemblyloop_galaxy(
                 org_fa,
                 cob_fa,
                 aud_tsv,
-                sketch_bin=sketch_default if sketch_default.is_file() else None,
+                sketch_bin=sketch_default if (sketch_default is not None and sketch_default.is_file()) else None,
                 trans_macro_per_kb_map=hres["contacts_map"],
                 compleasm_map=scaf_compleasm,
                 kraken2_microbial_set=krak_hits,

@@ -23,11 +23,11 @@ import numpy as np
 import pandas as pd
 
 from .db_resolver import (
-    DATA_DIR,
     ResolvedReference,
     get_db_cache_dir,
     resolve_amr_vf_db,
     resolve_host_genome_fasta,
+    resolve_metaloop_data_asset,
     resolve_shotgun_sketch_db,
 )
 from .io_ingest import SampleReadInput, open_text_any, sanitize_identifier
@@ -80,8 +80,8 @@ def _load_or_build_host_syncmers(
             "Provide --host-fasta or set FOCALOOP_GENOME_CACHE rather than substituting the human+PhiX sketch."
         )
 
-    bundled_sk = DATA_DIR / "host_phix_human_compact.msync"
-    if bundled_sk.is_file():
+    bundled_sk = resolve_metaloop_data_asset("host_phix_human_compact.msync", required=False)
+    if bundled_sk is not None and bundled_sk.is_file():
         ptr = ctypes.POINTER(ctypes.c_uint64)()
         cnt = ctypes.c_size_t()
         if lib.meta_load_syncmer_sketch(str(bundled_sk).encode("utf-8"), ctypes.byref(ptr), ctypes.byref(cnt)) == 0:
@@ -569,11 +569,13 @@ def profile_shotgun_taxonomy(
     sids = [s.sample_id for s in samples]
 
     def _bundled_markers_ref() -> ResolvedReference:
+        m_path = resolve_metaloop_data_asset("shotgun_species_markers.fasta.gz", required=True)
+        assert m_path is not None
         return ResolvedReference(
             role="shotgun_taxonomy",
             tier="bundled_compact",
             label="bundled:compact_refseq_markers_73sp",
-            path=DATA_DIR / "shotgun_species_markers.fasta.gz",
+            path=m_path,
         )
 
     # 1. CVMFS / explicit Kraken2 database directory (skipped during incremental marker_state wave accumulation)
@@ -1379,8 +1381,12 @@ def detect_shared_strains(
 
     stream_bin = compile_meta_depth_stream_bin()
     work_dir.mkdir(parents=True, exist_ok=True)
-    m_fa = marker_fasta if (marker_fasta and marker_fasta.is_file()) else (DATA_DIR / "shotgun_species_markers.fasta.gz")
-    if not m_fa.is_file():
+    m_fa = (
+        marker_fasta
+        if (marker_fasta and marker_fasta.is_file())
+        else resolve_metaloop_data_asset("shotgun_species_markers.fasta.gz", required=False)
+    )
+    if m_fa is None or not m_fa.is_file():
         return pd.DataFrame(columns=events_cols), pd.DataFrame()
 
     plain_m = work_dir / "strain_markers.fa"

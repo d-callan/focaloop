@@ -27,7 +27,6 @@ from ._medvedev_compile import ensure_user_native_cache_dir
 from .catalog import Catalog, _strip_feature_prefix, effective_length, iter_features
 from .manifest import StudyManifest
 from .regime import available_ram_bytes
-from .solver import DE_EXCLUDED_BIOTYPES, de_with_uncertainty
 from .state import TARGET_COUNTS_SCHEMA
 
 _DECOY_SENTINEL = "__FOCALOOP_DECOY__"
@@ -802,6 +801,8 @@ def run_logan_expression_cohort(
                 rep_target[tgt.group_id] = tgt
         group_ids = sorted(rep_target.keys())
 
+        from .solver import DE_EXCLUDED_BIOTYPES
+
         excluded_bt = set(DE_EXCLUDED_BIOTYPES)
         de_group_ids = [
             gid for gid in group_ids
@@ -964,6 +965,8 @@ def run_logan_expression_cohort(
                 only_asm = next(iter(gasms))
                 if only_asm in logan_asm_counts.columns:
                     logan_asm_counts[only_asm] = logan_asm_counts[only_asm] + counts_mat.loc[gid, samples]
+
+    from .solver import de_with_uncertainty
 
     de_raw = de_with_uncertainty(
         counts_mat.T,

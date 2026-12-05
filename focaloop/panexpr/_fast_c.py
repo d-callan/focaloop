@@ -1228,9 +1228,14 @@ def get_fast_lib() -> ctypes.CDLL | None:
                 arch = platform.machine().lower()
                 if os.environ.get("FOCALOOP_PORTABLE_ISA", "1") != "0" and sys.platform != "darwin" and arch in ("x86_64", "amd64"):
                     isa_flags = ["-msse4.2", "-mpopcnt"]
+                darwin_flags = (
+                    ["-Wl,-headerpad_max_install_names", f"-Wl,-install_name,@rpath/{so_path.name}"]
+                    if sys.platform == "darwin"
+                    else []
+                )
                 try:
                     subprocess.run(
-                        [cc, "-O3", "-fPIC", "-shared", *isa_flags, str(src_path), "-lpthread", "-lm", "-o", str(tmp_so)],
+                        [cc, "-O3", "-fPIC", "-shared", *darwin_flags, *isa_flags, str(src_path), "-lpthread", "-lm", "-o", str(tmp_so)],
                         check=True,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,

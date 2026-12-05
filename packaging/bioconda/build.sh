@@ -2,6 +2,10 @@
 set -euxo pipefail
 
 export FOCALOOP_PORTABLE_ISA=1
+if [[ "${target_platform:-}" == osx-* || "$(uname -s)" == "Darwin" ]]; then
+    export LDFLAGS="${LDFLAGS:-} -Wl,-headerpad_max_install_names"
+fi
+
 "${PYTHON}" -m pip install . --no-deps --no-build-isolation --no-cache-dir -vv
 
 "${PYTHON}" scripts/build_native.py \

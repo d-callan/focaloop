@@ -213,6 +213,11 @@ def ensure_shared_lib(
             str(NATIVE_DIR),
             *_isa_flags(portable),
         ]
+        if sys.platform == "darwin":
+            cmd_prefix.extend([
+                "-Wl,-headerpad_max_install_names",
+                f"-Wl,-install_name,@rpath/{lib_path.name}",
+            ])
         if extra_cflags:
             cmd_prefix.extend(extra_cflags)
 

@@ -495,11 +495,11 @@ def test_g8_galaxy25_config_upload_routing_setup_and_legacy_blueprints(tmp_path:
     assert "/cvmfs:/cvmfs:ro" in setup_txt
     assert "config/tool_data_table_conf.xml" in setup_txt
     assert "GALAXY_ASSEMBLY_MEMORY_MB" in setup_txt
-    assert "0.5.3" in setup_txt and "0.5.0" not in setup_txt
+    assert "0.5.4" in setup_txt and "0.5.0" not in setup_txt
 
-    # Deploy README checks: accurate 0.5.3 docs, no galaxyproject:0.3.0, no Galaxy 27.0 claims, no max_upload_size
+    # Deploy README checks: accurate 0.5.4 docs, no galaxyproject:0.3.0, no Galaxy 27.0 claims, no max_upload_size
     deploy_md = (REPO_ROOT / "galaxy" / "README_galaxy25_deploy.md").read_text(encoding="utf-8")
-    assert "ghcr.io/nekrut/focaloop:0.5.3" in deploy_md
+    assert "ghcr.io/nekrut/focaloop:0.5.4" in deploy_md
     assert "galaxyproject/focaloop" not in deploy_md
     assert "Galaxy 27.0" not in deploy_md
     assert "max_upload_size" not in deploy_md
@@ -520,15 +520,17 @@ def test_g8_galaxy25_config_upload_routing_setup_and_legacy_blueprints(tmp_path:
     bait_udt = yaml.safe_load((REPO_ROOT / "blueprints" / "focaloop_bait" / "galaxy_udt.yml").read_text(encoding="utf-8"))
     assert "--run-ids" in bait_udt["shell_command"]
 
-    # pyproject.toml + MANIFEST.in ship DATA_LICENSES.md in both sdist and built wheels under PEP 639 LicenseRef-Mixed-MIT-CCBY-NC
+    # pyproject.toml + MANIFEST.in ship pure-MIT Python package (zero bundled non-MIT data) with DATA_LICENSES.md provenance doc
     try:
         import tomllib
     except ImportError:
         import tomli as tomllib  # type: ignore[no-redef]
     pyproj = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproj["project"]["version"] == "0.5.3"
-    assert pyproj["project"]["license"] == "LicenseRef-Mixed-MIT-CCBY-NC"
+    assert pyproj["project"]["version"] == "0.5.4"
+    assert pyproj["project"]["license"] == "MIT"
     assert set(pyproj["project"]["license-files"]) >= {"LICENSE", "DATA_LICENSES.md"}
+    assert "focaloop.metaloop.data" not in pyproj["tool"]["setuptools"]["packages"]
+    assert "focaloop.assemblyloop.data" not in pyproj["tool"]["setuptools"]["packages"]
     assert "pydeseq2>=0.7.0" in pyproj["project"]["optional-dependencies"]["engines"]
     assert "h5py>=3.12.1" in pyproj["project"]["dependencies"]
 
@@ -575,10 +577,10 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
     assert "fastga" in dep_map and tuple(int(x) for x in dep_map["fastga"].split(".")[:2]) >= (1, 5)
 
     macros_root = ET.parse(REPO_ROOT / "tools" / "focaloop" / "macros.xml").getroot()
-    container_only = {"focaloop": "0.5.3", "hifiasm": "0.25.0", "compleasm": "0.2.10", "kallisto": "0.51.1"}
+    container_only = {"focaloop": "0.5.4", "hifiasm": "0.25.0", "compleasm": "0.2.10", "kallisto": "0.51.1"}
     for req_el in macros_root.findall(".//requirement[@type='package']"):
         rpkg = (req_el.text or "").strip()
-        rver = (req_el.attrib.get("version") or "").strip().replace("@TOOL_VERSION@", "0.5.3")
+        rver = (req_el.attrib.get("version") or "").strip().replace("@TOOL_VERSION@", "0.5.4")
         assert rpkg != "xsra", "Nonexistent Bioconda package 'xsra' must not appear in macros.xml"
         if rpkg in container_only:
             assert rver == container_only[rpkg]
@@ -595,39 +597,66 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
         assert "stamp_prebuilt_directory" in ctxt
         assert re.search(r"\b[0-9a-f]{40}\b", ctxt), f"Missing 40-hex commit SHA pin in {cfile.name}"
 
-    # D. DATA_LICENSES.md: covers every bundled reference file with exact SHA-256 checksum + MetaPhlAn 4 / BUSCO provenance; obeys prose rules
+    # D. DATA_LICENSES.md: zero bundled non-MIT files in focaloop/, documents euk_rrna_core.fa + external data_assets manifest SHA-256s; obeys prose rules
+    from focaloop.data_assets import DATA_ASSETS, DATA_BUNDLE_SHA256
+
     dl_path = REPO_ROOT / "DATA_LICENSES.md"
     assert dl_path.is_file()
     dl_txt = dl_path.read_text(encoding="utf-8")
     assert ";" not in dl_txt
     assert not re.search(r"\bsiev", dl_txt, re.IGNORECASE)
-    for data_file in sorted((REPO_ROOT / "focaloop").rglob("*")):
-        if data_file.is_file() and "data" in data_file.parts and data_file.suffix not in (".py", ".pyc"):
-            rel_p = str(data_file.relative_to(REPO_ROOT))
-            actual_sha = hashlib.sha256(data_file.read_bytes()).hexdigest()
-            assert rel_p in dl_txt, f"Bundled data file {rel_p} undocumented in DATA_LICENSES.md"
-            assert actual_sha in dl_txt, f"SHA-256 mismatch or missing hash for {rel_p} in DATA_LICENSES.md"
+    assert DATA_BUNDLE_SHA256 in dl_txt
+    in_tree_data = [
+        data_file
+        for data_file in sorted((REPO_ROOT / "focaloop").rglob("*"))
+        if data_file.is_file() and "data" in data_file.parts and data_file.suffix not in (".py", ".pyc")
+    ]
+    assert [str(p.relative_to(REPO_ROOT)) for p in in_tree_data] == ["focaloop/geneloop/data/euk_rrna_core.fa"]
+    for data_file in in_tree_data:
+        rel_p = str(data_file.relative_to(REPO_ROOT))
+        actual_sha = hashlib.sha256(data_file.read_bytes()).hexdigest()
+        assert rel_p in dl_txt, f"Bundled data file {rel_p} undocumented in DATA_LICENSES.md"
+        assert actual_sha in dl_txt, f"SHA-256 mismatch or missing hash for {rel_p} in DATA_LICENSES.md"
+    for spec in DATA_ASSETS.values():
+        assert spec.key in dl_txt, f"External data asset {spec.key} undocumented in DATA_LICENSES.md"
+        assert spec.sha256 in dl_txt, f"External data asset SHA-256 missing for {spec.key} in DATA_LICENSES.md"
     for ext_asset in ("Tiberius", "hifiasm", "xsra", "Themisto", "MetaPhlAn 4", "ChocoPhlAn", "BUSCO", "OrthoDB"):
         assert ext_asset in dl_txt
 
-    # E. packaging/bioconda/meta.yaml + build.sh validity, stdlib('c'), no xsra, and runtime dependencies
+    # E. packaging/bioconda/meta.yaml + build.sh multi-output split validity, MIT license, stdlib('c'), headerpad, no xsra
     meta_path = REPO_ROOT / "packaging" / "bioconda" / "meta.yaml"
     build_sh_path = REPO_ROOT / "packaging" / "bioconda" / "build.sh"
     assert meta_path.is_file() and build_sh_path.is_file()
     meta_raw = meta_path.read_text(encoding="utf-8")
-    assert '{% set version = "0.5.3" %}' in meta_raw
+    assert '{% set version = "0.5.4" %}' in meta_raw
     assert "stdlib('c')" in meta_raw
     rendered = re.sub(r"\{%.*?%\}", "", meta_raw)
-    rendered = rendered.replace("{{ name|lower }}", "focaloop").replace("{{ version }}", "0.5.3")
+    rendered = rendered.replace("{{ name|lower }}", "focaloop").replace("{{ version }}", "0.5.4")
     rendered = re.sub(r"\{\{.*?\}\}", "conda_macro", rendered)
     meta_doc = yaml.safe_load(rendered)
-    assert meta_doc["package"]["name"] == "focaloop"
-    assert meta_doc["package"]["version"] == "0.5.3"
-    assert meta_doc["about"]["license"] == "LicenseRef-Mixed-MIT-GPL-CCBY-NC"
+    assert meta_doc["package"]["name"] == "focaloop-suite"
+    assert meta_doc["package"]["version"] == "0.5.4"
+    assert meta_doc["about"]["license"] == "MIT"
 
-    run_pkgs = {str(item).split()[0].strip() for item in meta_doc["requirements"]["run"]}
-    # xsra (crates.io) and kallisto (standalone v0.51.1 binary in container; bioconda kallisto pulls
-    # hdf5 1.14.3 which conflicts with h5py==3.16.0) are standalone container binaries, not meta.yaml run deps.
+    outputs = meta_doc["outputs"]
+    out_names = [o["name"] for o in outputs]
+    assert out_names == [
+        "focaloop-core",
+        "focaloop-expression",
+        "focaloop-variation",
+        "focaloop-gene",
+        "focaloop-assembly",
+        "focaloop-chromatin",
+        "focaloop-meta",
+        "focaloop",
+    ]
+    run_pkgs: set[str] = set()
+    for out in outputs:
+        assert out["about"]["license"] == "MIT"
+        for item in out.get("requirements", {}).get("run", []):
+            tok = str(item).split()[0].strip()
+            if tok != "conda_macro":
+                run_pkgs.add(tok)
     assert "xsra" not in run_pkgs
     assert "kallisto" not in run_pkgs
     required_bins = {
@@ -662,6 +691,8 @@ def test_g2_g9_ci_container_bioconda_and_data_licenses() -> None:
 
     build_sh = build_sh_path.read_text(encoding="utf-8")
     assert "scripts/build_native.py" in build_sh and "--no-deps" in build_sh
+    assert "-Wl,-headerpad_max_install_names" in build_sh
+    assert "-Wl,-headerpad_max_install_names" in (REPO_ROOT / "scripts" / "build_native.py").read_text(encoding="utf-8")
 
 
 def test_pretag_audit_logan_geneloop_native_ssrf_and_chromatin_default(

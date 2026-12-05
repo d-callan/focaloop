@@ -795,6 +795,10 @@ def ensure_compiled_artifact(
                 src_args.append(str(tmp_c))
 
             sh_flags = ["-shared", "-fPIC"] if shared else []
+            if is_darwin:
+                sh_flags.append("-Wl,-headerpad_max_install_names")
+                if shared:
+                    sh_flags.append(f"-Wl,-install_name,@rpath/{out_path.name}")
             last_err = ""
             for omp in omp_attempts:
                 cmd = [

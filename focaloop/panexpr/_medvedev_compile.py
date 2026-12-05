@@ -180,7 +180,12 @@ def compile_c_lib(name: str, c_path: str | Path, extra_flags: list[str] | None =
             if not cc:
                 raise RuntimeError(f"No C compiler found to build {src.name}")
             tmp_path = cache_dir / f".{out_path.name}_{os.getpid()}_{threading.get_ident()}_{os.urandom(4).hex()}"
-            cmd = [cc, "-O3", "-fPIC", "-shared", *flags, str(src), "-lm", "-o", str(tmp_path)]
+            darwin_flags = (
+                ["-Wl,-headerpad_max_install_names", f"-Wl,-install_name,@rpath/{out_path.name}"]
+                if sys.platform == "darwin"
+                else []
+            )
+            cmd = [cc, "-O3", "-fPIC", "-shared", *darwin_flags, *flags, str(src), "-lm", "-o", str(tmp_path)]
             try:
                 res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=60)
                 if res.returncode != 0:

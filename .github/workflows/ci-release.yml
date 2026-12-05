@@ -47,13 +47,20 @@ jobs:
           python - <<'PY'
           import re, subprocess, yaml
           raw = open("packaging/bioconda/meta.yaml", encoding="utf-8").read()
-          rendered = re.sub(r"\{%.*?%\}", "", raw).replace("{{ name|lower }}", "focaloop").replace("{{ version }}", "0.5.3")
+          rendered = re.sub(r"\{%.*?%\}", "", raw).replace("{{ name|lower }}", "focaloop").replace("{{ version }}", "0.5.4")
           rendered = re.sub(r"\{\{.*?\}\}", "conda_macro", rendered)
           doc = yaml.safe_load(rendered)
           specs = []
-          for item in doc["requirements"]["run"]:
-              s = str(item).strip()
-              specs.append("python>=3.10" if s == "python" else s.replace(" ", ""))
+          seen = set()
+          for out in doc.get("outputs", []):
+              for item in out.get("requirements", {}).get("run", []):
+                  s = str(item).strip()
+                  if s == "conda_macro":
+                      continue
+                  spec = "python>=3.10" if s == "python" else s.replace(" ", "")
+                  if spec not in seen:
+                      seen.add(spec)
+                      specs.append(spec)
           specs.append("h5py==3.16.0")
           subprocess.run(
               ["micromamba", "create", "--dry-run", "-n", "bioconda-dryrun", "-c", "conda-forge", "-c", "bioconda", "--override-channels", *specs],

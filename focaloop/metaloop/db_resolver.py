@@ -1,4 +1,4 @@
-"""Two-tier reference resolver for MetaLoop: CVMFS .loc tables first, bundled compact catalogs second."""
+"""Two-tier reference resolver for MetaLoop: CVMFS .loc tables first, external compact catalogs second."""
 
 from __future__ import annotations
 
@@ -9,10 +9,23 @@ from pathlib import Path
 import shutil
 import warnings
 
+from ..data_assets import get_metaloop_data_dir, resolve_data_asset
 from . import secure_user_cache_dir
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 _WARNED_COMPACT_LABELS: set[str] = set()
+
+
+def resolve_metaloop_data_asset(filename: str, *, required: bool = True, auto_download: bool | None = None) -> Path | None:
+    """Resolve a MetaLoop reference data asset via `focaloop.data_assets`."""
+    key = filename if "/" in filename else f"metaloop/{filename}"
+    return resolve_data_asset(key, auto_download=auto_download, required=required)
+
+
+def get_effective_data_dir(*, auto_download: bool = False) -> Path:
+    """Return the active MetaLoop data directory (external asset dir if present, else legacy DATA_DIR)."""
+    resolved = get_metaloop_data_dir(auto_download=auto_download)
+    return resolved if resolved is not None else DATA_DIR
 
 
 def _warn_compact_fallback(label: str, detail: str) -> None:
@@ -309,11 +322,13 @@ def resolve_amplicon_taxonomy_db(
     lbl = f"bundled:{honest_label_map.get(marker_type, 'compact_silva_138.2_ssu')}"
     desc = "compact SILVA 138.2 SSU genus catalog" if marker_type == "ssu" else "compact NCBI RefSeq rRNA/ITS subset"
     _warn_compact_fallback(lbl, desc)
+    resolved_path = resolve_metaloop_data_asset(fname, required=True)
+    assert resolved_path is not None
     return ResolvedReference(
         role="amplicon_taxonomy",
         tier="bundled_compact",
         label=lbl,
-        path=DATA_DIR / fname,
+        path=resolved_path,
     )
 
 
@@ -356,11 +371,13 @@ def resolve_amr_vf_db(
         "functional": "compact_housekeeping_markers_22cat",
     }
     lbl = f"bundled:{honest_panel_map.get(panel, panel)}"
+    resolved_path = resolve_metaloop_data_asset(fname_map.get(panel, "amr_argnorm_compact.fasta.gz"), required=True)
+    assert resolved_path is not None
     return ResolvedReference(
         role=panel,
         tier="bundled_compact",
         label=lbl,
-        path=DATA_DIR / fname_map.get(panel, "amr_argnorm_compact.fasta.gz"),
+        path=resolved_path,
     )
 
 
@@ -490,11 +507,13 @@ def resolve_shotgun_sketch_db(
 
     lbl = "bundled:compact_refseq_markers_73sp"
     _warn_compact_fallback(lbl, "73-species prokaryotic marker panel")
+    resolved_path = resolve_metaloop_data_asset("shotgun_species_markers.fasta.gz", required=True)
+    assert resolved_path is not None
     return ResolvedReference(
         role="shotgun_taxonomy",
         tier="bundled_compact",
         label=lbl,
-        path=DATA_DIR / "shotgun_species_markers.fasta.gz",
+        path=resolved_path,
     )
 
 

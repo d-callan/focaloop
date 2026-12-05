@@ -816,6 +816,44 @@ def cmd_steer(a: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_fetch_data(a: argparse.Namespace) -> int:
+    from .data_assets import (
+        DataAssetError,
+        VALID_GROUPS,
+        fetch_data_assets,
+        get_data_cache_dir,
+        list_data_assets_status,
+    )
+
+    if a.status:
+        rows = list_data_assets_status(verify_sha256=bool(a.verify))
+        for r in rows:
+            loc = r["path"] or "-"
+            print(f"{r['status']:18s} {r['key']:58s} {loc}")
+        missing = sum(1 for r in rows if r["status"] != ("verified" if a.verify else "present"))
+        return EXIT_OK if missing == 0 else EXIT_ERROR
+
+    groups = None if a.group == "all" else [a.group]
+    if groups is not None and any(g not in VALID_GROUPS for g in groups):
+        _err(f"unknown asset group: {a.group!r}")
+        return EXIT_ERROR
+    try:
+        installed = fetch_data_assets(
+            dest_dir=a.dest_dir,
+            groups=groups,
+            force=bool(a.force),
+            url=a.url,
+            archive_path=a.archive,
+        )
+    except (DataAssetError, OSError, ValueError) as exc:
+        _err(str(exc))
+        return EXIT_ERROR
+
+    target_dir = get_data_cache_dir(a.dest_dir)
+    print(f"focaloop fetch-data: verified {len(installed)} reference assets in {target_dir}", file=sys.stderr)
+    return EXIT_OK
+
+
 def _default_threads() -> int:
     raw = os.environ.get("GALAXY_SLOTS", "").strip()
     if raw.isdigit() and int(raw) > 0:
@@ -1390,6 +1428,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--min-precision", type=float)
     s.add_argument("--out-state-archive")
     s.set_defaults(func=cmd_steer)
+
+    fd = sub.add_parser("fetch-data", help="download and SHA-256 verify optional Focaloop reference data assets")
+    fd.add_argument("--dest-dir", default=None, help="destination directory (default: FOCALOOP_DATA_DIR or XDG data cache)")
+    fd.add_argument("--group", choices=("all", "metaloop", "assemblyloop"), default="all", help="asset group to install (default: all)")
+    fd.add_argument("--archive", default=None, help="install from a local focaloop-data-v*.tar.zst archive without network access")
+    fd.add_argument("--url", default=None, help="override download URL for focaloop-data-v*.tar.zst")
+    fd.add_argument("--force", action="store_true", help="re-download and overwrite cached assets")
+    fd.add_argument("--status", action="store_true", help="list local availability of all registered external reference assets")
+    fd.add_argument("--verify", action="store_true", help="verify SHA-256 checksums when used with --status")
+    fd.set_defaults(func=cmd_fetch_data)
     return p
 
 

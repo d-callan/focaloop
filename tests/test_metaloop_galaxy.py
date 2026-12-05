@@ -292,17 +292,20 @@ def test_metaloop_succeeds_under_readonly_home(tmp_path: Path) -> None:
 
 
 def test_bundled_host_sketch_hg38_recall_and_bacterial_specificity(tmp_path: Path) -> None:
-    """Verify bundled host_phix_human_compact.msync (<50 MiB total data/) achieves >=95% hg38 2x150bp removal and <1% bacterial loss."""
+    """Verify external host_phix_human_compact.msync (<50 MiB total metaloop data) achieves >=95% hg38 2x150bp removal and <1% bacterial loss."""
     import ctypes
     import gzip
     import random
-    from focaloop.metaloop.db_resolver import DATA_DIR
+    from focaloop.data_assets import DATA_ASSETS, resolve_data_asset
     from focaloop.metaloop.native import MetaHostStatsC, load_meta_core
 
-    tot_data_bytes = sum(p.stat().st_size for p in DATA_DIR.iterdir() if p.is_file())
-    assert tot_data_bytes < 50 * 1024 * 1024, f"Bundled data/ exceeded 50 MiB: {tot_data_bytes / (1024*1024):.2f} MiB"
+    tot_data_bytes = sum(s.size_bytes for s in DATA_ASSETS.values() if s.group == "metaloop")
+    assert tot_data_bytes < 50 * 1024 * 1024, f"MetaLoop data assets exceeded 50 MiB: {tot_data_bytes / (1024*1024):.2f} MiB"
 
-    sk_path = DATA_DIR / "host_phix_human_compact.msync"
+    sk_path = resolve_data_asset("metaloop/host_phix_human_compact.msync", auto_download=False, required=False)
+    markers_path = resolve_data_asset("metaloop/shotgun_species_markers.fasta.gz", auto_download=False, required=False)
+    if sk_path is None or markers_path is None:
+        pytest.skip("External focaloop-data bundle not staged; set FOCALOOP_DATA_DIR or run focaloop fetch-data")
     assert sk_path.is_file()
     lib, _ = load_meta_core()
     ptr = ctypes.POINTER(ctypes.c_uint64)()
@@ -319,7 +322,7 @@ def test_bundled_host_sketch_hg38_recall_and_bacterial_specificity(tmp_path: Pat
         # 1. Bacterial specificity (< 1% false-positive loss across 1,000 prokaryotic 2x150bp read pairs)
         bact_seqs: list[str] = []
         cur: list[str] = []
-        with gzip.open(DATA_DIR / "shotgun_species_markers.fasta.gz", "rt", encoding="utf-8") as fh:
+        with gzip.open(markers_path, "rt", encoding="utf-8") as fh:
             for ln in fh:
                 if ln.startswith(">"):
                     if cur:
@@ -352,10 +355,10 @@ def test_bundled_host_sketch_hg38_recall_and_bacterial_specificity(tmp_path: Pat
 
 
 def test_bundled_host_sketch_hg38_recall(tmp_path: Path) -> None:
-    """Verify bundled host_phix_human_compact.msync achieves >=95% hg38 2x150bp removal when FOCALOOP_GENOME_CACHE provides hg38."""
+    """Verify external host_phix_human_compact.msync achieves >=95% hg38 2x150bp removal when FOCALOOP_GENOME_CACHE provides hg38."""
     import ctypes
     import random
-    from focaloop.metaloop.db_resolver import DATA_DIR
+    from focaloop.data_assets import resolve_data_asset
     from focaloop.metaloop.native import MetaHostStatsC, load_meta_core
 
     gcache = os.environ.get("FOCALOOP_GENOME_CACHE", "").strip()
@@ -365,7 +368,9 @@ def test_bundled_host_sketch_hg38_recall(tmp_path: Path) -> None:
     if hg38_cand is None:
         pytest.skip("No hg38 FASTA found inside FOCALOOP_GENOME_CACHE")
 
-    sk_path = DATA_DIR / "host_phix_human_compact.msync"
+    sk_path = resolve_data_asset("metaloop/host_phix_human_compact.msync", auto_download=False, required=False)
+    if sk_path is None:
+        pytest.skip("External focaloop-data bundle not staged; set FOCALOOP_DATA_DIR or run focaloop fetch-data")
     lib, _ = load_meta_core()
     ptr = ctypes.POINTER(ctypes.c_uint64)()
     cnt = ctypes.c_size_t()

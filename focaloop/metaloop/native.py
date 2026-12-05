@@ -237,8 +237,10 @@ def _compile_into(
         )
 
     sh_flags = ["-fPIC", "-shared"] if shared else []
-    if shared and is_darwin:
-        sh_flags.append(f"-Wl,-install_name,@rpath/{target_path.name}")
+    if is_darwin:
+        sh_flags.append("-Wl,-headerpad_max_install_names")
+        if shared:
+            sh_flags.append(f"-Wl,-install_name,@rpath/{target_path.name}")
 
     tid = threading.get_ident()
     tmp_out = target_path.with_name(f".{target_path.name}.{os.getpid()}.{tid}.{os.urandom(4).hex()}.tmp")

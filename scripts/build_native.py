@@ -90,7 +90,12 @@ def _compile(
     if shared:
         sh_flags.extend(["-shared", "-fPIC"])
         if is_darwin:
-            sh_flags.append(f"-Wl,-install_name,@rpath/{output.name}")
+            sh_flags.extend([
+                "-Wl,-headerpad_max_install_names",
+                f"-Wl,-install_name,@rpath/{output.name}",
+            ])
+    elif is_darwin:
+        sh_flags.append("-Wl,-headerpad_max_install_names")
     link_libs = libs if libs is not None else ["-lm"]
 
     omp_attempts: list[list[str]] = [[]]

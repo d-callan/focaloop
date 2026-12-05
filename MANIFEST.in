@@ -17,5 +17,5 @@ recursive-include galaxy *.yml *.xml *.sh *.md
 recursive-include container Dockerfile Apptainer.def environment.yml
 recursive-include packaging *.yaml *.sh
 recursive-include tests *.py
-recursive-include focaloop *.c *.h *.fa *.fasta *.gz *.tsv *.json *.bin *.msync *.hmm*
+recursive-include focaloop *.c *.h *.fa
 global-exclude __pycache__ *.py[cod] *.so *.dylib .DS_Store
