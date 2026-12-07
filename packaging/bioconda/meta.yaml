@@ -112,6 +112,8 @@ outputs:
   - name: focaloop-expression
     build:
       skip: true  # [py < 310 or win]
+      run_exports:
+        - {{ pin_subpackage('focaloop-expression', max_pin="x.x") }}
     requirements:
       run:
         - {{ pin_subpackage('focaloop-core', exact=True) }}
@@ -146,6 +148,8 @@ outputs:
   - name: focaloop-variation
     build:
       skip: true  # [py < 310 or win]
+      run_exports:
+        - {{ pin_subpackage('focaloop-variation', max_pin="x.x") }}
     requirements:
       run:
         - {{ pin_subpackage('focaloop-core', exact=True) }}
@@ -174,6 +178,8 @@ outputs:
   - name: focaloop-gene
     build:
       skip: true  # [py < 310 or win]
+      run_exports:
+        - {{ pin_subpackage('focaloop-gene', max_pin="x.x") }}
     requirements:
       run:
         - {{ pin_subpackage('focaloop-core', exact=True) }}
@@ -207,6 +213,8 @@ outputs:
   - name: focaloop-assembly
     build:
       skip: true  # [py < 310 or win]
+      run_exports:
+        - {{ pin_subpackage('focaloop-assembly', max_pin="x.x") }}
     requirements:
       run:
         - {{ pin_subpackage('focaloop-core', exact=True) }}
@@ -242,6 +250,8 @@ outputs:
   - name: focaloop-chromatin
     build:
       skip: true  # [py < 310 or win]
+      run_exports:
+        - {{ pin_subpackage('focaloop-chromatin', max_pin="x.x") }}
     requirements:
       run:
         - {{ pin_subpackage('focaloop-core', exact=True) }}
@@ -274,6 +284,8 @@ outputs:
   - name: focaloop-meta
     build:
       skip: true  # [py < 310 or win]
+      run_exports:
+        - {{ pin_subpackage('focaloop-meta', max_pin="x.x") }}
     requirements:
       run:
         - {{ pin_subpackage('focaloop-core', exact=True) }}
